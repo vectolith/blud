@@ -7,7 +7,7 @@ import type { NativeAgentTurn } from "./agent-executor";
 export function createPostgresNativeAgentTurn(dependencies:{readonly tools:NativeToolRegistry;readonly routing:NativeModelRoutingDependencies;readonly modelAdapter:(modelId:string)=>NativeTurnModel;readonly store?:PostgresNativeTurnStore}):NativeAgentTurn{
  const store=dependencies.store??new PostgresNativeTurnStore();
  return async request=>{
-  const identity={authenticator:request.principalId.startsWith("scheduled:")?"scheduled-worker":"authjs",attributes:{workspaceId:request.workspaceId,...(request.metadata??{})}};
+  const authenticator=request.metadata?.authenticator==="scheduled-worker"?"scheduled-worker":"authjs";\n  const identity={authenticator,attributes:{...(request.metadata??{}),workspaceId:request.workspaceId}};
   const modelId=await resolveNativeModel(identity,dependencies.routing);
   const model=dependencies.modelAdapter(modelId);
   return runNativeTurn({store,model,tools:dependencies.tools,context:{userId:request.principalId,workspaceId:request.workspaceId}}, {sessionId:request.sessionId,workspaceId:request.workspaceId,userId:request.principalId,message:request.message,signal:request.signal});
