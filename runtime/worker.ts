@@ -1,7 +1,8 @@
 import type { RuntimeOptions, RuntimeTaskLease } from "./types";
 
 const DEFAULT_LEASE_MS = 30_000;
-const HEARTBEAT_INTERVAL_MS = 10_000;
+// Short polling interval also propagates database cancellation to the executor.
+const HEARTBEAT_INTERVAL_MS = 2_000;
 
 /** Executes a single claimed task, renewing its lease until execution settles. */
 export async function executeLease(
@@ -22,7 +23,7 @@ export async function executeLease(
       const renewed = await options.store.heartbeat(lease.task.id, lease.leaseToken, leaseMs);
       if (!renewed) {
         heartbeatFailure = true;
-        controller.abort(new Error("Runtime task lease lost"));
+        controller.abort(new Error("Runtime task lease lost or cancelled"));
         return;
       }
     } catch (error) {
