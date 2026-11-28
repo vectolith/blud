@@ -8,7 +8,8 @@ export const runtimeTurnMessages=pgTable("runtime_turn_messages",{
  workspaceId:text("workspace_id").notNull(),
  role:text("role").notNull(),
  content:text("content").notNull(),
- toolName:text("tool_name"),\n toolCallId:text("tool_call_id"),
+ toolName:text("tool_name"),
+ toolCallId:text("tool_call_id"),
  toolCalls:jsonb("tool_calls"),
  createdAt:timestamp("created_at",{withTimezone:true,precision:3}).defaultNow().notNull(),
 },(table)=>[
