@@ -9,3 +9,4 @@ export * from "./vault";
 export * from "./workspaces";
 export * from "./workstreams";
 export * from "./runtime-turn-messages";
+export * from "./runtime-event-outbox";
