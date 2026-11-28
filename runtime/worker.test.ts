@@ -71,6 +71,14 @@ describe("native runtime worker", () => {
     expect(opts.executor).not.toHaveBeenCalled();
   });
 
+  it("does not settle a task after lease renewal reports expiry", async () => {
+    const opts = options(async () => "stale result");
+    vi.mocked(opts.store.heartbeat).mockResolvedValue(false);
+    expect(await executeLease(opts, lease)).toBe("lease-lost");
+    expect(opts.store.complete).not.toHaveBeenCalled();
+    expect(opts.store.fail).not.toHaveBeenCalled();
+  });
+
   it("returns false when no task is claimable", async () => {
     const opts = options(async () => "result");
     vi.mocked(opts.store.claim).mockResolvedValue(null);
