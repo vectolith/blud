@@ -148,6 +148,13 @@
       "when": 1795860000002,
       "tag": "0020_native_turn_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795860000003,
+      "tag": "0021_native_runtime_event_outbox",
+      "breakpoints": true
     }
   ]
 }
