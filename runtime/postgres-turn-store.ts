@@ -1,10 +1,10 @@
 import { and, asc, eq } from "drizzle-orm";
 import { db, agentSessions, runtimeTurnMessages } from "@db";
-import type { NativeTurnMessage, NativeTurnStore } from "./turn-orchestrator";
+import type { NativeModelToolCall, NativeTurnMessage, NativeTurnStore } from "./turn-orchestrator";
 type Row=typeof runtimeTurnMessages.$inferSelect;
 function map(row:Row):NativeTurnMessage{
  if(row.role==="tool")return {role:"tool",content:row.content,id:row.messageId,toolName:row.toolName??"unknown",createdAt:row.createdAt.getTime()};
- if(row.role==="assistant")return {role:"assistant",content:row.content,id:row.messageId,createdAt:row.createdAt.getTime(),...(Array.isArray(row.toolCalls)?{toolCalls:row.toolCalls as NativeTurnMessage extends infer _ ? never : never}: {})};
+ if(row.role==="assistant")return {role:"assistant",content:row.content,id:row.messageId,createdAt:row.createdAt.getTime(),...(Array.isArray(row.toolCalls)?{toolCalls:row.toolCalls as ReadonlyArray<NativeModelToolCall>}: {})};
  return {role:"user",content:row.content,id:row.messageId,createdAt:row.createdAt.getTime()};
 }
 export class PostgresNativeTurnStore implements NativeTurnStore{
