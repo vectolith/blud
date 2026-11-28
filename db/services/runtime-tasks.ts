@@ -14,7 +14,7 @@ type TaskRow = {
   input: unknown;
   output: unknown;
   error: string | null;
-  attempts: number | string;
+  attempts: number;
   created_at: Date;
   updated_at: Date;
 };
@@ -28,7 +28,7 @@ function mapTask(row: TaskRow): RuntimeTask {
     input: row.input,
     ...(row.output === null ? {} : { output: row.output }),
     ...(row.error === null ? {} : { error: row.error }),
-    attempts: Number(row.attempts),
+    attempts: row.attempts,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -61,7 +61,7 @@ export const postgresRuntimeTaskStore: RuntimeTaskStore = {
       SET status = 'running', worker_id = ${workerId},
           lease_token = gen_random_uuid(),
           lease_expires_at = now() + (${leaseMs} * interval '1 millisecond'),
-          retry_at = NULL, attempts = (task.attempts::integer + 1)::text,
+          retry_at = NULL, attempts = task.attempts + 1,
           updated_at = now()
       FROM candidate
       WHERE task.id = candidate.id
