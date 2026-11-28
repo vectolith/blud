@@ -1,6 +1,13 @@
 import type { RuntimeOptions, RuntimeTaskLease } from "./types";
 
 const DEFAULT_LEASE_MS = 30_000;
+const DEFAULT_RETRY_INITIAL_MS = 5_000;
+const DEFAULT_RETRY_MAX_MS = 60_000;
+
+function retryDelay(attempt: number, initialDelayMs: number, maxDelayMs: number): number {
+  const exponent = Math.max(0, Math.min(attempt - 1, 30));
+  return Math.min(initialDelayMs * 2 ** exponent, maxDelayMs);
+}
 // Short polling interval also propagates database cancellation to the executor.
 const HEARTBEAT_INTERVAL_MS = 2_000;
 
@@ -68,7 +75,9 @@ export async function executeLease(
 
   const message = executionError instanceof Error ? executionError.message : String(executionError);
   const retryable = !(executionError instanceof Error && executionError.name === "AbortError");
-  const committed = await options.store.fail(lease.task.id, lease.leaseToken, message, retryable);
+  const policy = options.retryPolicy ?? { initialDelayMs: DEFAULT_RETRY_INITIAL_MS, maxDelayMs: DEFAULT_RETRY_MAX_MS };
+  const delayMs = retryDelay(lease.task.attempts, policy.initialDelayMs, policy.maxDelayMs);
+  const committed = await options.store.fail(lease.task.id, lease.leaseToken, message, retryable, delayMs);
   return committed ? "failed" : "lease-lost";
 }
 
