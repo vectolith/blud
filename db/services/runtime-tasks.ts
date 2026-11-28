@@ -90,10 +90,10 @@ export const postgresRuntimeTaskStore: RuntimeTaskStore = {
     return result.rowCount > 0;
   },
 
-  async fail(taskId, leaseToken, error, retryable) {
+  async fail(taskId, leaseToken, error, retryable, retryDelayMs = 5_000) {
     const result = await db.execute(sql`
       UPDATE runtime_tasks SET status = ${retryable ? "queued" : "failed"},
-        error = ${error}, retry_at = ${retryable ? sql`now() + interval '5 seconds'` : sql`NULL`},
+        error = ${error}, retry_at = ${retryable ? sql`now() + (${retryDelayMs} * interval '1 millisecond')` : sql`NULL`},
         lease_token = NULL, lease_expires_at = NULL, worker_id = NULL, updated_at = now()
       WHERE id = ${taskId}::uuid AND status = 'running' AND lease_token = ${leaseToken}::uuid
     `);
