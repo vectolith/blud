@@ -79,6 +79,25 @@ describe("native runtime worker", () => {
     expect(opts.store.fail).not.toHaveBeenCalled();
   });
 
+
+  it("propagates cancellation to an executing task when its lease is revoked", async () => {
+    vi.useFakeTimers();
+    try {
+      const opts = options((_context) => new Promise((resolve, reject) => {
+        _context.signal.addEventListener("abort", () => reject(_context.signal.reason), { once: true });
+      }));
+      vi.mocked(opts.store.heartbeat).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const running = executeLease(opts, lease);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(opts.executor).toHaveBeenCalled();
+      expect(opts.store.complete).not.toHaveBeenCalled();
+      expect(opts.store.fail).not.toHaveBeenCalled();
+      await expect(running).resolves.toBe("lease-lost");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("returns false when no task is claimable", async () => {
     const opts = options(async () => "result");
     vi.mocked(opts.store.claim).mockResolvedValue(null);
