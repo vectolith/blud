@@ -85,7 +85,7 @@ export const postgresRuntimeTaskStore: RuntimeTaskStore = {
     const result = await db.execute(sql`
       UPDATE runtime_tasks SET status = 'completed', output = ${JSON.stringify(output)}::jsonb,
         error = NULL, lease_token = NULL, lease_expires_at = NULL, worker_id = NULL, updated_at = now()
-      WHERE id = ${taskId}::uuid AND status = 'running' AND lease_token = ${leaseToken}::uuid
+      WHERE id = ${taskId}::uuid AND status = 'running' AND lease_token = ${leaseToken}::uuid AND lease_expires_at > now()
     `);
     return result.rowCount > 0;
   },
@@ -95,7 +95,7 @@ export const postgresRuntimeTaskStore: RuntimeTaskStore = {
       UPDATE runtime_tasks SET status = ${retryable ? "queued" : "failed"},
         error = ${error}, retry_at = ${retryable ? sql`now() + (${retryDelayMs} * interval '1 millisecond')` : sql`NULL`},
         lease_token = NULL, lease_expires_at = NULL, worker_id = NULL, updated_at = now()
-      WHERE id = ${taskId}::uuid AND status = 'running' AND lease_token = ${leaseToken}::uuid
+      WHERE id = ${taskId}::uuid AND status = 'running' AND lease_token = ${leaseToken}::uuid AND lease_expires_at > now()
     `);
     return result.rowCount > 0;
   },
