@@ -22,7 +22,16 @@ describe("native agent executor", () => {
     expect(handler).toHaveBeenCalledWith(expect.objectContaining({ taskId: "task-1", attempt: 2, message: "hello" }));
   });
   it("passes cancellation signal and optional metadata", async () => {
-    const sessions = lifecycle("active");\n    const controller = new AbortController();\n    const handler = vi.fn(async () => "ok");\n    const executor = createNativeAgentExecutor(sessions, handler);\n    const metadata = { source: "test" };\n    await executor({ task: { ...task, input: { ...task.input as object, metadata } }, signal: controller.signal });\n    expect(sessions.activate).not.toHaveBeenCalled();\n    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ metadata, signal: controller.signal }));\n  });\n  it("rejects malformed task payloads", async () => {\n    const executor = createNativeAgentExecutor(lifecycle(), vi.fn());\n    await expect(executor({ task: { ...task, input: {} }, signal: new AbortController().signal })).rejects.toThrow("Unsupported native task kind");\n  });\n  it("rejects scope mismatch", async () => {
+    const sessions = lifecycle("active");
+    const controller = new AbortController();
+    const handler = vi.fn(async () => "ok");
+    const executor = createNativeAgentExecutor(sessions, handler);
+    const metadata = { source: "test" };
+    await executor({ task: { ...task, input: { ...task.input as object, metadata } }, signal: controller.signal });
+    expect(sessions.activate).not.toHaveBeenCalled();
+    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ metadata, signal: controller.signal }));\n  });\n  it("rejects malformed task payloads", async () => {
+    const executor = createNativeAgentExecutor(lifecycle(), vi.fn());
+    await expect(executor({ task: { ...task, input: {} }, signal: new AbortController().signal })).rejects.toThrow("Unsupported native task kind");\n  });\n  it("rejects scope mismatch", async () => {
     const sessions = lifecycle();
     const executor = createNativeAgentExecutor(sessions, vi.fn());
     await expect(executor({ task: { ...task, workspaceId: "other" }, signal: new AbortController().signal })).rejects.toThrow("scope do not match");
