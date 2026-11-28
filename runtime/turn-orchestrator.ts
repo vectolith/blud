@@ -1,7 +1,7 @@
 import type { NativeToolRegistry } from "./tool-registry";
 import type { NativeToolContext } from "./tool-registry";
 export type NativeTurnMessage =
- | {readonly role:"user"|"assistant";readonly content:string;readonly id:string;readonly createdAt:number}
+ | {readonly role:"user";readonly content:string;readonly id:string;readonly createdAt:number}\n | {readonly role:"assistant";readonly content:string;readonly id:string;readonly createdAt:number;readonly toolCalls?:ReadonlyArray<NativeModelToolCall>}
  | {readonly role:"tool";readonly content:string;readonly id:string;readonly toolName:string;readonly createdAt:number};
 export interface NativeTurnStore {
  read(sessionId:string,workspaceId:string):Promise<ReadonlyArray<NativeTurnMessage>>;
