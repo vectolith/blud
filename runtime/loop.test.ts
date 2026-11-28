@@ -73,3 +73,44 @@ describe("native runtime loop", () => {
     expect(opts.store.complete).toHaveBeenCalledWith("loop-task", "token", "drained");
   });
 });
+
+  it("recovers from a transient claim error after backoff", async () => {
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      const opts = options(async () => {
+        controller.abort();
+        return "recovered";
+      });
+      vi.mocked(opts.store.claim)
+        .mockRejectedValueOnce(new Error("temporary database failure"))
+        .mockResolvedValueOnce(lease);
+
+      const worker = runWorker(opts, controller.signal, 1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await worker;
+
+      expect(opts.store.claim).toHaveBeenCalledTimes(2);
+      expect(opts.store.complete).toHaveBeenCalledWith("loop-task", "token", "recovered");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits during backoff and exits when shutdown is signalled", async () => {
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      const opts = options(async () => "unused");
+      vi.mocked(opts.store.claim).mockRejectedValue(new Error("database unavailable"));
+
+      const worker = runWorker(opts, controller.signal, 1);
+      await Promise.resolve();
+      expect(opts.store.claim).toHaveBeenCalledTimes(1);
+      controller.abort();
+      await worker;
+      expect(opts.store.claim).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
