@@ -1,12 +1,9 @@
-import type { DynamicContext } from "eve";
-import { defineInstructions } from "eve/instructions";
-
-interface AgentModeContext {
+export interface NativeAgentModeContext {
   readonly session: {
-    readonly auth: Pick<
-      DynamicContext["session"]["auth"],
-      "current" | "initiator"
-    >;
+    readonly auth: {
+      readonly current?: { readonly authenticator?: string } | null;
+      readonly initiator?: { readonly authenticator?: string } | null;
+    };
   };
 }
 
@@ -18,29 +15,24 @@ function agentMode(authenticator: string | undefined) {
 
 type AgentMode = ReturnType<typeof agentMode>;
 
-function sessionAgentMode(auth: AgentModeContext["session"]["auth"]) {
-  if (auth.initiator?.authenticator === "scheduled-worker") {
-    return "scheduled-worker" as const;
-  }
+function sessionAgentMode(auth: NativeAgentModeContext["session"]["auth"]) {
+  if (auth.initiator?.authenticator === "scheduled-worker") return "scheduled-worker" as const;
   const caller = auth.current ?? auth.initiator;
   return agentMode(caller?.authenticator);
 }
 
-export function resolveModeValue<
-  const V extends Partial<Record<AgentMode, unknown>>,
->(context: AgentModeContext, valueByMode: V): V[keyof V] | null {
+export function resolveModeValue<V extends Partial<Record<AgentMode, unknown>>>(
+  context: NativeAgentModeContext,
+  valueByMode: V
+): V[keyof V] | null {
   const value = valueByMode[sessionAgentMode(context.session.auth)];
-  if (value === undefined) return null;
-  // SAFETY: `value` was read from `valueByMode` under one of its own keys, so it
-  // is one of V's property values.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Indexing a generic record by a key union cannot narrow to V[keyof V].
-  return value as V[keyof V];
+  return value === undefined ? null : value as V[keyof V];
 }
 
+/** Resolve plain instruction text; native runtime consumers no longer require Eve's instruction wrapper. */
 export function resolveModeInstructions(
-  context: DynamicContext,
+  context: NativeAgentModeContext,
   contentByMode: Partial<Record<AgentMode, string>>
 ) {
-  const content = resolveModeValue(context, contentByMode);
-  return content == null ? null : defineInstructions({ content });
+  return resolveModeValue(context, contentByMode);
 }
