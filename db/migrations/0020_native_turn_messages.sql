@@ -6,7 +6,7 @@ CREATE TABLE "runtime_turn_messages" (
  "role" text NOT NULL,
  "content" text NOT NULL,
  "tool_name" text,
- "tool_calls" jsonb,
+ "tool_call_id" text,\n "tool_calls" jsonb,
  "created_at" timestamp(3) with time zone DEFAULT now() NOT NULL,
  CONSTRAINT "runtime_turn_messages_role_check" CHECK ("runtime_turn_messages"."role" IN ('user','assistant','tool')),
  CONSTRAINT "runtime_turn_messages_session_fkey" FOREIGN KEY ("session_id") REFERENCES "agent_sessions"("session_id") ON DELETE CASCADE
