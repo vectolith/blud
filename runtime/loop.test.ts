@@ -1,0 +1,75 @@
+import { describe, expect, it, vi } from "vitest";
+import type { RuntimeOptions, RuntimeTask, RuntimeTaskLease } from "./types";
+import { runWorker } from "./loop";
+
+const task: RuntimeTask = {
+  id: "loop-task",
+  sessionId: "session",
+  workspaceId: "workspace",
+  status: "running",
+  input: {},
+  attempts: 1,
+  createdAt: new Date(),
+  updatedAt: new Date(),
+};
+const lease: RuntimeTaskLease = {
+  task,
+  leaseToken: "token",
+  expiresAt: new Date(Date.now() + 30_000),
+};
+
+function options(executor: RuntimeOptions["executor"]): RuntimeOptions {
+  return {
+    workerId: "loop-test",
+    executor,
+    store: {
+      enqueue: vi.fn(),
+      claim: vi.fn().mockResolvedValueOnce(lease).mockResolvedValue(null),
+      heartbeat: vi.fn().mockResolvedValue(true),
+      complete: vi.fn().mockResolvedValue(true),
+      fail: vi.fn().mockResolvedValue(true),
+      cancel: vi.fn(),
+    },
+  };
+}
+
+describe("native runtime loop", () => {
+  it("processes a claimed task and stops after shutdown", async () => {
+    const controller = new AbortController();
+    const executor = vi.fn(async () => {
+      controller.abort();
+      return "done";
+    });
+    await runWorker(options(executor), controller.signal, 1);
+    expect(executor).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops idle waiting immediately when shutdown is signalled", async () => {
+    const controller = new AbortController();
+    const opts = options(async () => "done");
+    vi.mocked(opts.store.claim).mockResolvedValue(null);
+    const worker = runWorker(opts, controller.signal, 10_000);
+    controller.abort();
+    await expect(worker).resolves.toBeUndefined();
+    expect(opts.executor).not.toHaveBeenCalled();
+  });
+
+  it("drains an executing task before exiting", async () => {
+    const controller = new AbortController();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const executor = vi.fn(async () => {
+      controller.abort();
+      await gate;
+      return "drained";
+    });
+    const opts = options(executor);
+    const worker = runWorker(opts, controller.signal, 1);
+    await Promise.resolve();
+    await Promise.resolve();
+    release();
+    await worker;
+    expect(executor).toHaveBeenCalledTimes(1);
+    expect(opts.store.complete).toHaveBeenCalledWith("loop-task", "token", "drained");
+  });
+});
