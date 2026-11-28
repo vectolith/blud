@@ -76,7 +76,7 @@ export const postgresRuntimeTaskStore: RuntimeTaskStore = {
     const result = await db.execute(sql`
       UPDATE runtime_tasks SET lease_expires_at = now() + (${leaseMs} * interval '1 millisecond'),
         updated_at = now()
-      WHERE id = ${taskId}::uuid AND status = 'running' AND lease_token = ${leaseToken}::uuid
+      WHERE id = ${taskId}::uuid AND status = 'running' AND lease_token = ${leaseToken}::uuid AND lease_expires_at > now()
     `);
     return result.rowCount > 0;
   },
