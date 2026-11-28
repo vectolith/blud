@@ -29,9 +29,13 @@ describe("native agent executor", () => {
     const metadata = { source: "test" };
     await executor({ task: { ...task, input: { ...task.input as object, metadata } }, signal: controller.signal });
     expect(sessions.activate).not.toHaveBeenCalled();
-    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ metadata, signal: controller.signal }));\n  });\n  it("rejects malformed task payloads", async () => {
+    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ metadata, signal: controller.signal }));
+  });
+  it("rejects malformed task payloads", async () => {
     const executor = createNativeAgentExecutor(lifecycle(), vi.fn());
-    await expect(executor({ task: { ...task, input: {} }, signal: new AbortController().signal })).rejects.toThrow("Unsupported native task kind");\n  });\n  it("rejects scope mismatch", async () => {
+    await expect(executor({ task: { ...task, input: {} }, signal: new AbortController().signal })).rejects.toThrow("Unsupported native task kind");
+  });
+  it("rejects scope mismatch", async () => {
     const sessions = lifecycle();
     const executor = createNativeAgentExecutor(sessions, vi.fn());
     await expect(executor({ task: { ...task, workspaceId: "other" }, signal: new AbortController().signal })).rejects.toThrow("scope do not match");
