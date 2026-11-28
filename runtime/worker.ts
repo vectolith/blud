@@ -16,39 +16,60 @@ export async function executeLease(
   }
 
   let heartbeatFailure = false;
+  let stopping = false;
   let heartbeatTimer: ReturnType<typeof setTimeout> | undefined;
-  const renewLease = async () => {
-    if (controller.signal.aborted) return;
-    try {
-      const renewed = await options.store.heartbeat(lease.task.id, lease.leaseToken, leaseMs);
-      if (!renewed) {
+  let heartbeatInFlight: Promise<void> | undefined;
+
+  const renewLease = async (): Promise<void> => {
+    if (stopping || controller.signal.aborted) return;
+    heartbeatInFlight = (async () => {
+      try {
+        const renewed = await options.store.heartbeat(lease.task.id, lease.leaseToken, leaseMs);
+        if (!renewed) {
+          heartbeatFailure = true;
+          controller.abort(new Error("Runtime task lease lost or cancelled"));
+        }
+      } catch (error) {
         heartbeatFailure = true;
-        controller.abort(new Error("Runtime task lease lost or cancelled"));
-        return;
+        controller.abort(error);
       }
-    } catch (error) {
-      heartbeatFailure = true;
-      controller.abort(error);
-      return;
+    })();
+    await heartbeatInFlight;
+    heartbeatInFlight = undefined;
+    if (!stopping && !controller.signal.aborted) {
+      heartbeatTimer = setTimeout(() => void renewLease(), HEARTBEAT_INTERVAL_MS);
     }
-    heartbeatTimer = setTimeout(() => void renewLease(), HEARTBEAT_INTERVAL_MS);
+  };
+
+  const stopRenewals = async (): Promise<void> => {
+    stopping = true;
+    if (heartbeatTimer) clearTimeout(heartbeatTimer);
+    heartbeatTimer = undefined;
+    // Wait for an already-started renewal before committing or releasing the lease.
+    if (heartbeatInFlight) await heartbeatInFlight;
   };
 
   heartbeatTimer = setTimeout(() => void renewLease(), HEARTBEAT_INTERVAL_MS);
+  let output: unknown;
+  let executionError: unknown;
   try {
-    const output = await options.executor({ task: lease.task, signal: controller.signal });
-    if (heartbeatFailure) return "lease-lost";
+    output = await options.executor({ task: lease.task, signal: controller.signal });
+  } catch (error) {
+    executionError = error;
+  } finally {
+    await stopRenewals();
+  }
+
+  if (heartbeatFailure || controller.signal.aborted) return "lease-lost";
+  if (executionError === undefined) {
     const committed = await options.store.complete(lease.task.id, lease.leaseToken, output);
     return committed ? "completed" : "lease-lost";
-  } catch (error) {
-    if (heartbeatFailure) return "lease-lost";
-    const message = error instanceof Error ? error.message : String(error);
-    const retryable = !(error instanceof Error && error.name === "AbortError");
-    const committed = await options.store.fail(lease.task.id, lease.leaseToken, message, retryable);
-    return committed ? "failed" : "lease-lost";
-  } finally {
-    if (heartbeatTimer) clearTimeout(heartbeatTimer);
   }
+
+  const message = executionError instanceof Error ? executionError.message : String(executionError);
+  const retryable = !(executionError instanceof Error && executionError.name === "AbortError");
+  const committed = await options.store.fail(lease.task.id, lease.leaseToken, message, retryable);
+  return committed ? "failed" : "lease-lost";
 }
 
 /** Claims and executes one task; returns false when no task is available. */
