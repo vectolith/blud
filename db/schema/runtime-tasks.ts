@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   check,
   index,
+  integer,
   jsonb,
   pgTable,
   text,
@@ -21,7 +22,7 @@ export const runtimeTasks = pgTable(
     input: jsonb("input").notNull(),
     output: jsonb("output"),
     error: text("error"),
-    attempts: text("attempts").notNull().default("0"),
+    attempts: integer("attempts").notNull().default(0),
     workerId: text("worker_id"),
     leaseToken: uuid("lease_token"),
     leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true, precision: 3 }),
