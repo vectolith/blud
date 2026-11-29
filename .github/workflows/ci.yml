@@ -20,7 +20,7 @@ concurrency:
 jobs:
   check:
     timeout-minutes: 20
-    name: Lint, Typecheck & Unit Tests (Node ${{ matrix.node-version }})
+    name: Lint, Typecheck & Unit Tests (Node 26)
     runs-on: ubuntu-latest
     strategy:
     steps:
@@ -35,7 +35,7 @@ jobs:
       - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: 26
           cache: "pnpm"
 
       - name: Install dependencies
