@@ -237,3 +237,20 @@ Do not migrate Google Workspace away from Vercel Connect until the new adapter
 has equivalent authorization, refresh, and revocation coverage. Do not claim
 that the proposed tables, routes, or provider interfaces exist until code and
 migration tests prove they do.
+
+
+## Native runtime migration audit (PR #31)
+
+The native-runtime branch still has direct Eve and Vercel coupling. These are audited migration targets and must not be removed piecemeal without replacement behavior and tests:
+
+- `next.config.ts`: remove `withEve` only after the native runtime integration owns initialization and lifecycle.
+- `agent/agent.ts`, `agent/channels/eve.ts`, and the channel/event/client modules: replace Eve agent and channel registration with the native runtime's durable execution, inbound delivery, and event-stream contracts.
+- `agent/tools/**`, `agent/instructions/**`, `agent/memory/**`, `agent/lib/**`, and `agent/subagents/**`: migrate tool, context, instruction, memory, authorization, and delegation contracts. Preserve existing tool semantics, tenant isolation, cancellation, and approval checks.
+- `agent/lib/schedules/request.ts` and scheduled-run routes: replace Vercel OIDC and `.eve/next-dev-server.json` origin discovery with the native internal service identity and runtime origin configuration.
+- `db/services/installation-secrets.ts`: replace private Blob persistence with a native encrypted PostgreSQL-backed secret store or an explicitly configured S3-compatible adapter; preserve atomic creation, key rotation, and retry behavior.
+- `app/artifacts/[artifactId]/route.ts` and browser-image capture persistence: replace Blob retrieval/upload/delete with an owned storage adapter, preserving authorization, byte/type validation, private caching, and artifact lifecycle.
+- `agent/lib/google-workspace/client.ts`, `shared/google-workspace/connection.ts`, and `web/trpc/router.ts`: replace Vercel Connect OAuth token authorization and revocation with provider-independent OAuth grant storage and lifecycle.
+- `agent/memory/profile.ts`: remove the Eve memory/file and Vercel Blob provider coupling after the native durable memory provider supports cancellation and user scoping.
+- `package.json`, `pnpm-lock.yaml`, `turbo.json`, deployment config, scripts, docs, and evaluation harness: remove Eve/Vercel deployment and runtime assumptions only after code migration is complete and package-manager validation succeeds.
+
+Migration acceptance gates: zero Eve/Vercel runtime imports or deployment references in executable source and configuration (excluding explicit historical migration documentation if retained); regenerated frozen lockfile; formatting, lint, typecheck, unit/integration tests, production build, runtime smoke tests, and CI all passing.
