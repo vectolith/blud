@@ -3,6 +3,7 @@
 The durable runtime can dispatch typed agent-turn tasks through `createNativeAgentExecutor`.
 
 The adapter:
+
 - validates the task envelope and its identifiers;
 - ensures session/workspace identifiers match the task row;
 - checks persisted session ownership and state;

@@ -67,9 +67,15 @@ export const postgresRuntimeTaskStore: RuntimeTaskStore = {
       WHERE task.id = candidate.id
       RETURNING task.*, task.lease_token, task.lease_expires_at
     `);
-    const row = result.rows[0] as (TaskRow & { lease_token: string; lease_expires_at: Date }) | undefined;
+    const row = result.rows[0] as
+      | (TaskRow & { lease_token: string; lease_expires_at: Date })
+      | undefined;
     if (!row) return null;
-    return { task: mapTask(row), leaseToken: row.lease_token, expiresAt: row.lease_expires_at } satisfies RuntimeTaskLease;
+    return {
+      task: mapTask(row),
+      leaseToken: row.lease_token,
+      expiresAt: row.lease_expires_at,
+    } satisfies RuntimeTaskLease;
   },
 
   async heartbeat(taskId, leaseToken, leaseMs) {

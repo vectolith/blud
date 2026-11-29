@@ -25,7 +25,7 @@ function waitFor(delayMs: number, signal: AbortSignal): Promise<void> {
 export async function runWorker(
   options: RuntimeOptions,
   shutdownSignal: AbortSignal,
-  idleMs = DEFAULT_IDLE_MS,
+  idleMs = DEFAULT_IDLE_MS
 ): Promise<void> {
   let consecutiveErrors = 0;
 
@@ -41,7 +41,7 @@ export async function runWorker(
       consecutiveErrors += 1;
       const backoff = Math.min(
         DEFAULT_ERROR_BACKOFF_MS * 2 ** Math.min(consecutiveErrors - 1, 30),
-        MAX_ERROR_BACKOFF_MS,
+        MAX_ERROR_BACKOFF_MS
       );
       await waitFor(backoff, shutdownSignal);
     }

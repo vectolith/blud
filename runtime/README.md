@@ -3,6 +3,7 @@
 BLUD-owned execution and orchestration core. This runtime is framework-independent and intended to replace Eve's agent lifecycle, execution, tool and scheduling surfaces.
 
 ## Boundaries
+
 - Durable task/session persistence is provided through an explicit store interface.
 - Workers execute tasks through a typed runtime contract.
 - Tool invocation is routed through a registry with caller-supplied authorization.

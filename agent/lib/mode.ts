@@ -16,7 +16,8 @@ function agentMode(authenticator: string | undefined) {
 type AgentMode = ReturnType<typeof agentMode>;
 
 function sessionAgentMode(auth: NativeAgentModeContext["session"]["auth"]) {
-  if (auth.initiator?.authenticator === "scheduled-worker") return "scheduled-worker" as const;
+  if (auth.initiator?.authenticator === "scheduled-worker")
+    return "scheduled-worker" as const;
   const caller = auth.current ?? auth.initiator;
   return agentMode(caller?.authenticator);
 }
@@ -26,7 +27,7 @@ export function resolveModeValue<V extends Partial<Record<AgentMode, unknown>>>(
   valueByMode: V
 ): V[keyof V] | null {
   const value = valueByMode[sessionAgentMode(context.session.auth)];
-  return value === undefined ? null : value as V[keyof V];
+  return value === undefined ? null : (value as V[keyof V]);
 }
 
 /** Resolve plain instruction text; native runtime consumers no longer require Eve's instruction wrapper. */

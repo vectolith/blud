@@ -9,7 +9,11 @@ export interface NativeSession {
 }
 
 export interface NativeSessionLifecycle {
-  create(input: { id: string; workspaceId: string; principalId: string }): Promise<NativeSession>;
+  create(input: {
+    id: string;
+    workspaceId: string;
+    principalId: string;
+  }): Promise<NativeSession>;
   activate(sessionId: string): Promise<NativeSession>;
   close(sessionId: string): Promise<NativeSession>;
   get(sessionId: string): Promise<NativeSession | null>;
@@ -19,8 +23,16 @@ export interface NativeSessionLifecycle {
 export class SessionLifecycleCoordinator {
   constructor(private readonly lifecycle: NativeSessionLifecycle) {}
 
-  async create(input: { id: string; workspaceId: string; principalId: string }) {
-    if (!input.id.trim() || !input.workspaceId.trim() || !input.principalId.trim()) {
+  async create(input: {
+    id: string;
+    workspaceId: string;
+    principalId: string;
+  }) {
+    if (
+      !input.id.trim() ||
+      !input.workspaceId.trim() ||
+      !input.principalId.trim()
+    ) {
       throw new Error("Session id, workspace and principal are required.");
     }
     return this.lifecycle.create(input);
