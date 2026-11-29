@@ -81,17 +81,15 @@ export class PostgresNativeTurnStore implements NativeTurnStore {
       message.role === "assistant" && message.toolCalls
         ? message.toolCalls
         : null;
-    await db
-      .insert(runtimeTurnMessages)
-      .values({
-        ...(tool ? {} : { messageId: message.id }),
-        sessionId,
-        workspaceId,
-        role: message.role,
-        content: message.content,
-        toolName: tool ? message.toolName : null,
-        toolCallId: tool ? message.id : null,
-        toolCalls: calls,
-      });
+    await db.insert(runtimeTurnMessages).values({
+      ...(tool ? {} : { messageId: message.id }),
+      sessionId,
+      workspaceId,
+      role: message.role,
+      content: message.content,
+      toolName: tool ? message.toolName : null,
+      toolCallId: tool ? message.id : null,
+      toolCalls: calls,
+    });
   }
 }

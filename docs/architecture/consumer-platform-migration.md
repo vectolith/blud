@@ -238,7 +238,6 @@ has equivalent authorization, refresh, and revocation coverage. Do not claim
 that the proposed tables, routes, or provider interfaces exist until code and
 migration tests prove they do.
 
-
 ## Native runtime migration audit (PR #31)
 
 The native-runtime branch still has direct Eve and Vercel coupling. These are audited migration targets and must not be removed piecemeal without replacement behavior and tests:
