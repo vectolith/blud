@@ -13,26 +13,24 @@ This is an evidence-based initial gap map, derived from the repository files and
 
 ## Gap map
 
-| Domain | Groundwork visible | Gap to close |
-|---|---|---|
-| Native runtime | Runtime contracts, worker and lifecycle tests | Application integration; production persistence; native execution path |
-| Durable task execution | Task and lease contracts; PostgreSQL task/event/outbox migration groundwork | Recovery/replay verification, application wiring, crash/retry/cancel/idempotency gates |
-| Sessions and turns | Native session/turn/message/event files and migrations | End-to-end app wiring, interruption/replay and exact-head tests |
-| Tool execution and policy | Registry and access groundwork | Native tool dispatch, policy checks, auditable side effects, integration |
-| Model routing | Provider-neutral routing contracts and resolver groundwork | Adapter integration, fallbacks, health, task routing and tests |
-| Workflow and scheduler | Task/schedule identity and worker groundwork | Durable schedule lifecycle, deterministic/hybrid workflow engine, triggers and recovery |
-| Approvals | Typed approval contracts | Durable storage, policies, user-facing decisions, expiration and checkpoint resume |
-| Memory | Existing memory features and migration target | Runtime-owned scoping, isolation, policy, provenance and deletion integration |
-| Channels | Existing channels and migration targets | Normalize identity/events/delivery across adapters onto native runtime |
-| Multi-tenancy | Scope contracts | Enforced isolation across all resources/adapters with tests |
-| Integrations and delegation | Existing subagent/integration surfaces | Native adapter boundary, delegation envelopes, constraints, lineage |
-| Identity and sandboxing | Existing auth/browser/tool paths | Native authorization and isolated execution boundaries, independently deployable adapters |
-| Observability and evaluation | Existing telemetry/eval infrastructure and migration targets | Unified task correlation, native eval gates and deployment-neutral validation |
-| Vercel/Eve removal | Migration PRs and audit documentation | Complete consumers migration, dependency/config/lockfile/script cleanup and verification |
+- **Native runtime:** runtime contracts, worker and lifecycle tests exist; application integration, production persistence and native execution path remain.
+- **Durable task execution:** task and lease contracts and PostgreSQL task/event/outbox migration groundwork exist; recovery/replay verification, application wiring, crash/retry/cancel/idempotency gates remain.
+- **Sessions and turns:** native session/turn/message/event files and migrations exist; end-to-end app wiring, interruption/replay and exact-head tests remain.
+- **Tool execution and policy:** registry and access groundwork exists; native tool dispatch, policy checks, auditable side effects and integration remain.
+- **Model routing:** provider-neutral routing contracts and resolver groundwork exist; adapter integration, fallbacks, health, task routing and tests remain.
+- **Workflow and scheduler:** task/schedule identity and worker groundwork exists; durable schedule lifecycle, deterministic/hybrid workflow engine, triggers and recovery remain.
+- **Approvals:** typed approval contracts exist; durable storage, policies, user-facing decisions, expiration and checkpoint resume remain.
+- **Memory:** existing memory features and migration target exist; runtime-owned scoping, isolation, policy, provenance and deletion integration remain.
+- **Channels:** existing channels and migration targets exist; normalize identity/events/delivery across adapters onto the native runtime.
+- **Multi-tenancy:** scope contracts exist; enforced isolation across resources/adapters with tests remains.
+- **Integrations and delegation:** existing subagent/integration surfaces exist; native adapter boundary, delegation envelopes, constraints and lineage remain.
+- **Identity and sandboxing:** existing auth/browser/tool paths exist; native authorization and isolated execution boundaries remain.
+- **Observability and evaluation:** existing telemetry/eval infrastructure and migration targets exist; unified task correlation, native eval gates and deployment-neutral validation remain.
+- **Vercel/Eve removal:** migration PRs and audit documentation exist; complete consumers migration, dependency/config/lockfile/script cleanup and verification remain.
 
 ## Execution order
 
-1. Consolidate and reconcile the existing runtime PR stack. Avoid duplicate or conflicting migrations.
+1. Consolidate and reconcile the existing runtime PR stack. Avoid duplicate implementation.
 2. Integrate runtime persistence and worker lifecycle with application execution.
 3. Complete session/turn/event handling and tool/policy integration.
 4. Integrate model routing and provider adapters.
