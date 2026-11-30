@@ -6,6 +6,16 @@ This document defines the implementation sequence for replacing framework-owned 
 
 BLUD owns runtime orchestration, sessions and turn state, memory access, tool registry/dispatch, policy and approvals, model routing, durable tasks, scheduling, channels, delegation, observability and evaluation. External providers are adapters behind BLUD interfaces. Neither Vercel nor Eve may be a required runtime, deployment, build, authentication, storage or orchestration dependency.
 
+## Capability contract security invariants
+
+The contract surface in `runtime/capability-contracts.ts` uses `workspaceId` and `principalId` as the canonical scope pair; adapters must map authenticated identity inputs to this pair explicitly rather than silently mixing `tenantId`, `userId`, and `createdByUserId`.
+
+- Event subscriptions are scope-bound. Delivery must be limited to the matching workspace and principal, and further narrowed to a session when the subscriber scope contains `sessionId`. Unsubscription must stop future delivery and be idempotent.
+- Checkpoint reads are scope-bound by both scope and task ID; task IDs alone are not an authorization boundary.
+- Approval decisions must be an atomic transition from pending to approved/rejected, enforce actor authorization and expiry in the same operation, persist the decision actor/time, and reject replay or stale decisions. The decision result distinguishes a successful transition from missing/unauthorized, expired, and already-decided requests; implementations may map unauthorized requests to `not-found` to avoid leaking existence.
+- Capability registration is explicitly either scoped or trusted-global (`scope: null`). Resolve/list operations require authenticated scope and must filter registrations accordingly. Visibility or a descriptor's required-permission metadata is not an authorization grant; the invocation policy must still enforce permissions.
+- These interfaces are contracts only. No implementation, isolation, replay protection, or security control is considered complete until adapters and negative/atomicity tests prove it.
+
 ## Capability domains
 
 - **Ingress and channels:** channel adapters normalize inbound identity, content, attachments and delivery receipts into BLUD events; outbound delivery uses a common interface and retry journal.
