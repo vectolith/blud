@@ -116,4 +116,22 @@ describe("PostgresNativeTurnStore principal isolation", () => {
 
     await expect(database.select().from(schema.runtimeTurnMessages)).resolves.toEqual([]);
   });
+
+  it("keeps another tenant's session history inaccessible", async () => {
+    await store.append("s2", "w2", "p2", {
+      role: "user",
+      id: "m2",
+      content: "tenant two",
+      createdAt: Date.now(),
+    });
+    await expect(store.read("s2", "w2", "p2")).resolves.toMatchObject([
+      { role: "user", id: "m2", content: "tenant two" },
+    ]);
+    await expect(store.read("s2", "w1", "p1")).rejects.toThrow(
+      "Session not found for principal in workspace",
+    );
+    await expect(store.read("s2", "w2", "p1")).rejects.toThrow(
+      "Session not found for principal in workspace",
+    );
+  });
 });
