@@ -10,6 +10,9 @@ export default {
     "runtime/turn-runner.ts",
     "runtime/worker.ts",
     "runtime/loop.ts",
+    "db/services/cancel-native-task.ts",
+    "db/services/runtime-event-outbox.ts",
+    "runtime/postgres-session-lifecycle.ts",
     "agent/channels/**/*.ts",
     "agent/hooks/**/*.ts",
     "agent/instructions/**/*.ts",
@@ -40,8 +43,6 @@ export default {
     "@tanstack/react-query",
     "@trpc/client",
     "@trpc/react-query",
-    // Invoked as a CLI.
-    "vercel",
   ],
   ignoreIssues: {
     // Headless messaging mode retains shared web/trpc/auth/component primitives without mounting web UI pages.
