@@ -1,6 +1,6 @@
 # Issue #36 — BLUD native production platform gap map
 
-This is an evidence-based initial gap map, derived from the repository files and PR descriptions inspected through GitHub. It is not an implementation-completion claim. Runtime behavior and CI were not executable in this session.
+This is an evidence-based initial gap map, derived from repository files and PR descriptions inspected through GitHub. It is not an implementation-completion claim.
 
 ## Existing groundwork
 
@@ -22,7 +22,7 @@ This is an evidence-based initial gap map, derived from the repository files and
 - **Approvals:** typed approval contracts exist; durable storage, policies, user-facing decisions, expiration and checkpoint resume remain.
 - **Memory:** existing memory features and migration target exist; runtime-owned scoping, isolation, policy, provenance and deletion integration remain.
 - **Channels:** existing channels and migration targets exist; normalize identity/events/delivery across adapters onto the native runtime.
-- **Multi-tenancy:** scope contracts exist; enforced isolation across resources/adapters with tests remains.
+- **Multi-tenancy:** scope contracts exist; enforced isolation across resources/adapters with tests remains. A security review of PR #31 also identified that native session lifecycle APIs currently omit workspace/principal scope on get/activate/close; scoped APIs and negative tests are required.
 - **Integrations and delegation:** existing subagent/integration surfaces exist; native adapter boundary, delegation envelopes, constraints and lineage remain.
 - **Identity and sandboxing:** existing auth/browser/tool paths exist; native authorization and isolated execution boundaries remain.
 - **Observability and evaluation:** existing telemetry/eval infrastructure and migration targets exist; unified task correlation, native eval gates and deployment-neutral validation remain.
@@ -32,7 +32,7 @@ This is an evidence-based initial gap map, derived from the repository files and
 
 1. Consolidate and reconcile the existing runtime PR stack. Avoid duplicate implementation.
 2. Integrate runtime persistence and worker lifecycle with application execution.
-3. Complete session/turn/event handling and tool/policy integration.
+3. Complete session/turn/event handling and tool/policy integration, including session authorization scope.
 4. Integrate model routing and provider adapters.
 5. Complete workflows, durable schedules and approval/resume.
 6. Integrate tenant-scoped memory and delegation.
@@ -41,6 +41,8 @@ This is an evidence-based initial gap map, derived from the repository files and
 9. Consolidate observability/evaluation and release gates.
 10. Remove required Eve/Vercel/Kernel coupling and prove a self-hosted path.
 
-## Verification limitations
+## Verification
 
-GitHub file/PR inspection is available here, but a local repository checkout, dependency installation, test runner, type checker, lint, build, and deployment-neutral runtime smoke test are not. No code criterion will be marked complete without appropriate verification evidence. This limitation must be resolved in an executable environment before claiming acceptance.
+- PR #37 documentation-only gap-map change was merged after both Node 24 and Node 26 CI matrices passed: lint, typecheck, Vitest, formatting, Knip and production build.
+- Runtime behavior itself has not been executed or validated in a local checkout from this session.
+- No production runtime acceptance criterion is complete; remaining criteria require code integration and evidence.
