@@ -59,11 +59,12 @@ export function objectUrl(config: S3Config, pathname: string) {
   const prefix = base.pathname.replace(/\/+$/u, "");
   const key = encodeS3Path(pathname.replace(/^\/+/u, ""));
   if (!config.forcePathStyle) {
-    return new URL(base.origin + prefix + "/" + key);
+    base.hostname = config.bucket + "." + base.hostname;
+    base.pathname = prefix + "/" + key;
+    return base;
   }
-  return new URL(
-    base.origin + prefix + "/" + encodeS3Segment(config.bucket) + "/" + key
-  );
+  base.pathname = prefix + "/" + encodeS3Segment(config.bucket) + "/" + key;
+  return base;
 }
 
 export function signedHeaders(
