@@ -135,6 +135,9 @@ describe("native runtime loop input and shutdown edge cases", () => {
     await expect(
       runWorker(opts, controller.signal, Number.NaN),
     ).rejects.toThrow();
+    await expect(
+      runWorker(opts, controller.signal, 2_147_483_648),
+    ).rejects.toThrow();
   });
 
   it("resolves idle wait when shutdown occurs after wait begins", async () => {
