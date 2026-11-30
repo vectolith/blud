@@ -4,6 +4,7 @@ import { runOnce } from "./worker";
 const DEFAULT_IDLE_MS = 1_000;
 const DEFAULT_ERROR_BACKOFF_MS = 1_000;
 const MAX_ERROR_BACKOFF_MS = 30_000;
+const MAX_IDLE_MS = 2_147_483_647;
 
 function waitFor(delayMs: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -35,8 +36,8 @@ export async function runWorker(
   shutdownSignal: AbortSignal,
   idleMs = DEFAULT_IDLE_MS
 ): Promise<void> {
-  if (!Number.isFinite(idleMs) || idleMs < 0)
-    throw new Error("idleMs must be a finite, non-negative number.");
+  if (!Number.isFinite(idleMs) || idleMs < 0 || idleMs > MAX_IDLE_MS)
+    throw new Error("idleMs must be a finite, non-negative number within the timer limit.");
   let consecutiveErrors = 0;
 
   while (!shutdownSignal.aborted) {
