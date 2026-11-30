@@ -2,6 +2,14 @@ import type { KnipConfig } from "knip";
 
 export default {
   entry: [
+    "runtime/**/*.test.ts",
+    "runtime/agent-executor.ts",
+    "runtime/enqueue-agent-turn.ts",
+    "runtime/postgres-agent-turn.ts",
+    "runtime/turn-dispatch.ts",
+    "runtime/turn-runner.ts",
+    "runtime/worker.ts",
+    "runtime/loop.ts",
     "agent/channels/**/*.ts",
     "agent/hooks/**/*.ts",
     "agent/instructions/**/*.ts",
