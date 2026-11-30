@@ -137,7 +137,7 @@ describe("installation secrets", () => {
     mocks.readObject
       .mockRejectedValueOnce(new Error("Object store temporarily unavailable"))
       .mockResolvedValueOnce(undefined);
-    mocks.writeObject.mockResolvedValue(undefined);
+    mocks.writeObject.mockResolvedValue(new Response(null, { status: 201 }));
 
     const getInstallationSecrets = await loadInstallationSecrets();
 
