@@ -7,14 +7,22 @@ const MAX_ERROR_BACKOFF_MS = 30_000;
 
 function waitFor(delayMs: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
-    if (signal.aborted) return resolve();
-    const timer = setTimeout(done, delayMs);
-    function done() {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
+    if (signal.aborted) {
       resolve();
+      return;
     }
-    signal.addEventListener("abort", done, { once: true });
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, delayMs);
+    signal.addEventListener("abort", finish, { once: true });
+    // Close the abort race between the initial check and listener registration.
+    if (signal.aborted) finish();
   });
 }
 
@@ -27,6 +35,8 @@ export async function runWorker(
   shutdownSignal: AbortSignal,
   idleMs = DEFAULT_IDLE_MS
 ): Promise<void> {
+  if (!Number.isFinite(idleMs) || idleMs < 0)
+    throw new Error("idleMs must be a finite, non-negative number.");
   let consecutiveErrors = 0;
 
   while (!shutdownSignal.aborted) {
