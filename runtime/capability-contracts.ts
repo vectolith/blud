@@ -2,12 +2,12 @@
  * Framework-independent capability contracts for BLUD's native runtime.
  *
  * Implementations must enforce tenant isolation and authorization in adapters;
- * these interfaces are not permission grants.
+ * these interfaces are not permission grants. Scope uses workspaceId and
+ * principalId as the canonical native-runtime identity pair.
  */
-
 export interface RuntimeScope {
-  readonly tenantId: string;
-  readonly userId: string;
+  readonly workspaceId: string;
+  readonly principalId: string;
   readonly sessionId?: string;
 }
 
@@ -22,12 +22,14 @@ export interface RuntimeEvent<TPayload = unknown> {
 export interface RuntimeEventBus {
   publish<TPayload>(event: RuntimeEvent<TPayload>): Promise<void>;
   subscribe(
+    scope: RuntimeScope,
     eventTypes: readonly string[],
-    handler: (event: RuntimeEvent) => Promise<void>
+    handler: (event: RuntimeEvent) => Promise<void>,
   ): Promise<() => Promise<void>>;
 }
 
 export interface RuntimeCheckpoint<TState = unknown> {
+  readonly scope: RuntimeScope;
   readonly taskId: string;
   readonly sequence: number;
   readonly state: TState;
@@ -36,7 +38,10 @@ export interface RuntimeCheckpoint<TState = unknown> {
 
 export interface RuntimeCheckpointStore {
   save<TState>(checkpoint: RuntimeCheckpoint<TState>): Promise<void>;
-  latest<TState>(taskId: string): Promise<RuntimeCheckpoint<TState> | null>;
+  latest<TState>(
+    scope: RuntimeScope,
+    taskId: string,
+  ): Promise<RuntimeCheckpoint<TState> | null>;
 }
 
 export type RuntimeApprovalStatus =
@@ -59,15 +64,24 @@ export interface RuntimeApprovalRequest {
   readonly decisionActorId?: string;
 }
 
+export type RuntimeApprovalDecisionResult =
+  | "decided"
+  | "not-found"
+  | "expired"
+  | "already-decided";
+
 export interface RuntimeApprovalStore {
   create(request: RuntimeApprovalRequest): Promise<void>;
-  get(scope: RuntimeScope, approvalId: string): Promise<RuntimeApprovalRequest | null>;
+  get(
+    scope: RuntimeScope,
+    approvalId: string,
+  ): Promise<RuntimeApprovalRequest | null>;
   decide(
     scope: RuntimeScope,
     approvalId: string,
     actorId: string,
-    decision: "approved" | "rejected"
-  ): Promise<boolean>;
+    decision: "approved" | "rejected",
+  ): Promise<RuntimeApprovalDecisionResult>;
 }
 
 export interface RuntimeCapabilityDescriptor {
@@ -85,13 +99,18 @@ export interface RuntimeCapabilityDescriptor {
   readonly requiredPermissions?: readonly string[];
 }
 
+/** A null scope denotes a trusted, global registration. */
+export interface RuntimeCapabilityRegistration {
+  readonly scope: RuntimeScope | null;
+  readonly capability: RuntimeCapabilityDescriptor;
+  readonly implementation: unknown;
+}
+
 export interface RuntimeCapabilityRegistry {
-  register(
-    capability: RuntimeCapabilityDescriptor,
-    implementation: unknown
-  ): void;
+  register(registration: RuntimeCapabilityRegistration): void;
   resolve<TImplementation = unknown>(
-    capabilityId: string
+    scope: RuntimeScope,
+    capabilityId: string,
   ): TImplementation | undefined;
-  list(scope?: RuntimeScope): readonly RuntimeCapabilityDescriptor[];
+  list(scope: RuntimeScope): readonly RuntimeCapabilityDescriptor[];
 }
