@@ -77,6 +77,10 @@ describe("PostgresSessionLifecycle owner isolation", () => {
     await expect(lifecycle.get({ ...scope, workspaceId: "w2" })).resolves.toBeNull();
   });
 
+  it("returns null for an unknown session identifier", async () => {
+    await expect(lifecycle.get({ ...scope, sessionId: "missing" })).resolves.toBeNull();
+  });
+
   it("rejects activation under a mismatched principal without changing state", async () => {
     await expect(lifecycle.activate({ ...scope, principalId: "p2" })).rejects.toThrow(
       "Session cannot be activated",
