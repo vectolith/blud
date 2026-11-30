@@ -17,7 +17,7 @@ export interface NativeAgentTurnContext extends NativeAgentRequest {
 }
 
 export type NativeAgentTurn = (
-  context: NativeAgentTurnContext
+  context: NativeAgentTurnContext,
 ) => Promise<unknown>;
 
 function parseRequest(input: unknown): NativeAgentRequest {
@@ -50,7 +50,7 @@ function parseRequest(input: unknown): NativeAgentRequest {
 /** Bridges durable runtime tasks to a native agent-turn handler and session lifecycle. */
 export function createNativeAgentExecutor(
   lifecycle: NativeSessionLifecycle,
-  runTurn: NativeAgentTurn
+  runTurn: NativeAgentTurn,
 ): RuntimeExecutor {
   return async ({ task, signal }: RuntimeExecutionContext) => {
     const request = parseRequest(task.input);
@@ -60,7 +60,12 @@ export function createNativeAgentExecutor(
     ) {
       throw new Error("Task and agent request scope do not match.");
     }
-    const session = await lifecycle.get(request.sessionId);
+    const scope = {
+      sessionId: request.sessionId,
+      workspaceId: request.workspaceId,
+      principalId: request.principalId,
+    };
+    const session = await lifecycle.get(scope);
     if (!session) throw new Error("Native agent session not found.");
     if (
       session.workspaceId !== request.workspaceId ||
@@ -71,7 +76,7 @@ export function createNativeAgentExecutor(
     if (session.state === "closed" || session.state === "closing") {
       throw new Error("Native agent session is not available.");
     }
-    if (session.state === "created") await lifecycle.activate(session.id);
+    if (session.state === "created") await lifecycle.activate(scope);
     if (signal.aborted)
       throw signal.reason ?? new DOMException("Aborted", "AbortError");
     return runTurn({
