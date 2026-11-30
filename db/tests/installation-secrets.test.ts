@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InstallationSecrets } from "@db/services/installation-secrets";
+import type { readObject, writeObject } from "@shared/storage/object-store";
 
 const mocks = vi.hoisted(() => ({
-  readObject: vi.fn(),
-  writeObject: vi.fn(),
+  readObject: vi.fn<typeof readObject>(),
+  writeObject: vi.fn<typeof writeObject>(),
 }));
 
 vi.mock("@shared/storage/object-store", () => ({
@@ -15,6 +16,10 @@ vi.mock("@shared/storage/object-store", () => ({
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
+  vi.stubEnv("NODE_ENV", "test");
+  vi.stubEnv("DATABASE_URL", "postgresql://user:password@127.0.0.1:5432/blud");
+  vi.stubEnv("KERNEL_API_KEY", "test-kernel-key");
+  vi.stubEnv("BETTER_AUTH_URL", "https://example.test");
   vi.stubEnv("BETTER_AUTH_SECRET", "");
   vi.stubEnv("SECRET_ENCRYPTION_KEY", "");
   vi.stubEnv("BLUD_INSTALLATION_ID", "installation-test");
@@ -32,7 +37,7 @@ afterEach(() => {
 describe("installation secrets", () => {
   it("atomically creates and caches independent secrets in the object store", async () => {
     mocks.readObject.mockResolvedValue(undefined);
-    mocks.writeObject.mockResolvedValue(undefined);
+    mocks.writeObject.mockResolvedValue(new Response(null, { status: 201 }));
 
     const getInstallationSecrets = await loadInstallationSecrets();
     const [first, second] = await Promise.all([
