@@ -19,8 +19,9 @@ const task: RuntimeTask = {
   createdAt: new Date(),
   updatedAt: new Date(),
 };
+
 function lifecycle(
-  state: "created" | "active" | "closing" | "closed" = "created"
+  state: "created" | "active" | "closing" | "closed" = "created",
 ) {
   const session = {
     id: "session-1",
@@ -36,23 +37,31 @@ function lifecycle(
     close: vi.fn(),
   } as unknown as NativeSessionLifecycle;
 }
+
 describe("native agent executor", () => {
-  it("activates created sessions and invokes turn handler with task metadata", async () => {
+  it("activates created sessions with authenticated scope and invokes the turn handler", async () => {
     const sessions = lifecycle();
     const handler = vi.fn(async () => "result");
     const executor = createNativeAgentExecutor(sessions, handler);
     expect(await executor({ task, signal: new AbortController().signal })).toBe(
-      "result"
+      "result",
     );
-    expect(sessions.activate).toHaveBeenCalledWith("session-1");
+    const scope = {
+      sessionId: "session-1",
+      workspaceId: "workspace-1",
+      principalId: "user-1",
+    };
+    expect(sessions.get).toHaveBeenCalledWith(scope);
+    expect(sessions.activate).toHaveBeenCalledWith(scope);
     expect(handler).toHaveBeenCalledWith(
       expect.objectContaining({
         taskId: "task-1",
         attempt: 2,
         message: "hello",
-      })
+      }),
     );
   });
+
   it("passes cancellation signal and optional metadata", async () => {
     const sessions = lifecycle("active");
     const controller = new AbortController();
@@ -65,18 +74,20 @@ describe("native agent executor", () => {
     });
     expect(sessions.activate).not.toHaveBeenCalled();
     expect(handler).toHaveBeenCalledWith(
-      expect.objectContaining({ metadata, signal: controller.signal })
+      expect.objectContaining({ metadata, signal: controller.signal }),
     );
   });
+
   it("rejects malformed task payloads", async () => {
     const executor = createNativeAgentExecutor(lifecycle(), vi.fn());
     await expect(
       executor({
         task: { ...task, input: {} },
         signal: new AbortController().signal,
-      })
+      }),
     ).rejects.toThrow("Unsupported native task kind");
   });
+
   it("rejects scope mismatch", async () => {
     const sessions = lifecycle();
     const executor = createNativeAgentExecutor(sessions, vi.fn());
@@ -84,16 +95,19 @@ describe("native agent executor", () => {
       executor({
         task: { ...task, workspaceId: "other" },
         signal: new AbortController().signal,
-      })
+      }),
     ).rejects.toThrow("scope do not match");
+    expect(sessions.get).not.toHaveBeenCalled();
   });
+
   it("rejects closed sessions", async () => {
     const sessions = lifecycle("closed");
     const executor = createNativeAgentExecutor(sessions, vi.fn());
     await expect(
-      executor({ task, signal: new AbortController().signal })
+      executor({ task, signal: new AbortController().signal }),
     ).rejects.toThrow("not available");
   });
+
   it("rejects ownership mismatch", async () => {
     const sessions = lifecycle();
     const input = {
@@ -102,7 +116,7 @@ describe("native agent executor", () => {
     };
     const executor = createNativeAgentExecutor(sessions, vi.fn());
     await expect(
-      executor({ task: input, signal: new AbortController().signal })
+      executor({ task: input, signal: new AbortController().signal }),
     ).rejects.toThrow("ownership mismatch");
   });
 });
