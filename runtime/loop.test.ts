@@ -75,7 +75,7 @@ describe("native runtime loop", () => {
     expect(opts.store.complete).toHaveBeenCalledWith(
       "loop-task",
       "token",
-      "drained"
+      "drained",
     );
   });
 });
@@ -100,7 +100,7 @@ it("recovers from a transient claim error after backoff", async () => {
     expect(opts.store.complete).toHaveBeenCalledWith(
       "loop-task",
       "token",
-      "recovered"
+      "recovered",
     );
   } finally {
     vi.useRealTimers();
@@ -113,7 +113,7 @@ it("waits during backoff and exits when shutdown is signalled", async () => {
     const controller = new AbortController();
     const opts = options(async () => "unused");
     vi.mocked(opts.store.claim).mockRejectedValue(
-      new Error("database unavailable")
+      new Error("database unavailable"),
     );
 
     const worker = runWorker(opts, controller.signal, 1);
