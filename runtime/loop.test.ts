@@ -130,19 +130,31 @@ it("waits during backoff and exits when shutdown is signalled", async () => {
 describe("native runtime loop input and shutdown edge cases", () => {
   it("rejects invalid idle intervals", async () => {
     const controller = new AbortController();
-    await expect(runWorker(options(async () => "unused"), controller.signal, -1)).rejects.toThrow("idleMs must be a finite, non-negative number");
-    await expect(runWorker(options(async () => "unused"), controller.signal, Number.NaN)).rejects.toThrow("idleMs must be a finite, non-negative number");
+    await expect(
+      runWorker(options(async () => "unused"), controller.signal, -1),
+    ).rejects.toThrow("idleMs must be a finite, non-negative number");
+    await expect(
+      runWorker(options(async () => "unused"), controller.signal, Number.NaN),
+    ).rejects.toThrow("idleMs must be a finite, non-negative number");
   });
 
-  it("resolves idle wait when shutdown occurs immediately after wait begins", async () => {
+  it("resolves idle wait when shutdown occurs after wait begins", async () => {
     vi.useFakeTimers();
     try {
       const controller = new AbortController();
       const opts = options(async () => "unused");
       vi.mocked(opts.store.claim).mockResolvedValue(null);
       const worker = runWorker(opts, controller.signal, 10_000);
+
+      // Let the resolved claim flow into waitFor before aborting.
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(vi.getTimerCount()).toBe(1);
+
       controller.abort();
       await expect(worker).resolves.toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
       expect(opts.store.claim).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
