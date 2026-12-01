@@ -1,8 +1,8 @@
 # BLUD go-live runbook
 
-The application builds in CI (`pnpm check` plus `pnpm build` on Node 24) and the iMessage
-channel is wired at `agent/channels/sendblue.ts`. What is left is hosting: BLUD needs a public
-HTTPS origin, a Postgres database, and the environment below. Nothing else is missing.
+The iMessage channel is wired at `agent/channels/sendblue.ts`. This runbook describes deployment
+configuration, but a successful deployment or production readiness is not established by this PR.
+BLUD needs a public HTTPS origin, a Postgres database, and the environment below.
 
 ## 1. Host and database (one-time, needs your account login)
 
@@ -29,7 +29,7 @@ Required for the app to start:
 | `DATABASE_URL_UNPOOLED` | same database, used by `db:migrate` at build time        |
 | `SECRET_ENCRYPTION_KEY` | `openssl rand -base64 32`. Encrypts the credential vault |
 | `BETTER_AUTH_SECRET`    | `openssl rand -base64 32`                                |
-| `BETTER_AUTH_URL`       | the public origin, e.g. `https://blud.vercel.app`        |
+| `BETTER_AUTH_URL`       | the public origin of your deployment                      |
 
 Required for iMessage:
 
@@ -54,8 +54,10 @@ Required for artifacts and scheduler callbacks:
 | `S3_SECRET_ACCESS_KEY` | matching secret                                               |
 | `BLUD_INTERNAL_KEY`    | `openssl rand -hex 32`. Authenticates scheduled-run callbacks |
 
-When the `S3_*` values are unset the app falls back to an in-process object store, which is fine for
-local development and loses data on restart.
+When the `S3_*` values are unset, object-store operations fail with a configuration error; there is
+no in-process fallback. Configure S3-compatible storage for browser-image artifacts and
+installation-secret provisioning, or provide both explicit auth/encryption secret overrides where
+installation-secret provisioning is not needed.
 
 ## 3. Point the provider at the deployment
 
