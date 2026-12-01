@@ -15,6 +15,7 @@ export default {
     "db/schema/index.ts",
     "evals/**/*.eval.ts",
     "evals/evals.config.ts",
+    "scripts/slack-socket-worker.ts",
     "taze.config.ts",
     "tests/runtime/fixture/agent/**/*.ts",
     "tests/runtime/fixture/evals/**/*.ts",
