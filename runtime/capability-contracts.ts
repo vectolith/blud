@@ -24,7 +24,7 @@ export interface RuntimeEventBus {
   subscribe(
     scope: RuntimeScope,
     eventTypes: readonly string[],
-    handler: (event: RuntimeEvent) => Promise<void>,
+    handler: (event: RuntimeEvent) => Promise<void>
   ): Promise<() => Promise<void>>;
 }
 
@@ -40,7 +40,7 @@ export interface RuntimeCheckpointStore {
   save<TState>(checkpoint: RuntimeCheckpoint<TState>): Promise<void>;
   latest<TState>(
     scope: RuntimeScope,
-    taskId: string,
+    taskId: string
   ): Promise<RuntimeCheckpoint<TState> | null>;
 }
 
@@ -74,13 +74,13 @@ export interface RuntimeApprovalStore {
   create(request: RuntimeApprovalRequest): Promise<void>;
   get(
     scope: RuntimeScope,
-    approvalId: string,
+    approvalId: string
   ): Promise<RuntimeApprovalRequest | null>;
   decide(
     scope: RuntimeScope,
     approvalId: string,
     actorId: string,
-    decision: "approved" | "rejected",
+    decision: "approved" | "rejected"
   ): Promise<RuntimeApprovalDecisionResult>;
 }
 
@@ -110,7 +110,7 @@ export interface RuntimeCapabilityRegistry {
   register(registration: RuntimeCapabilityRegistration): void;
   resolve<TImplementation = unknown>(
     scope: RuntimeScope,
-    capabilityId: string,
+    capabilityId: string
   ): TImplementation | undefined;
   list(scope: RuntimeScope): readonly RuntimeCapabilityDescriptor[];
 }
