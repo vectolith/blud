@@ -18,6 +18,8 @@ export default {
     "taze.config.ts",
     "tests/runtime/fixture/agent/**/*.ts",
     "tests/runtime/fixture/evals/**/*.ts",
+    // Issue #36's native-runtime contracts are public interfaces consumed by future adapters.
+    "runtime/capability-contracts.ts",
   ],
   ignoreDependencies: [
     // Imported through the owning Tailwind stylesheet rather than TypeScript.
