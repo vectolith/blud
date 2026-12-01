@@ -12,3 +12,7 @@ next-env.d.ts
 dist
 .DS_Store
 *.tsbuildinfo
+
+# blud slack socket-mode state
+.jobs/
+.slack-events/
