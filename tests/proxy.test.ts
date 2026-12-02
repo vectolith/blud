@@ -10,7 +10,7 @@ vi.mock("@db/services/auth/session", () => ({
   getAuthSession: auth.getSession,
 }));
 
-describe("contact download proxy", () => {
+describe("proxy authentication exemptions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     auth.getSession.mockResolvedValue(null);
@@ -46,6 +46,40 @@ describe("contact download proxy", () => {
         },
       })
     );
+    expect(response.headers.get("x-middleware-next")).toBe("1");
+    expect(auth.getSession).not.toHaveBeenCalled();
+  });
+
+  it("lets external monitors check application readiness without a session", async () => {
+    const response = await proxy(
+      new NextRequest("https://example.com/api/health")
+    );
+    expect(response.headers.get("x-middleware-next")).toBe("1");
+    expect(auth.getSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["/sendblue/webhook", "/eve/v1/sendblue/webhook"],
+    ["/internal/scheduled-run/report", "/eve/v1/scheduled-run/report"],
+    ["/internal/scheduled-run/respond", "/eve/v1/scheduled-run/respond"],
+  ])("forwards the legacy %s route to Eve", async (path, target) => {
+    const response = await proxy(
+      new NextRequest(`https://example.com${path}?source=test`, {
+        method: "POST",
+      })
+    );
+    expect(response.headers.get("x-middleware-rewrite")).toBe(
+      `https://example.com${target}?source=test`
+    );
+    expect(auth.getSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "/eve/v1/sendblue/webhook",
+    "/eve/v1/scheduled-run/report",
+    "/eve/v1/scheduled-run/respond",
+  ])("leaves %s to its own authentication", async (path) => {
+    const response = await proxy(new NextRequest(`https://example.com${path}`));
     expect(response.headers.get("x-middleware-next")).toBe("1");
     expect(auth.getSession).not.toHaveBeenCalled();
   });

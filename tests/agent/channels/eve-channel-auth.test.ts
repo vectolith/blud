@@ -253,6 +253,7 @@ function unexpectedRouteContext() {
   return {
     attachSession: unexpectedRouteRequest,
     describe: unexpectedRouteRequest,
+    experimental: { subscriptions: { emit: unexpectedRouteRequest } },
     from: unexpectedRouteRequest,
     invokeTool: unexpectedRouteRequest,
     listSkillFiles: unexpectedRouteRequest,

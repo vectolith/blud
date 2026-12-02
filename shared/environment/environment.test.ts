@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const requiredEnvironment = {
   BETTER_AUTH_SECRET: "test-auth-secret-0123456789abcdefghijklmnop",
   BETTER_AUTH_URL: "https://example.com",
-  BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_test",
   DATABASE_URL: "postgresql://user:password@example.com/database",
   KERNEL_API_KEY: "test-kernel-key",
   SECRET_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64"),
@@ -29,14 +28,6 @@ describe("environment", () => {
     const { env } = await import("@shared/environment");
 
     expect(env).toMatchObject(requiredEnvironment);
-  });
-
-  it("provides the Google connector default without enabling Linq", async () => {
-    vi.stubEnv("GOOGLE_CONNECTOR_UID", "");
-
-    const { env } = await import("@shared/environment");
-
-    expect(env.GOOGLE_CONNECTOR_UID).toBe("google/blud");
   });
 
   it("provides stable auth and encryption defaults in local development", async () => {
@@ -73,16 +64,6 @@ describe("environment", () => {
       );
     }
   );
-
-  it("accepts connector overrides", async () => {
-    vi.stubEnv("GOOGLE_CONNECTOR_UID", "google/custom");
-    vi.stubEnv("LINQ_CONNECTOR", "linq/custom");
-    vi.stubEnv("LINQ_PHONE_NUMBER", "+12025550123");
-
-    const { env } = await import("@shared/environment");
-
-    expect(env.GOOGLE_CONNECTOR_UID).toBe("google/custom");
-  });
 
   it("does not provide local defaults in a Vercel development environment", async () => {
     vi.stubEnv("BETTER_AUTH_SECRET", "");
@@ -148,16 +129,6 @@ describe("environment", () => {
     await expect(import("@shared/environment")).rejects.toThrow(
       "Invalid environment variables"
     );
-  });
-
-  it("accepts Vercel OIDC Blob storage without a static token", async () => {
-    vi.stubEnv("BLOB_READ_WRITE_TOKEN", "");
-    vi.stubEnv("BLOB_STORE_ID", "store_blud");
-
-    const { env } = await import("@shared/environment");
-
-    expect(env.BLOB_READ_WRITE_TOKEN).toBeUndefined();
-    expect(env.BLOB_STORE_ID).toBe("store_blud");
   });
 
   it.each([

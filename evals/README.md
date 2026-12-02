@@ -51,7 +51,14 @@ pnpm eval:ci
 
 The agent command loads `.env.local`, starts an isolated Docker Compose
 PostgreSQL service, runs migrations, executes the suite, and then stops the
-service. It requires `AI_GATEWAY_API_KEY` or `VERCEL_OIDC_TOKEN`; the behavior
+service. It requires `BLUD_RUNTIME_BASE_URL`, `BLUD_RUNTIME_MODEL`, and
+`BLUD_RUNTIME_CONTEXT_WINDOW_TOKENS` for the agent, plus `BLUD_RUNTIME_API_KEY`
+if that endpoint requires one. Judge-backed cases also require
+`BLUD_EVAL_JUDGE_BASE_URL`, `BLUD_EVAL_JUDGE_MODEL`, and
+`BLUD_EVAL_JUDGE_API_KEY` for a server implementing the OpenAI Decisions API
+at `<base URL>/decisions`. A chat-completions-only server is not sufficient.
+For a local server that does not authenticate, set any non-empty key value.
+The behavior
 suite forces an unusable Kernel placeholder because browser work belongs in the
 separate benchmark. Its Kernel and application callback origins are pinned to an
 unreachable loopback address so worker-routing evals cannot reach the external

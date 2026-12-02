@@ -150,16 +150,22 @@ function unsupportedEvalArgument(argument: string) {
 }
 
 function requireModelCredentials() {
-  if (
-    inheritedEnvironment.AI_GATEWAY_API_KEY?.trim() ||
-    inheritedEnvironment.VERCEL_OIDC_TOKEN?.trim()
-  ) {
-    return;
-  }
-
-  throw new Error(
-    "Agent evals require AI_GATEWAY_API_KEY or VERCEL_OIDC_TOKEN. Add one to .env.local or the current environment."
+  const required = [
+    "BLUD_RUNTIME_BASE_URL",
+    "BLUD_RUNTIME_MODEL",
+    "BLUD_RUNTIME_CONTEXT_WINDOW_TOKENS",
+    "BLUD_EVAL_JUDGE_BASE_URL",
+    "BLUD_EVAL_JUDGE_MODEL",
+    "BLUD_EVAL_JUDGE_API_KEY",
+  ] as const;
+  const missing = required.filter(
+    (name) => !inheritedEnvironment[name]?.trim()
   );
+  if (missing.length > 0) {
+    throw new Error(
+      `Agent evals require the model provider settings: ${missing.join(", ")}.`
+    );
+  }
 }
 
 async function requireSuccess(
@@ -230,9 +236,11 @@ function interrupt(child: ChildProcess | undefined, signal: NodeJS.Signals) {
       process.kill(-child.pid, signal);
     }
   } catch (error) {
-    if (
-      !(error instanceof Error && "code" in error && error.code === "ESRCH")
-    ) {
+    if (!(
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "ESRCH"
+    )) {
       throw error;
     }
   }

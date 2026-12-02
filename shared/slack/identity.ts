@@ -28,6 +28,15 @@ export function isOwner(userId: string | undefined | null): boolean {
   return owner === userId;
 }
 
+export function relayRejection(
+  userId: string,
+  channel: string
+): "non_owner" | "wrong_channel" | null {
+  if (!isOwner(userId)) return "non_owner";
+  const allowedChannel = agentChannelId();
+  return allowedChannel && allowedChannel !== channel ? "wrong_channel" : null;
+}
+
 export interface SlackMessageLike {
   user?: string;
   bot_id?: string;

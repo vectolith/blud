@@ -32,6 +32,7 @@ export function hookContextFor({
   return {
     agent: { name: agentName },
     cancel: () => undefined,
+    end: () => undefined,
     channel,
     continue: continueTurn,
     async getSandbox() {

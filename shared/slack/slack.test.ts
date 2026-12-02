@@ -1,6 +1,3 @@
-import { mkdtemp, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { z } from "zod";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -13,12 +10,6 @@ import {
   stripMentions,
 } from "@shared/slack/identity";
 import { answerInThread, classifySlackEvent } from "@shared/slack/inbound";
-import {
-  claimNextJob,
-  enqueueJob,
-  pendingJobCount,
-  settleJob,
-} from "@shared/jobs/queue";
 
 const SECRET = "test-signing-secret";
 const NOW = 1_800_000_000;
@@ -171,38 +162,6 @@ describe("slack event classification", () => {
         thread_ts: "1.0",
       })
     ).toMatchObject({ action: "turn", prompt: "status?", threadTs: "1.0" });
-  });
-});
-
-describe("job queue", () => {
-  it("dedupes on event id, claims atomically and settles", async () => {
-    const root = await mkdtemp(join(tmpdir(), "blud-jobs-"));
-    try {
-      const first = await enqueueJob(
-        { prompt: "a", channel: "C1", threadTs: "1.0", eventId: "Ev1" },
-        root
-      );
-      expect(first.created).toBe(true);
-      const second = await enqueueJob(
-        { prompt: "a", channel: "C1", threadTs: "1.0", eventId: "Ev1" },
-        root
-      );
-      expect(second.created).toBe(false);
-      expect(await pendingJobCount(root)).toBe(1);
-
-      const job = await claimNextJob(root);
-      expect(job?.event_id).toBe("Ev1");
-      expect(await pendingJobCount(root)).toBe(0);
-      expect((await readdir(root)).some((n) => n.endsWith(".running"))).toBe(
-        true
-      );
-
-      if (!job) throw new Error("expected a claimed job");
-      await settleJob(job, "done", root);
-      expect((await readdir(root)).some((n) => n.endsWith(".done"))).toBe(true);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
   });
 });
 

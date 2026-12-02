@@ -15,6 +15,12 @@ import {
   browserTraces as browserTracesTable,
 } from "../schema";
 
+const blob = vi.hoisted(() => ({
+  // oxlint-disable-next-line vitest/require-mock-type-parameters -- This mock supplies the migration boundary only.
+  get: vi.fn(),
+}));
+vi.mock("@vercel/blob", () => ({ get: blob.get }));
+
 const databases: PGlite[] = [];
 
 afterEach(async () => {
@@ -32,6 +38,12 @@ describe("database services", () => {
     databases.push(client);
     await applyInitialMigration(client);
     await applyBrowserImageMigration(client);
+    await client.exec(
+      await readFile(
+        new URL("../migrations/0019_lyrical_bucky.sql", import.meta.url),
+        "utf8"
+      )
+    );
     await applyBrowserTraceMigration(client);
     await applyBrowserTraceEventMigration(client);
     await applySchemaAdoptionMigration(client);
@@ -135,12 +147,10 @@ describe("database services", () => {
       alice,
       firstReservation.reservation,
       {
-        byteSize: 8,
-        contentHash: "content-hash",
+        bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
         filename: "product.png",
         mediaType: "image/png",
         sourceKind: "viewport",
-        storagePathname: `${firstReservation.reservation.storagePathname}/content-hash`,
       }
     );
     const image = finalized.image;
@@ -154,12 +164,12 @@ describe("database services", () => {
         alice,
         firstReservation.reservation,
         {
-          byteSize: 9,
-          contentHash: "losing-content-hash",
+          bytes: new Uint8Array([
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff,
+          ]),
           filename: "losing.png",
           mediaType: "image/png",
           sourceKind: "viewport",
-          storagePathname: `${firstReservation.reservation.storagePathname}/losing-content-hash`,
         }
       )
     ).resolves.toEqual(finalized);
@@ -174,6 +184,48 @@ describe("database services", () => {
     expect(
       await browserImages.readReadyBrowserImageArtifact(bob, image.id)
     ).toBeUndefined();
+    const imageBytes = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
+    expect(storedImage?.content).toEqual(new Uint8Array(imageBytes));
+    await pgliteDatabase
+      .update(schema.browserImageArtifacts)
+      .set({ content: null })
+      .where(eq(schema.browserImageArtifacts.id, image.id));
+    const { migrateBrowserImages } =
+      await import("../../scripts/browser-images/migrate");
+    const credentials = {
+      storeId: "source",
+      token: "vercel_blob_rw_source_test",
+    };
+    const signal = new AbortController().signal;
+    await expect(
+      migrateBrowserImages({ ...credentials, storeId: "wrong" }, signal)
+    ).rejects.toThrow("token does not match the specified store");
+    expect(blob.get).not.toHaveBeenCalled();
+    blob.get.mockImplementationOnce(() => ({
+      blob: { size: imageBytes.length, contentType: "image/png" },
+      statusCode: 200,
+      stream: new Response(new Uint8Array(imageBytes.length)).body,
+    }));
+    await expect(migrateBrowserImages(credentials, signal)).rejects.toThrow(
+      "integrity verification"
+    );
+    expect(
+      (await browserImages.readReadyBrowserImageArtifact(alice, image.id))
+        ?.content
+    ).toBeNull();
+    blob.get.mockImplementation(() => ({
+      blob: { size: imageBytes.length, contentType: "image/png" },
+      statusCode: 200,
+      stream: new Response(new Uint8Array(imageBytes)).body,
+    }));
+    expect(await migrateBrowserImages(credentials, signal)).toBe(1);
+    expect(await migrateBrowserImages(credentials, signal)).toBe(0);
+    expect(
+      (await browserImages.readReadyBrowserImageArtifact(alice, image.id))
+        ?.content
+    ).toEqual(new Uint8Array(imageBytes));
     expect(
       await browserImages.reserveBrowserImageArtifact(alice, imageInput)
     ).toEqual({ image, status: "ready" });

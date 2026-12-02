@@ -1604,9 +1604,6 @@ export const PromptInputHoverCard = ({
   closeDelay: _closeDelay = 0,
   ...props
 }: PromptInputHoverCardProps) => {
-  void _openDelay;
-  void _closeDelay;
-
   return <HoverCard {...props} />;
 };
 

@@ -17,3 +17,15 @@ export function accessScopeForUser(userId: string): AccessScope {
       .slice(0, 32)}`,
   };
 }
+
+export function betterAuthUserId(scope: AccessScope) {
+  const prefix = "better-auth:";
+  if (
+    !scope.userId.startsWith(prefix) ||
+    scope.userId.length === prefix.length ||
+    accessScopeForUser(scope.userId).workspaceId !== scope.workspaceId
+  ) {
+    throw new Error("An authenticated account workspace is required.");
+  }
+  return scope.userId.slice(prefix.length);
+}

@@ -33,12 +33,14 @@ The current Better Auth configuration:
 
 The current deployment is materially Vercel-coupled:
 
-- `vercel.json` routes scheduled-run endpoints to the Eve service.
-- `@vercel/connect/eve` supplies Linq and Google Workspace authorization.
-- `@vercel/blob` stores installation secrets and browser-image artifacts.
-- Vercel OIDC / AI Gateway is part of the hosted model-access path.
-- The README's default deployment provisions Vercel, Kernel, Neon, Blob, and
-  Linq resources.
+- Eve still handles agent execution, including scheduled runs.
+- Google Workspace uses first-party OAuth; users must reconnect after migration.
+- Browser images and profile memory use PostgreSQL after the documented Blob
+  migration. Installation secrets are configured in the deployment secret
+  manager. One-time import commands still depend on `@vercel/blob`.
+- Root and browser model calls use a configured OpenAI-compatible endpoint;
+  Eve still includes Vercel-related dependencies.
+- No independent production deployment has been validated.
 - The current Compose file provisions PostgreSQL only.
 - The README explicitly says the current software is not intended for production
   use.
@@ -232,8 +234,6 @@ Implement the integration foundation in small, testable steps:
 5. Keep channel identity mapping separate. Preserve Linq's verified-phone
    boundary and do not add workspace-shared connections yet.
 
-Do not add multiple providers or channel transports in the same change set.
-Do not migrate Google Workspace away from Vercel Connect until the new adapter
-has equivalent authorization, refresh, and revocation coverage. Do not claim
-that the proposed tables, routes, or provider interfaces exist until code and
-migration tests prove they do.
+Google Workspace now has a first-party authorization, refresh, and revocation
+path. Existing users must reconnect; action-grant enforcement and production
+staging are still required before public launch.

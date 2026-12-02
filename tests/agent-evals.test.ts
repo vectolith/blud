@@ -23,7 +23,6 @@ afterEach(async () => {
 describe("agent eval supervisor", supervisorTestOptions, () => {
   it("runs migrations and the filtered suite against an isolated database", async () => {
     const result = await runSupervisor({
-      AI_GATEWAY_API_KEY: "test-gateway-key",
       KERNEL_API_KEY: "real-key-that-must-not-reach-evals",
     });
 
@@ -40,12 +39,24 @@ describe("agent eval supervisor", supervisorTestOptions, () => {
   });
 
   it("requires model credentials before starting Docker", async () => {
-    const result = await runSupervisor();
+    const result = await runSupervisor({ BLUD_EVAL_JUDGE_MODEL: "" });
 
     expect(result.code).toBe(1);
     expect(result.commands).toBe("");
     expect(result.stderr).toContain(
-      "Agent evals require AI_GATEWAY_API_KEY or VERCEL_OIDC_TOKEN."
+      "Agent evals require the model provider settings: BLUD_EVAL_JUDGE_MODEL."
+    );
+  });
+
+  it("requires the configured agent provider before starting Docker", async () => {
+    const result = await runSupervisor({
+      BLUD_RUNTIME_BASE_URL: "",
+    });
+
+    expect(result.code).toBe(1);
+    expect(result.commands).toBe("");
+    expect(result.stderr).toContain(
+      "Agent evals require the model provider settings: BLUD_RUNTIME_BASE_URL."
     );
   });
 
@@ -54,10 +65,7 @@ describe("agent eval supervisor", supervisorTestOptions, () => {
     ["remote target", ["--url", "https://example.com"]],
     ["different eval path", ["browser"]],
   ])("rejects a %s before starting Docker", async (_description, args) => {
-    const result = await runSupervisor(
-      { AI_GATEWAY_API_KEY: "test-gateway-key" },
-      args
-    );
+    const result = await runSupervisor({}, args);
 
     expect(result.code).toBe(1);
     expect(result.commands).toBe("");
@@ -66,7 +74,6 @@ describe("agent eval supervisor", supervisorTestOptions, () => {
 
   it("returns a failing eval exit code after stopping the database", async () => {
     const result = await runSupervisor({
-      AI_GATEWAY_API_KEY: "test-gateway-key",
       EVAL_EXIT_CODE: "1",
     });
 
@@ -78,7 +85,6 @@ describe("agent eval supervisor", supervisorTestOptions, () => {
 
   it("returns a signal exit code after cleaning up interrupted startup", async () => {
     const result = await runSupervisor({
-      AI_GATEWAY_API_KEY: "test-gateway-key",
       EVAL_BLOCK_ACTION: "up",
     });
 
@@ -93,7 +99,6 @@ describe("agent eval supervisor", supervisorTestOptions, () => {
 
   it("preserves the signal exit code when the eval process is interrupted", async () => {
     const result = await runSupervisor({
-      AI_GATEWAY_API_KEY: "test-gateway-key",
       EVAL_BLOCK_ACTION: "eval",
     });
 
@@ -170,6 +175,12 @@ fi
         EVAL_SUPERVISOR_LOG: logPath,
         NODE_ENV: "test",
         PATH: directory,
+        BLUD_RUNTIME_BASE_URL: "http://127.0.0.1:9/v1",
+        BLUD_RUNTIME_MODEL: "test-model",
+        BLUD_RUNTIME_CONTEXT_WINDOW_TOKENS: "64000",
+        BLUD_EVAL_JUDGE_BASE_URL: "http://127.0.0.1:9/v1",
+        BLUD_EVAL_JUDGE_MODEL: "test-judge",
+        BLUD_EVAL_JUDGE_API_KEY: "test-key",
         ...environment,
       },
       stdio: ["ignore", "ignore", "pipe"],

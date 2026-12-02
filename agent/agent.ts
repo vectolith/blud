@@ -3,6 +3,7 @@ import { scheduledRunIdentity } from "@agent/lib/schedules/identity";
 import { isScheduledAgentRunLeaseActive } from "@db/services/scheduled-agent-run-leases";
 import { getGatewayModel } from "@db/services/settings";
 import { scopeFromPrincipal } from "@agent/lib/principal-scope";
+import { selectLanguageModel } from "@shared/models/provider";
 
 export default defineAgent({
   build: {
@@ -24,7 +25,9 @@ export default defineAgent({
     }
     const caller = ctx.session.auth.current ?? ctx.session.auth.initiator;
     if (!caller) throw new Error("An authenticated user is required.");
-    return getGatewayModel(scopeFromPrincipal(caller));
+    return selectLanguageModel(
+      await getGatewayModel(scopeFromPrincipal(caller))
+    );
   }),
   reasoning: "low",
   compaction: {

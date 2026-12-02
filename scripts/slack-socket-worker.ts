@@ -4,21 +4,16 @@
  *   node --env-file=.env --import tsx scripts/slack-socket-worker.ts
  *
  * It opens apps.connections.open, acknowledges every envelope, queues owner
- * "task:" messages from #blud-agent as job files, and drains the queue in this
+ * "task:" messages from #blud-agent in PostgreSQL, and drains the queue in this
  * same process — posting progress and results back into the origin thread.
  */
 import { z } from "zod";
+import { legacySlackEventSeen } from "@db/services/slack-event-receipts";
+import { enqueueSlackJob, pendingSlackJobCount } from "@db/services/slack-jobs";
 import { addReaction, openSocketUrl, postMessage } from "@shared/slack/client";
-import { fileDedupeStore } from "@shared/slack/dedupe";
-import { slackDedupeDir } from "@shared/slack/env";
-import { agentChannelId, isOwner } from "@shared/slack/identity";
+import { relayRejection } from "@shared/slack/identity";
 import { classifySlackEvent, slackEventSchema } from "@shared/slack/inbound";
-import {
-  defaultJobsRoot,
-  enqueueJob,
-  pendingJobCount,
-} from "@shared/jobs/queue";
-import { drainJobs, requeueRunningJobs } from "@shared/jobs/worker";
+import { drainJobs } from "./slack/worker";
 
 const socketEnvelopeSchema = z.object({
   envelope_id: z.string().optional(),
@@ -41,11 +36,6 @@ const log = (line: string): void => {
   console.log("[" + new Date().toISOString() + "] " + line);
 };
 
-const dedupeDirectory = slackDedupeDir();
-const dedupe = fileDedupeStore(
-  dedupeDirectory ?? process.cwd() + "/.slack-events"
-);
-const jobsRoot = defaultJobsRoot();
 let draining = false;
 let reconnectDelayMs = 1_000;
 
@@ -66,8 +56,13 @@ async function drain(): Promise<void> {
   if (draining) return;
   draining = true;
   try {
-    const ran = await drainJobs({ root: jobsRoot, log });
+    const ran = await drainJobs({ log });
     if (ran > 0) log("drained " + String(ran) + " job(s)");
+  } catch (error) {
+    log(
+      "job drain failed: " +
+        (error instanceof Error ? error.message : "unknown error")
+    );
   } finally {
     draining = false;
   }
@@ -77,44 +72,54 @@ async function queueAndAck(envelope: SocketEnvelope): Promise<void> {
   const event = envelope.body?.event;
   const eventId = envelope.body?.event_id;
   if (!event || !eventId) return;
-  if (await dedupe.seen(eventId)) {
-    log("duplicate event " + eventId + " ignored");
-    return;
-  }
-  await dedupe.mark(eventId);
-
   const meaning = classifySlackEvent(event);
   if (meaning.action === "ignore") return;
 
-  const agentChannel = agentChannelId();
-  if (
-    meaning.action === "relay" &&
-    agentChannel !== null &&
-    meaning.channel !== agentChannel
-  ) {
-    log("relay task outside #blud-agent ignored (" + meaning.channel + ")");
-    return;
-  }
-  if (meaning.action === "relay" && !isOwner(meaning.userId)) {
-    log("relay task from a non-owner ignored");
-    return;
+  if (meaning.action === "relay") {
+    const rejection = relayRejection(meaning.userId, meaning.channel);
+    if (rejection) {
+      log("relay task rejected: " + rejection);
+      return;
+    }
   }
 
-  const queued = await enqueueJob(
-    {
-      prompt: meaning.prompt,
-      channel: meaning.channel,
-      threadTs: meaning.threadTs,
-      eventId,
-    },
-    jobsRoot
+  if (await legacySlackEventSeen(eventId)) {
+    log("legacy duplicate event " + eventId + " ignored");
+    return;
+  }
+  const job = {
+    prompt: meaning.prompt,
+    channel: meaning.channel,
+    threadTs: meaning.threadTs,
+    eventId,
+  };
+  const queued = await enqueueSlackJob(
+    meaning.action === "turn"
+      ? {
+          ...job,
+          kind: "turn",
+          userId: meaning.userId,
+          eventTs: meaning.eventTs,
+        }
+      : job
   );
   if (!queued.created) {
     log("task " + eventId + " already queued");
     return;
   }
-  log("queued " + meaning.action + " " + eventId + " -> " + queued.path);
+  log("queued " + meaning.action + " " + eventId + " -> " + queued.id);
 
+  if (meaning.action === "relay") void notifyQueued(meaning, eventId);
+  void drain();
+}
+
+async function notifyQueued(
+  meaning: Extract<
+    ReturnType<typeof classifySlackEvent>,
+    { action: "relay" | "turn" }
+  >,
+  eventId: string
+) {
   try {
     await addReaction({
       channel: meaning.channel,
@@ -125,7 +130,16 @@ async function queueAndAck(envelope: SocketEnvelope): Promise<void> {
     log("reaction failed for " + eventId);
   }
 
-  const waiting = await pendingJobCount(jobsRoot);
+  let waiting;
+  try {
+    waiting = await pendingSlackJobCount();
+  } catch (error) {
+    log(
+      "notification failed: " +
+        (error instanceof Error ? error.message : "unknown error")
+    );
+    return;
+  }
   const confirmation =
     meaning.action === "relay"
       ? "Queued for this box (" + String(waiting) + " waiting)."
@@ -139,8 +153,6 @@ async function queueAndAck(envelope: SocketEnvelope): Promise<void> {
   } catch {
     log("confirmation post failed for " + eventId);
   }
-
-  void drain();
 }
 
 function scheduleReconnect(): void {
@@ -149,9 +161,13 @@ function scheduleReconnect(): void {
   setTimeout(connect, reconnectDelayMs);
 }
 
-async function handleEvent(envelope: SocketEnvelope): Promise<void> {
+async function handleEvent(
+  envelope: SocketEnvelope,
+  acknowledge: () => void
+): Promise<void> {
   try {
     await queueAndAck(envelope);
+    acknowledge();
   } catch (error) {
     log(
       "event handling failed: " +
@@ -173,7 +189,7 @@ async function connectOnce(): Promise<void> {
     socket.addEventListener("message", (event: MessageEvent) => {
       const envelope = decodeEnvelope(event);
       if (!envelope) return;
-      if (envelope.envelope_id) {
+      if (envelope.type !== "events_api" && envelope.envelope_id) {
         socket.send(JSON.stringify({ envelope_id: envelope.envelope_id }));
       }
       if (envelope.type === "hello") {
@@ -187,7 +203,11 @@ async function connectOnce(): Promise<void> {
         return;
       }
       if (envelope.type === "events_api") {
-        void handleEvent(envelope);
+        void handleEvent(envelope, () => {
+          if (envelope.envelope_id && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ envelope_id: envelope.envelope_id }));
+          }
+        });
       }
     });
 
@@ -212,14 +232,19 @@ function connect(): void {
 }
 
 async function heartbeat(): Promise<void> {
-  const waiting = await pendingJobCount(jobsRoot);
-  log("heartbeat — " + String(waiting) + " waiting");
+  try {
+    const waiting = await pendingSlackJobCount();
+    log("heartbeat — " + String(waiting) + " waiting");
+  } catch (error) {
+    log(
+      "heartbeat failed: " +
+        (error instanceof Error ? error.message : "unknown error")
+    );
+  }
 }
 
 async function main(): Promise<void> {
-  const requeued = await requeueRunningJobs(jobsRoot);
-  if (requeued > 0) log("requeued " + String(requeued) + " interrupted job(s)");
-  log("jobs root: " + jobsRoot);
+  log("using PostgreSQL for Slack jobs");
   connect();
   setInterval(() => {
     void drain();

@@ -94,6 +94,7 @@ beforeEach(() => {
   mocks.listKernelBrowsers.mockReturnValue(kernelBrowserPage([]));
   mocks.createBrowser.mockResolvedValue({
     browser_live_view_url: "https://live.kernel.test/browser-1",
+    captcha_solver: { enabled: true },
     cdp_ws_url: "wss://kernel.test/cdp",
     created_at: "2026-08-27T00:00:00.000Z",
     headless: false,
@@ -105,6 +106,7 @@ beforeEach(() => {
     profile_save_changes: false,
     region: "us-east",
     session_id: "browser-1",
+    // oxlint-disable-next-line typescript/no-deprecated -- required by the SDK response type
     stealth: true,
     timeout_seconds: 900,
     webdriver_ws_url: "wss://kernel.test/webdriver",
@@ -171,7 +173,8 @@ describe("Kernel browser contract", () => {
       {
         profile: { id: "profile-1", save_changes: false },
         start_url: "https://example.com/checkout",
-        stealth: true,
+        captcha_solver: { enabled: true },
+        proxy: { mode: "default" },
         telemetry: { browser: { page: { enabled: true } }, enabled: true },
         timeout_seconds: 900,
         viewport: undefined,
@@ -282,5 +285,6 @@ function asyncItems<T>(items: readonly T[]): AsyncIterable<T> {
 
 function kernelBrowserPage(items: readonly unknown[]) {
   // SAFETY: manage_browsers consumes only the SDK page's AsyncIterable contract.
+  // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment -- this fixture only needs async iteration
   return asyncItems(items) as ReturnType<typeof kernel.browsers.list>;
 }

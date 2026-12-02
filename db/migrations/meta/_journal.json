@@ -127,6 +127,41 @@
       "when": 1795426751677,
       "tag": "0017_dashing_tarot",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796166164676,
+      "tag": "0018_daily_owl",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796166469467,
+      "tag": "0019_lyrical_bucky",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796169732801,
+      "tag": "0020_nifty_valeria_richards",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796170418879,
+      "tag": "0021_groovy_sasquatch",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796170506286,
+      "tag": "0022_mature_vengeance",
+      "breakpoints": true
     }
   ]
 }

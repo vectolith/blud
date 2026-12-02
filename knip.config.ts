@@ -1,6 +1,8 @@
 import type { KnipConfig } from "knip";
 
 export default {
+  // The Drizzle config is an explicit entry; loading it requires database secrets.
+  drizzle: false,
   entry: [
     "agent/channels/**/*.ts",
     "agent/hooks/**/*.ts",

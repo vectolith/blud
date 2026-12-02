@@ -5,33 +5,43 @@ import { z } from "zod";
 const applicationEnvironment = [
   "BETTER_AUTH_*",
   "BLUD_INTERNAL_KEY",
+  "BLUD_RUNTIME_*",
+  "BLUD_BROWSER_MODEL",
   "GITHUB_APP_*",
+  "GOOGLE_OAUTH_*",
   "BLOB_*",
   "DATABASE_URL",
+  "EVE_*",
   "*_CONNECTOR_UID",
   "KERNEL_*",
   "LINK_*",
   "NODE_ENV",
-  "SECRET_ENCRYPTION_KEY",
+  "SECRET_ENCRYPTION_KEY*",
   "SENDBLUE_*",
   "SKIP_ENV_VALIDATION",
   "STRIPE_PUBLISHABLE_KEY",
-  "VERCEL_*",
+  "VERCEL_ENV",
+  "WORKFLOW_*",
 ];
 const runtimeEnvironment = [
   "BETTER_AUTH_*",
   "BLUD_INTERNAL_KEY",
+  "BLUD_RUNTIME_*",
+  "BLUD_BROWSER_MODEL",
   "GITHUB_APP_*",
+  "GOOGLE_OAUTH_*",
   "BLOB_*",
   "DATABASE_URL",
+  "EVE_*",
   "*_CONNECTOR_UID",
   "KERNEL_*",
   "LINK_*",
   "NODE_ENV",
-  "SECRET_ENCRYPTION_KEY",
+  "SECRET_ENCRYPTION_KEY*",
   "SENDBLUE_*",
   "STRIPE_PUBLISHABLE_KEY",
-  "VERCEL_*",
+  "VERCEL_ENV",
+  "WORKFLOW_*",
 ];
 
 describe("Turbo configuration", () => {
@@ -54,12 +64,7 @@ describe("Turbo configuration", () => {
       );
 
     expect(turbo).not.toHaveProperty("globalEnv");
-    expect(turbo.tasks["build:app"].env).toEqual(
-      expect.arrayContaining([...applicationEnvironment, "EVE_NEXT_*"])
-    );
-    expect(turbo.tasks["build:app"].env).toHaveLength(
-      applicationEnvironment.length + 1
-    );
+    expect(turbo.tasks["build:app"].env).toEqual(applicationEnvironment);
     expect(turbo.tasks["dev:app"].passThroughEnv).toEqual(runtimeEnvironment);
     expect(turbo.tasks["start:app"].passThroughEnv).toEqual(runtimeEnvironment);
     expect(turbo.tasks["lint:app"].env).not.toContain("VELNOR_SHARED_SECRET");

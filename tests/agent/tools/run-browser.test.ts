@@ -35,7 +35,8 @@ class ReceiveDrained extends Error {}
  */
 async function serveCalls(
   calls: readonly WorkflowServeCall<{ message: string }>[],
-  results: readonly (AgentMessageResult | Error)[]
+  results: readonly (AgentMessageResult | Error)[],
+  auth?: WorkflowServeContext["session"]["auth"]
 ) {
   const queue = [...calls];
   const pending = [...results];
@@ -64,7 +65,7 @@ async function serveCalls(
     abortSignal: _abortSignal,
     callId: _callId,
     ...shared
-  } = toolContextFor();
+  } = toolContextFor({ auth });
   const mocks = { agent, reply, send };
   try {
     await runBrowser.serve(
@@ -99,6 +100,31 @@ function completed(data: Partial<typeof completion>): AgentMessageResult {
 }
 
 describe("structured browser workflow", () => {
+  it("does not start a browser worker for scheduled reports", async () => {
+    const { agent, error, reply, send } = await serveCalls(
+      [serveCall("Inspect the page")],
+      [],
+      {
+        current: {
+          attributes: {},
+          authenticator: "scheduled-result",
+          principalId: "user-1",
+          principalType: "user",
+        },
+        initiator: null,
+      }
+    );
+
+    expect(error).toBeInstanceOf(ReceiveDrained);
+    expect(agent).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(reply).toHaveBeenCalledExactlyOnceWith({
+      images: [],
+      message: "Browser delegation is unavailable in this turn.",
+      status: "failure",
+    });
+  });
+
   it("supplies the completion schema on initial and continued calls to one worker", async () => {
     const { agent, error, reply, send } = await serveCalls(
       [serveCall("Inspect the heading"), serveCall("Inspect the footer")],

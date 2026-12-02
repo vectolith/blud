@@ -212,11 +212,14 @@ export default defineTool({
         : /^\d+(?:\.\d+)?$/u.test(card.valid_until)
           ? Number(card.valid_until) * 1000
           : Date.parse(card.valid_until);
+    const requestExpiresAt =
+      request.expires_at == null ? undefined : Date.parse(request.expires_at);
     if (
       Date.UTC(card.exp_year, card.exp_month) <= now ||
       (validUntil !== undefined &&
         (!Number.isFinite(validUntil) || validUntil <= now)) ||
-      (request.expires_at !== undefined && request.expires_at * 1000 <= now)
+      (requestExpiresAt !== undefined &&
+        (!Number.isFinite(requestExpiresAt) || requestExpiresAt <= now))
     ) {
       throw new Error(
         "The Link payment credential or request has expired. Do not fill or submit payment."

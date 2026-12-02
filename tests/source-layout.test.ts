@@ -40,7 +40,7 @@ describe("source layout", () => {
       "environment",
       "google-workspace",
       "identity",
-      "jobs",
+      "models",
       "runtime",
       "schedules",
       "slack",

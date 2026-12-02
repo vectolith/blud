@@ -331,7 +331,6 @@ export function ArtifactMessageImage({
   src,
   ...props
 }: ComponentProps<"img"> & { readonly node?: unknown }) {
-  void _node;
   const parsedSource = z.string().safeParse(src);
   if (!parsedSource.success || !isBrowserImageArtifactUrl(parsedSource.data)) {
     return (

@@ -6,7 +6,7 @@ import {
   stripMentions,
 } from "@shared/slack/identity";
 import {
-  resolveTurnExecutor,
+  nativeTurnExecutor,
   type TurnExecutor,
 } from "@shared/runtime/native-turn";
 
@@ -112,7 +112,7 @@ export async function answerInThread(input: {
   executor?: TurnExecutor;
   acknowledge?: boolean;
 }): Promise<{ ok: boolean; text?: string; error?: string }> {
-  const executor = input.executor ?? resolveTurnExecutor();
+  const executor = input.executor ?? nativeTurnExecutor();
   if (input.acknowledge ?? true) {
     try {
       await addReaction({

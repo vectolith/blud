@@ -7,20 +7,17 @@
  * Everything it needs lives in the shared layer: the app layer may not import
  * the agent layer, and the shared layer may not import the app layer.
  */
-import { after } from "next/server";
 import { z } from "zod";
-import { enqueueJob } from "@shared/jobs/queue";
-import { defaultDedupeStore } from "@shared/slack/dedupe";
+import { legacySlackEventSeen } from "@db/services/slack-event-receipts";
+import { enqueueSlackJob } from "@db/services/slack-jobs";
 import { slackSigningSecret } from "@shared/slack/env";
-import {
-  answerInThread,
-  classifySlackEvent,
-  slackEventSchema,
-} from "@shared/slack/inbound";
+import { relayRejection } from "@shared/slack/identity";
+import { classifySlackEvent, slackEventSchema } from "@shared/slack/inbound";
 import { verifySlackSignature } from "@shared/slack/signature";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+const maximumRequestBytes = 1_000_000;
 
 const envelopeSchema = z.object({
   type: z.string().optional(),
@@ -46,7 +43,9 @@ function json(payload: SlackRouteResponse, status = 200): Response {
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const raw = await request.text();
+  const raw = await readRequestBody(request);
+  if (raw === null) return json({ error: "payload_too_large" }, 413);
+
   const decision = verifySlackSignature({
     signingSecret: slackSigningSecret() ?? "",
     timestamp: request.headers.get("x-slack-request-timestamp"),
@@ -75,38 +74,37 @@ export async function POST(request: Request): Promise<Response> {
   const eventId =
     envelope.event_id ??
     (envelope.event.channel ?? "x") + ":" + (envelope.event.ts ?? "0");
-  const store = defaultDedupeStore();
-  if (await store.seen(eventId)) {
-    return json({ duplicate: true });
-  }
-  await store.mark(eventId);
-
   const meaning = classifySlackEvent(envelope.event);
   if (meaning.action === "ignore") {
     return json({ ignored: true, reason: meaning.reason });
   }
 
   if (meaning.action === "relay") {
-    const queued = await enqueueJob({
+    const rejection = relayRejection(meaning.userId, meaning.channel);
+    if (rejection) return json({ ignored: true, reason: rejection });
+  }
+  if (await legacySlackEventSeen(eventId)) return json({ duplicate: true });
+
+  if (meaning.action === "relay") {
+    const queued = await enqueueSlackJob({
       prompt: meaning.prompt,
       channel: meaning.channel,
       threadTs: meaning.threadTs,
       eventId,
     });
-    return json({ queued: queued.created, id: queued.path });
+    return json({ queued: queued.created, id: queued.id });
   }
 
-  // Answer after the 200 so Slack's 3s deadline is never missed.
-  after(async () => {
-    await answerInThread({
-      prompt: meaning.prompt,
-      channel: meaning.channel,
-      threadTs: meaning.threadTs,
-      userId: meaning.userId,
-      eventTs: meaning.eventTs,
-    });
+  const queued = await enqueueSlackJob({
+    kind: "turn",
+    eventId,
+    prompt: meaning.prompt,
+    channel: meaning.channel,
+    threadTs: meaning.threadTs,
+    userId: meaning.userId,
+    eventTs: meaning.eventTs,
   });
-  return json({ accepted: true });
+  return queued.created ? json({ accepted: true }) : json({ duplicate: true });
 }
 
 export function GET(): Response {
@@ -115,4 +113,32 @@ export function GET(): Response {
     route: "slack-events",
     framework: "native",
   });
+}
+
+async function readRequestBody(request: Request): Promise<string | null> {
+  const contentLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > maximumRequestBytes) {
+    return null;
+  }
+
+  const stream = request.body;
+  if (!stream) return "";
+
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  for await (const chunk of stream) {
+    totalBytes += chunk.byteLength;
+    if (totalBytes > maximumRequestBytes) {
+      return null;
+    }
+    chunks.push(chunk);
+  }
+
+  const body = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(body);
 }

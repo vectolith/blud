@@ -6,20 +6,24 @@
       "env": [
         "BETTER_AUTH_*",
         "BLUD_INTERNAL_KEY",
+        "BLUD_RUNTIME_*",
+        "BLUD_BROWSER_MODEL",
         "GITHUB_APP_*",
+        "GOOGLE_OAUTH_*",
         "BLOB_*",
         "DATABASE_URL",
-        "EVE_NEXT_*",
+        "EVE_*",
         "*_CONNECTOR_UID",
         "KERNEL_*",
 
         "LINK_*",
         "NODE_ENV",
-        "SECRET_ENCRYPTION_KEY",
+        "SECRET_ENCRYPTION_KEY*",
         "SENDBLUE_*",
         "SKIP_ENV_VALIDATION",
         "STRIPE_PUBLISHABLE_KEY",
-        "VERCEL_*"
+        "VERCEL_ENV",
+        "WORKFLOW_*"
       ],
       "outputs": [".next/**", "!.next/cache/**", "next-env.d.ts"]
     },
@@ -33,23 +37,25 @@
       "passThroughEnv": [
         "BETTER_AUTH_*",
         "BLUD_INTERNAL_KEY",
+        "BLUD_RUNTIME_*",
+        "BLUD_BROWSER_MODEL",
         "GITHUB_APP_*",
+        "GOOGLE_OAUTH_*",
         "BLOB_*",
         "DATABASE_URL",
+        "EVE_*",
         "*_CONNECTOR_UID",
         "KERNEL_*",
 
         "LINK_*",
         "NODE_ENV",
-        "SECRET_ENCRYPTION_KEY",
+        "SECRET_ENCRYPTION_KEY*",
         "SENDBLUE_*",
         "STRIPE_PUBLISHABLE_KEY",
-        "VERCEL_*"
+        "VERCEL_ENV",
+        "WORKFLOW_*"
       ],
       "persistent": true
-    },
-    "deploy:app": {
-      "cache": false
     },
     "format:check": {
       "outputs": []
@@ -66,18 +72,23 @@
       "passThroughEnv": [
         "BETTER_AUTH_*",
         "BLUD_INTERNAL_KEY",
+        "BLUD_RUNTIME_*",
+        "BLUD_BROWSER_MODEL",
         "GITHUB_APP_*",
+        "GOOGLE_OAUTH_*",
         "BLOB_*",
         "DATABASE_URL",
+        "EVE_*",
         "*_CONNECTOR_UID",
         "KERNEL_*",
 
         "LINK_*",
         "NODE_ENV",
-        "SECRET_ENCRYPTION_KEY",
+        "SECRET_ENCRYPTION_KEY*",
         "SENDBLUE_*",
         "STRIPE_PUBLISHABLE_KEY",
-        "VERCEL_*"
+        "VERCEL_ENV",
+        "WORKFLOW_*"
       ],
       "persistent": true
     },

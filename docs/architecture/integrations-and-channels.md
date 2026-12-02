@@ -35,9 +35,9 @@ The current repository already has:
 - `workspaces` and `workspace_memberships` tables. The current membership
   role is constrained to `owner`; the existing workspace model is effectively
   personal-workspace-only.
-- A Vercel Connect-backed Google Workspace authorization path. Its subject is
-  the Blud user ID, and its current scopes include Gmail modify, Calendar event
-  write, Calendar free/busy, and read-only Contacts.
+- A first-party Google Workspace OAuth path owned by the Blud user. Its scopes
+  include Gmail modify and send, Calendar event write and free/busy, and
+  read-only Contacts. Existing Vercel Connect users must reconnect.
 - A separate Linq inbound path that maps a verified phone number to a Blud user.
 - A Stripe Link Better Auth account integration with its own OAuth lifecycle.
 
@@ -275,8 +275,8 @@ support. Apply retention and deletion policies to audit data explicitly.
    storage, exact OAuth scope persistence, and action grants.
 4. Add a single provider adapter and prove the full authorization, refresh,
    execution, and revocation lifecycle in integration tests.
-5. Migrate the existing Google Workspace path from Vercel Connect only after
-   the new adapter has parity for its current scopes and user ownership.
+5. Verify the migrated Google Workspace adapter and reconnect existing users;
+   action-grant enforcement and production staging remain release work.
 6. Add channel installation and identity mapping independently. Preserve the
    existing Linq verified-phone mapping until a safe migration is proven.
 7. Add workspace-shared connections only after workspace roles, membership

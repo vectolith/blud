@@ -58,9 +58,11 @@ function interrupt(child: ChildProcess, signal: NodeJS.Signals) {
     }
     process.kill(-childPid, signal);
   } catch (error) {
-    if (
-      !(error instanceof Error && "code" in error && error.code === "ESRCH")
-    ) {
+    if (!(
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "ESRCH"
+    )) {
       console.error(
         `Failed to forward ${signal} to ${String(childPid)}:`,
         error
@@ -159,10 +161,8 @@ function requireKernelApiKey() {
 
   throw new Error(
     [
-      "KERNEL_API_KEY is required for manual local development.",
-      "For the simplest setup, use the Deploy with Vercel button in README.md; its Kernel Marketplace integration supplies the credentials automatically.",
-      "For an existing linked Vercel project, run pnpm exec vercel integration add kernel --plan FREE.",
-      "Otherwise create a key at https://kernel.sh, set KERNEL_API_KEY in .env.local, and run pnpm dev again.",
+      "KERNEL_API_KEY is required for local development.",
+      "Create a key at https://kernel.sh, set KERNEL_API_KEY in .env.local, and run pnpm dev again.",
     ].join("\n")
   );
 }

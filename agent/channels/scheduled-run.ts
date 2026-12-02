@@ -1,13 +1,9 @@
 import { defineChannel, POST } from "eve/channels";
-import { localDev, routeAuth, vercelOidc } from "eve/channels/auth";
 import { parseAnswers, SessionNotActiveError } from "eve/client";
-import {
-  APPROVE_OPTION_ID,
-  DENY_OPTION_ID,
-  type Answer,
-  type Interaction,
-} from "eve/events";
+import { APPROVE_OPTION_ID, DENY_OPTION_ID, type Answer } from "eve/events";
 import { z } from "zod";
+import type { scheduledInputRequestSchema } from "@shared/schedules/input";
+import { authorizeScheduledRunRequest } from "@agent/lib/schedules/request";
 import { dispatchScheduledReport } from "@agent/lib/schedules/report";
 import {
   claimScheduledAgentRunInput,
@@ -25,7 +21,6 @@ const respondSchema = z.strictObject({
   leaseToken: z.uuid(),
   runId: z.uuid(),
 });
-const internalRouteAuth = [vercelOidc(), localDev()];
 
 export default defineChannel({
   audience({ caller }) {
@@ -49,10 +44,10 @@ export default defineChannel({
   },
   routes: [
     POST(
-      "/internal/scheduled-run/report",
+      "/eve/v1/scheduled-run/report",
       async (request, { attachSession, to, waitUntil }) => {
-        const auth = await routeAuth(request, internalRouteAuth);
-        if (auth instanceof Response) return auth;
+        const failure = authorizeScheduledRunRequest(request);
+        if (failure) return failure;
         const parsed = reportSchema.safeParse(await request.json());
         if (parsed.success) {
           waitUntil(
@@ -63,10 +58,10 @@ export default defineChannel({
       }
     ),
     POST(
-      "/internal/scheduled-run/respond",
+      "/eve/v1/scheduled-run/respond",
       async (request, { attachSession }) => {
-        const auth = await routeAuth(request, internalRouteAuth);
-        if (auth instanceof Response) return auth;
+        const failure = authorizeScheduledRunRequest(request);
+        if (failure) return failure;
         const input = respondSchema.parse(await request.json());
         const claimed = await claimScheduledAgentRunInput(
           input.runId,
@@ -141,7 +136,7 @@ const approvalAliases = new Map([
 // or label selects it, and other text answers requests that accept free text.
 function answersFromText(
   text: string,
-  requests: readonly Interaction[]
+  requests: readonly z.infer<typeof scheduledInputRequestSchema>[]
 ): Answer[] {
   const normalized = text.trim().toLowerCase();
   return requests.flatMap(({ interactionId, request }): Answer[] => {

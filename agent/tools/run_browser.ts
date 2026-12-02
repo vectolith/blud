@@ -1,6 +1,7 @@
 import { defineWorkflowTool } from "eve/tools";
 import { z } from "zod";
 import { taskCompletionSchema } from "@agent/subagents/browser-agent/lib/completion";
+import { resolveModeValue } from "@agent/lib/mode";
 
 export default defineWorkflowTool({
   description:
@@ -12,7 +13,7 @@ export default defineWorkflowTool({
   // taskId continue that worker instead of starting a fresh one.
   async serve(receive, ctx) {
     "use workflow";
-    const worker = ctx.agent("browser-agent");
+    let worker: ReturnType<typeof ctx.agent> | undefined;
     // A plain JSON Schema stays serializable across workflow steps.
     const outputSchema = z
       .record(z.string(), z.json())
@@ -20,6 +21,22 @@ export default defineWorkflowTool({
     /* oxlint-disable eslint/no-await-in-loop -- A serve task handles its calls one at a time, in order. */
     for (;;) {
       const { input, abortSignal } = await receive();
+      if (
+        resolveModeValue(ctx, {
+          interactive: true,
+          "scheduled-worker": true,
+        }) !== true
+      ) {
+        ctx.reply(
+          taskCompletionSchema.parse({
+            images: [],
+            message: "Browser delegation is unavailable in this turn.",
+            status: "failure",
+          })
+        );
+        continue;
+      }
+      worker ??= ctx.agent("browser-agent");
       try {
         const response = await worker.send(input.message, {
           outputSchema,

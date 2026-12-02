@@ -118,6 +118,9 @@ function scheduledReportContext(view: SessionView) {
     async getSandbox() {
       throw new Error("Sandbox access is outside this focused test.");
     },
+    waitUntil() {
+      throw new Error("Background work is outside this focused test.");
+    },
     session: {
       auth: {
         current: {
