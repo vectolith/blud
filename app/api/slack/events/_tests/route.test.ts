@@ -20,6 +20,42 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+describe("Slack event authentication", () => {
+  it("accepts a signed URL verification challenge", async () => {
+    vi.stubEnv("SLACK_SIGNING_SECRET", "test-secret");
+    const body = JSON.stringify({
+      type: "url_verification",
+      challenge: "test-challenge",
+    });
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const response = await POST(
+      new Request("https://example.com/api/slack/events", {
+        method: "POST",
+        headers: {
+          "x-slack-request-timestamp": timestamp,
+          "x-slack-signature": signSlackRequest("test-secret", timestamp, body),
+        },
+        body,
+      })
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      challenge: "test-challenge",
+    });
+  });
+
+  it("rejects unsigned requests", async () => {
+    vi.stubEnv("SLACK_SIGNING_SECRET", "test-secret");
+    const response = await POST(
+      new Request("https://example.com/api/slack/events", {
+        method: "POST",
+        body: JSON.stringify({ type: "url_verification" }),
+      })
+    );
+    expect(response.status).toBe(401);
+  });
+});
+
 describe("Slack events route body limit", () => {
   it("rejects declared bodies over the limit before signature processing", async () => {
     const request = new Request("https://example.com/api/slack/events", {

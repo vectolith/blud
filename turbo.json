@@ -49,8 +49,10 @@
 
         "LINK_*",
         "NODE_ENV",
+        "PORT",
         "SECRET_ENCRYPTION_KEY*",
         "SENDBLUE_*",
+        "SLACK_*",
         "STRIPE_PUBLISHABLE_KEY",
         "VERCEL_ENV",
         "WORKFLOW_*"
@@ -84,8 +86,10 @@
 
         "LINK_*",
         "NODE_ENV",
+        "PORT",
         "SECRET_ENCRYPTION_KEY*",
         "SENDBLUE_*",
+        "SLACK_*",
         "STRIPE_PUBLISHABLE_KEY",
         "VERCEL_ENV",
         "WORKFLOW_*"

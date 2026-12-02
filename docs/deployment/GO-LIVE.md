@@ -36,6 +36,12 @@ Before deploying:
    with multiple replicas.
 7. Test deployment, rollback, backup, and restore procedures in staging.
 
+Set `PORT` in the process environment to change the Next.js listening port.
+For Slack Events API delivery, configure `SLACK_SIGNING_SECRET` and point the
+Slack app at `https://<your-origin>/api/slack/events`. The handler verifies
+Slack signatures before accepting requests; the supervised Slack worker must
+also run to process queued events.
+
 The root and browser worker use separate Docker sandboxes built from the pinned
 Node image in their `sandbox/Dockerfile` files, not Eve's default image.
 The Docker daemon must be available during the build and at runtime. Eve CLI

@@ -22,6 +22,8 @@ export async function proxy(request: NextRequest) {
     pathname === "/api/health" ||
     // This route performs its own fail-closed service-key authentication.
     pathname === "/api/internal/browser-worker" ||
+    // Slack authenticates requests with its signing secret.
+    pathname === "/api/slack/events" ||
     pathname === "/eve/v1/health" ||
     pathname === "/eve/v1/sendblue/webhook" ||
     pathname === "/eve/v1/scheduled-run/report" ||
