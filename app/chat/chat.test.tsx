@@ -84,4 +84,30 @@ describe("chat delivery", () => {
     expect(markup).toContain("A secure sign-in link is unavailable.");
     expect(markup).not.toContain("javascript:alert");
   });
+
+  it("renders private artifacts without loading external images", () => {
+    mocks.messages = [
+      {
+        id: "assistant-2",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool",
+            name: "send_message",
+            state: "completed",
+            callId: "message-2",
+            output: {
+              kind: "message",
+              text: "![Product](/artifacts/0d01e667-d128-4bb7-a248-1ae21db72f4f) ![Remote](https://example.com/image.png)",
+            },
+          },
+        ],
+      },
+    ];
+    const markup = renderToStaticMarkup(<Chat />);
+    expect(markup).toContain(
+      'src="/artifacts/0d01e667-d128-4bb7-a248-1ae21db72f4f"'
+    );
+    expect(markup).not.toContain('src="https://example.com/image.png"');
+  });
 });

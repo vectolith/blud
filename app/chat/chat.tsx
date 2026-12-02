@@ -9,6 +9,7 @@ import {
   reactionTextFor,
   reactToMessageOutputSchema,
 } from "@shared/chat/reaction";
+import { MessageResponse } from "@web/components/ai-elements/message";
 import { Button, buttonVariants } from "@web/components/ui/button";
 import { Textarea } from "@web/components/ui/textarea";
 
@@ -47,9 +48,7 @@ function Delivery({ part }: { readonly part: EveMessagePart }) {
   }
   return (
     <div className="flex flex-col gap-2">
-      {message.text ? (
-        <p className="whitespace-pre-wrap">{message.text}</p>
-      ) : null}
+      {message.text ? <MessageResponse>{message.text}</MessageResponse> : null}
       {message.attachments?.map((attachment) => (
         <a
           className="break-all underline"
