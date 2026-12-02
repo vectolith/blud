@@ -20,6 +20,10 @@ export async function proxy(request: NextRequest) {
     pathname === "/contacts/blud.vcf" ||
     pathname.startsWith("/api/auth/") ||
     pathname === "/api/health" ||
+    // tRPC performs its own session and same-origin checks; avoid redirecting
+    // a sensitive POST body to the sign-in page when a session expires.
+    pathname === "/api/trpc" ||
+    pathname.startsWith("/api/trpc/") ||
     // This route performs its own fail-closed service-key authentication.
     pathname === "/api/internal/browser-worker" ||
     // Slack authenticates requests with its signing secret.

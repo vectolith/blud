@@ -69,6 +69,9 @@ implemented flow and verification evidence:
 - Supported sign-in and onboarding that do not require a privately provisioned
   messaging channel.
 - A complete account-management experience.
+- Vault card entry and CSV import are unavailable. Existing card records may
+  contain stored security codes and require a payment-security and retention
+  review before launch; remove them from the vault if they are no longer needed.
 - User data export and account deletion, including documented retention and
   third-party data handling.
 - The native Slack turn path supports bounded public-HTTPS web fetch, but not

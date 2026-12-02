@@ -58,6 +58,16 @@ describe("proxy authentication exemptions", () => {
     expect(auth.getSession).not.toHaveBeenCalled();
   });
 
+  it("leaves tRPC requests to their own authentication without redirecting POST bodies", async () => {
+    const response = await proxy(
+      new NextRequest("https://example.com/api/trpc/vault.create", {
+        method: "POST",
+      })
+    );
+    expect(response.headers.get("x-middleware-next")).toBe("1");
+    expect(auth.getSession).not.toHaveBeenCalled();
+  });
+
   it("leaves Slack event authentication to its signature-verifying route", async () => {
     const response = await proxy(
       new NextRequest("https://example.com/api/slack/events", {

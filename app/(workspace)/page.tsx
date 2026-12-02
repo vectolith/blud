@@ -30,9 +30,17 @@ export default async function WorkspacePage() {
             Continue a conversation or start a new one.
           </p>
         </div>
-        <Link className={buttonVariants()} href="/chat">
-          New conversation
-        </Link>
+        <div className="flex gap-2">
+          <Link
+            className={buttonVariants({ variant: "outline" })}
+            href="/vault"
+          >
+            Vault
+          </Link>
+          <Link className={buttonVariants()} href="/chat">
+            New conversation
+          </Link>
+        </div>
       </div>
       <Card>
         <CardHeader>

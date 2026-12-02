@@ -404,16 +404,19 @@ describe("database services", () => {
       }),
     });
     const [aliceVaultItem] = await vault.listVaultItems(alice);
+    if (!aliceVaultItem) throw new Error("Expected a saved vault item.");
     expect(aliceVaultItem).toMatchObject({
       label: "Alice",
     });
-    expect(
-      await vault.readVaultItem(bob, aliceVaultItem?.id ?? "vault-alice")
-    ).toBeUndefined();
+    expect(await vault.readVaultItem(bob, aliceVaultItem.id)).toBeUndefined();
     expect(await vault.listVaultItems(alice)).toHaveLength(1);
+    expect(await vault.deleteVaultItem(bob, aliceVaultItem.id)).toBe(false);
+    expect(await vault.readVaultSecret(alice, aliceVaultItem.id)).toBeDefined();
+    expect(await vault.deleteVaultItem(alice, aliceVaultItem.id)).toBe(true);
     expect(
-      await vault.deleteVaultItem(bob, aliceVaultItem?.id ?? "vault-alice")
-    ).toBe(false);
+      await vault.readVaultSecret(alice, aliceVaultItem.id)
+    ).toBeUndefined();
+    expect(await vault.readVaultItem(alice, aliceVaultItem.id)).toBeUndefined();
 
     const sharedSecretId = "00000000-0000-4000-8000-000000000099";
     await secrets.writeEncryptedSecret(

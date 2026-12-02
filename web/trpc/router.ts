@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { listBrowserTraces } from "@db/services/browser-traces";
 import { saveChat } from "@db/services/chats";
 import { replaceUserProfile } from "@db/services/user-profile";
@@ -89,7 +90,15 @@ export const appRouter = createTRPCRouter({
   vault: {
     create: protectedProcedure
       .input(vaultCreateItemSchema)
-      .mutation(({ ctx, input }) => saveVaultItem(ctx.scope, input)),
+      .mutation(({ ctx, input }) => {
+        if (input.kind === "payment") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Saving payment cards is not available.",
+          });
+        }
+        return saveVaultItem(ctx.scope, input);
+      }),
     import: protectedProcedure
       .input(vaultImportItemsSchema)
       .mutation(async ({ ctx, input }) => {

@@ -9,23 +9,31 @@ import {
 
 export const requestVaultImport = defineTool({
   description:
-    "Create a direct self-hosted link for bulk-importing login credentials from a Chrome or Google Password Manager CSV into the encrypted vault. Use this when the user wants to import or migrate multiple browser passwords. Never ask them to send the CSV or any password in chat.",
+    "Check whether bulk password import is available. Never ask the user to send a CSV or password in chat.",
   inputSchema: z.object({}),
   execute() {
     return {
+      available: false,
       message:
-        "Open this page in your BLUD deployment. It explains how to export from Chrome and opens the secure importer directly.",
-      url: new URL("/vault?import=chrome", applicationOrigin()).toString(),
+        "Bulk password import is not available. Do not send a CSV or passwords in chat.",
     };
   },
 });
 
 export const requestVaultSetup = defineTool({
   description:
-    "Create a safe link for adding one supported item to the self-hosted vault. Supported kinds are login (email, phone, or username with a password or one-time-code method), payment (card details), address (structured delivery or billing address), and contact (name, email, and phone). A login setup requires a descriptive label, identifierType, and the exact current website origin; the user enters the actual identifier and secret on the vault page. Other kinds accept only kind and an optional label. Never put an email address, phone number, username, or secret in this setup request. Use ordinary non-secret contact details directly when the user supplied them in chat.",
+    "Create a safe link for adding a login, address, or contact to the self-hosted vault. Payment card entry is unavailable. A login setup requires a descriptive label, identifierType, and the exact current website origin; the user enters the actual identifier and secret on the vault page. Other kinds accept only kind and an optional label. Never put an email address, phone number, username, or secret in this setup request. Use ordinary non-secret contact details directly when the user supplied them in chat.",
   inputSchema: vaultSetupRequestSchema,
   execute(request) {
+    if (request.kind === "payment") {
+      return {
+        available: false,
+        message:
+          "Saving payment cards is not available. Do not send card details in chat.",
+      };
+    }
     return {
+      available: true,
       message:
         "Open this page in your BLUD deployment and complete the form. Do not send the secret in chat.",
       url: createVaultSetupUrl(applicationOrigin(), request),
