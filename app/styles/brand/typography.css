@@ -1,0 +1,33 @@
+@utility type-heading {
+  font-size: 1.5rem;
+  line-height: 2rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+@utility type-supporting-body {
+  font-size: 0.875rem;
+  line-height: 1.5rem;
+}
+
+@utility type-label {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+}
+
+@utility type-input {
+  font-size: 1rem;
+  line-height: 1.5rem;
+}
+
+@utility type-caption {
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+@utility type-card-title {
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+}

@@ -47,12 +47,11 @@ Capabilities, integrations and availability depend on configured providers and d
 
 ### Current release limitations
 
-This checkout is **not a public consumer-ready service**. It has no browser chat
-interface or self-service email/social sign-up: `GET /` returns headless service
-metadata, and the auth configuration disables email and social sign-in routes.
-Phone-based account creation and sign-in depend on a configured messaging
-provider. A deployed messaging channel also requires an operator-provisioned
-provider account and phone number.
+This checkout is **not a public consumer-ready service**. The browser workspace
+supports phone sign-in and conversations, but the auth configuration disables
+email and social sign-in routes. Phone-based account creation and sign-in
+depend on a configured messaging provider. A deployed messaging channel also
+requires an operator-provisioned provider account and phone number.
 
 The native Slack turn path can fetch public HTTPS pages, but does not yet have
 browser automation, connected-service actions, or conversation history.
@@ -200,7 +199,7 @@ No Vercel account is needed to run the application. Kernel browser execution
 and optional integrations still require their own providers. Legacy Blob import
 scripts retain a Vercel SDK solely to migrate existing data.
 
-> **Status:** This project is under active development and is not ready for public end-user production use. The browser chat UI, self-service account onboarding, full data export/deletion workflow, and production-like operational validation are outstanding. A passing build is not release approval.
+> **Status:** This project is under active development and is not ready for public end-user production use. Provider-independent onboarding, full account management and data export/deletion, and production-like operational validation are outstanding. A passing build is not release approval.
 
 ## License
 

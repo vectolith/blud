@@ -5,12 +5,12 @@ does not validate a production deployment, recovery, security, or operational
 readiness. Use this as a release checklist, not as confirmation that a deployment
 is ready.
 
-The current checkout is not ready for public end-user release: `/` returns
-headless service metadata instead of a chat UI, email/social sign-in routes are
-disabled, and the repository does not provide complete account export/deletion
-flows. Phone-based sign-in requires a configured messaging provider. These are
-product gaps, not deployment settings; hosting the current build does not resolve
-them.
+The current checkout is not ready for public end-user release. The browser
+workspace and chat support phone-based sign-in, which requires a configured
+messaging provider; email/social sign-in routes are disabled. The repository
+does not provide complete account management or export/deletion flows. These
+are product gaps, not deployment settings; hosting the current build does not
+resolve them.
 
 The self-hosted path runs Next.js and Eve on your own Node host without a Vercel
 account. The optional legacy Blob import scripts use a Vercel SDK only to read
@@ -68,7 +68,7 @@ implemented flow and verification evidence:
 
 - Supported sign-in and onboarding that do not require a privately provisioned
   messaging channel.
-- A user-facing chat and account-management experience.
+- A complete account-management experience.
 - User data export and account deletion, including documented retention and
   third-party data handling.
 - The native Slack turn path supports bounded public-HTTPS web fetch, but not
