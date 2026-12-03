@@ -15,7 +15,8 @@ vi.mock("@db/services/auth/session", () => ({
 vi.mock("@db/services/browser-images", () => ({
   readReadyBrowserImageArtifact: mocks.readArtifact,
 }));
-vi.mock("@vercel/blob", () => ({
+vi.mock("@shared/storage/blob-store", () => ({
+  blobStoreConfigured: () => true,
   get: mocks.getBlob,
 }));
 

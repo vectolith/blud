@@ -42,7 +42,8 @@ vi.mock("@db/services/browser-images", () => ({
   finalizeBrowserImageArtifact: mocks.persist,
   reserveBrowserImageArtifact: mocks.reserve,
 }));
-vi.mock("@vercel/blob", () => ({
+vi.mock("@shared/storage/blob-store", () => ({
+  blobStoreConfigured: () => true,
   del: mocks.del,
   put: mocks.put,
 }));

@@ -22,7 +22,6 @@
     "@trpc/client": "11.18.0",
     "@trpc/react-query": "11.18.0",
     "@trpc/server": "11.18.0",
-    "@vercel/blob": "2.8.0",
     "@vercel/connect": "^2.7.0",
     "@vercel/oidc": "3.8.5",
     "ai": "^7.0.159",

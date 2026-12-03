@@ -122,8 +122,7 @@ export const env = createEnv({
     SECRET_ENCRYPTION_KEYRING: secretEncryptionKeyringSchema,
 
     // Optional
-    BLOB_READ_WRITE_TOKEN: requiredValue.optional(),
-    BLOB_STORE_ID: requiredValue.optional(),
+    BLUD_BLOB_DIR: requiredValue.optional(),
     GOOGLE_CONNECTOR_UID: requiredValue.default("google/blud"),
     BLUD_ALLOW_LOCAL_PHONE_AUTH_BYPASS: z.enum(["true", "false"]).optional(),
     GITHUB_APP_CLIENT_ID: requiredValue.optional(),

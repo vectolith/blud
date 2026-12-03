@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { get, put } from "@vercel/blob";
+import { blobStoreConfigured, get, put } from "@shared/storage/blob-store";
 import { z } from "zod";
 import {
   betterAuthSecretSchema,
@@ -38,9 +38,9 @@ async function resolveInstallationSecrets() {
     return installationSecretsSchema.parse({ ...configured, version: 1 });
   }
 
-  if (!env.BLOB_STORE_ID && !env.BLOB_READ_WRITE_TOKEN) {
+  if (!blobStoreConfigured()) {
     throw new Error(
-      "Installation secrets are unavailable. Connect a private Vercel Blob store or set both BETTER_AUTH_SECRET and SECRET_ENCRYPTION_KEY."
+      "Installation secrets are unavailable. Configure BLUD_BLOB_DIR or set both BETTER_AUTH_SECRET and SECRET_ENCRYPTION_KEY."
     );
   }
   const pathname = installationSecretsPathname();
@@ -54,7 +54,7 @@ async function resolveInstallationSecrets() {
   }
   if (configured) {
     throw new Error(
-      "A partial installation-secret override requires an existing private Blob secret record."
+      "A partial installation-secret override requires an existing private secret record."
     );
   }
 
@@ -99,10 +99,10 @@ async function readInstallationSecrets(pathname: string) {
   });
   if (!result) return undefined;
   if (result.statusCode !== 200) {
-    throw new Error("The installation secrets Blob returned no content.");
+    throw new Error("The installation secrets store returned no content.");
   }
   if (result.blob.size > maximumInstallationSecretsBytes) {
-    throw new Error("The installation secrets Blob is unexpectedly large.");
+    throw new Error("The installation secrets object is unexpectedly large.");
   }
   const value: unknown = await new Response(result.stream).json();
   return installationSecretsSchema.parse(value);
@@ -110,7 +110,7 @@ async function readInstallationSecrets(pathname: string) {
 
 function installationSecretsPathname() {
   const scope = createHash("sha256")
-    .update(env.VERCEL_PROJECT_ID ?? "standalone")
+    .update("standalone")
     .digest("hex")
     .slice(0, 32);
   return `blud/system/${scope}/installation-secrets.v1.json`;

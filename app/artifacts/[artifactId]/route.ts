@@ -1,4 +1,4 @@
-import { get } from "@vercel/blob";
+import { blobStoreConfigured, get } from "@shared/storage/blob-store";
 import { z } from "zod";
 import { getAuthSession } from "@db/services/auth/session";
 import { readReadyBrowserImageArtifact } from "@db/services/browser-images";
@@ -47,7 +47,7 @@ async function openArtifact(
   const filename = artifact?.filename;
   const mediaType = artifact?.mediaType;
   if (!artifact || !byteSize || !filename || !mediaType) return undefined;
-  if (!env.BLOB_STORE_ID && !env.BLOB_READ_WRITE_TOKEN) return undefined;
+  if (!blobStoreConfigured()) return undefined;
   const result = await get(artifact.storagePathname, {
     access: "private",
     abortSignal: options.signal,

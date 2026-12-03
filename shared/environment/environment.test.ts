@@ -150,14 +150,12 @@ describe("environment", () => {
     );
   });
 
-  it("accepts Vercel OIDC Blob storage without a static token", async () => {
-    vi.stubEnv("BLOB_READ_WRITE_TOKEN", "");
-    vi.stubEnv("BLOB_STORE_ID", "store_blud");
+  it("accepts a local blob directory", async () => {
+    vi.stubEnv("BLUD_BLOB_DIR", "/var/lib/blud/blobs");
 
     const { env } = await import("@shared/environment");
 
-    expect(env.BLOB_READ_WRITE_TOKEN).toBeUndefined();
-    expect(env.BLOB_STORE_ID).toBe("store_blud");
+    expect(env.BLUD_BLOB_DIR).toBe("/var/lib/blud/blobs");
   });
 
   it.each([

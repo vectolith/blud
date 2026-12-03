@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { get, put } from "@vercel/blob";
+import type { get, put } from "@shared/storage/blob-store";
 import { z } from "zod";
 import type { InstallationSecrets } from "@db/services/installation-secrets";
 
@@ -8,7 +8,8 @@ const mocks = vi.hoisted(() => ({
   put: vi.fn<typeof put>(),
 }));
 
-vi.mock("@vercel/blob", () => ({
+vi.mock("@shared/storage/blob-store", () => ({
+  blobStoreConfigured: () => true,
   get: mocks.get,
   put: mocks.put,
 }));
@@ -33,13 +34,11 @@ describe("installation secrets", () => {
   it("atomically creates and caches independent secrets in private Blob", async () => {
     mocks.get.mockResolvedValue(null);
     mocks.put.mockResolvedValue({
-      contentDisposition: "attachment",
       contentType: "application/json",
-      downloadUrl:
-        "https://store.private.blob.vercel-storage.com/blud/system/installation-secrets.v1.json?download=1",
-      etag: "etag-created",
+      etag: '"etag-created"',
       pathname: "blud/system/installation-secrets.v1.json",
-      url: "https://store.private.blob.vercel-storage.com/blud/system/installation-secrets.v1.json",
+      size: 128,
+      url: "blud/system/installation-secrets.v1.json",
     });
 
     const getInstallationSecrets = await loadInstallationSecrets();
@@ -141,13 +140,11 @@ describe("installation secrets", () => {
       .mockRejectedValueOnce(new Error("Blob temporarily unavailable"))
       .mockResolvedValueOnce(null);
     mocks.put.mockResolvedValue({
-      contentDisposition: "attachment",
       contentType: "application/json",
-      downloadUrl:
-        "https://store.private.blob.vercel-storage.com/installation-secrets.json?download=1",
-      etag: "etag-retry",
+      etag: '"etag-retry"',
       pathname: "installation-secrets.json",
-      url: "https://store.private.blob.vercel-storage.com/installation-secrets.json",
+      size: 128,
+      url: "installation-secrets.json",
     });
 
     const getInstallationSecrets = await loadInstallationSecrets();
@@ -188,18 +185,10 @@ function blobResult(value: InstallationSecretsFixture) {
   if (!stream) throw new Error("Expected a response body.");
   return {
     blob: {
-      cacheControl: "public, max-age=31536000",
-      contentDisposition: "attachment",
       contentType: "application/json",
-      downloadUrl:
-        "https://store.private.blob.vercel-storage.com/blud/system/installation-secrets.v1.json?download=1",
-      etag: "etag-winner",
-      pathname: "blud/system/installation-secrets.v1.json",
+      etag: '"etag-winner"',
       size: Buffer.byteLength(body),
-      uploadedAt: new Date("2026-08-31T00:00:00.000Z"),
-      url: "https://store.private.blob.vercel-storage.com/blud/system/installation-secrets.v1.json",
     },
-    headers: new Headers(),
     statusCode: 200 as const,
     stream,
   };

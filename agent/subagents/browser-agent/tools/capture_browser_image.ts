@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { del, put } from "@vercel/blob";
+import { blobStoreConfigured, del, put } from "@shared/storage/blob-store";
 import { defineTool, toolOutput } from "eve/tools";
 import { z } from "zod";
 import { requireWorkerScope } from "@agent/subagents/browser-agent/lib/access";
@@ -298,7 +298,7 @@ async function persistCapturedImage(
     throw new Error("The captured resource is not a supported browser image.");
   const contentHash = createHash("sha256").update(input.bytes).digest("hex");
   const storagePathname = `${reservation.storagePathname}/${contentHash}`;
-  if (!env.BLOB_STORE_ID && !env.BLOB_READ_WRITE_TOKEN) {
+  if (!blobStoreConfigured()) {
     throw new Error("Browser image storage is not configured.");
   }
 
