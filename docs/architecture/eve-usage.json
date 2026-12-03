@@ -1,0 +1,226 @@
+{
+  "eveVersion": "1.0.0-rc.1",
+  "importStatements": 153,
+  "files": 107,
+  "modules": [
+    {
+      "specifier": "eve/tools",
+      "imports": 38,
+      "files": 36,
+      "symbols": [
+        "*",
+        "AgentMessageResult",
+        "AgentResponse",
+        "AgentSendOptions",
+        "AgentSession",
+        "defineDynamic",
+        "defineTool",
+        "defineWorkflowTool",
+        "disableTool",
+        "DynamicContext",
+        "DynamicToolResult",
+        "ToolContext",
+        "ToolDefinition",
+        "toolOutput",
+        "toolOutputPart",
+        "WorkflowServeCall",
+        "WorkflowServeContext"
+      ]
+    },
+    {
+      "specifier": "eve/events",
+      "imports": 21,
+      "files": 21,
+      "symbols": [
+        "Answer",
+        "APPROVE_OPTION_ID",
+        "call",
+        "CallOutcome",
+        "CallRequested",
+        "calls",
+        "CallSettled",
+        "ContentCompleted",
+        "deliveries",
+        "DeliveryConsumed",
+        "DENY_OPTION_ID",
+        "emptySessionView",
+        "Fact",
+        "foldEvents",
+        "interaction",
+        "Interaction",
+        "JsonObject",
+        "JsonValue",
+        "openInteractions",
+        "ReceivedEvent",
+        "reply",
+        "SessionView",
+        "turns",
+        "TurnSettled",
+        "usage",
+        "UserPart"
+      ]
+    },
+    {
+      "specifier": "eve/evals",
+      "imports": 15,
+      "files": 15,
+      "symbols": [
+        "defineEval",
+        "defineEvalConfig",
+        "EveEvalContext",
+        "EveEvalLiveTurn",
+        "EveEvalResult",
+        "EveEvalRunSummary",
+        "EveEvalTurn"
+      ]
+    },
+    {
+      "specifier": "eve/hooks",
+      "imports": 12,
+      "files": 11,
+      "symbols": ["defineHook", "HookContext", "HookEvent"]
+    },
+    {
+      "specifier": "eve/evals/expect",
+      "imports": 10,
+      "files": 10,
+      "symbols": ["equals", "includes", "satisfies"]
+    },
+    {
+      "specifier": "eve",
+      "imports": 8,
+      "files": 8,
+      "symbols": [
+        "*",
+        "defineAgent",
+        "defineDynamic",
+        "DynamicContext",
+        "DynamicSentinel"
+      ]
+    },
+    {
+      "specifier": "eve/client",
+      "imports": 8,
+      "files": 8,
+      "symbols": [
+        "parseAnswers",
+        "SessionEvent",
+        "SessionNotActiveError",
+        "SessionStreamEvent"
+      ]
+    },
+    {
+      "specifier": "eve/channels",
+      "imports": 7,
+      "files": 7,
+      "symbols": [
+        "AttachSessionFn",
+        "AudienceContext",
+        "ChannelEventContext",
+        "ChannelResolveSession",
+        "ChannelSource",
+        "defineChannel",
+        "POST",
+        "RouteHandlerArgs"
+      ]
+    },
+    {
+      "specifier": "eve/memory",
+      "imports": 6,
+      "files": 6,
+      "symbols": [
+        "defineMemory",
+        "defineMemoryProvider",
+        "MemoryOperationContext",
+        "MemoryProvider",
+        "MemoryRecallHandler",
+        "MemoryScopeContext",
+        "MemoryToolsContext",
+        "MemoryTurnStartedContext"
+      ]
+    },
+    {
+      "specifier": "eve/context",
+      "imports": 6,
+      "files": 6,
+      "symbols": ["defineState", "SessionAuthContext", "SessionContext"]
+    },
+    {
+      "specifier": "eve/instructions",
+      "imports": 5,
+      "files": 5,
+      "symbols": ["*", "defineDynamic", "defineInstructions"]
+    },
+    {
+      "specifier": "eve/schedules",
+      "imports": 3,
+      "files": 3,
+      "symbols": ["defineSchedule", "ScheduleHandlerArgs", "ScheduleToFn"]
+    },
+    {
+      "specifier": "eve/channels/eve",
+      "imports": 2,
+      "files": 2,
+      "symbols": ["eveChannel", "EveChannelConfig"]
+    },
+    {
+      "specifier": "eve/channels/auth",
+      "imports": 2,
+      "files": 2,
+      "symbols": [
+        "ForbiddenError",
+        "localDev",
+        "routeAuth",
+        "UnauthenticatedError",
+        "vercelOidc"
+      ]
+    },
+    {
+      "specifier": "eve/instrumentation/otel",
+      "imports": 2,
+      "files": 2,
+      "symbols": ["otel", "otelIntegration"]
+    },
+    {
+      "specifier": "eve/connections",
+      "imports": 2,
+      "files": 2,
+      "symbols": [
+        "ConnectionAuthorizationFailedError",
+        "ConnectionAuthorizationRequiredError",
+        "ConnectionPrincipal",
+        "defineInteractiveAuthorization"
+      ]
+    },
+    {
+      "specifier": "eve/sessions",
+      "imports": 2,
+      "files": 2,
+      "symbols": ["Delivery", "Session", "SessionNotActiveError"]
+    },
+    {
+      "specifier": "eve/memory/file",
+      "imports": 1,
+      "files": 1,
+      "symbols": ["fileMemory"]
+    },
+    {
+      "specifier": "eve/tools/web_search",
+      "imports": 1,
+      "files": 1,
+      "symbols": ["webSearch"]
+    },
+    {
+      "specifier": "eve/evals/reporters",
+      "imports": 1,
+      "files": 1,
+      "symbols": ["EvalReporter"]
+    },
+    {
+      "specifier": "eve/next",
+      "imports": 1,
+      "files": 1,
+      "symbols": ["withEve"]
+    }
+  ]
+}

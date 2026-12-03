@@ -130,7 +130,7 @@ describe("installation secrets", () => {
     const getInstallationSecrets = await loadInstallationSecrets();
 
     await expect(getInstallationSecrets()).rejects.toThrow(
-      "A partial installation-secret override requires an existing private Blob secret record."
+      "A partial installation-secret override requires an existing private secret record."
     );
     expect(mocks.put).not.toHaveBeenCalled();
   });

@@ -44,6 +44,7 @@ describe("source layout", () => {
       "runtime",
       "schedules",
       "slack",
+      "storage",
       "user-profile",
       "vault",
       "workstreams",
