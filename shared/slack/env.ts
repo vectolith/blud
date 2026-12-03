@@ -35,3 +35,7 @@ export function slackOwnerUserId(): string | undefined {
 export function slackAgentChannelId(): string | undefined {
   return readString("SLACK_AGENT_CHANNEL_ID");
 }
+
+export function slackDedupeDir(): string | undefined {
+  return readString("BLUD_SLACK_DEDUPE_DIR");
+}

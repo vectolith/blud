@@ -20,7 +20,7 @@ The active key is configured with:
    }
    ```
 
-4. Do not replace `BETTER_AUTH_SECRET` as part of an encryption-key rotation. Configure it alongside the new `SECRET_ENCRYPTION_KEY` in every process.
+4. Do not replace `BETTER_AUTH_SECRET` as part of an encryption-key rotation. When only `SECRET_ENCRYPTION_KEY` is overridden, BLUD reads the existing private installation-secret record and overlays the new encryption key.
 5. Wait until all old application instances have drained. Run the one-off maintenance command against the production database:
 
    ```sh

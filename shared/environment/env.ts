@@ -102,22 +102,9 @@ export const env = createEnv({
     DATABASE_URL: databaseUrlSchema,
     KERNEL_API_KEY: requiredValue,
     BLUD_INTERNAL_KEY: z.string().min(32).optional(),
-    BLUD_JOBS_DIR: requiredValue.optional(),
-    BLUD_SLACK_DEDUPE_DIR: requiredValue.optional(),
-    BLUD_RUNTIME_BASE_URL: z.url().optional(),
-    BLUD_RUNTIME_API_KEY: requiredValue.optional(),
-    BLUD_RUNTIME_MODEL: requiredValue.optional(),
-    BLUD_BROWSER_MODEL: requiredValue.optional(),
-    BLUD_EVAL_JUDGE_BASE_URL: z.url().optional(),
-    BLUD_EVAL_JUDGE_MODEL: requiredValue.optional(),
-    BLUD_EVAL_JUDGE_API_KEY: requiredValue.optional(),
-    BLUD_RUNTIME_CONTEXT_WINDOW_TOKENS: z.coerce
-      .number()
-      .int()
-      .positive()
-      .optional(),
 
-    // Installation secrets have local defaults; deployments must set both.
+    // Optional overrides with local defaults. Vercel deployments provision
+    // installation secrets in their connected private Blob store.
     BETTER_AUTH_SECRET: installationSecretWithLocalDefault(
       betterAuthSecretSchema,
       "blud-local-auth-development-secret"
@@ -135,12 +122,9 @@ export const env = createEnv({
     SECRET_ENCRYPTION_KEYRING: secretEncryptionKeyringSchema,
 
     // Optional
-    BROWSER_IMAGE_MIGRATION_BLOB_STORE_ID: requiredValue.optional(),
-    BROWSER_IMAGE_MIGRATION_BLOB_TOKEN: requiredValue.optional(),
-    PROFILE_MEMORY_MIGRATION_BLOB_STORE_ID: requiredValue.optional(),
-    PROFILE_MEMORY_MIGRATION_BLOB_TOKEN: requiredValue.optional(),
-    GOOGLE_OAUTH_CLIENT_ID: requiredValue.optional(),
-    GOOGLE_OAUTH_CLIENT_SECRET: requiredValue.optional(),
+    BLOB_READ_WRITE_TOKEN: requiredValue.optional(),
+    BLOB_STORE_ID: requiredValue.optional(),
+    GOOGLE_CONNECTOR_UID: requiredValue.default("google/blud"),
     BLUD_ALLOW_LOCAL_PHONE_AUTH_BYPASS: z.enum(["true", "false"]).optional(),
     GITHUB_APP_CLIENT_ID: requiredValue.optional(),
     GITHUB_APP_CLIENT_SECRET: requiredValue.optional(),
@@ -154,7 +138,11 @@ export const env = createEnv({
     NODE_ENV: z
       .enum(["development", "production", "test"])
       .default("production"),
+    VERCEL_BRANCH_URL: requiredValue.optional(),
     VERCEL_ENV: z.enum(["production", "preview", "development"]).optional(),
+    VERCEL_PROJECT_ID: requiredValue.optional(),
+    VERCEL_PROJECT_PRODUCTION_URL: requiredValue.optional(),
+    VERCEL_URL: requiredValue.optional(),
   },
   experimental__runtimeEnv: {},
   emptyStringAsUndefined: true,

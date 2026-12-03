@@ -28,7 +28,6 @@ describe("browser image contracts", () => {
     expect(isBrowserImageArtifactUrl("https://example.com/image.png")).toBe(
       false
     );
-    expect(isBrowserImageArtifactUrl("/artifacts/%invalid")).toBe(false);
     expect(
       browserImageArtifactReferenceSchema.safeParse({
         ...artifact,

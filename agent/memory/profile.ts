@@ -1,33 +1,21 @@
 import { defineMemory } from "eve/memory";
-import {
-  fileMemory,
-  MemoryDocumentConflictError,
-  type MemoryDocumentBackend,
-} from "eve/memory/file";
+import { fileMemory } from "eve/memory/file";
+import { vercelBlob } from "eve/memory/file/vercel";
 import {
   preserveProfileMemoryCancellation,
+  resolveProfileMemoryBackend,
   resolveProfileMemoryScope,
 } from "../lib/profile-memory";
-import {
-  profileMemoryBackend,
-  ProfileMemoryConflictError,
-} from "@db/services/profile-memory";
+import { env } from "@shared/environment";
 
-const backend: MemoryDocumentBackend = {
-  read: profileMemoryBackend.read,
-  async write(input) {
-    try {
-      return await profileMemoryBackend.write(input);
-    } catch (error) {
-      if (error instanceof ProfileMemoryConflictError) {
-        throw new MemoryDocumentConflictError(input.key);
-      }
-      throw error;
-    }
-  },
-};
-
-const provider = preserveProfileMemoryCancellation(fileMemory({ backend }));
+const backend = resolveProfileMemoryBackend(env);
+const provider = preserveProfileMemoryCancellation(
+  backend.kind === "vercel-blob"
+    ? fileMemory({
+        backend: vercelBlob(backend.options),
+      })
+    : fileMemory()
+);
 
 export default defineMemory({
   description: "Remember stable facts and preferences about the current user.",

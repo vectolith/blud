@@ -1,7 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import type { AccessScope } from "@shared/identity/access-scope";
 import { db, settings } from "@db";
-import { env } from "@shared/environment";
 
 const gatewayModelKey = "gateway_model";
 const defaultGatewayModel = "openai/gpt-6.1-sol-fast";
@@ -21,11 +20,7 @@ async function readGatewayModel(scope: AccessScope) {
 }
 
 export async function getGatewayModel(scope: AccessScope) {
-  return (
-    (await readGatewayModel(scope)) ??
-    env.BLUD_RUNTIME_MODEL ??
-    defaultGatewayModel
-  );
+  return (await readGatewayModel(scope)) ?? defaultGatewayModel;
 }
 
 export async function selectGatewayModel(scope: AccessScope, modelId: string) {

@@ -6,27 +6,13 @@ import type {
 import type { Delivery } from "eve/sessions";
 import { describe, expect, it, vi } from "vitest";
 import scheduledRunChannel from "@agent/channels/scheduled-run";
-import { authorizeScheduledRunRequest } from "@agent/lib/schedules/request";
 
 const scheduledRunPaths = [
-  "/eve/v1/scheduled-run/report",
-  "/eve/v1/scheduled-run/respond",
+  "/internal/scheduled-run/report",
+  "/internal/scheduled-run/respond",
 ] as const;
 
 describe("scheduled run channel authentication", () => {
-  it.each([
-    ["Bearer incorrect", 401],
-    ["Basic test-internal-key-0123456789abcdefghijklmnop", 401],
-    ["Bearer test-internal-key-0123456789abcdefghijklmnop", null],
-  ])("validates the callback credential %s", (authorization, status) => {
-    const response = authorizeScheduledRunRequest(
-      new Request("https://assistant.example", {
-        headers: { authorization },
-      })
-    );
-    expect(response?.status ?? null).toBe(status);
-  });
-
   for (const path of scheduledRunPaths) {
     it(`rejects an unauthenticated request to ${path}`, async () => {
       const route = scheduledRunChannel.routes.find(
@@ -116,7 +102,6 @@ function unexpectedRouteContext() {
   return {
     attachSession: unexpectedRouteRequest,
     describe: unexpectedRouteRequest,
-    experimental: { subscriptions: { emit: unexpectedRouteRequest } },
     from: unexpectedRouteRequest,
     invokeTool: unexpectedRouteRequest,
     listSkillFiles: unexpectedRouteRequest,

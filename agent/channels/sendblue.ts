@@ -37,7 +37,7 @@ function readSecret(request: Request): string | null {
 
 export default defineChannel({
   routes: [
-    POST("/eve/v1/sendblue/webhook", async (request, { from }) => {
+    POST("/sendblue/webhook", async (request, { from }) => {
       const decision = verifySendblueWebhook({
         configuredSecret: env.SENDBLUE_WEBHOOK_SECRET,
         providedSecret: readSecret(request),

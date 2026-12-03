@@ -43,12 +43,7 @@ export function browserImageArtifactUrl(id: string) {
 export function isBrowserImageArtifactUrl(value: string) {
   const parsed = /^\/artifacts\/([^/]+)$/u.exec(value);
   if (!parsed?.[1]) return false;
-  try {
-    return z.uuid().safeParse(decodeURIComponent(parsed[1])).success;
-  } catch (error) {
-    if (error instanceof URIError) return false;
-    throw error;
-  }
+  return z.uuid().safeParse(decodeURIComponent(parsed[1])).success;
 }
 
 export function sniffBrowserImageMediaType(bytes: Uint8Array) {

@@ -1,6 +1,5 @@
 import { relations, sql } from "drizzle-orm";
-import type { z } from "zod";
-import type { scheduledInputRequestSchema } from "@shared/schedules/input";
+import type { Interaction } from "eve/events";
 import {
   check,
   foreignKey,
@@ -130,7 +129,7 @@ export const scheduledAgentRuns = pgTable(
     // Retained for installations still serving pre-1.0 sessions. New runs do not defer by turn.
     deferredCompletionTurnId: text("deferred_completion_turn_id"),
     pendingInputRequests: jsonb("pending_input_requests").$type<
-      readonly z.infer<typeof scheduledInputRequestSchema>[]
+      readonly Interaction[]
     >(),
     outcome: jsonb("outcome"),
     reportStatus: text("report_status", {

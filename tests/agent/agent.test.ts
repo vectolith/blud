@@ -50,10 +50,7 @@ describe("root agent model resolution", () => {
       userId: "user-1",
       workspaceId: "workspace-1",
     });
-    expect(model).toMatchObject({
-      model: { modelId: "openai/gpt-5.6-sol-fast" },
-      modelContextWindowTokens: 64_000,
-    });
+    expect(model).toBe("openai/gpt-5.6-sol-fast");
   });
 
   it("rejects a scheduled worker after its lease is replaced", async () => {

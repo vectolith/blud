@@ -6,8 +6,6 @@ import {
   browserImageArtifactUrl,
   browserImageMediaTypeSchema,
   browserImageSourceKindSchema,
-  maximumBrowserImageBytes,
-  sniffBrowserImageMediaType,
   type BrowserImageArtifactReference,
 } from "@shared/browser/artifact";
 import { browserImageArtifacts, db } from "@db";
@@ -81,32 +79,24 @@ export async function finalizeBrowserImageArtifact(
   scope: AccessScope,
   reservation: BrowserImageArtifactReservation,
   input: {
-    readonly bytes: Uint8Array;
+    readonly byteSize: number;
+    readonly contentHash: string;
     readonly filename: string;
     readonly mediaType: string;
     readonly sourceKind: string;
+    readonly storagePathname: string;
   }
 ) {
-  if (
-    input.bytes.byteLength === 0 ||
-    input.bytes.byteLength > maximumBrowserImageBytes ||
-    sniffBrowserImageMediaType(input.bytes) !== input.mediaType
-  ) {
-    throw new Error("The browser image has invalid content or size.");
-  }
-  const contentHash = createHash("sha256").update(input.bytes).digest("hex");
-  const storagePathname = `${reservation.storagePathname}/${contentHash}`;
   const rows = await db
     .update(browserImageArtifacts)
     .set({
-      byteSize: input.bytes.byteLength,
-      content: Buffer.from(input.bytes),
-      contentHash,
+      byteSize: input.byteSize,
+      contentHash: input.contentHash,
       filename: input.filename,
       mediaType: browserImageMediaTypeSchema.parse(input.mediaType),
       sourceKind: browserImageSourceKindSchema.parse(input.sourceKind),
       status: "ready",
-      storagePathname,
+      storagePathname: input.storagePathname,
     })
     .where(
       and(

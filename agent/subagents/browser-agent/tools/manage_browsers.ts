@@ -76,8 +76,7 @@ const manageBrowsers = defineTool({
                 save_changes: input.save_changes ?? false,
               },
               start_url: input.start_url,
-              captcha_solver: { enabled: true },
-              proxy: { mode: "default" },
+              stealth: true,
               telemetry: {
                 browser: { page: { enabled: true } },
                 enabled: true,

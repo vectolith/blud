@@ -101,11 +101,9 @@ try {
       if (process.platform === "win32") child.kill(signal);
       else process.kill(-child.pid, signal);
     } catch (error) {
-      if (!(
-        error instanceof Error &&
-        "code" in error &&
-        error.code === "ESRCH"
-      ))
+      if (
+        !(error instanceof Error && "code" in error && error.code === "ESRCH")
+      )
         throw error;
     }
   }

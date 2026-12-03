@@ -25,9 +25,7 @@ const fillFields = vi.spyOn(Autofill, "fillKernelPaymentFields");
 const token = vi.spyOn(context, "getToken");
 const requireAuth = vi.spyOn(context, "requireAuth");
 
-function approvedRequest(): Omit<SpendRequest, "expires_at"> & {
-  expires_at: number;
-} {
+function approvedRequest(): SpendRequest {
   return {
     id: input.spendRequestId,
     status: "approved",

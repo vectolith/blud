@@ -1,1 +1,0 @@
-ALTER TABLE "browser_image_artifacts" ADD COLUMN "content" "bytea";

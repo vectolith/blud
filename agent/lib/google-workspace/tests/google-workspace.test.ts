@@ -1,17 +1,37 @@
 import { describe, expect, it } from "vitest";
 import { parseCalendarAvailability } from "@agent/lib/google-workspace/calendar";
+import { googleWorkspaceAuthOptions } from "@agent/lib/google-workspace/client";
 import { gmailUpdateLabels } from "@agent/lib/google-workspace/gmail";
 import { calendarCreateEvent } from "@agent/tools/calendar";
 import { gmailSend, gmailUpdate } from "@agent/tools/gmail";
-import { googleWorkspaceScopes } from "@shared/google-workspace/connection";
+import {
+  googleWorkspaceScopes,
+  googleWorkspaceSubject,
+  googleWorkspaceTokenParams,
+} from "@shared/google-workspace/connection";
+
+const userId = "better-auth:user-123";
 
 describe("Google Workspace", () => {
   it("uses one explicit least-privilege scope set", () => {
     expect(googleWorkspaceScopes).not.toContain("*");
     expect(googleWorkspaceScopes).not.toContain("https://mail.google.com/");
-    expect(googleWorkspaceScopes).toContain(
-      "https://www.googleapis.com/auth/gmail.send"
-    );
+    expect(googleWorkspaceTokenParams(userId)).toEqual({
+      scopes: [...googleWorkspaceScopes],
+      subject: googleWorkspaceSubject(userId),
+    });
+    expect(googleWorkspaceAuthOptions.tokenParams).toEqual({
+      scopes: [...googleWorkspaceScopes],
+    });
+    expect(googleWorkspaceAuthOptions.validate).toBe(true);
+  });
+
+  it("uses a user-scoped connector subject", () => {
+    expect(googleWorkspaceSubject(userId)).toEqual({
+      id: userId,
+      issuer: "blud",
+      type: "user",
+    });
   });
 
   it("maps reversible Gmail actions and permits requested writes without a tool approval", () => {
