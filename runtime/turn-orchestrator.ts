@@ -15,7 +15,7 @@ export interface NativeModelTurn { readonly content?: string; readonly toolCalls
 export interface NativeTurnModel {
   generate(input: { readonly messages: ReadonlyArray<NativeTurnMessage>; readonly tools: ReadonlyArray<{ name: string; description: string }>; readonly signal: AbortSignal }): Promise<NativeModelTurn>;
 }
-export interface NativeTurnRequest { readonly sessionId: string; readonly workspaceId: string; readonly userId: string; readonly message: string; readonly signal: AbortSignal; readonly maxToolRounds?: number }
+export interface NativeTurnRequest { readonly taskId?: string; readonly sessionId: string; readonly workspaceId: string; readonly userId: string; readonly message: string; readonly signal: AbortSignal; readonly maxToolRounds?: number }
 export interface NativeTurnDependencies { readonly store: NativeTurnStore; readonly model: NativeTurnModel; readonly tools: NativeToolRegistry; readonly context: Omit<NativeToolContext, "sessionId" | "signal"> }
 const id = () => globalThis.crypto.randomUUID();
 function assertNotAborted(signal: AbortSignal) { if (signal.aborted) throw signal.reason ?? new Error("Turn aborted."); }
@@ -71,7 +71,7 @@ export async function runNativeTurn(deps: NativeTurnDependencies, request: Nativ
       assertNotAborted(request.signal);
       let result: string;
       try {
-        const value = await deps.tools.invoke({ name: call.name, input: call.input, context: { ...deps.context, sessionId: request.sessionId, signal: request.signal } });
+        const value = await deps.tools.invoke({ name: call.name, input: call.input, context: { ...deps.context, sessionId: request.sessionId, signal: request.signal, ...(request.taskId ? { idempotencyKey: `${request.taskId}:${call.id}` } : {}) } });
         result = JSON.stringify(value) ?? String(value);
       } catch (error) {
         result = JSON.stringify({ error: error instanceof Error ? error.message : String(error) });
