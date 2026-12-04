@@ -27,7 +27,7 @@ export async function runNativeTurn(deps: NativeTurnDependencies, request: Nativ
   const rounds = request.maxToolRounds ?? 8;
   if (!Number.isInteger(rounds) || rounds < 0 || rounds > 32) throw new Error("Invalid tool-round limit.");
   assertNotAborted(request.signal);
-  const userMessage: NativeTurnMessage = { role: "user", content: request.message, id: id(), createdAt: Date.now() };
+  const userMessage: NativeTurnMessage = { role: "user", content: request.message, id: request.taskId ?? id(), createdAt: Date.now() };
   await deps.store.append(request.sessionId, request.workspaceId, userMessage);
   let messages = [...(await deps.store.read(request.sessionId, request.workspaceId))];
   for (let round = 0; round <= rounds; round++) {
