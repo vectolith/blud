@@ -63,7 +63,7 @@ describe("auth proxy matcher", () => {
 
   it("leaves scheduled-run authorization to the Eve channel", async () => {
     const response = await proxy(
-      new NextRequest("https://example.com/eve/v1/scheduled-run/report")
+      new NextRequest("https://example.com/internal/scheduled-run/start")
     );
 
     expect(response.headers.get("x-middleware-next")).toBe("1");

@@ -1,14 +1,16 @@
-import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { and, eq, gt } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@db";
 import {
   integrationActionGrants,
+  integrationAuthorizationAttempts,
   integrationConnectionScopes,
   integrationConnections,
   integrationCredentials,
 } from "@db/schema";
 import {
+  authorizationAttemptAad,
   decryptCredential,
   encryptCredential,
   integrationCredentialAad,
@@ -20,33 +22,133 @@ import {
   revokeGitHubGrant,
   type GitHubUserAccessToken,
 } from "../../../integrations/github/oauth";
-import {
-  consumeAuthorizationAttempt,
-  createAuthorizationAttempt,
-  failAuthorizationAttempt,
-} from "./authorization";
+
+const attemptLifetimeMs = 10 * 60 * 1000;
+
+export interface GitHubAuthorizationAttempt {
+  readonly id: string;
+  readonly redirectUri: string;
+  readonly codeVerifier: string;
+}
+
+export function createGitHubPkcePair() {
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  return { verifier, challenge };
+}
 
 export async function createGitHubAuthorizationAttempt(input: {
   ownerUserId: string;
   redirectUri: string;
   keyring: CredentialKeyring;
 }) {
-  return createAuthorizationAttempt({ ...input, providerKey: "github" });
+  const id = randomUUID();
+  const state = randomBytes(32).toString("base64url");
+  const { verifier, challenge } = createGitHubPkcePair();
+  const encryptedVerifier = encryptCredential(
+    verifier,
+    input.keyring,
+    authorizationAttemptAad(input.ownerUserId, id)
+  );
+
+  await db.insert(integrationAuthorizationAttempts).values({
+    id,
+    ownerUserId: input.ownerUserId,
+    providerKey: "github",
+    stateHash: createHash("sha256").update(state).digest("hex"),
+    pkceVerifierCiphertext: encryptedVerifier.ciphertext,
+    pkceVerifierIv: encryptedVerifier.iv,
+    pkceVerifierAuthTag: encryptedVerifier.authTag,
+    keyVersion: encryptedVerifier.keyVersion,
+    redirectUri: input.redirectUri,
+    status: "pending",
+    expiresAt: new Date(Date.now() + attemptLifetimeMs),
+  });
+
+  return { state, codeChallenge: challenge };
 }
 
 export async function consumeGitHubAuthorizationAttempt(input: {
   ownerUserId: string;
   state: string;
   keyring: CredentialKeyring;
-}) {
-  return consumeAuthorizationAttempt({ ...input, providerKey: "github" });
+}): Promise<GitHubAuthorizationAttempt | null> {
+  if (input.state.length < 32 || input.state.length > 128) return null;
+
+  const stateHash = createHash("sha256").update(input.state).digest("hex");
+  const now = new Date();
+  const [attempt] = await db
+    .update(integrationAuthorizationAttempts)
+    .set({ status: "completed", consumedAt: now })
+    .where(
+      and(
+        eq(integrationAuthorizationAttempts.ownerUserId, input.ownerUserId),
+        eq(integrationAuthorizationAttempts.providerKey, "github"),
+        eq(integrationAuthorizationAttempts.stateHash, stateHash),
+        eq(integrationAuthorizationAttempts.status, "pending"),
+        gt(integrationAuthorizationAttempts.expiresAt, now)
+      )
+    )
+    .returning({
+      id: integrationAuthorizationAttempts.id,
+      redirectUri: integrationAuthorizationAttempts.redirectUri,
+      ciphertext: integrationAuthorizationAttempts.pkceVerifierCiphertext,
+      iv: integrationAuthorizationAttempts.pkceVerifierIv,
+      authTag: integrationAuthorizationAttempts.pkceVerifierAuthTag,
+      keyVersion: integrationAuthorizationAttempts.keyVersion,
+    });
+
+  if (!attempt) return null;
+
+  let codeVerifier: string;
+  try {
+    codeVerifier = decryptCredential(
+      {
+        algorithm: "aes-256-gcm",
+        ciphertext: attempt.ciphertext,
+        iv: attempt.iv,
+        authTag: attempt.authTag,
+        keyVersion: attempt.keyVersion,
+      },
+      input.keyring,
+      authorizationAttemptAad(input.ownerUserId, attempt.id)
+    );
+  } catch {
+    await db
+      .update(integrationAuthorizationAttempts)
+      .set({ status: "failed" })
+      .where(
+        and(
+          eq(integrationAuthorizationAttempts.id, attempt.id),
+          eq(integrationAuthorizationAttempts.ownerUserId, input.ownerUserId),
+          eq(integrationAuthorizationAttempts.status, "completed")
+        )
+      );
+    throw new Error("GitHub authorization attempt could not be decrypted.");
+  }
+
+  return {
+    id: attempt.id,
+    redirectUri: attempt.redirectUri,
+    codeVerifier,
+  };
 }
 
 export async function failGitHubAuthorizationAttempt(input: {
   ownerUserId: string;
   attemptId: string;
 }) {
-  await failAuthorizationAttempt({ ...input, providerKey: "github" });
+  await db
+    .update(integrationAuthorizationAttempts)
+    .set({ status: "failed" })
+    .where(
+      and(
+        eq(integrationAuthorizationAttempts.id, input.attemptId),
+        eq(integrationAuthorizationAttempts.ownerUserId, input.ownerUserId),
+        eq(integrationAuthorizationAttempts.providerKey, "github"),
+        eq(integrationAuthorizationAttempts.status, "completed")
+      )
+    );
 }
 
 export async function saveGitHubConnection(input: {

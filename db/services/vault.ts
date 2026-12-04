@@ -12,7 +12,11 @@ import {
 import type { AccessScope } from "@shared/identity/access-scope";
 import type { CredentialKeyring } from "../../integrations/credential-encryption";
 import { db, encryptedSecrets, vaultItems } from "@db";
-import { readEncryptedSecret } from "@db/services/secrets";
+import {
+  deleteEncryptedSecret,
+  readEncryptedSecret,
+  writeEncryptedSecret,
+} from "@db/services/secrets";
 import { ensureScope } from "@db/services/scope";
 import { getIntegrationCredentialKeyring } from "../../integrations/credential-keyring";
 import {
@@ -30,6 +34,8 @@ const vaultRecordSchema = z.object({
   updatedAt: z.string(),
 });
 
+type VaultRecord = z.infer<typeof vaultRecordSchema>;
+
 const selection = {
   account: vaultItems.account,
   createdAt: vaultItems.createdAt,
@@ -38,6 +44,15 @@ const selection = {
   label: vaultItems.label,
   updatedAt: vaultItems.updatedAt,
 };
+
+async function createVaultRecord(scope: AccessScope, record: VaultRecord) {
+  await db.insert(vaultItems).values({
+    ...record,
+    createdAt: new Date(record.createdAt),
+    updatedAt: new Date(record.updatedAt),
+    workspaceId: scope.workspaceId,
+  });
+}
 
 export async function listVaultItems(scope: AccessScope) {
   return vaultRecordSchema
@@ -79,28 +94,15 @@ export async function readVaultItem(scope: AccessScope, id: string) {
 }
 
 export async function deleteVaultItem(scope: AccessScope, id: string) {
-  return db.transaction(async (tx) => {
-    const rows = await tx
-      .delete(vaultItems)
-      .where(
-        and(
-          eq(vaultItems.workspaceId, scope.workspaceId),
-          eq(vaultItems.id, id)
-        )
-      )
-      .returning({ id: vaultItems.id });
-    if (rows.length === 0) return false;
-    await tx
-      .delete(encryptedSecrets)
-      .where(
-        and(
-          eq(encryptedSecrets.workspaceId, scope.workspaceId),
-          eq(encryptedSecrets.namespace, "vault"),
-          eq(encryptedSecrets.id, id)
-        )
-      );
-    return true;
-  });
+  const rows = await db
+    .delete(vaultItems)
+    .where(
+      and(eq(vaultItems.workspaceId, scope.workspaceId), eq(vaultItems.id, id))
+    )
+    .returning({ id: vaultItems.id });
+  if (rows.length === 0) return false;
+  await deleteEncryptedSecret(scope, id);
+  return true;
 }
 
 export async function saveVaultItem(
@@ -109,27 +111,22 @@ export async function saveVaultItem(
 ) {
   await ensureScope(scope);
   const id = randomUUID();
-  const now = new Date();
-  const keyring = await getIntegrationCredentialKeyring();
-  const encryptedValue = encryptVaultSecret(scope, id, input.secret, keyring);
-  await db.transaction(async (tx) => {
-    await tx.insert(encryptedSecrets).values({
-      encryptedValue,
-      id,
-      namespace: "vault",
-      updatedAt: now,
-      workspaceId: scope.workspaceId,
-    });
-    await tx.insert(vaultItems).values({
+  const now = new Date().toISOString();
+  await writeVaultSecret(scope, id, input.secret);
+
+  try {
+    await createVaultRecord(scope, {
       account: vaultAccountHint(input),
       createdAt: now,
       id,
       kind: input.kind,
       label: input.label,
       updatedAt: now,
-      workspaceId: scope.workspaceId,
     });
-  });
+  } catch (error) {
+    await deleteEncryptedSecret(scope, id);
+    throw error;
+  }
 }
 
 export async function readVaultSecret(
@@ -208,6 +205,15 @@ export async function rewrapVaultSecrets(
 
     return rewrapped;
   });
+}
+
+async function writeVaultSecret(scope: AccessScope, id: string, value: string) {
+  const keyring = await getIntegrationCredentialKeyring();
+  await writeEncryptedSecret(
+    scope,
+    id,
+    encryptVaultSecret(scope, id, value, keyring)
+  );
 }
 
 function vaultAccountHint(input: VaultCreateItem) {

@@ -5,9 +5,6 @@ import * as schema from "./schema";
 
 export * from "./schema";
 
-const pool = new Pool({
-  connectionString: env.DATABASE_URL,
-  connectionTimeoutMillis: 5_000,
-});
+const pool = new Pool({ connectionString: env.DATABASE_URL });
 
 export const db = drizzle({ client: pool, schema });

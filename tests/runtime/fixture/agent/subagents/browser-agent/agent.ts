@@ -6,5 +6,4 @@ export default defineAgent({
   tool: false,
   defaultTools: false,
   model: fixtureModel(true),
-  modelContextWindowTokens: 1_000_000,
 });

@@ -1,227 +1,84 @@
 # BLUD go-live runbook
 
-**Status: production readiness has not been established.** CI build success alone
-does not validate a production deployment, recovery, security, or operational
-readiness. Use this as a release checklist, not as confirmation that a deployment
-is ready.
+> **Release gate: BLOCKED.** This document is not deployment authorization. The native runtime is not integrated across every application entry point, legacy Eve/Vercel dependencies remain in the source tree, durable external-tool deduplication is not complete, and production verification has not passed.
 
-The current checkout is not ready for public end-user release. The browser
-workspace and chat support phone-based sign-in, which requires a configured
-messaging provider; email/social sign-in routes are disabled. The repository
-does not provide complete account management or export/deletion flows. These
-are product gaps, not deployment settings; hosting the current build does not
-resolve them.
+BLUD is an independent, self-hostable personal agent. Its core application, identity, memory, task execution, permissions, and persistence must remain owned by BLUD. The product must not require a proprietary hosting platform, hosted OIDC broker, vendor-specific blob service, or paid infrastructure to start and operate its core functions.
 
-The self-hosted path runs Next.js and Eve on your own Node host without a Vercel
-account. The optional legacy Blob import scripts use a Vercel SDK only to read
-old data. Eve still bundles integrations for Vercel, but BLUD does not select
-them for its model, workflow storage, sandbox, or deployment.
+## Release prerequisites
 
-## 1. Host and database
+All items require evidence on the exact release commit:
 
-Before deploying:
+- [ ] Native runtime is the production execution path for chat, messaging, scheduled work, browser subagents, and every other agent entry point.
+- [ ] Eve agent, channel, lifecycle, deployment, orchestration, CLI, runtime, and package dependencies are fully replaced with BLUD-owned implementations.
+- [ ] Vercel Connect/OIDC, deployment configuration, environment assumptions, Blob storage, and SDK dependencies are fully replaced with self-hostable, provider-neutral implementations.
+- [ ] PostgreSQL migrations pass from a clean database and from every supported prior schema.
+- [ ] Task leases, heartbeats, retries, cancellation, durable tool-invocation deduplication, and process-restart recovery pass integration tests against PostgreSQL.
+- [ ] Tool adapters pass stable idempotency keys to compatible providers and reconcile uncertain outcomes for non-idempotent external operations.
+- [ ] Outbox delivery is retry-safe and does not silently lose or duplicate externally visible events.
+- [ ] Workspace and principal authorization is tested across every task, tool, memory, artifact, and integration path.
+- [ ] Credential encryption, key rotation, backup/restore, and secret redaction are verified.
+- [ ] Model providers are optional adapters. BLUD starts with local/open-compatible inference or another explicitly configured provider; unconfigured model seats fail closed.
+- [ ] Browser, messaging, Google Workspace, Slack, and scheduling flows pass end-to-end tests against real provider contracts or documented local test environments.
+- [ ] Dependency audit is clean; lint, typecheck, formatting, unit/integration tests, and production build pass on supported Node versions.
 
-1. Provision a Node 24 or 26 host with Docker and a TLS reverse proxy.
-2. Provision PostgreSQL and configure pooled `DATABASE_URL` plus direct
-   `DATABASE_URL_UNPOOLED` for migrations.
-3. Configure and verify the required application secrets and provider credentials
-   in the host's secret manager.
-4. Apply migrations as a separate, controlled release step; do not rely on an
-   unverified build hook to mutate the production database.
-5. Run `pnpm build:self-hosted` and start the application with `pnpm start`
-   under a process supervisor. Next.js starts the Eve server on loopback port 4274. Set `EVE_NEXT_PRODUCTION_PORT` consistently at build and start if
-   that port is unavailable. Do not expose the Eve port to the public.
-6. Persist `.eve/.workflow-data`, run only one application process per state
-   directory, and back it up alongside PostgreSQL. Do not use the local world
-   with multiple replicas.
-7. Test deployment, rollback, backup, and restore procedures in staging.
+Latest observed CI: run #816 (GitHub Actions run `47327727540`) on commit `4418f88c8fe421202c4a52bd974b96e4c9354d11` failed on both Node 24 and Node 26 at `pnpm audit --prod --audit-level high`. Dependency installation succeeded, then the audit reported 95 vulnerabilities (15 low, 50 moderate, 24 high, 6 critical). Critical advisories include Next.js (at least 16.4.1; the separate `next/og` advisory requires at least 16.3.6), `proxy-addr` (at least 2.0.8), Better Auth (at least 1.7.7), and `cross-spawn` (at least 7.1.0). High-severity advisories also affect `fast-uri`, `undici`, `brace-expansion`, `source-map-js`, `sharp`, `@modelcontextprotocol/sdk`, `ws`, `dompurify`, `body-parser`, and `zod`. The checked-in manifest pins Next.js 16.3.3 and Better Auth 1.7.5, both within reported vulnerable ranges. Lint, typecheck, tests, and production build were skipped. The student-model CPU server was hardened on this commit with loopback-only unauthenticated binding, bearer authentication for remote binding, request-size and payload validation, serialized generation, and non-sensitive error responses; this change has not yet passed the downstream check suite because the audit gate still stops CI. Remediate the dependency graph and regenerate the lockfile with pnpm; do not suppress the audit or hand-edit lockfile resolutions.
 
-Set `PORT` in the process environment to change the Next.js listening port.
-For Slack Events API delivery, configure `SLACK_SIGNING_SECRET` and point the
-Slack app at `https://<your-origin>/api/slack/events`. The handler verifies
-Slack signatures before accepting requests; the supervised Slack worker must
-also run to process queued events.
+PR #45 rewrites the existing migration journal entries 0018–0022 (replacing `0018_daily_owl` through `0022_mature_vengeance` with native-runtime migrations) and removes the corresponding `0018_snapshot.json` through `0022_snapshot.json` files. This is not a safe append-only migration change: databases that have already applied the original migrations cannot be assumed to migrate correctly from the rewritten history. Preserve the original applied migration files, journal entries, timestamps, and snapshots; append new native-runtime migrations at the next unused index with generated snapshots. The current `0022_native_turn_task_dedupe` entry must be renumbered accordingly. Do not deploy this branch against an existing database until clean-install and upgrade-path migration tests pass.
+- [ ] A clean self-hosted installation and documented rollback procedure are verified.
 
-The root and browser worker use separate Docker sandboxes built from the pinned
-Node image in their `sandbox/Dockerfile` files, not Eve's default image.
-The Docker daemon must be available during the build and at runtime. Eve CLI
-telemetry and its build-time Gateway model catalog are disabled by the
-repository's dependency patch; Next.js telemetry is disabled by the provided
-scripts. Use those scripts instead of invoking `next` directly.
+## 1. Self-hosted runtime and database
 
-Eve 1.6.1 cannot resume self-hosted workflow sessions created by a different
-Eve version. Before upgrading, back up workflow state and plan for active work
-to finish or be reconciled. Existing histories remain readable, but new messages
-to stranded channel sessions start replacement sessions. Test recovery and
-rollback on the selected workflow world before cutover. See Eve's
-[self-hosted operations guide](https://eve.dev/docs/guides/deployment/self-hosted-operations).
+Use a host under your control with a supported Node.js version (24 or 26), pnpm 11.24.0, and PostgreSQL. For zero-budget development, use existing hardware or a legitimately free resource with sufficient capacity. Do not assume paid tiers, paid trials, or paid infrastructure.
 
-The runtime smoke test warns that its Workflow world does not authenticate
-deliveries to `/.well-known/workflow/v1/flow`. Keep the Eve port private and
-do not expose this route at the public reverse proxy. The smoke-test warning is
-not evidence that another production topology is protected.
+1. Provision PostgreSQL and create a dedicated database and least-privilege application role.
+2. Configure private networking and TLS for remote database connections.
+3. Configure a persistent, access-controlled storage directory for artifacts and backups. Core functionality must not depend on a vendor-specific blob service.
+4. Configure the public HTTPS origin and secrets in the host's own secret manager or protected environment.
+5. Apply reviewed database migrations, install with `pnpm install --frozen-lockfile`, run the complete verification suite, and start the application under a supervised process manager.
+6. Place the service behind a reverse proxy you control with HTTPS, request-size limits, and appropriate security headers.
+7. Verify restart recovery, backup restoration, and rollback before accepting real user data.
 
-## 2. Public release blockers
+Do not deploy until dependency installation, audit, tests, build, migrations, and recovery exercises all pass on the exact release commit.
 
-Do not announce a public consumer launch until each applicable item has an
-implemented flow and verification evidence:
+## 2. Environment
 
-- Supported sign-in and onboarding that do not require a privately provisioned
-  messaging channel.
-- A complete account-management experience.
-- Vault card entry and CSV import are unavailable. Existing card records may
-  contain stored security codes and require a payment-security and retention
-  review before launch; remove them from the vault if they are no longer needed.
-- User data export and account deletion, including documented retention and
-  third-party data handling.
-- The native Slack turn path supports bounded public-HTTPS web fetch, but not
-  browsing, connected-service actions, or conversation history. It reads
-  `agent/instructions.md` at runtime and fails if that file is missing.
-- Published privacy and terms pages matching the deployed product and providers.
-- A supported hosting target and a successful production-like staging release.
-- Security, tenant-isolation, accessibility, backup/restore, monitoring, and
-  rollback verification.
-- Resolve or explicitly assess
-  [GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7):
-  the rendering dependencies currently require vulnerable KaTeX 0.16.x, while
-  the fix is outside their declared version ranges. Exploitation also requires
-  prototype pollution or attacker-controlled renderer-option prototypes.
+Required values depend on the enabled adapters. Keep secrets out of source control and logs.
 
-## 3. Environment
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL runtime connection |
+| `DATABASE_URL_UNPOOLED` | Direct PostgreSQL connection for migrations, if required |
+| `SECRET_ENCRYPTION_KEY` | Active base64-encoded 32-byte credential-encryption key |
+| `SECRET_ENCRYPTION_KEY_VERSION` | Identifier for the active encryption key |
+| `SECRET_ENCRYPTION_KEYRING` | Historical keys required during a controlled rotation |
+| `BETTER_AUTH_SECRET` | Authentication signing secret |
+| `BETTER_AUTH_URL` | Public HTTPS origin of this BLUD instance |
 
-The environment schema requires `DATABASE_URL` and `KERNEL_API_KEY` at runtime.
-Configure installation secrets and any feature-specific provider credentials
-according to the selected deployment target. For a self-hosted installation,
-configure at least:
+Messaging, model inference, browser execution, and external integrations each require their own adapter credentials and explicit user authorization. They are optional capabilities, not prerequisites for the standalone core.
 
-| Variable                             | Where it comes from                                            |
-| ------------------------------------ | -------------------------------------------------------------- |
-| `DATABASE_URL`                       | Pooled PostgreSQL connection string                            |
-| `DATABASE_URL_UNPOOLED`              | Direct PostgreSQL connection string for migrations             |
-| `KERNEL_API_KEY`                     | Kernel browser execution provider                              |
-| `SECRET_ENCRYPTION_KEY`              | `openssl rand -base64 32`. Encrypts the credential vault       |
-| `BETTER_AUTH_SECRET`                 | `openssl rand -base64 32`                                      |
-| `BETTER_AUTH_URL`                    | The canonical public origin over HTTPS                         |
-| `BLUD_INTERNAL_KEY`                  | Shared secret for scheduled callbacks, at least 32 characters  |
-| `BLUD_RUNTIME_BASE_URL`              | OpenAI-compatible API base URL, ending in `/v1` where required |
-| `BLUD_RUNTIME_MODEL`                 | Default root-agent model ID accepted by that endpoint          |
-| `BLUD_BROWSER_MODEL`                 | Browser-agent model ID accepted by that endpoint               |
-| `BLUD_RUNTIME_CONTEXT_WINDOW_TOKENS` | Allocated model context size in tokens                         |
+Generate cryptographic secrets with a trusted local cryptographic utility. Rotate keys through the documented migration procedure; never replace an active key without preserving access to existing encrypted credentials.
 
-Set `BLUD_RUNTIME_API_KEY` when the endpoint requires authentication. The
-endpoint must support streaming chat completions and tool calls for both model
-IDs, as well as `GET /models` for model selection. Existing per-user model IDs
-are preserved; ensure the new endpoint supports them or have users select
-available replacements. Use the context size actually allocated by the model
-server. Use TLS for remote endpoints.
+## 3. Messaging provider
 
-Configure the same `BLUD_INTERNAL_KEY` in all processes sending and receiving
-scheduled callbacks before deploying this version. Missing keys reject
-callbacks; deployments previously using Vercel OIDC must set this key.
-Set `BETTER_AUTH_URL` explicitly to the canonical deployment origin; it is no
-longer inferred from hosting-provider environment variables. Each isolated
-preview or staging environment needs its own origin and internal key, so its
-scheduled callbacks cannot target production.
+Configure the messaging adapter's webhook URL using the public HTTPS origin of the self-hosted instance. Verify webhook signatures, reject untrusted senders, enforce replay protection, and persist inbound message IDs before processing. Acknowledgement must not precede durable acceptance.
 
-Existing installations that relied on the private Blob installation-secret
-record must recover both original values from that record and configure them
-in the new secret manager before upgrading. Do not generate replacements:
-changing the encryption key without a coordinated rotation can make stored
-credentials unreadable, and changing the authentication secret invalidates
-sessions. Keep historical keys in the configured keyring during rotation.
+## 4. Verification
 
-Profile memory now uses PostgreSQL. Before upgrading an existing deployment,
-stop all old agent processes and scheduled workers so no Blob memory writes can
-occur, back up both stores, and apply database migrations. Identify every Blob
-store previously used by profile memory, including any `EVE_MEMORY_BLOB_*`
-store selected by Eve's automatic backend. Legacy Blob imports require a full
-dependency installation (including development dependencies) and access to
-Vercel Blob for the migration; normal runtime does not. For each store, set
-`PROFILE_MEMORY_MIGRATION_BLOB_STORE_ID` and
-`PROFILE_MEMORY_MIGRATION_BLOB_TOKEN` to its ID and read-write token, configure
-the target `DATABASE_URL` and `KERNEL_API_KEY`, and run
-`pnpm migration:profile-memory`. The token must belong to the specified store.
-The command copies and verifies each document; it fails on conflicting
-destination content or an empty source, which requires operator investigation.
-Do not start the new version until all relevant stores
-have been checked and copied. Do not restart old Blob-writing processes after
-cutover: rollback requires reconciling new PostgreSQL writes first. Retain the
-Blob backups until recovery has been tested.
+- The health endpoint reports application and database readiness without exposing secrets.
+- A new user can authenticate through a configured supported method.
+- Workspace boundaries prevent one principal from reading another principal's conversations, memory, credentials, tasks, and artifacts.
+- A durable task survives worker restart without losing state.
+- Cancellation prevents further work where safe and records uncertain external side effects for reconciliation.
+- Tool invocations are authorized independently of model output.
+- An unconfigured model or integration fails closed with an actionable configuration error.
+- Backup restoration and rollback are exercised successfully.
 
-Browser image artifacts also move to PostgreSQL. While old workers remain
-stopped and after applying database migrations, configure
-`BROWSER_IMAGE_MIGRATION_BLOB_STORE_ID` and
-`BROWSER_IMAGE_MIGRATION_BLOB_TOKEN` for the store containing the existing
-artifacts, then run `pnpm migration:browser-images`. It verifies each image's
-size, type and content hash before storing it, and fails if any ready image is
-unavailable or changed. Keep the Blob backup for rollback; old releases cannot
-read images created after cutover without a separate reverse migration.
+## 5. Zero-budget operating policy
 
-Slack relay jobs and direct turns now use PostgreSQL. Stop old Slack workers and
-HTTP event receivers, back up every old `.jobs` and `.slack-events` directory,
-apply the database migrations, and run
-`pnpm migration:slack-jobs` once for each old job directory, setting
-`BLUD_JOBS_DIR` to that directory. The command copies queued and running files
-without deleting them and fails on conflicting job IDs. Run
-`pnpm migration:slack-events` for every legacy event-marker directory, setting
-`BLUD_SLACK_DEDUPE_DIR` to each directory. It imports old markers without
-deleting them; a missing or invalid directory requires investigation. Import all
-copies before starting new receivers or workers. Reconcile previously running
-jobs before restarting: an interrupted job may already have posted a message and
-can be executed again. Do not restart old file-queue workers or receivers after
-cutover. PostgreSQL leases fence job state, but Slack message delivery is
-at-least-once, not exactly-once. Previously queued Socket Mode turns are legacy
-relay jobs and do not retain their original sender; reconcile them before
-restarting. Old HTTP turns were marked before execution and could have been
-lost on process failure; investigate any unanswered turns before cutover.
-Run `pnpm slack:worker` as a continuously supervised process when receiving
-Slack events over HTTP.
+The core product must remain usable with self-hosted PostgreSQL, local storage, local/open-weight inference where hardware permits, and provider adapters that can be disabled. No paid API, paid inference, paid compute, paid trial, or paid infrastructure may be required for development or core operation.
 
-Google Workspace now uses a first-party OAuth client. Configure
-`GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`, register
-`https://<your-origin>/api/integrations/google-workspace/callback` as an
-authorized redirect URI, and obtain Google's required consent-screen and
-sensitive-scope approvals. Users must reconnect their Google accounts after
-cutover; existing Vercel Connect grants cannot be imported. Revoke those old
-grants in Google or Vercel after users migrate. A failed remote revocation is
-reported separately from local disconnection and must be completed in Google.
+Optional external services may have their own costs or account requirements. They must never be silently treated as free, mandatory, or part of BLUD's independent core.
 
-Required for iMessage:
+## 6. Release evidence
 
-| Variable                  | Where it comes from                                      |
-| ------------------------- | -------------------------------------------------------- |
-| `SENDBLUE_API_KEY`        | Sendblue dashboard, API key id                           |
-| `SENDBLUE_API_SECRET`     | Sendblue dashboard, API secret                           |
-| `SENDBLUE_FROM_NUMBER`    | the Sendblue line, E.164                                 |
-| `SENDBLUE_WEBHOOK_SECRET` | a value you generate; Sendblue sends it on every webhook |
-
-Generate the webhook secret with `openssl rand -hex 32`, then add the same value to the Sendblue
-webhook configuration so inbound requests carry it.
-
-## 4. Point the provider at the deployment
-
-Sendblue webhook URL: `https://<your-origin>/sendblue/webhook`
-
-The channel answers on that exact path, with no prefix and no extra segment. A POST with the
-correct secret is answered 202 for delivery receipts and handled as a message otherwise; a request
-with the wrong secret is answered 401, and a production deployment with no configured secret
-answers 503.
-
-## 5. Verify in staging before release
-
-- `GET /api/health` returns `200 {"status":"healthy"}` when the database is
-  reachable and `503 {"status":"unavailable"}` when it is not.
-- Confirm authentication, secret storage, browser execution, and enabled
-  integrations work with production-like configuration.
-- Text the Sendblue line from an allowlisted number: the first inbound message creates the
-  workspace and the reply arrives on the same thread.
-- A second number must not see the first workspace, which is what the principal in
-  `agent/lib/sendblue/identity.ts` guarantees.
-- Verify alerts, logs, database backups, restoration, and rollback before
-  enabling public traffic.
-
-## 6. Public pages
-
-The overview, privacy and terms pages needed by the messaging provider live at
-https://vectolith.github.io/blud-site/ (repository `vectolith/blud-site`). Point the Sendblue
-application at that privacy URL when it asks for one.
+Attach the exact commit SHA, dependency audit output, CI run links, test/build results, migration results, provider contract test results, recovery evidence, and security review to the release record. A passing unit-test count or successful compilation alone is not production approval.

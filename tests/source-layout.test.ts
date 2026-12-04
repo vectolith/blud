@@ -18,10 +18,9 @@ describe("source layout", () => {
   it("keeps the Eve agent and Next route tree at the repository root", () => {
     expect(existsSync("agent/agent.ts")).toBe(true);
     expect(existsSync("agent/instructions.md")).toBe(true);
-    expect(existsSync("app/(workspace)/page.tsx")).toBe(true);
-    expect(existsSync("app/chat/page.tsx")).toBe(true);
+    expect(existsSync("app/route.ts")).toBe(true);
     expect(existsSync("app/(authenticated)")).toBe(false);
-    expect(existsSync("app/sign-in/page.tsx")).toBe(true);
+    expect(existsSync("app/sign-in")).toBe(false);
     expect(existsSync("proxy.ts")).toBe(true);
     expect(existsSync("src")).toBe(false);
   });
@@ -41,7 +40,7 @@ describe("source layout", () => {
       "environment",
       "google-workspace",
       "identity",
-      "models",
+      "jobs",
       "runtime",
       "schedules",
       "slack",

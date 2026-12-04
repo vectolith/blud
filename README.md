@@ -31,7 +31,7 @@ BLUD is not designed to manufacture emotional dependency, claim to be human, or 
 
 ## Capabilities
 
-The repository includes server-side foundations and integrations for:
+The repository currently includes or integrates work toward:
 
 - Personal agent conversations and task coordination.
 - Browser automation through a browser execution provider.
@@ -45,23 +45,6 @@ The repository includes server-side foundations and integrations for:
 
 Capabilities, integrations and availability depend on configured providers and deployment resources. A listed integration does not mean its external service is free, universally available or fully configured.
 
-### Current release limitations
-
-This checkout is **not a public consumer-ready service**. The browser workspace
-supports phone sign-in and conversations, but the auth configuration disables
-email and social sign-in routes. Phone-based account creation and sign-in
-depend on a configured messaging provider. A deployed messaging channel also
-requires an operator-provisioned provider account and phone number.
-
-The native Slack turn path can fetch public HTTPS pages, but does not yet have
-browser automation, connected-service actions, or conversation history.
-
-Several items above describe server-side work or optional integrations, not a
-complete end-user flow. In particular, do not assume public account onboarding,
-provider action execution, account export/deletion, or a supported hosted
-deployment is available. See the [go-live runbook](docs/deployment/GO-LIVE.md)
-for release blockers and deployment verification requirements.
-
 ## Architecture and independence
 
 BLUD is maintained as an independent product. Its core identity, application, authentication, memory, task coordination, permissions and configuration belong to this repository.
@@ -73,7 +56,7 @@ Model output is not an authorization mechanism. Access to credentials, external 
 ## Requirements
 
 - Node.js 24
-- pnpm 12.25.1
+- pnpm 11.24.0
 - Docker Desktop or a compatible Docker Compose installation for local PostgreSQL
 - A browser execution provider account/key for browser automation
 - A configured model inference endpoint or provider credential
@@ -147,7 +130,7 @@ See [`db/README.md`](db/README.md) for database setup and migration details.
 
 BLUD's persistent memory supports workstreams: goals, decisions, observations and unfinished steps retained across conversations. Memory is scoped to the authenticated workspace. Saving a memory does not itself initiate a task, schedule work or authorize an action.
 
-Installations must configure durable storage for any features that depend on persistent objects or browser captures. Review the storage implementation and provider-specific requirements before deployment. This repository does not yet provide a complete end-user data export and deletion workflow; operators must not promise one.
+Production installations must configure durable storage for any features that depend on persistent objects or browser captures. Review the storage implementation and provider-specific requirements before deployment.
 
 ### Browser execution
 
@@ -156,23 +139,20 @@ Browser automation requires a configured supported browser execution provider. S
 ### Messaging and Google Workspace
 
 These integrations are optional and require independent provider configuration, credentials, permissions and account setup. Review the relevant provider documentation and BLUD configuration before enabling them.
-Google Workspace requires a first-party OAuth client and user reconnection when
-moving from Vercel Connect; see the [go-live runbook](docs/deployment/GO-LIVE.md).
 
 ## Development commands
 
-| Command                  | Purpose                                        |
-| ------------------------ | ---------------------------------------------- |
-| `pnpm dev`               | Start the local development environment        |
-| `pnpm dev:app`           | Start the app with the app development command |
-| `pnpm build`             | Build the application                          |
-| `pnpm build:self-hosted` | Build Eve and the application for self-hosting |
-| `pnpm check`             | Run repository checks                          |
-| `pnpm test`              | Run tests                                      |
-| `pnpm lint`              | Run linting                                    |
-| `pnpm types:check`       | Run TypeScript checks                          |
-| `pnpm db:migrate`        | Apply database migrations                      |
-| `pnpm db:check`          | Validate migration configuration               |
+| Command            | Purpose                                        |
+| ------------------ | ---------------------------------------------- |
+| `pnpm dev`         | Start the local development environment        |
+| `pnpm dev:app`     | Start the app with the app development command |
+| `pnpm build`       | Build the application                          |
+| `pnpm check`       | Run repository checks                          |
+| `pnpm test`        | Run tests                                      |
+| `pnpm lint`        | Run linting                                    |
+| `pnpm types:check` | Run TypeScript checks                          |
+| `pnpm db:migrate`  | Apply database migrations                      |
+| `pnpm db:check`    | Validate migration configuration               |
 
 ## Security
 
@@ -188,18 +168,11 @@ moving from Vercel Connect; see the [go-live runbook](docs/deployment/GO-LIVE.md
 
 ## Deployment
 
-Run BLUD on your own Node server with PostgreSQL, Docker, persistent workflow
-storage, an OpenAI-compatible inference endpoint, and the required installation
-secrets. `pnpm build:self-hosted` builds both Eve and Next.js; `pnpm start`
-starts Next.js and its local Eve process. A reverse proxy must provide HTTPS.
-See the [go-live runbook](docs/deployment/GO-LIVE.md) for configuration,
-data migration, and security requirements.
+BLUD is intended to be self-hostable. Deployment requires a runtime capable of running the application, a supported PostgreSQL database, persistent storage where needed, configured inference and browser providers, and securely managed secrets.
 
-No Vercel account is needed to run the application. Kernel browser execution
-and optional integrations still require their own providers. Legacy Blob import
-scripts retain a Vercel SDK solely to migrate existing data.
+The repository's current integrations and deployment scripts may have provider-specific assumptions. Self-hosting does not imply that every integration can be replaced by an arbitrary provider without engineering work. Review the current implementation, environment template and scripts for your target deployment before treating an installation as production-ready.
 
-> **Status:** This project is under active development and is not ready for public end-user production use. Provider-independent onboarding, full account management and data export/deletion, and production-like operational validation are outstanding. A passing build is not release approval.
+> **Status:** This project is under active development and is not intended to be treated as production-ready software without independent review, security testing and deployment validation.
 
 ## License
 

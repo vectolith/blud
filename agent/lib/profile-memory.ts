@@ -6,6 +6,7 @@ import {
   type MemoryScopeContext,
 } from "eve/memory";
 import { z } from "zod";
+import type { env } from "@shared/environment";
 import { resolveModeValue } from "@agent/lib/mode";
 
 export function resolveProfileMemoryScope(context: MemoryScopeContext) {

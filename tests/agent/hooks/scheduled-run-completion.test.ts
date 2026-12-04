@@ -12,7 +12,6 @@ import type {
   releaseScheduledAgentRun,
   waitForScheduledAgentRunInput,
 } from "@db/services/scheduled-agent-jobs";
-import { pendingScheduledInputSchema } from "@shared/schedules/input";
 import { hookContextFor } from "@tests/helpers/hook-context";
 import { viewOf } from "@tests/helpers/session-view";
 
@@ -404,7 +403,7 @@ describe("scheduled run completion hook", () => {
       completedAt: null,
       leaseToken,
       outcome: null,
-      pendingInputRequests: pendingScheduledInputSchema.parse(requests),
+      pendingInputRequests: requests,
       status: "waiting_for_input",
       updatedAt: new Date("2026-09-01T13:01:00.000Z"),
     });

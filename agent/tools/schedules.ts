@@ -93,7 +93,7 @@ export const answerSchedule = defineTool({
       throw new Error("That scheduled task is not waiting for input.");
     }
     const response = await postScheduledRunRoute(
-      "/eve/v1/scheduled-run/respond",
+      "/internal/scheduled-run/respond",
       {
         answer,
         leaseToken: pending.leaseToken,

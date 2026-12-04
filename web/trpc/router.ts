@@ -1,19 +1,18 @@
+import { gateway } from "ai";
+import { revokeToken, startAuthorization } from "@vercel/connect";
 import { z } from "zod";
-import { TRPCError } from "@trpc/server";
 import { listBrowserTraces } from "@db/services/browser-traces";
 import { saveChat } from "@db/services/chats";
 import { replaceUserProfile } from "@db/services/user-profile";
 import { selectGatewayModel } from "@db/services/settings";
 import { deleteVaultItem, saveVaultItem } from "@db/services/vault";
-import { betterAuthUserId } from "@shared/identity/access-scope";
+import type { AccessScope } from "@shared/identity/access-scope";
 import { saveChatSchema } from "@shared/chat/schema";
 import { env } from "@shared/environment";
-import { applicationOrigin } from "@shared/environment/origin";
-import { createAuthorizationAttempt } from "@db/services/integrations/authorization";
-import { disconnectGoogle } from "@db/services/integrations/google-workspace";
-import { getIntegrationCredentialKeyring } from "../../integrations/credential-keyring";
-import { googleAuthorizationUrl } from "../../integrations/google-workspace/oauth";
-import { listAvailableModels } from "@shared/models/provider";
+import {
+  googleWorkspaceSubject,
+  googleWorkspaceTokenParams,
+} from "@shared/google-workspace/connection";
 import { userProfileSchema } from "@shared/user-profile/schema";
 import {
   vaultCreateItemSchema,
@@ -31,39 +30,20 @@ export const appRouter = createTRPCRouter({
     update: protectedProcedure
       .input(z.enum(["connect", "disconnect"]))
       .mutation(async ({ ctx, input }) => {
-        const ownerUserId = betterAuthUserId(ctx.scope);
-        const keyring = await getIntegrationCredentialKeyring();
         if (input === "disconnect") {
-          const result = await disconnectGoogle({ ownerUserId, keyring });
-          return {
-            redirectTo:
-              result.found && !result.remoteRevoked
-                ? "/?google=local-disconnected"
-                : "/?google=disconnected",
-            remoteRevoked: result.remoteRevoked,
-          };
+          await revokeToken(env.GOOGLE_CONNECTOR_UID, {
+            subject: googleWorkspaceSubject(ctx.scope.userId),
+          });
+          return { redirectTo: "/?google=disconnected" };
         }
 
-        if (!env.GOOGLE_OAUTH_CLIENT_ID || !env.GOOGLE_OAUTH_CLIENT_SECRET) {
-          throw new Error("Google Workspace is not configured.");
-        }
-        const redirectUri = new URL(
-          "/api/integrations/google-workspace/callback",
-          applicationOrigin()
-        ).href;
-        const attempt = await createAuthorizationAttempt({
-          ownerUserId,
-          providerKey: "google_workspace",
-          redirectUri,
-          keyring,
-        });
+        const callbackUrl = new URL("/", ctx.origin);
+        callbackUrl.searchParams.set("google", "connected");
         return {
-          redirectTo: googleAuthorizationUrl({
-            clientId: env.GOOGLE_OAUTH_CLIENT_ID,
-            redirectUri,
-            state: attempt.state,
-            codeChallenge: attempt.codeChallenge,
-          }).href,
+          redirectTo: await startGoogleWorkspaceAuthorization(
+            ctx.scope,
+            callbackUrl.toString()
+          ),
         };
       }),
   },
@@ -90,15 +70,7 @@ export const appRouter = createTRPCRouter({
   vault: {
     create: protectedProcedure
       .input(vaultCreateItemSchema)
-      .mutation(({ ctx, input }) => {
-        if (input.kind === "payment") {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Saving payment cards is not available.",
-          });
-        }
-        return saveVaultItem(ctx.scope, input);
-      }),
+      .mutation(({ ctx, input }) => saveVaultItem(ctx.scope, input)),
     import: protectedProcedure
       .input(vaultImportItemsSchema)
       .mutation(async ({ ctx, input }) => {
@@ -111,8 +83,59 @@ export const appRouter = createTRPCRouter({
       .mutation(({ ctx, input }) => deleteVaultItem(ctx.scope, input.id)),
   },
   models: {
-    list: protectedProcedure.query(listAvailableModels),
+    list: protectedProcedure.query(readModelCatalog),
   },
 });
 
 export type AppRouter = typeof appRouter;
+
+async function startGoogleWorkspaceAuthorization(
+  scope: AccessScope,
+  callbackUrl: string
+) {
+  const authorization = await startAuthorization(
+    env.GOOGLE_CONNECTOR_UID,
+    googleWorkspaceTokenParams(scope.userId),
+    { callbackUrl, expiresInMs: 10 * 60_000 }
+  );
+  return authorization.url;
+}
+
+async function readModelCatalog() {
+  const { models } = await gateway.getAvailableModels();
+
+  return z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        ownedBy: z.string(),
+        pricing: z
+          .object({
+            input: z.number().nonnegative().optional(),
+            output: z.number().nonnegative().optional(),
+          })
+          .optional(),
+      })
+    )
+    .parse(
+      models
+        .filter((model) => model.modelType === "language")
+        .map((model) => ({
+          id: model.id,
+          name: model.name,
+          ownedBy: model.specification.provider,
+          pricing: model.pricing
+            ? {
+                input: perMillion(model.pricing.input),
+                output: perMillion(model.pricing.output),
+              }
+            : undefined,
+        }))
+    );
+}
+
+function perMillion(value: string) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed * 1_000_000 : undefined;
+}

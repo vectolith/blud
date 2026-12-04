@@ -1,5 +1,6 @@
 import type * as Eve from "eve";
-import type * as RuntimeModel from "../node_modules/eve/dist/src/runtime/agent/resolve-model.js";
+import type * as RuntimeSubagentConfig from "../node_modules/eve/dist/src/runtime/subagents/dynamic-agent-config.js";
+import type * as RuntimeContext from "../node_modules/eve/dist/src/context/container.js";
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import browserAgent from "@agent/subagents/browser-agent/agent";
@@ -12,11 +13,16 @@ vi.mock("eve", async (importOriginal) => ({
 
 // Use the same normalization boundary as real delegation; calling the authored
 // resolver alone does not validate which fields Eve accepts at runtime.
-const { resolveRuntimeModelSelection } = await vi.importActual<
-  typeof RuntimeModel
+const { normalizeDynamicSubagentAgentConfig } = await vi.importActual<
+  typeof RuntimeSubagentConfig
 >(
-  new URL("./runtime/agent/resolve-model.js", import.meta.resolve("eve"))
-    .pathname
+  new URL(
+    "./runtime/subagents/dynamic-agent-config.js",
+    import.meta.resolve("eve")
+  ).pathname
+);
+const { ContextContainer } = await vi.importActual<typeof RuntimeContext>(
+  new URL("./context/container.js", import.meta.resolve("eve")).pathname
 );
 
 describe("worker input bubbling", () => {
@@ -27,26 +33,38 @@ describe("worker input bubbling", () => {
   });
 
   it("accepts the selected browser worker through Eve's runtime normalization", async () => {
-    expect(browserAgent.tool).toBe(false);
-    const selection = await evaluateDynamic(
-      browserAgent.model,
+    const worker = await evaluateDynamic(
+      browserAgent,
       dynamicContextFor({
         channel: { kind: "channel:sendblue", metadata: {} },
         sessionId: "worker-test",
       })
     );
     await expect(
-      resolveRuntimeModelSelection({
-        durability: "live",
-        modelMetadata: () => {
-          throw new Error("The configured context window must be used.");
-        },
-        selection,
+      normalizeDynamicSubagentAgentConfig({
+        modelMetadata: async () => ({
+          fetchedAt: null,
+          kind: "eve-model-metadata",
+          models: [
+            {
+              providers: [
+                {
+                  contextWindowTokens: 128_000,
+                  provider: "meta",
+                  providerModelId: "muse-spark-1.3",
+                },
+              ],
+              slug: "meta/muse-spark-1.3",
+            },
+          ],
+          providerAliases: {},
+          version: 1,
+        }),
+        name: "browser-agent",
+        value: worker,
+        state: new ContextContainer(),
       })
-    ).resolves.toMatchObject({
-      model: { modelId: "meta/muse-spark-1.3" },
-      reference: { contextWindowTokens: 64_000 },
-    });
+    ).resolves.toMatchObject({ model: { id: "meta/muse-spark-1.3" } });
   });
 
   it("ends the worker turn and routes the answer through its task id", () => {

@@ -1,7 +1,6 @@
 import { relations, sql } from "drizzle-orm";
 import {
   check,
-  customType,
   foreignKey,
   index,
   integer,
@@ -14,10 +13,6 @@ import {
 } from "drizzle-orm/pg-core";
 import { browserImageSourceKinds } from "@shared/browser/artifact";
 import { workspaceMemberships } from "./workspaces";
-
-const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
-  dataType: () => "bytea",
-});
 
 export const browserSessions = pgTable(
   "browser_sessions",
@@ -165,7 +160,6 @@ export const browserImageArtifacts = pgTable(
     mediaType: text("media_type"),
     byteSize: integer("byte_size"),
     contentHash: text("content_hash"),
-    content: bytea("content"),
     storagePathname: text("storage_pathname").notNull(),
     sourceKind: text("source_kind", {
       enum: browserImageSourceKinds,

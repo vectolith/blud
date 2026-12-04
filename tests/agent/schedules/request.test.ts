@@ -1,30 +1,34 @@
 import type { readFile } from "node:fs/promises";
+import type { getVercelOidcToken } from "@vercel/oidc";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 interface TestEnvironment {
-  BLUD_INTERNAL_KEY: string | undefined;
   NODE_ENV: "development" | "production" | "test";
+  VERCEL_ENV: "development" | "preview" | "production" | undefined;
+  VERCEL_URL: string | undefined;
 }
 
 const mocks = vi.hoisted(() => {
   const env: TestEnvironment = {
-    BLUD_INTERNAL_KEY: "test-internal-key-0123456789abcdefghijklmnop",
     NODE_ENV: "development",
+    VERCEL_ENV: undefined,
+    VERCEL_URL: undefined,
   };
   return {
     env,
+    getToken: vi.fn<typeof getVercelOidcToken>(),
     readFile: vi.fn<typeof readFile>(),
   };
 });
 
 vi.mock("node:fs/promises", () => ({ readFile: mocks.readFile }));
+vi.mock("@vercel/oidc", () => ({ getVercelOidcToken: mocks.getToken }));
 vi.mock("@shared/environment", () => ({ env: mocks.env }));
 vi.mock("@shared/environment/origin", () => ({
   applicationOrigin: () => "https://example.com",
 }));
 
 import {
-  authorizeScheduledRunRequest,
   postScheduledReport,
   postScheduledRunRoute,
 } from "@agent/lib/schedules/request";
@@ -34,8 +38,9 @@ describe("scheduled run requests", () => {
     vi.clearAllMocks();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null)));
     mocks.env.NODE_ENV = "development";
-    mocks.env.BLUD_INTERNAL_KEY =
-      "test-internal-key-0123456789abcdefghijklmnop";
+    mocks.env.VERCEL_ENV = undefined;
+    mocks.env.VERCEL_URL = undefined;
+    mocks.getToken.mockResolvedValue("vercel-oidc-token");
     mocks.readFile.mockResolvedValue(
       JSON.stringify({
         appRoot: process.cwd(),
@@ -65,69 +70,57 @@ describe("scheduled run requests", () => {
     );
   });
 
-  it("authenticates callbacks with the configured shared key", async () => {
-    mocks.env.NODE_ENV = "production";
+  it("authenticates Vercel callbacks with the deployment OIDC token", async () => {
+    mocks.env.VERCEL_ENV = "preview";
+    mocks.env.VERCEL_URL = "blud-preview.vercel.app";
 
-    await postScheduledRunRoute("/eve/v1/scheduled-run/report", {
+    await postScheduledRunRoute("/internal/scheduled-run/report", {
       runId: "run-1",
     });
 
+    expect(mocks.getToken).toHaveBeenCalledOnce();
     expect(fetch).toHaveBeenCalledWith(
-      new URL("https://example.com/eve/v1/scheduled-run/report"),
+      new URL("https://blud-preview.vercel.app/internal/scheduled-run/report"),
       expect.objectContaining({
         body: JSON.stringify({ runId: "run-1" }),
         method: "POST",
         redirect: "error",
       })
     );
-    expect(sentHeaders().get("authorization")).toBe(
-      "Bearer test-internal-key-0123456789abcdefghijklmnop"
-    );
+    expect(sentHeaders().get("authorization")).toBe("Bearer vercel-oidc-token");
     expect(sentHeaders().get("content-type")).toBe("application/json");
-    expect(sentHeaders().get("x-vercel-trusted-oidc-idp-token")).toBeNull();
+    expect(sentHeaders().get("x-vercel-trusted-oidc-idp-token")).toBe(
+      "vercel-oidc-token"
+    );
   });
 
-  it("authenticates local callbacks with the same shared key", async () => {
-    await postScheduledRunRoute("/eve/v1/scheduled-run/respond", {
+  it("leaves local callbacks to Eve local development authentication", async () => {
+    await postScheduledRunRoute("/internal/scheduled-run/respond", {
       answer: "Logan",
       leaseToken: "lease-1",
       runId: "run-1",
     });
 
+    expect(mocks.getToken).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledWith(
-      new URL("http://127.0.0.1:51829/eve/v1/scheduled-run/respond"),
+      new URL("http://127.0.0.1:51829/internal/scheduled-run/respond"),
       expect.objectContaining({ method: "POST", redirect: "error" })
     );
-    expect(sentHeaders().get("authorization")).toBe(
-      "Bearer test-internal-key-0123456789abcdefghijklmnop"
-    );
+    expect(sentHeaders().get("authorization")).toBeNull();
     expect(sentHeaders().get("content-type")).toBe("application/json");
     expect(sentHeaders().get("x-vercel-trusted-oidc-idp-token")).toBeNull();
-  });
-
-  it("fails closed before sending when the shared key is missing", async () => {
-    mocks.env.BLUD_INTERNAL_KEY = undefined;
-    expect(
-      authorizeScheduledRunRequest(new Request("https://example.com"))?.status
-    ).toBe(503);
-    await expect(
-      postScheduledRunRoute("/eve/v1/scheduled-run/report", {
-        runId: "run-1",
-      })
-    ).rejects.toThrow("BLUD_INTERNAL_KEY is required");
-    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("falls back to the application origin outside Next development", async () => {
     mocks.env.NODE_ENV = "test";
 
-    await postScheduledRunRoute("/eve/v1/scheduled-run/report", {
+    await postScheduledRunRoute("/internal/scheduled-run/report", {
       runId: "run-1",
     });
 
     expect(mocks.readFile).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledWith(
-      new URL("https://example.com/eve/v1/scheduled-run/report"),
+      new URL("https://example.com/internal/scheduled-run/report"),
       expect.objectContaining({ method: "POST", redirect: "error" })
     );
   });
@@ -140,12 +133,12 @@ describe("scheduled run requests", () => {
       })
     );
 
-    await postScheduledRunRoute("/eve/v1/scheduled-run/report", {
+    await postScheduledRunRoute("/internal/scheduled-run/report", {
       runId: "run-1",
     });
 
     expect(fetch).toHaveBeenCalledWith(
-      new URL("https://example.com/eve/v1/scheduled-run/report"),
+      new URL("https://example.com/internal/scheduled-run/report"),
       expect.objectContaining({ method: "POST", redirect: "error" })
     );
   });

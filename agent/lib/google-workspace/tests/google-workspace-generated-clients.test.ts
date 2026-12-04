@@ -8,24 +8,6 @@ import { createCalendarEvent } from "@agent/lib/google-workspace/calendar";
 import { withGoogleAuth } from "@agent/lib/google-workspace/client";
 import { searchGoogleContacts } from "@agent/lib/google-workspace/contacts";
 import { sendGmail } from "@agent/lib/google-workspace/gmail";
-import { accessScopeForUser } from "@shared/identity/access-scope";
-
-const mocks = vi.hoisted(() => ({
-  // oxlint-disable-next-line vitest/require-mock-type-parameters -- The test substitutes the token boundary only.
-  getGoogleAccessToken: vi.fn(),
-}));
-vi.mock("@db/services/integrations/google-workspace", () => ({
-  getGoogleAccessToken: mocks.getGoogleAccessToken,
-}));
-vi.mock("../../../../integrations/credential-keyring", () => ({
-  getIntegrationCredentialKeyring: async () => ({}),
-}));
-vi.mock("@shared/environment", () => ({
-  env: {
-    GOOGLE_OAUTH_CLIENT_ID: "client",
-    GOOGLE_OAUTH_CLIENT_SECRET: "secret",
-  },
-}));
 
 interface RequestOptions {
   signal: AbortSignal;
@@ -42,19 +24,19 @@ const setCredentialsMock = vi.spyOn(
 afterEach(() => vi.clearAllMocks());
 
 describe("generated Google Workspace clients", () => {
-  it("hands the account token to Google and reports reauthorization on 401", async () => {
+  it("hands the Connect token to Google and requests reauthorization on 401", async () => {
     const ctx = toolContext();
     const error = new GoogleApiError(401);
-    mocks.getGoogleAccessToken.mockResolvedValue("google-access-token");
 
-    await expect(
-      withGoogleAuth(ctx, () => Promise.reject(error))
-    ).rejects.toThrow("Reconnect the account");
+    await expect(withGoogleAuth(ctx, () => Promise.reject(error))).rejects.toBe(
+      error
+    );
 
-    expect(mocks.getGoogleAccessToken).toHaveBeenCalledOnce();
+    expect(ctx.getToken).toHaveBeenCalledOnce();
     expect(setCredentialsMock).toHaveBeenCalledWith({
       access_token: "google-access-token",
     });
+    expect(ctx.requireAuth).toHaveBeenCalledOnce();
   });
 
   it("sends typed Gmail requests with a stable retry-safe message ID", async () => {
@@ -200,7 +182,6 @@ describe("generated Google Workspace clients", () => {
 });
 
 function toolContext() {
-  mocks.getGoogleAccessToken.mockResolvedValue("google-access-token");
   const getToken = vi
     .fn<ToolContext["getToken"]>()
     .mockResolvedValue({ token: "google-access-token" });
@@ -216,17 +197,7 @@ function toolContext() {
     messages: [],
     requireAuth,
     session: {
-      auth: {
-        current: {
-          principalType: "user",
-          principalId: "better-auth:user-1",
-          authenticator: "authjs",
-          attributes: {
-            workspaceId: accessScopeForUser("better-auth:user-1").workspaceId,
-          },
-        },
-        initiator: null,
-      },
+      auth: { current: null, initiator: null },
       id: "session-1",
       turn: { id: "turn-1", sequence: 0 },
     },

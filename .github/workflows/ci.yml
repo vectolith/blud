@@ -6,6 +6,7 @@ on:
       - main
       - fix/fail-closed-browser-worker
       - chore/public-standard-quality-stacked
+      - r31-push
   pull_request:
     branches:
       - main
@@ -34,7 +35,7 @@ jobs:
       - name: Enable Corepack & pnpm
         run: |
           corepack enable
-          corepack prepare pnpm@12.25.1 --activate
+          corepack prepare pnpm@11.24.0 --activate
 
       - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

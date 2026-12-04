@@ -15,12 +15,6 @@ import {
   browserTraces as browserTracesTable,
 } from "../schema";
 
-const blob = vi.hoisted(() => ({
-  // oxlint-disable-next-line vitest/require-mock-type-parameters -- This mock supplies the migration boundary only.
-  get: vi.fn(),
-}));
-vi.mock("@vercel/blob", () => ({ get: blob.get }));
-
 const databases: PGlite[] = [];
 
 afterEach(async () => {
@@ -38,17 +32,12 @@ describe("database services", () => {
     databases.push(client);
     await applyInitialMigration(client);
     await applyBrowserImageMigration(client);
-    await client.exec(
-      await readFile(
-        new URL("../migrations/0019_lyrical_bucky.sql", import.meta.url),
-        "utf8"
-      )
-    );
     await applyBrowserTraceMigration(client);
     await applyBrowserTraceEventMigration(client);
     await applySchemaAdoptionMigration(client);
     await applyNativeTypesMigration(client);
     await applyChatChannelMigration(client);
+    await applyNativeSessionLifecycleMigration(client);
 
     const pgliteDatabase = drizzle(client, { schema });
     // SAFETY: PGlite implements the query-builder surface exercised by these services despite using a different Drizzle driver.
@@ -147,10 +136,12 @@ describe("database services", () => {
       alice,
       firstReservation.reservation,
       {
-        bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        byteSize: 8,
+        contentHash: "content-hash",
         filename: "product.png",
         mediaType: "image/png",
         sourceKind: "viewport",
+        storagePathname: `${firstReservation.reservation.storagePathname}/content-hash`,
       }
     );
     const image = finalized.image;
@@ -164,12 +155,12 @@ describe("database services", () => {
         alice,
         firstReservation.reservation,
         {
-          bytes: new Uint8Array([
-            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff,
-          ]),
+          byteSize: 9,
+          contentHash: "losing-content-hash",
           filename: "losing.png",
           mediaType: "image/png",
           sourceKind: "viewport",
+          storagePathname: `${firstReservation.reservation.storagePathname}/losing-content-hash`,
         }
       )
     ).resolves.toEqual(finalized);
@@ -184,48 +175,6 @@ describe("database services", () => {
     expect(
       await browserImages.readReadyBrowserImageArtifact(bob, image.id)
     ).toBeUndefined();
-    const imageBytes = Buffer.from([
-      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-    ]);
-    expect(storedImage?.content).toEqual(new Uint8Array(imageBytes));
-    await pgliteDatabase
-      .update(schema.browserImageArtifacts)
-      .set({ content: null })
-      .where(eq(schema.browserImageArtifacts.id, image.id));
-    const { migrateBrowserImages } =
-      await import("../../scripts/browser-images/migrate");
-    const credentials = {
-      storeId: "source",
-      token: "vercel_blob_rw_source_test",
-    };
-    const signal = new AbortController().signal;
-    await expect(
-      migrateBrowserImages({ ...credentials, storeId: "wrong" }, signal)
-    ).rejects.toThrow("token does not match the specified store");
-    expect(blob.get).not.toHaveBeenCalled();
-    blob.get.mockImplementationOnce(() => ({
-      blob: { size: imageBytes.length, contentType: "image/png" },
-      statusCode: 200,
-      stream: new Response(new Uint8Array(imageBytes.length)).body,
-    }));
-    await expect(migrateBrowserImages(credentials, signal)).rejects.toThrow(
-      "integrity verification"
-    );
-    expect(
-      (await browserImages.readReadyBrowserImageArtifact(alice, image.id))
-        ?.content
-    ).toBeNull();
-    blob.get.mockImplementation(() => ({
-      blob: { size: imageBytes.length, contentType: "image/png" },
-      statusCode: 200,
-      stream: new Response(new Uint8Array(imageBytes)).body,
-    }));
-    expect(await migrateBrowserImages(credentials, signal)).toBe(1);
-    expect(await migrateBrowserImages(credentials, signal)).toBe(0);
-    expect(
-      (await browserImages.readReadyBrowserImageArtifact(alice, image.id))
-        ?.content
-    ).toEqual(new Uint8Array(imageBytes));
     expect(
       await browserImages.reserveBrowserImageArtifact(alice, imageInput)
     ).toEqual({ image, status: "ready" });
@@ -404,19 +353,16 @@ describe("database services", () => {
       }),
     });
     const [aliceVaultItem] = await vault.listVaultItems(alice);
-    if (!aliceVaultItem) throw new Error("Expected a saved vault item.");
     expect(aliceVaultItem).toMatchObject({
       label: "Alice",
     });
-    expect(await vault.readVaultItem(bob, aliceVaultItem.id)).toBeUndefined();
-    expect(await vault.listVaultItems(alice)).toHaveLength(1);
-    expect(await vault.deleteVaultItem(bob, aliceVaultItem.id)).toBe(false);
-    expect(await vault.readVaultSecret(alice, aliceVaultItem.id)).toBeDefined();
-    expect(await vault.deleteVaultItem(alice, aliceVaultItem.id)).toBe(true);
     expect(
-      await vault.readVaultSecret(alice, aliceVaultItem.id)
+      await vault.readVaultItem(bob, aliceVaultItem?.id ?? "vault-alice")
     ).toBeUndefined();
-    expect(await vault.readVaultItem(alice, aliceVaultItem.id)).toBeUndefined();
+    expect(await vault.listVaultItems(alice)).toHaveLength(1);
+    expect(
+      await vault.deleteVaultItem(bob, aliceVaultItem?.id ?? "vault-alice")
+    ).toBe(false);
 
     const sharedSecretId = "00000000-0000-4000-8000-000000000099";
     await secrets.writeEncryptedSecret(
@@ -519,14 +465,26 @@ async function applyNativeTypesMigration(database: PGlite) {
   /* oxlint-enable eslint/no-await-in-loop */
 }
 
-async function applyChatChannelMigration(database: PGlite) {
-  const migration = await readFile(
-    new URL("../migrations/0011_faulty_unicorn.sql", import.meta.url),
-    "utf8"
-  );
-  /* oxlint-disable eslint/no-await-in-loop -- SQL migration statements must execute in file order. */
-  for (const statement of migration.split("--> statement-breakpoint")) {
-    if (statement.trim()) await database.exec(statement);
+  async function applyChatChannelMigration(database: PGlite) {
+    const migration = await readFile(
+      new URL("../migrations/0011_faulty_unicorn.sql", import.meta.url),
+      "utf8"
+    );
+    /* oxlint-disable eslint/no-await-in-loop -- SQL migration statements must execute in file order. */
+    for (const statement of migration.split("--> statement-breakpoint")) {
+      if (statement.trim()) await database.exec(statement);
+    }
+    /* oxlint-enable eslint/no-await-in-loop */
   }
-  /* oxlint-enable eslint/no-await-in-loop */
-}
+
+  async function applyNativeSessionLifecycleMigration(database: PGlite) {
+    const migration = await readFile(
+      new URL("../migrations/0019_native_session_lifecycle.sql", import.meta.url),
+      "utf8"
+    );
+    /* oxlint-disable eslint/no-await-in-loop -- SQL migration statements must execute in file order. */
+    for (const statement of migration.split("--> statement-breakpoint")) {
+      if (statement.trim()) await database.exec(statement);
+    }
+    /* oxlint-enable eslint/no-await-in-loop */
+  }

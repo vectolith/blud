@@ -16,7 +16,7 @@ vi.mock("eve/tools", async (importOriginal) =>
 
 import personalInfoMemory from "@agent/memory/personal_info";
 import workstreamMemory from "@agent/memory/workstreams";
-import { resolveModeValue } from "@agent/lib/mode";
+import browserAgent from "@agent/subagents/browser-agent/agent";
 import calendar from "@agent/tools/calendar";
 import contacts from "@agent/tools/contacts";
 import gmail from "@agent/tools/gmail";
@@ -124,9 +124,7 @@ async function authoredCapabilities(authenticator: string) {
       ...Object.keys(workstreamTools).map((name) => `workstreams__${name}`)
     );
 
-  if (
-    resolveModeValue(context, { interactive: true, "scheduled-worker": true })
-  ) {
+  if (await evaluateDynamic(browserAgent, context)) {
     capabilities.push("browser-agent");
   }
 

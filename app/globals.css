@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "./styles/brand/typography.css";
 
 /* Tailwind v4 source registration for the browser evaluation dashboard. */
 @source "../evals/browser/dashboard/**/*.{ts,tsx}";

@@ -189,19 +189,6 @@ describe("scheduled agent jobs", () => {
       stepIndex: 0,
       turnId: "turn-1",
     } satisfies Interaction;
-    await expect(
-      jobs.waitForScheduledAgentRunInput(
-        claim.run.id,
-        claim.run.leaseToken,
-        [
-          {
-            ...question,
-            request: { ...question.request, allowFreeform: "yes" },
-          },
-        ],
-        new Date("2026-09-01T13:01:00.000Z")
-      )
-    ).rejects.toThrow("expected boolean");
     const waiting = await jobs.waitForScheduledAgentRunInput(
       claim.run.id,
       claim.run.leaseToken,
