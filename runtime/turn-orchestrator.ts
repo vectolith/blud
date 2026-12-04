@@ -34,11 +34,26 @@ export async function runNativeTurn(deps: NativeTurnDependencies, request: Nativ
     assertNotAborted(request.signal);
     const response = await deps.model.generate({ messages, tools: deps.tools.list(), signal: request.signal });
     assertNotAborted(request.signal);
-    const calls = response.toolCalls ?? [];
+    if (!response || typeof response !== "object") {
+      throw new Error("Native model returned an invalid response.");
+    }
+    const rawCalls: unknown = response.toolCalls;
+    if (rawCalls !== undefined && !Array.isArray(rawCalls)) {
+      throw new Error("Native model returned an invalid tool-call list.");
+    }
+    const calls = (rawCalls ?? []) as ReadonlyArray<NativeModelToolCall>;
     const callIds = new Set<string>();
     for (const call of calls) {
-      if (!call.id || callIds.has(call.id)) {
-        throw new Error("Native model returned an empty or duplicate tool-call ID.");
+      if (
+        !call ||
+        typeof call !== "object" ||
+        typeof call.id !== "string" ||
+        !call.id.trim() ||
+        callIds.has(call.id) ||
+        typeof call.name !== "string" ||
+        !/^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/.test(call.name)
+      ) {
+        throw new Error("Native model returned an invalid, empty, or duplicate tool call.");
       }
       callIds.add(call.id);
     }
