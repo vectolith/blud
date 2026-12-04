@@ -58,17 +58,19 @@ export async function executeLease(
 
   heartbeatTimer = setTimeout(() => void renewLease(), HEARTBEAT_INTERVAL_MS);
   let output: unknown;
+  let executionFailed = false;
   let executionError: unknown;
   try {
     output = await options.executor({ task: lease.task, signal: controller.signal });
   } catch (error) {
+    executionFailed = true;
     executionError = error;
   } finally {
     await stopRenewals();
   }
 
   if (heartbeatFailure || controller.signal.aborted) return "lease-lost";
-  if (executionError === undefined) {
+  if (!executionFailed) {
     const committed = await options.store.complete(lease.task.id, lease.leaseToken, output);
     return committed ? "completed" : "lease-lost";
   }
