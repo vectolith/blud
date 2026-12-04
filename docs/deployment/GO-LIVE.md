@@ -19,6 +19,7 @@ All of the following must be evidenced on the exact release commit before go-liv
 - [ ] Default, ASH PRIME, and FYR PRIMA endpoints are tested against actual compatible inference servers; unconfigured seats fail closed.
 - [ ] Browser, messaging, Google Workspace, Slack, and scheduling flows pass end-to-end tests using their real provider contracts or documented test environments.
 - [ ] CI passes on supported Node versions, including dependency audit, lint, typecheck, formatting, unit/integration tests, and production build.
+- [ ] Production dependency audit is clean. The 2026-12-04 CI run reported 95 vulnerabilities (15 low, 50 moderate, 24 high, 6 critical), including affected Next.js and Better Auth versions; the audit stopped both Node jobs before lint, tests, or build. Resolve the dependency tree and regenerate the lockfile before retrying CI.
 - [ ] A clean self-hosted installation and documented rollback procedure are verified.
 
 ## 1. Host and database (one-time, needs your account login)
