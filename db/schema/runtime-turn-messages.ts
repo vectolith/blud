@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, foreignKey, index, jsonb, pgTable, serial, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { check, foreignKey, index, jsonb, pgTable, serial, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { agentSessions } from "./sessions";
 export const runtimeTurnMessages=pgTable("runtime_turn_messages",{
  sequence:serial("sequence").primaryKey(),
@@ -16,5 +16,5 @@ export const runtimeTurnMessages=pgTable("runtime_turn_messages",{
  check("runtime_turn_messages_role_check",sql`${table.role} IN ('user','assistant','tool')`),
  foreignKey({name:"runtime_turn_messages_session_fkey",columns:[table.sessionId],foreignColumns:[agentSessions.sessionId]}).onDelete("cascade"),
  index("runtime_turn_messages_scope_idx").on(table.workspaceId,table.sessionId,table.sequence),
- index("runtime_turn_messages_task_dedupe_idx").on(table.workspaceId,table.sessionId,table.messageId).where(sql`${table.role} = 'user'`),
+ uniqueIndex("runtime_turn_messages_task_dedupe_idx").on(table.workspaceId,table.sessionId,table.messageId).where(sql`${table.role} = 'user'`),
 ]);
