@@ -22,6 +22,20 @@ describe("native turn orchestration",()=>{
   expect(invoke).not.toHaveBeenCalled();
   expect(x.history.some(m=>m.role==="tool")).toBe(false);
  });
+ it("rejects malformed model tool-call payloads before dispatch",async()=>{
+  const x=setup();const invoke=vi.spyOn(x.tools,"invoke");
+  x.model.generate.mockResolvedValueOnce({toolCalls:[{id:" ",name:"calc",input:1}]});
+  await expect(runNativeTurn(x.deps,x.request)).rejects.toThrow("invalid, empty, or duplicate tool call");
+  expect(invoke).not.toHaveBeenCalled();
+ });
+ it("rejects invalid tool names and non-array tool-call lists",async()=>{
+  const x=setup();
+  x.model.generate.mockResolvedValueOnce({toolCalls:[{id:"valid",name:" bad name",input:1}]});
+  await expect(runNativeTurn(x.deps,x.request)).rejects.toThrow("invalid, empty, or duplicate tool call");
+  const y=setup();
+  y.model.generate.mockResolvedValueOnce({toolCalls:"not-an-array"} as never);
+  await expect(runNativeTurn(y.deps,y.request)).rejects.toThrow("invalid tool-call list");
+ });
  it("blocks mismatched scope and empty message",async()=>{const x=setup();await expect(runNativeTurn(x.deps,{...x.request,userId:"other"})).rejects.toThrow("scope mismatch");await expect(runNativeTurn(x.deps,{...x.request,message:" "})).rejects.toThrow("required");});
  it("enforces tool round ceiling",async()=>{const x=setup();x.model.generate.mockResolvedValue({toolCalls:[{id:"x",name:"calc",input:1}]});await expect(runNativeTurn(x.deps,{...x.request,maxToolRounds:0})).rejects.toThrow("tool-round limit");});
  it("propagates cancellation before model generation",async()=>{const x=setup();const c=new AbortController();c.abort();await expect(runNativeTurn(x.deps,{...x.request,signal:c.signal})).rejects.toThrow();expect(x.model.generate).not.toHaveBeenCalled();});
