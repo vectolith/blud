@@ -22,19 +22,18 @@ All of the following must be evidenced on the exact release commit before go-liv
 - [ ] Production dependency audit is clean. CI run #784 on commit `46f22f6f` (2026-12-04) failed on both Node 24 and Node 26 at `pnpm audit --prod --audit-level=high`: 95 vulnerabilities (15 low, 50 moderate, 24 high, 6 critical). Lint, typecheck, tests, and build did not run. The dependency tree and `pnpm-lock.yaml` must be remediated together and regenerated with pnpm; do not bypass the audit or edit lockfile resolutions by hand.
 - [ ] A clean self-hosted installation and documented rollback procedure are verified.
 
-## 1. Host and database (one-time, needs your account login)
+## 1. Self-hosted runtime and database
 
-The repository is already configured for Vercel (`vercel.json`, `buildCommand: pnpm turbo run
-build:vercel`), which is the deployment the code was written against. Any Node 24 host that can
-run `pnpm install --frozen-lockfile && pnpm turbo run build:vercel` works.
+BLUD is an independently deployable, self-hosted application. The release path must not require a proprietary deployment platform, managed identity broker, proprietary object store, or paid service.
 
-1. Import `vectolith/blud` at vercel.com (free Hobby tier is enough for a beta).
-2. Create a free Postgres database at neon.tech and copy two connection strings:
-   - pooled, for `DATABASE_URL`
-   - direct/unpooled, for `DATABASE_URL_UNPOOLED` (used by `db:migrate`, which runs before the
-     build, so the schema is created on first deploy)
-3. Set the environment variables in section 2 on the deployment.
-4. Deploy. The first deploy runs the migration and then builds.
+1. Provision a host you control with a supported Node.js version (24 or 26), pnpm 11.24.0, and PostgreSQL. For zero-budget development, use existing hardware or a legitimately free resource with sufficient capacity; do not assume a paid tier or free trial.
+2. Configure PostgreSQL with separate runtime and migration credentials where supported. Use a private network path and TLS for remote database connections.
+3. Configure a persistent, access-controlled storage directory for artifacts and backups. The application must remain functional without a vendor-specific blob service.
+4. Set the environment variables in section 2 using the deployment's own HTTPS origin.
+5. Apply reviewed database migrations, install with `pnpm install --frozen-lockfile`, run the full verification suite, and start the application under a supervised process manager.
+6. Put the service behind a reverse proxy you control with HTTPS, request-size limits, and appropriate security headers. Document restart, backup, restore, and rollback procedures.
+
+Do not deploy until the dependency audit, application tests, production build, migration checks, and recovery exercises all pass on the exact release commit.
 
 ## 2. Environment
 
@@ -46,7 +45,7 @@ Required for the app to start:
 | `DATABASE_URL_UNPOOLED` | Neon direct connection string                            |
 | `SECRET_ENCRYPTION_KEY` | `openssl rand -base64 32`. Encrypts the credential vault |
 | `BETTER_AUTH_SECRET`    | `openssl rand -base64 32`                                |
-| `BETTER_AUTH_URL`       | the public origin, e.g. `https://blud.vercel.app`        |
+| `BETTER_AUTH_URL`       | the public HTTPS origin of your self-hosted BLUD instance        |
 
 Required for iMessage:
 
@@ -60,7 +59,7 @@ Required for iMessage:
 Generate the webhook secret with `openssl rand -hex 32`, then add the same value to the Sendblue
 webhook configuration so inbound requests carry it.
 
-## 3. Point the provider at the deployment
+## 3. Configure the messaging provider
 
 Sendblue webhook URL: `https://<your-origin>/sendblue/webhook`
 
