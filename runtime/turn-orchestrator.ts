@@ -35,6 +35,13 @@ export async function runNativeTurn(deps: NativeTurnDependencies, request: Nativ
     const response = await deps.model.generate({ messages, tools: deps.tools.list(), signal: request.signal });
     assertNotAborted(request.signal);
     const calls = response.toolCalls ?? [];
+    const callIds = new Set<string>();
+    for (const call of calls) {
+      if (!call.id || callIds.has(call.id)) {
+        throw new Error("Native model returned an empty or duplicate tool-call ID.");
+      }
+      callIds.add(call.id);
+    }
     if (!calls.length) {
       const content = response.content ?? "";
       const finalMessage: NativeTurnMessage = { role: "assistant", content, id: id(), createdAt: Date.now() };
