@@ -9,17 +9,17 @@ This document records the remaining deployment requirements. A successful applic
 All of the following must be evidenced on the exact release commit before go-live:
 
 - [ ] Native runtime is the production execution path for chat, messaging, scheduled work, browser subagents, and other agent entry points.
-- [ ] Core agent execution no longer requires Eve lifecycle, deployment, or orchestration services.
+- [ ] Core agent execution no longer requires Eve lifecycle, deployment, or orchestration services. The current application still imports Eve in agent and channel paths.
 - [ ] Storage, authentication/connector transport, scheduling, browser artifacts, and telemetry have provider-neutral implementations with documented operational behavior.
 - [ ] PostgreSQL migrations pass from a clean database and from the previous supported schema.
-- [ ] Task leases, heartbeats, retries, cancellation, idempotency, and process-restart recovery pass integration tests against PostgreSQL.
+- [ ] Task leases, heartbeats, retries, cancellation, durable tool-invocation deduplication, and process-restart recovery pass integration tests against PostgreSQL. The current task-scoped tool idempotency key is only a downstream hint; it is not an exactly-once guarantee.
 - [ ] Outbox delivery is retry-safe and does not silently lose or duplicate externally visible events.
 - [ ] Workspace and principal authorization is tested across every task, tool, memory, artifact, and integration path.
 - [ ] Credential encryption, key rotation, backup/restore, and secret redaction are verified.
 - [ ] Default, ASH PRIME, and FYR PRIMA endpoints are tested against actual compatible inference servers; unconfigured seats fail closed.
 - [ ] Browser, messaging, Google Workspace, Slack, and scheduling flows pass end-to-end tests using their real provider contracts or documented test environments.
 - [ ] CI passes on supported Node versions, including dependency audit, lint, typecheck, formatting, unit/integration tests, and production build.
-- [ ] Production dependency audit is clean. The 2026-12-04 CI run reported 95 vulnerabilities (15 low, 50 moderate, 24 high, 6 critical), including affected Next.js and Better Auth versions; the audit stopped both Node jobs before lint, tests, or build. Resolve the dependency tree and regenerate the lockfile before retrying CI.
+- [ ] Production dependency audit is clean. CI run #784 on commit `46f22f6f` (2026-12-04) failed on both Node 24 and Node 26 at `pnpm audit --prod --audit-level=high`: 95 vulnerabilities (15 low, 50 moderate, 24 high, 6 critical). Lint, typecheck, tests, and build did not run. The dependency tree and `pnpm-lock.yaml` must be remediated together and regenerated with pnpm; do not bypass the audit or edit lockfile resolutions by hand.
 - [ ] A clean self-hosted installation and documented rollback procedure are verified.
 
 ## 1. Host and database (one-time, needs your account login)
