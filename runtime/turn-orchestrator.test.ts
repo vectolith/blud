@@ -10,6 +10,11 @@ function setup(){
 }
 describe("native turn orchestration",()=>{
  it("persists user and final assistant messages",async()=>{const x=setup();x.model.generate.mockResolvedValueOnce({content:"hello"});await expect(runNativeTurn(x.deps,x.request)).resolves.toBe("hello");expect(x.history.map(m=>m.role)).toEqual(["user","assistant"]);});
+ it("uses the durable task ID as the user message ID for retry deduplication",async()=>{
+  const x=setup();x.model.generate.mockResolvedValueOnce({content:"accepted"});
+  await expect(runNativeTurn(x.deps,{...x.request,taskId:"8c6a4b2e-6d91-4d2b-94a1-4f5d9e2a1c33"})).resolves.toBe("accepted");
+  expect(x.history[0].id).toBe("8c6a4b2e-6d91-4d2b-94a1-4f5d9e2a1c33");
+ });
  it("dispatches tools and resumes model loop",async()=>{const x=setup();x.model.generate.mockResolvedValueOnce({toolCalls:[{id:"call1",name:"calc",input:1}]}).mockResolvedValueOnce({content:"done"});await expect(runNativeTurn(x.deps,x.request)).resolves.toBe("done");expect(x.history.map(m=>m.role)).toEqual(["user","assistant","tool","assistant"]);expect(x.history[2].content).toBe("2");});
  it("passes a stable task-scoped idempotency key to tool execution",async()=>{
   const x=setup();const invoke=vi.spyOn(x.tools,"invoke");
@@ -24,7 +29,7 @@ describe("native turn orchestration",()=>{
    {id:"same",name:"calc",input:1},
    {id:"same",name:"calc",input:2}
   ]});
-  await expect(runNativeTurn(x.deps,x.request)).rejects.toThrow("empty or duplicate tool-call ID");
+  await expect(runNativeTurn(x.deps,x.request)).rejects.toThrow("invalid, empty, or duplicate tool call");
   expect(invoke).not.toHaveBeenCalled();
   expect(x.history.some(m=>m.role==="tool")).toBe(false);
  });
