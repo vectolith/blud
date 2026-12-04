@@ -3,6 +3,8 @@ export interface NativeToolContext {
  readonly workspaceId: string;
  readonly sessionId: string;
  readonly signal?: AbortSignal;
+ /** Stable per-task/tool-call key for downstream APIs that support idempotent requests. */
+ readonly idempotencyKey?: string;
  readonly metadata?: Readonly<Record<string, unknown>>;
 }
 export interface NativeToolDefinition<Input=unknown,Output=unknown> {
