@@ -11,6 +11,12 @@ function setup(){
 describe("native turn orchestration",()=>{
  it("persists user and final assistant messages",async()=>{const x=setup();x.model.generate.mockResolvedValueOnce({content:"hello"});await expect(runNativeTurn(x.deps,x.request)).resolves.toBe("hello");expect(x.history.map(m=>m.role)).toEqual(["user","assistant"]);});
  it("dispatches tools and resumes model loop",async()=>{const x=setup();x.model.generate.mockResolvedValueOnce({toolCalls:[{id:"call1",name:"calc",input:1}]}).mockResolvedValueOnce({content:"done"});await expect(runNativeTurn(x.deps,x.request)).resolves.toBe("done");expect(x.history.map(m=>m.role)).toEqual(["user","assistant","tool","assistant"]);expect(x.history[2].content).toBe("2");});
+ it("passes a stable task-scoped idempotency key to tool execution",async()=>{
+  const x=setup();const invoke=vi.spyOn(x.tools,"invoke");
+  x.model.generate.mockResolvedValueOnce({toolCalls:[{id:"provider-call-7",name:"calc",input:1}]}).mockResolvedValueOnce({content:"done"});
+  await expect(runNativeTurn(x.deps,{...x.request,taskId:"task-123"})).resolves.toBe("done");
+  expect(invoke).toHaveBeenCalledWith(expect.objectContaining({context:expect.objectContaining({idempotencyKey:"task-123:provider-call-7"})}));
+ });
  it("writes tool failures as tool-result data and continues",async()=>{const x=setup();x.model.generate.mockResolvedValueOnce({toolCalls:[{id:"1",name:"missing",input:null}]}).mockResolvedValueOnce({content:"handled"});await expect(runNativeTurn(x.deps,x.request)).resolves.toBe("handled");expect(x.history[2].content).toContain("Unknown tool");});
  it("rejects duplicate tool-call IDs before invoking any tool",async()=>{
   const x=setup();const invoke=vi.spyOn(x.tools,"invoke");
