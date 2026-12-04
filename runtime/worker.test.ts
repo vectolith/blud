@@ -160,6 +160,15 @@ describe("native runtime worker", () => {
     }
   });
 
+  it("records even non-Error thrown values, including undefined", async () => {
+    const { options, fail, complete } = harness(async () => {
+      throw undefined;
+    });
+    expect(await runOnce(options)).toBe(true);
+    expect(fail).toHaveBeenCalledWith("task-1", "token", "undefined", true, 5_000);
+    expect(complete).not.toHaveBeenCalled();
+  });
+
   it("returns false when no task is claimable", async () => {
     const { options, claim } = harness(async () => "result");
     claim.mockResolvedValue(null);
