@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db, agentSessions, runtimeTurnMessages } from "@db";
 import type { NativeModelToolCall, NativeTurnMessage, NativeTurnStore } from "./turn-orchestrator";
 type Row = typeof runtimeTurnMessages.$inferSelect;
@@ -19,6 +19,11 @@ export class PostgresNativeTurnStore implements NativeTurnStore {
   if(!owner.length)throw new Error("Session not found in workspace.");
   const tool=message.role==="tool";
   const calls=message.role==="assistant"&&message.toolCalls?message.toolCalls:null;
-  await db.insert(runtimeTurnMessages).values({...(tool?{}:{messageId:message.id}),sessionId,workspaceId,role:message.role,content:message.content,toolName:tool?message.toolName:null,toolCallId:tool?message.id:null,toolCalls:calls});
+  const insert = db.insert(runtimeTurnMessages).values({...(tool?{}:{messageId:message.id}),sessionId,workspaceId,role:message.role,content:message.content,toolName:tool?message.toolName:null,toolCallId:tool?message.id:null,toolCalls:calls});
+  if(message.role==="user") {
+   await insert.onConflictDoNothing({target:[runtimeTurnMessages.workspaceId,runtimeTurnMessages.sessionId,runtimeTurnMessages.messageId],targetWhere:sql`role = 'user'`});
+   return;
+  }
+  await insert;
  }
 }
