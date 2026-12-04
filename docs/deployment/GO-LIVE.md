@@ -1,8 +1,25 @@
 # BLUD go-live runbook
 
-The application builds in CI (`pnpm check` plus `pnpm build` on Node 24) and the iMessage
-channel is wired at `agent/channels/sendblue.ts`. What is left is hosting: BLUD needs a public
-HTTPS origin, a Postgres database, and the environment below. Nothing else is missing.
+> **Release gate: BLOCKED.** This runbook is not deployment authorization. The native runtime is not yet integrated across the application entry points, the Eve/Vercel migration is incomplete, and production recovery and live model-provider verification have not been demonstrated. Do not deploy this branch as a production-ready BLUD release.
+
+This document records the remaining deployment requirements. A successful application build alone does not establish production readiness.
+
+## Release prerequisites
+
+All of the following must be evidenced on the exact release commit before go-live:
+
+- [ ] Native runtime is the production execution path for chat, messaging, scheduled work, browser subagents, and other agent entry points.
+- [ ] Core agent execution no longer requires Eve lifecycle, deployment, or orchestration services.
+- [ ] Storage, authentication/connector transport, scheduling, browser artifacts, and telemetry have provider-neutral implementations with documented operational behavior.
+- [ ] PostgreSQL migrations pass from a clean database and from the previous supported schema.
+- [ ] Task leases, heartbeats, retries, cancellation, idempotency, and process-restart recovery pass integration tests against PostgreSQL.
+- [ ] Outbox delivery is retry-safe and does not silently lose or duplicate externally visible events.
+- [ ] Workspace and principal authorization is tested across every task, tool, memory, artifact, and integration path.
+- [ ] Credential encryption, key rotation, backup/restore, and secret redaction are verified.
+- [ ] Default, ASH PRIME, and FYR PRIMA endpoints are tested against actual compatible inference servers; unconfigured seats fail closed.
+- [ ] Browser, messaging, Google Workspace, Slack, and scheduling flows pass end-to-end tests using their real provider contracts or documented test environments.
+- [ ] CI passes on supported Node versions, including dependency audit, lint, typecheck, formatting, unit/integration tests, and production build.
+- [ ] A clean self-hosted installation and documented rollback procedure are verified.
 
 ## 1. Host and database (one-time, needs your account login)
 
