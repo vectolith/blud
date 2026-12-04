@@ -16,4 +16,5 @@ export const runtimeTurnMessages=pgTable("runtime_turn_messages",{
  check("runtime_turn_messages_role_check",sql`${table.role} IN ('user','assistant','tool')`),
  foreignKey({name:"runtime_turn_messages_session_fkey",columns:[table.sessionId],foreignColumns:[agentSessions.sessionId]}).onDelete("cascade"),
  index("runtime_turn_messages_scope_idx").on(table.workspaceId,table.sessionId,table.sequence),
+ index("runtime_turn_messages_task_dedupe_idx").on(table.workspaceId,table.sessionId,table.messageId).where(sql`${table.role} = 'user'`),
 ]);
