@@ -20,6 +20,8 @@ All items require evidence on the exact release commit:
 - [ ] Model providers are optional adapters. BLUD starts with local/open-compatible inference or another explicitly configured provider; unconfigured model seats fail closed.
 - [ ] Browser, messaging, Google Workspace, Slack, and scheduling flows pass end-to-end tests against real provider contracts or documented local test environments.
 - [ ] Dependency audit is clean; lint, typecheck, formatting, unit/integration tests, and production build pass on supported Node versions.
+
+Latest observed CI: run #790 on commit `df715eeef217530e71d51c7f2a5c2d5eaaf4193f` failed on both Node 24 and Node 26 at `pnpm audit --prod --audit-level high`. It reported 95 vulnerabilities (15 low, 50 moderate, 24 high, 6 critical), including critical advisories affecting Next.js, `proxy-addr`, Better Auth, and `cross-spawn`. Lint, typecheck, tests, and build did not execute. Remediate the dependency graph and regenerate the lockfile with pnpm; do not suppress the audit or hand-edit lockfile resolutions.
 - [ ] A clean self-hosted installation and documented rollback procedure are verified.
 
 ## 1. Self-hosted runtime and database
