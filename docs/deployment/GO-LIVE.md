@@ -21,7 +21,7 @@ All items require evidence on the exact release commit:
 - [ ] Browser, messaging, Google Workspace, Slack, and scheduling flows pass end-to-end tests against real provider contracts or documented local test environments.
 - [ ] Dependency audit is clean; lint, typecheck, formatting, unit/integration tests, and production build pass on supported Node versions.
 
-Latest observed CI: run #790 on commit `df715eeef217530e71d51c7f2a5c2d5eaaf4193f` failed on both Node 24 and Node 26 at `pnpm audit --prod --audit-level high`. It reported 95 vulnerabilities (15 low, 50 moderate, 24 high, 6 critical), including critical advisories affecting Next.js, `proxy-addr`, Better Auth, and `cross-spawn`. Lint, typecheck, tests, and build did not execute. Remediate the dependency graph and regenerate the lockfile with pnpm; do not suppress the audit or hand-edit lockfile resolutions.
+Latest observed CI: run #808 (GitHub Actions run `47321480188`) on commit `b1650c390ff3c4987e18c814b15e1006c0c31445` failed on both Node 24 and Node 26 at `pnpm audit --prod --audit-level high`. Dependency installation succeeded, then the audit reported 95 vulnerabilities (15 low, 50 moderate, 24 high, 6 critical), including critical advisories affecting Next.js, `proxy-addr`, Better Auth, and `cross-spawn`. Lint, typecheck, tests, and production build were skipped. Run #793 was cancelled before installation. Remediate the dependency graph and regenerate the lockfile with pnpm; do not suppress the audit or hand-edit lockfile resolutions.
 - [ ] A clean self-hosted installation and documented rollback procedure are verified.
 
 ## 1. Self-hosted runtime and database
