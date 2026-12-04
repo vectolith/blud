@@ -6,6 +6,7 @@ on:
       - main
       - fix/fail-closed-browser-worker
       - chore/public-standard-quality-stacked
+      - r31-push
   pull_request:
     branches:
       - main
