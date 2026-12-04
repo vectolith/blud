@@ -1,83 +1,80 @@
 # BLUD go-live runbook
 
-> **Release gate: BLOCKED.** This runbook is not deployment authorization. The native runtime is not yet integrated across the application entry points, the Eve/Vercel migration is incomplete, and production recovery and live model-provider verification have not been demonstrated. Do not deploy this branch as a production-ready BLUD release.
+> **Release gate: BLOCKED.** This document is not deployment authorization. The native runtime is not integrated across every application entry point, legacy Eve/Vercel dependencies remain in the source tree, durable external-tool deduplication is not complete, and production verification has not passed.
 
-This document records the remaining deployment requirements. A successful application build alone does not establish production readiness.
+BLUD is an independent, self-hostable personal agent. Its core application, identity, memory, task execution, permissions, and persistence must remain owned by BLUD. The product must not require a proprietary hosting platform, hosted OIDC broker, vendor-specific blob service, or paid infrastructure to start and operate its core functions.
 
 ## Release prerequisites
 
-All of the following must be evidenced on the exact release commit before go-live:
+All items require evidence on the exact release commit:
 
-- [ ] Native runtime is the production execution path for chat, messaging, scheduled work, browser subagents, and other agent entry points.
-- [ ] Core agent execution no longer requires Eve lifecycle, deployment, or orchestration services. The current application still imports Eve in agent and channel paths.
-- [ ] Storage, authentication/connector transport, scheduling, browser artifacts, and telemetry have provider-neutral implementations with documented operational behavior.
-- [ ] PostgreSQL migrations pass from a clean database and from the previous supported schema.
-- [ ] Task leases, heartbeats, retries, cancellation, durable tool-invocation deduplication, and process-restart recovery pass integration tests against PostgreSQL. The current task-scoped tool idempotency key is only a downstream hint; it is not an exactly-once guarantee.
+- [ ] Native runtime is the production execution path for chat, messaging, scheduled work, browser subagents, and every other agent entry point.
+- [ ] Eve agent, channel, lifecycle, deployment, orchestration, CLI, runtime, and package dependencies are fully replaced with BLUD-owned implementations.
+- [ ] Vercel Connect/OIDC, deployment configuration, environment assumptions, Blob storage, and SDK dependencies are fully replaced with self-hostable, provider-neutral implementations.
+- [ ] PostgreSQL migrations pass from a clean database and from every supported prior schema.
+- [ ] Task leases, heartbeats, retries, cancellation, durable tool-invocation deduplication, and process-restart recovery pass integration tests against PostgreSQL.
+- [ ] Tool adapters pass stable idempotency keys to compatible providers and reconcile uncertain outcomes for non-idempotent external operations.
 - [ ] Outbox delivery is retry-safe and does not silently lose or duplicate externally visible events.
 - [ ] Workspace and principal authorization is tested across every task, tool, memory, artifact, and integration path.
 - [ ] Credential encryption, key rotation, backup/restore, and secret redaction are verified.
-- [ ] Default, ASH PRIME, and FYR PRIMA endpoints are tested against actual compatible inference servers; unconfigured seats fail closed.
-- [ ] Browser, messaging, Google Workspace, Slack, and scheduling flows pass end-to-end tests using their real provider contracts or documented test environments.
-- [ ] CI passes on supported Node versions, including dependency audit, lint, typecheck, formatting, unit/integration tests, and production build.
-- [ ] Production dependency audit is clean. CI run #784 on commit `46f22f6f` (2026-12-04) failed on both Node 24 and Node 26 at `pnpm audit --prod --audit-level=high`: 95 vulnerabilities (15 low, 50 moderate, 24 high, 6 critical). Lint, typecheck, tests, and build did not run. The dependency tree and `pnpm-lock.yaml` must be remediated together and regenerated with pnpm; do not bypass the audit or edit lockfile resolutions by hand.
+- [ ] Model providers are optional adapters. BLUD starts with local/open-compatible inference or another explicitly configured provider; unconfigured model seats fail closed.
+- [ ] Browser, messaging, Google Workspace, Slack, and scheduling flows pass end-to-end tests against real provider contracts or documented local test environments.
+- [ ] Dependency audit is clean; lint, typecheck, formatting, unit/integration tests, and production build pass on supported Node versions.
 - [ ] A clean self-hosted installation and documented rollback procedure are verified.
 
 ## 1. Self-hosted runtime and database
 
-BLUD is an independently deployable, self-hosted application. The release path must not require a proprietary deployment platform, managed identity broker, proprietary object store, or paid service.
+Use a host under your control with a supported Node.js version (24 or 26), pnpm 11.24.0, and PostgreSQL. For zero-budget development, use existing hardware or a legitimately free resource with sufficient capacity. Do not assume paid tiers, paid trials, or paid infrastructure.
 
-1. Provision a host you control with a supported Node.js version (24 or 26), pnpm 11.24.0, and PostgreSQL. For zero-budget development, use existing hardware or a legitimately free resource with sufficient capacity; do not assume a paid tier or free trial.
-2. Configure PostgreSQL with separate runtime and migration credentials where supported. Use a private network path and TLS for remote database connections.
-3. Configure a persistent, access-controlled storage directory for artifacts and backups. The application must remain functional without a vendor-specific blob service.
-4. Set the environment variables in section 2 using the deployment's own HTTPS origin.
-5. Apply reviewed database migrations, install with `pnpm install --frozen-lockfile`, run the full verification suite, and start the application under a supervised process manager.
-6. Put the service behind a reverse proxy you control with HTTPS, request-size limits, and appropriate security headers. Document restart, backup, restore, and rollback procedures.
+1. Provision PostgreSQL and create a dedicated database and least-privilege application role.
+2. Configure private networking and TLS for remote database connections.
+3. Configure a persistent, access-controlled storage directory for artifacts and backups. Core functionality must not depend on a vendor-specific blob service.
+4. Configure the public HTTPS origin and secrets in the host's own secret manager or protected environment.
+5. Apply reviewed database migrations, install with `pnpm install --frozen-lockfile`, run the complete verification suite, and start the application under a supervised process manager.
+6. Place the service behind a reverse proxy you control with HTTPS, request-size limits, and appropriate security headers.
+7. Verify restart recovery, backup restoration, and rollback before accepting real user data.
 
-Do not deploy until the dependency audit, application tests, production build, migration checks, and recovery exercises all pass on the exact release commit.
+Do not deploy until dependency installation, audit, tests, build, migrations, and recovery exercises all pass on the exact release commit.
 
 ## 2. Environment
 
-Required for the app to start:
+Required values depend on the enabled adapters. Keep secrets out of source control and logs.
 
-| Variable                | Where it comes from                                      |
-| ----------------------- | -------------------------------------------------------- |
-| `DATABASE_URL`          | Neon pooled connection string                            |
-| `DATABASE_URL_UNPOOLED` | Neon direct connection string                            |
-| `SECRET_ENCRYPTION_KEY` | `openssl rand -base64 32`. Encrypts the credential vault |
-| `BETTER_AUTH_SECRET`    | `openssl rand -base64 32`                                |
-| `BETTER_AUTH_URL`       | the public HTTPS origin of your self-hosted BLUD instance        |
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL runtime connection |
+| `DATABASE_URL_UNPOOLED` | Direct PostgreSQL connection for migrations, if required |
+| `SECRET_ENCRYPTION_KEY` | Active base64-encoded 32-byte credential-encryption key |
+| `SECRET_ENCRYPTION_KEY_VERSION` | Identifier for the active encryption key |
+| `SECRET_ENCRYPTION_KEYRING` | Historical keys required during a controlled rotation |
+| `BETTER_AUTH_SECRET` | Authentication signing secret |
+| `BETTER_AUTH_URL` | Public HTTPS origin of this BLUD instance |
 
-Required for iMessage:
+Messaging, model inference, browser execution, and external integrations each require their own adapter credentials and explicit user authorization. They are optional capabilities, not prerequisites for the standalone core.
 
-| Variable                  | Where it comes from                                      |
-| ------------------------- | -------------------------------------------------------- |
-| `SENDBLUE_API_KEY`        | Sendblue dashboard, API key id                           |
-| `SENDBLUE_API_SECRET`     | Sendblue dashboard, API secret                           |
-| `SENDBLUE_FROM_NUMBER`    | the Sendblue line, E.164                                 |
-| `SENDBLUE_WEBHOOK_SECRET` | a value you generate; Sendblue sends it on every webhook |
+Generate cryptographic secrets with a trusted local cryptographic utility. Rotate keys through the documented migration procedure; never replace an active key without preserving access to existing encrypted credentials.
 
-Generate the webhook secret with `openssl rand -hex 32`, then add the same value to the Sendblue
-webhook configuration so inbound requests carry it.
+## 3. Messaging provider
 
-## 3. Configure the messaging provider
+Configure the messaging adapter's webhook URL using the public HTTPS origin of the self-hosted instance. Verify webhook signatures, reject untrusted senders, enforce replay protection, and persist inbound message IDs before processing. Acknowledgement must not precede durable acceptance.
 
-Sendblue webhook URL: `https://<your-origin>/sendblue/webhook`
+## 4. Verification
 
-The channel answers on that exact path, with no prefix and no extra segment. A POST with the
-correct secret is answered 202 for delivery receipts and handled as a message otherwise; a request
-with the wrong secret is answered 401, and a production deployment with no configured secret
-answers 503.
+- The health endpoint reports application and database readiness without exposing secrets.
+- A new user can authenticate through a configured supported method.
+- Workspace boundaries prevent one principal from reading another principal's conversations, memory, credentials, tasks, and artifacts.
+- A durable task survives worker restart without losing state.
+- Cancellation prevents further work where safe and records uncertain external side effects for reconciliation.
+- Tool invocations are authorized independently of model output.
+- An unconfigured model or integration fails closed with an actionable configuration error.
+- Backup restoration and rollback are exercised successfully.
 
-## 4. Verify
+## 5. Zero-budget operating policy
 
-- `GET /api/health` returns healthy.
-- Text the Sendblue line from an allowlisted number: the first inbound message creates the
-  workspace and the reply arrives on the same thread.
-- A second number must not see the first workspace, which is what the principal in
-  `agent/lib/sendblue/identity.ts` guarantees.
+The core product must remain usable with self-hosted PostgreSQL, local storage, local/open-weight inference where hardware permits, and provider adapters that can be disabled. No paid API, paid inference, paid compute, paid trial, or paid infrastructure may be required for development or core operation.
 
-## 5. Public pages
+Optional external services may have their own costs or account requirements. They must never be silently treated as free, mandatory, or part of BLUD's independent core.
 
-The overview, privacy and terms pages needed by the messaging provider live at
-https://vectolith.github.io/blud-site/ (repository `vectolith/blud-site`). Point the Sendblue
-application at that privacy URL when it asks for one.
+## 6. Release evidence
+
+Attach the exact commit SHA, dependency audit output, CI run links, test/build results, migration results, provider contract test results, recovery evidence, and security review to the release record. A passing unit-test count or successful compilation alone is not production approval.
