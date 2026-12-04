@@ -11,6 +11,6 @@ export function createPostgresNativeAgentTurn(dependencies:{readonly tools:Nativ
   const identity={authenticator,attributes:{...(request.metadata??{}),workspaceId:request.workspaceId}};
   const modelId=await resolveNativeModel(identity,dependencies.routing);
   const model=dependencies.modelAdapter(modelId);
-  return runNativeTurn({store,model,tools:dependencies.tools,context:{userId:request.principalId,workspaceId:request.workspaceId}}, {sessionId:request.sessionId,workspaceId:request.workspaceId,userId:request.principalId,message:request.message,signal:request.signal});
+  return runNativeTurn({store,model,tools:dependencies.tools,context:{userId:request.principalId,workspaceId:request.workspaceId}}, {taskId:request.taskId,sessionId:request.sessionId,workspaceId:request.workspaceId,userId:request.principalId,message:request.message,signal:request.signal});
  };
 }
