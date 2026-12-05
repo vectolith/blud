@@ -1,8 +1,7 @@
-# Repointing the live Slack app
+# Pointing the Slack app at this runtime
 
-The production Slack app still delivers events to the Vercel deployment.
-Nothing in this PR can change that from code - the request URL lives in the
-Slack app configuration. This document is the cutover procedure.
+The request URL lives in the Slack app configuration, not in this repo, so
+code cannot set it. This is the cutover procedure.
 
 App: A0CMCSRM3BR (bot user @blud)
 
@@ -10,7 +9,7 @@ App: A0CMCSRM3BR (bot user @blud)
 
 | | Value |
 |---|---|
-| Old request URL | https://<vercel-production-domain>/api/slack/events |
+| Old request URL | the value currently in the dashboard, copy it first |
 | New request URL | https://<runtime-host>/api/slack/events |
 
 The path is unchanged on purpose. The runtime serves both `/api/slack/events`
@@ -33,7 +32,8 @@ signature gets 401 and never reaches the agent.
 3. Confirm it is the right secret by posting a signed `url_verification` by hand
    (see `docs/SLACK-SOCKET.md` for the signing recipe). The runtime answers with
    the challenge and nothing else.
-4. Leave the Vercel project deployed. Do not delete it in this PR.
+4. Leave the existing deployment up until the new host answers `/healthz`.
+   It is your rollback.
 
 ## Cutover
 
@@ -43,14 +43,14 @@ signature gets 401 and never reaches the agent.
    the runtime echoes the challenge, so this either goes green in a second or it
    tells you the host is not reachable.
 4. Save Changes.
-5. Repeat the host for any other URL field that points at Vercel: Interactivity
+5. Repeat the host for any other URL field that points elsewhere: Interactivity
    and Shortcuts, Slash Commands.
 6. Message @blud in #blud-agent. It should answer within a few seconds.
 7. Watch the runtime log. Every request line should show `POST /api/slack/events`.
 
 ## Rollback
 
-Paste the old URL back into Request URL and Save. The Vercel deployment is still
+Paste the old value back into Request URL and Save. The old deployment is still
 running, so this restores the previous path completely. Keep the old deployment
 for at least a day after the cutover and check it is not still receiving traffic
 before deleting anything.

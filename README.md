@@ -3,12 +3,9 @@
 Headless agent runtime. Six npm workspaces, one process, no platform
 framework underneath it.
 
-This branch (`rebuild/packages`) is a from-scratch rebuild of the repo.
-The previous tree was a Next.js application shaped by two platforms: `eve`
-owned the agent loop (tools, hooks, channels, memory, sessions, sandbox,
-evals) and Vercel owned deployment, blob storage and routing. Neither is
-part of this tree. What was real — the Slack bot, the runtime wiring — was
-carried over by hand.
+This branch (`rebuild/packages`) is a from-scratch rebuild. The loop, the
+store, the model client, the scheduler, the HTTP server and the Slack
+delivery path are written here; the packages below are the whole of it.
 
 ## Layout
 
@@ -47,23 +44,12 @@ npm start                 # HTTP server (webhooks) on :8787
 node packages/runtime/dist/src/main.js --check   # verify Slack tokens
 ```
 
-The live Slack app still points at the old deployment until you repoint it;
-see docs/SLACK-APP-MIGRATION.md for the exact procedure and rollback.
+The live Slack app points at a host you choose, not at this repo; see
+docs/SLACK-APP-MIGRATION.md for the request URL and how to verify it.
 
 Slack has two supported shapes: the Events API (`POST /slack/events`, needs
 `SLACK_SIGNING_SECRET`) and Socket Mode (needs `SLACK_APP_TOKEN`, no public
 URL). See docs/SLACK-SOCKET.md.
-
-## What was removed
-
-See MIGRATION.md for the full inventory. In short:
-
-- `eve` - the whole framework: 26 module entry points, 161 import sites
-  across tools, hooks, channels, memory, sessions, sandbox, evals.
-- Vercel - `vercel.json`, `app/api/*` route handlers as the webhook
-  surface, `@vercel/blob`, `VERCEL_*` environment assumptions.
-- Next.js - the app shell, tRPC API, auth pages. Those belong in a separate
-  surface that consumes this runtime, not in the runtime itself.
 
 MIT.
 
@@ -96,6 +82,7 @@ listSkills() (name, description, loadWhen); loadSkills(names) returns the instru
 the function list, and run_code hands the model a sandbox where only those functions exist
 as globals. call_skill_function stays as the JSON-tool path for small models. State written
 inside a run (stash('key', value)) is persisted per conversation and readable on a later turn.
+
 ## Runtime internals
 
 Nothing under it but Node.
@@ -126,14 +113,3 @@ dropping the message.
 
 Sandbox. A child process with no inherited env, a 256 MB heap ceiling, a byte cap on
 output and a wall-clock timeout. Process isolation, not a jail: same kernel, same files.
-
-## Layout
-
-```
-packages/transport   types only: Transport, InboundMessage
-packages/transports  Slack (events + socket), Telegram, dev HTTP
-packages/skills      markdown loader, registry, sandbox globals
-packages/computer    exec, fs, http, sandbox runner
-packages/core        agent loop, model, store, scheduler, tools
-packages/runtime     main, HTTP server, channel registry, instructions
-```
