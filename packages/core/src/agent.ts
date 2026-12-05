@@ -1,7 +1,7 @@
 import type { Config } from "./config.js";
 import type { Store } from "./store.js";
 import type { ToolContext, ToolRegistry } from "./tools.js";
-import type { ChatMessage, ModelProvider, ToolCall } from "./model.js";
+import type { ChatMessage, CostMeter, ModelProvider, StreamingModelProvider, ToolCall } from "./model.js";
 import type { SkillRegistry } from "@blud/skills";
 import { newId, nowIso } from "./ids.js";
 
@@ -22,7 +22,8 @@ export type AgentEvent =
   | { type: "message"; sessionId: string; message: ChatMessage }
   | { type: "tool_call"; sessionId: string; id: string; name: string; arguments: string }
   | { type: "tool_result"; sessionId: string; id: string; name: string; ok: boolean; result: string }
-  | { type: "turn_end"; sessionId: string; steps: number }
+  | { type: "delta"; sessionId: string; text: string }
+  | { type: "turn_end"; sessionId: string; steps: number; usage?: { inputTokens: number; outputTokens: number } }
   | { type: "error"; sessionId: string; message: string };
 
 export interface AgentDeps {
@@ -31,6 +32,8 @@ export interface AgentDeps {
   tools: ToolRegistry;
   provider: ModelProvider;
   skills: SkillRegistry;
+  /** Optional process-wide token and cost totals. */
+  meter?: CostMeter;
 }
 
 const TOOL_RESULT_CAP = 8000;
@@ -98,9 +101,36 @@ export class Agent {
     return parts.join("\n");
   }
 
+  /**
+   * Older turns are folded into one summary message instead of being dropped:
+   * a tool call whose result was cut off leaves a dangling tool message, which
+   * the provider rejects, and a summary keeps what the user already decided.
+   */
+  private compact(messages: ChatMessage[], keep: number): ChatMessage[] {
+    if (messages.length <= keep) return messages;
+    const cut = messages.length - keep;
+    const older = messages.slice(0, cut);
+    const asks = older
+      .filter((message) => message.role === "user")
+      .map((message) => "- " + message.content.replace(/\s+/g, " ").slice(0, 160));
+    const tools = older.filter((message) => message.role === "tool").map((message) => message.name ?? "tool");
+    const summary = [
+      "Earlier in this conversation (compacted from " + older.length + " messages):",
+      asks.length > 0 ? "Requests so far:\n" + asks.join("\n") : "No earlier requests recorded.",
+      tools.length > 0 ? "Tools already used: " + [...new Set(tools)].join(", ") + "." : ""
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    let rest = messages.slice(cut);
+    // Never start the kept window mid tool-call: a tool message needs its call.
+    while (rest.length > 0 && rest[0].role === "tool") rest = rest.slice(1);
+    return [{ role: "system", content: summary }, ...rest];
+  }
+
   private context(session: SessionRecord): ChatMessage[] {
     const limit = this.deps.config.agent.maxContextMessages;
-    const history = session.messages.length > limit ? session.messages.slice(-limit) : session.messages;
+    const history = this.compact(session.messages, limit);
     return [{ role: "system", content: this.systemPrompt(session) }, ...history];
   }
 
@@ -135,18 +165,24 @@ export class Agent {
     let steps = 0;
     try {
       for (; steps < this.deps.config.agent.maxSteps; steps += 1) {
-        const completion = await this.deps.provider.complete({
+        const request = {
           messages: this.context(session),
           tools: this.deps.tools.specs(),
           signal: options.signal
-        });
+        };
+        const streaming = this.deps.provider as Partial<StreamingModelProvider>;
+        const completion =
+          typeof streaming.completeStreaming === "function"
+            ? await streaming.completeStreaming(request, (text) => send({ type: "delta", sessionId, text }))
+            : await this.deps.provider.complete(request);
+        this.deps.meter?.add(completion.usage);
 
         if (completion.toolCalls.length === 0) {
           const assistant: ChatMessage = { role: "assistant", content: completion.content };
           session.messages.push(assistant);
           send({ type: "message", sessionId, message: assistant });
           await this.persist(session);
-          send({ type: "turn_end", sessionId, steps: steps + 1 });
+          send({ type: "turn_end", sessionId, steps: steps + 1, usage: completion.usage });
           return events;
         }
 

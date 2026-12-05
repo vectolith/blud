@@ -40,7 +40,9 @@ export interface Transport {
   /** Throws when the request is not authentic. */
   verify(headers: Headers, rawBody: string, url: string): Promise<void>;
   parse(headers: Headers, rawBody: string): Promise<InboundMessage[]>;
-  send(replyTo: string, text: string): Promise<void>;
+  /** replyTo is the thread or conversation to answer in; channel is the room
+   * it belongs to when the two differ. */
+  send(replyTo: string, text: string, channel?: string): Promise<void>;
   /** Optional immediate reply (platform handshakes such as Discord's PING). */
   handshake?(rawBody: string): Record<string, unknown> | undefined;
 }

@@ -4,6 +4,7 @@ export * from "./telegram.js";
 export * from "./dev-http.js";
 export * from "./slack-shared.js";
 export * from "./slack-events.js";
+export * from "./slack-delivery.js";
 export * from "./slack-socket.js";
 export * from "./slack/signature.js";
 export * from "./slack/identity.js";

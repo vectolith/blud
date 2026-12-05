@@ -21,7 +21,6 @@
     "@blud/skills": "0.3.0",
     "@blud/computer": "0.3.0",
     "@blud/transport": "0.3.0",
-    "@blud/transports": "0.3.0",
-    "pg": "^8.23.1"
+    "@blud/transports": "0.3.0"
   }
 }

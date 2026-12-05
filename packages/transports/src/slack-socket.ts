@@ -43,8 +43,8 @@ export class SlackSocketTransport implements Transport {
     return this.events.accept(envelope);
   }
 
-  send(replyTo: string, text: string): Promise<void> {
-    return this.events.send(replyTo, text);
+  send(replyTo: string, text: string, channel?: string): Promise<void> {
+    return this.events.send(replyTo, text, channel);
   }
 
   /** Messages decoded from envelopes, drained by the runtime's socket loop. */

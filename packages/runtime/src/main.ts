@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { loadConfig } from "@blud/core/config.js";
 import { FileStore, type Store } from "@blud/core/store.js";
-import { PostgresStore } from "@blud/core/store_pg.js";
+import { SqliteStore } from "@blud/core/store_sqlite.js";
 import { SkillRegistry } from "@blud/skills";
 import { ToolRegistry, stringArg, type Tool } from "@blud/core/tools.js";
 import { Scheduler } from "@blud/core/scheduler.js";
@@ -125,7 +125,8 @@ async function slackPreflight(log: (message: string) => void): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+  // dist/src/main.js -> the repository root, where skills/ and instructions/ live.
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
   await loadEnvFile(join(root, ".env"));
   const checkOnly = process.argv.includes("--check");
   if (checkOnly) {
@@ -140,16 +141,7 @@ async function main(): Promise<void> {
   await mkdir(config.workspaceDir, { recursive: true });
   await mkdir(config.dataDir, { recursive: true });
   const store: Store =
-    config.store.kind === "postgres"
-      ? new PostgresStore({
-          connectionString: config.store.databaseUrl,
-          poolMax: config.store.poolMax,
-          namespace: config.store.namespace
-        })
-      : new FileStore(join(config.dataDir, "store"));
-  if (config.store.kind === "postgres" && config.store.databaseUrl.length === 0) {
-    throw new Error("BLUD_STORE=postgres needs BLUD_DATABASE_URL (for example postgres://blud:blud@localhost:5432/blud)");
-  }
+    config.store.kind === "file" ? new FileStore(join(config.dataDir, "store")) : new SqliteStore(config.store.path);
   await store.init();
 
   const skills = await SkillRegistry.fromDirectory(join(root, "skills"));
@@ -281,7 +273,7 @@ async function main(): Promise<void> {
 
   server.listen(config.port, config.host, () => {
     log("blud runtime listening on http://" + config.host + ":" + config.port);
-    log("store: " + (config.store.kind === "postgres" ? "postgres (" + config.store.namespace + ")" : "file (" + config.dataDir + ")"));
+    log("store: " + (config.store.kind === "file" ? "file (" + config.dataDir + ")" : "sqlite (" + config.store.path + ")"));
     log("model: " + provider.name + (provider.name === "echo" ? "" : " (" + config.model.model + ")"));
     log("skills: " + skills.listSkills().map((skill) => skill.name).join(", "));
     log("tools: " + tools.names().join(", "));

@@ -1,6 +1,7 @@
 import type { InboundMessage, Transport } from "@blud/transport";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { normaliseSlackEvent, REPLAY_WINDOW_SECONDS, type SlackEnvelope } from "./slack-shared.js";
+import { SlackDelivery } from "./slack-delivery.js";
 
 /**
  * Slack Events API adapter: POST /api/slack/events.
@@ -24,6 +25,7 @@ export class SlackEventsTransport implements Transport {
   readonly id = "slack";
   private readonly opts: SlackEventsOptions;
   private readonly seen = new Set<string>();
+  private deliveryClient: SlackDelivery | undefined;
 
   constructor(options: SlackEventsOptions) {
     if (!options.botToken) throw new Error("slack events transport needs SLACK_BOT_TOKEN");
@@ -70,15 +72,16 @@ export class SlackEventsTransport implements Transport {
     return normaliseSlackEvent(envelope, { botUserId: this.opts.botUserId });
   }
 
-  async send(replyTo: string, text: string): Promise<void> {
+  /** Chunking, threading and rate-limit handling all live in SlackDelivery. */
+  delivery(): SlackDelivery {
+    if (!this.deliveryClient) {
+      this.deliveryClient = new SlackDelivery({ botToken: this.opts.botToken, apiBase: this.opts.apiBase });
+    }
+    return this.deliveryClient;
+  }
+
+  async send(replyTo: string, text: string, channel?: string): Promise<void> {
     if (this.opts.post) return this.opts.post(replyTo, text);
-    const base = (this.opts.apiBase ?? "https://slack.com/api").replace(/\/+$/, "");
-    const response = await fetch(base + "/chat.postMessage", {
-      method: "POST",
-      headers: { authorization: "Bearer " + this.opts.botToken, "content-type": "application/json" },
-      body: JSON.stringify({ channel: replyTo, text })
-    });
-    const body = (await response.json()) as { ok?: boolean; error?: string };
-    if (!response.ok || body.ok === false) throw new Error("slack send failed: " + (body.error ?? response.status));
+    return this.delivery().send(channel ?? replyTo, replyTo, text);
   }
 }

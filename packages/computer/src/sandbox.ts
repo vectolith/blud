@@ -52,7 +52,7 @@ export async function runInSandbox(options: SandboxOptions): Promise<SandboxResu
   const logs: string[] = [];
 
   return new Promise<SandboxResult>((resolve) => {
-    const child = spawn(process.execPath, ["--no-warnings", RUNNER_PATH], {
+    const child = spawn(process.execPath, ["--no-warnings", "--max-old-space-size=256", RUNNER_PATH], {
       cwd: options.cwd,
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],

@@ -1,0 +1,29 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { CostMeter, costOf, estimateTokens, stripReasoning } from "@blud/core/model.js";
+
+const OPEN = "<" + "think>";
+const CLOSE = "<" + "/think>";
+
+test("stripReasoning removes closed and unterminated think blocks", () => {
+  assert.equal(stripReasoning(OPEN + "plan the steps" + CLOSE + "The answer."), "The answer.");
+  assert.equal(stripReasoning("<thinking>cut off mid-thought"), "");
+  assert.equal(stripReasoning("Before <reasoning>hidden</reasoning> after"), "Before  after");
+  assert.equal(stripReasoning("no reasoning here"), "no reasoning here");
+});
+
+test("costOf prices cached input separately and a meter accumulates", () => {
+  const prices = { inputPerMillion: 1, outputPerMillion: 10, cachedPerMillion: 0.1 };
+  const cost = costOf({ inputTokens: 1000000, outputTokens: 100000, cachedTokens: 400000 }, prices);
+  assert.ok(cost !== undefined);
+  assert.ok(Math.abs(cost - (0.6 * 1 + 0.4 * 0.1 + 0.1 * 10)) < 1e-9);
+  const meter = new CostMeter(prices);
+  meter.add({ inputTokens: 1000, outputTokens: 500 });
+  meter.add(undefined);
+  const summary = meter.summary();
+  assert.equal(summary.calls, 2);
+  assert.equal(summary.inputTokens, 1000);
+  assert.ok(summary.dollars > 0);
+  assert.ok(estimateTokens("abcd") >= 1);
+});

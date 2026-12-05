@@ -363,7 +363,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           await agent.run(session.id, message.text, (event) => {
             if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
           });
-          if (reply.trim().length > 0) await adapter.send(message.replyTo, reply);
+          if (reply.trim().length > 0) await adapter.send(message.replyTo, reply, message.channel);
         }
         json(res, 200, { accepted: inbound.length });
         return;

@@ -18,7 +18,6 @@
   },
   "dependencies": {
     "@blud/skills": "0.3.0",
-    "@blud/computer": "0.3.0",
-    "pg": "^8.23.1"
+    "@blud/computer": "0.3.0"
   }
 }

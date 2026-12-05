@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 export interface ModelConfig {
   provider: "openai" | "echo";
@@ -24,15 +24,12 @@ export interface FetchConfig {
   maxBytes: number;
 }
 
-export type StoreKind = "file" | "postgres";
+export type StoreKind = "sqlite" | "file";
 
 export interface StoreConfig {
   kind: StoreKind;
-  /** Required when kind is postgres. */
-  databaseUrl: string;
-  poolMax: number;
-  /** Schema namespace for Postgres tables. */
-  namespace: string;
+  /** SQLite database file. Defaults to <dataDir>/blud.db. */
+  path: string;
 }
 
 export interface Config {
@@ -64,12 +61,13 @@ const DEFAULT_IDENTITY = [
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   const provider = env.BLUD_MODEL_PROVIDER === "echo" ? "echo" : "openai";
-  const kind: StoreKind = env.BLUD_STORE === "postgres" ? "postgres" : "file";
+  const kind: StoreKind = env.BLUD_STORE === "file" ? "file" : "sqlite";
+  const dataDir = resolve(env.BLUD_DATA_DIR ?? "./data");
 
   return {
     host: env.BLUD_HOST ?? "127.0.0.1",
     port: int(env.BLUD_PORT, 8080),
-    dataDir: resolve(env.BLUD_DATA_DIR ?? "./data"),
+        dataDir,
     workspaceDir: resolve(env.BLUD_WORKSPACE_DIR ?? "./workspace"),
     apiKey: env.BLUD_API_KEY ?? "",
     model: {
@@ -92,12 +90,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       timeoutMs: int(env.BLUD_FETCH_TIMEOUT_MS, 20000),
       maxBytes: int(env.BLUD_FETCH_MAX_BYTES, 1048576)
     },
-    store: {
-      kind,
-      databaseUrl: env.BLUD_DATABASE_URL ?? "",
-      poolMax: int(env.BLUD_DB_POOL_MAX, 10),
-      namespace: env.BLUD_DB_NAMESPACE ?? "blud"
-    },
+        store: {
+          kind,
+          path: resolve(env.BLUD_DB_PATH ?? join(dataDir, "blud.db"))
+        },
     env
   };
 }

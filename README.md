@@ -70,3 +70,70 @@ MIT.
 The workflow lives at ci/github-actions.yml rather than .github/workflows/ci.yml
 because the token that pushed this branch has no workflow scope. Move it back
 with: git mv ci/github-actions.yml .github/workflows/ci.yml
+
+## Packages
+
+The runtime is six packages with one direction of dependency, enforced by
+.dependency-cruiser.cjs in CI (npm run depcruise) rather than by convention:
+
+| Package | Holds | May import |
+|---|---|---|
+| @blud/transport | Transport, InboundMessage, ChannelDefinition - types only | nothing in the workspace |
+| @blud/transports | webhook adapters, Telegram, dev HTTP | @blud/transport |
+| @blud/computer | shell, files, HTTP fetch, code sandbox in its own process | nothing in the workspace |
+| @blud/skills | skill registry: listSkills(), loadSkills(), markdown loader | nothing in the workspace |
+| @blud/core | message loop, sessions, model providers, stores, tools, scheduler | @blud/skills, @blud/computer |
+| @blud/runtime | wiring, HTTP server, channel registry | everything above |
+
+A transport adapter may not import @blud/core: the runtime wires transport to core, so a
+channel cannot reach into the agent loop. npm run build && npm test && npm run depcruise is
+the whole check.
+
+### Skills as code, not prose
+
+A skill is { name, description, instructions, functions, loadWhen }. Routing only sees
+listSkills() (name, description, loadWhen); loadSkills(names) returns the instructions and
+the function list, and run_code hands the model a sandbox where only those functions exist
+as globals. call_skill_function stays as the JSON-tool path for small models. State written
+inside a run (stash('key', value)) is persisted per conversation and readable on a later turn.
+## Runtime internals
+
+Nothing under it but Node.
+
+Store. SQLite by default (BLUD_DB_PATH, else <dataDir>/blud.db), WAL mode,
+synchronous=NORMAL, one entities table with the row as JSON. BLUD_STORE=file keeps the
+append-only JSONL store for a read-mostly box. No server, no connection string: the
+database is a file next to the workspace.
+
+Model. One OpenAI-compatible client for every provider. Streaming over SSE with tool
+calls stitched from index deltas, retries that honour Retry-After for 429 and 5xx, a
+per-attempt timeout, reasoning blocks stripped before anything reaches a message or the
+history, and a CostMeter that totals tokens and dollars for the process.
+
+Context. A session over maxContextMessages is compacted, not truncated: older turns
+become one summary message listing what was asked and which tools ran, and the kept
+window never starts on a tool message whose call was cut.
+
+Skills. Markdown skills in skills/, front matter for routing, body for instructions.
+Only the loaded skills' functions are bound into the sandbox, so a skill is the unit of
+capability rather than a prompt fragment. run_code is the code path; call_skill_function
+is the JSON path for small models.
+
+Delivery. SlackDelivery splits long replies on paragraph, line, then word boundaries,
+closes and reopens a code fence it has to break, keeps thread replies in their thread,
+serialises sends so two turns cannot interleave, and waits out a rate-limit instead of
+dropping the message.
+
+Sandbox. A child process with no inherited env, a 256 MB heap ceiling, a byte cap on
+output and a wall-clock timeout. Process isolation, not a jail: same kernel, same files.
+
+## Layout
+
+```
+packages/transport   types only: Transport, InboundMessage
+packages/transports  Slack (events + socket), Telegram, dev HTTP
+packages/skills      markdown loader, registry, sandbox globals
+packages/computer    exec, fs, http, sandbox runner
+packages/core        agent loop, model, store, scheduler, tools
+packages/runtime     main, HTTP server, channel registry, instructions
+```
