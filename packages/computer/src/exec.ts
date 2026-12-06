@@ -17,6 +17,32 @@ export interface ExecResult {
   truncated: boolean;
 }
 
+function killProcessTree(child: ReturnType<typeof spawn>): void {
+  if (!child.pid) {
+    child.kill("SIGKILL");
+    return;
+  }
+
+  if (process.platform === "win32") {
+    const killer = spawn("taskkill.exe", ["/pid", String(child.pid), "/t", "/f"], {
+      stdio: "ignore",
+      windowsHide: true
+    });
+    const fallback = () => child.kill("SIGKILL");
+    killer.on("error", fallback);
+    killer.on("close", (code) => {
+      if (code !== 0) fallback();
+    });
+    return;
+  }
+
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    child.kill("SIGKILL");
+  }
+}
+
 function appendCapped(state: { text: string; bytes: number; truncated: boolean }, chunk: Buffer, maxBytes: number): void {
   if (state.bytes >= maxBytes) {
     state.truncated = true;
@@ -32,16 +58,22 @@ function appendCapped(state: { text: string; bytes: number; truncated: boolean }
 /**
  * Run a shell command with a hard timeout and an output cap.
  *
- * The child is started as its own process group so a timeout kills the whole
- * tree (a shell that forked children, a runaway build, a hung downloader),
- * not only the bash wrapper.
+ * The child is started in its own process group so a timeout kills the whole
+ * tree, not only the shell wrapper.
  */
 export function execCommand(command: string, options: ExecOptions): Promise<ExecResult> {
   return new Promise((resolve) => {
     const startedAt = Date.now();
-    const child = spawn("/bin/bash", ["-lc", command], {
+    const shell = process.platform === "win32"
+      ? (process.env.ComSpec ?? "cmd.exe")
+      : "/bin/bash";
+    const args = process.platform === "win32"
+      ? ["/d", "/s", "/c", `"${command}"`]
+      : ["-lc", command];
+    const child = spawn(shell, args, {
       cwd: options.cwd,
-      detached: true,
+      detached: process.platform !== "win32",
+      windowsVerbatimArguments: process.platform === "win32",
       stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env, ...options.env }
     });
@@ -53,12 +85,7 @@ export function execCommand(command: string, options: ExecOptions): Promise<Exec
 
     const timer = setTimeout(() => {
       timedOut = true;
-      try {
-        if (child.pid) process.kill(-child.pid, "SIGKILL");
-        else child.kill("SIGKILL");
-      } catch {
-        child.kill("SIGKILL");
-      }
+      killProcessTree(child);
     }, options.timeoutMs);
     timer.unref?.();
 

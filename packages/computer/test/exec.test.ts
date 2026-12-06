@@ -17,7 +17,10 @@ async function withWorkspace(run: (dir: string) => Promise<void>): Promise<void>
 
 test("exec runs in the workspace and captures output", async () => {
   await withWorkspace(async (dir) => {
-    const result = await execCommand("pwd && echo hello", { cwd: dir, timeoutMs: 5000, maxBytes: 4096 });
+    const result = await execCommand(
+      `"${process.execPath}" -e "process.stdout.write(process.cwd() + ' hello')"`,
+      { cwd: dir, timeoutMs: 5000, maxBytes: 4096 }
+    );
     assert.equal(result.code, 0);
     assert.match(result.stdout, /hello/);
     assert.ok(result.stdout.includes(dir));
@@ -27,7 +30,10 @@ test("exec runs in the workspace and captures output", async () => {
 test("exec kills a hung process group on timeout", async () => {
   await withWorkspace(async (dir) => {
     const started = Date.now();
-    const result = await execCommand("sleep 30", { cwd: dir, timeoutMs: 600, maxBytes: 4096 });
+    const result = await execCommand(
+      `"${process.execPath}" -e "setTimeout(() => {}, 30000)"`,
+      { cwd: dir, timeoutMs: 600, maxBytes: 4096 }
+    );
     const elapsed = Date.now() - started;
     assert.equal(result.timedOut, true);
     assert.ok(elapsed < 5000, "should stop near the timeout, took " + elapsed + "ms");
@@ -36,11 +42,10 @@ test("exec kills a hung process group on timeout", async () => {
 
 test("exec caps output instead of buffering forever", async () => {
   await withWorkspace(async (dir) => {
-    const result = await execCommand("head -c 200000 /dev/zero | tr '\\0' 'a'", {
-      cwd: dir,
-      timeoutMs: 10000,
-      maxBytes: 1000
-    });
+    const result = await execCommand(
+      `"${process.execPath}" -e "process.stdout.write('a'.repeat(200000))"`,
+      { cwd: dir, timeoutMs: 10000, maxBytes: 1000 }
+    );
     assert.equal(result.truncated, true);
     assert.ok(result.stdout.length <= 1000);
   });
