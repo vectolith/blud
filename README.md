@@ -51,7 +51,7 @@ Slack has two supported shapes: the Events API (`POST /slack/events`, needs
 `SLACK_SIGNING_SECRET`) and Socket Mode (needs `SLACK_APP_TOKEN`, no public
 URL). See docs/SLACK-SOCKET.md.
 
-MIT.
+See [LICENSE](./LICENSE) for the proprietary license terms.
 
 The GitHub Actions workflow lives at .github/workflows/ci.yml.
 
