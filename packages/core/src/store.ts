@@ -9,7 +9,7 @@ export interface Entity {
  * Durable key-value store, one logical table per agent concept.
  *
  * Two implementations ship: FileStore (append-only JSONL on the local disk) and
- * PostgresStore (jsonb rows). Everything above this interface is storage
+ * SqliteStore (JSON rows in a local database). Everything above this interface is storage
  * agnostic, so swapping backends never touches agent, channel or server code.
  */
 export interface Store {

@@ -3,9 +3,8 @@
 Headless agent runtime. Six npm workspaces, one process, no platform
 framework underneath it.
 
-This branch (`rebuild/packages`) is a from-scratch rebuild. The loop, the
-store, the model client, the scheduler, the HTTP server and the Slack
-delivery path are written here; the packages below are the whole of it.
+The loop, the store, the model client, the scheduler, the HTTP server and the
+Slack delivery path are implemented in the packages below.
 
 ## Layout
 
@@ -53,9 +52,7 @@ URL). See docs/SLACK-SOCKET.md.
 
 MIT.
 
-The workflow lives at ci/github-actions.yml rather than .github/workflows/ci.yml
-because the token that pushed this branch has no workflow scope. Move it back
-with: git mv ci/github-actions.yml .github/workflows/ci.yml
+The GitHub Actions workflow lives at .github/workflows/ci.yml.
 
 ## Packages
 

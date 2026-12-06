@@ -14,7 +14,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - name: Typecheck
         run: npm run typecheck
       - name: Build
@@ -27,45 +27,31 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     needs: test
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: blud
-          POSTGRES_PASSWORD: blud
-          POSTGRES_DB: blud
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U blud -d blud"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - run: npm run build
 
-      - name: Boot on postgres, prove a session survives a restart
+      - name: Boot on SQLite, prove a session survives a restart
         run: |
           set -euo pipefail
           export BLUD_HOST=127.0.0.1 BLUD_PORT=8080 BLUD_API_KEY=ci-key
-          export BLUD_MODEL_PROVIDER=echo BLUD_STORE=postgres
-          export BLUD_DATABASE_URL=postgres://blud:blud@localhost:5432/blud
+          export BLUD_MODEL_PROVIDER=echo BLUD_STORE=sqlite
+          export BLUD_DB_PATH="$PWD/data/blud.db"
           export BLUD_DATA_DIR="$PWD/data" BLUD_WORKSPACE_DIR="$PWD/workspace"
 
-          node dist/src/runtime/main.js > daemon.log 2>&1 &
+          node packages/runtime/dist/src/main.js > daemon.log 2>&1 &
           pid=$!
           for i in $(seq 1 40); do
             curl -sf http://127.0.0.1:8080/healthz && break
             sleep 1
           done
 
-          curl -sf http://127.0.0.1:8080/healthz | grep -q '"store":"postgres"'
+          curl -sf http://127.0.0.1:8080/healthz | grep -q '"store":"sqlite"'
           curl -sf -H 'x-blud-key: ci-key' http://127.0.0.1:8080/v1/channels | grep -q '"slack"'
 
           sid=$(curl -sf -X POST http://127.0.0.1:8080/v1/sessions \
@@ -78,7 +64,7 @@ jobs:
             -d '{"text":"ping"}' | grep -q 'blud echo: ping'
 
           kill "$pid"; wait "$pid" || true
-          node dist/src/runtime/main.js > daemon2.log 2>&1 &
+          node packages/runtime/dist/src/main.js > daemon2.log 2>&1 &
           pid=$!
           for i in $(seq 1 40); do
             curl -sf http://127.0.0.1:8080/healthz && break
@@ -87,4 +73,4 @@ jobs:
 
           curl -sf -H 'x-blud-key: ci-key' http://127.0.0.1:8080/v1/sessions | grep -q "$sid"
           kill "$pid"; wait "$pid" || true
-          echo "postgres persistence verified across restart"
+          echo "sqlite persistence verified across restart"
