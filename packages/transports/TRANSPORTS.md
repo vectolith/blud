@@ -15,6 +15,10 @@ which runs in CI with npm run depcruise.
 | SLACK_BOT_TOKEN | both | xoxb- token for chat.postMessage (auth.test validates it) |
 | SLACK_SIGNING_SECRET | Events API | HMAC key for x-slack-signature; 5-minute replay window |
 | SLACK_APP_TOKEN | Socket Mode | xapp- token for apps.connections.open |
+| SENDBLUE_API_KEY | Sendblue | API key id for outbound messages |
+| SENDBLUE_API_SECRET | Sendblue | API secret for outbound messages |
+| SENDBLUE_FROM_NUMBER | Sendblue | Registered Sendblue phone number |
+| SENDBLUE_WEBHOOK_SECRET | Sendblue | Constant-time checked against x-sendblue-secret |
 
 Optional: SLACK_BOT_USER_ID drops anything the bot authored, so the bot cannot
 answer itself in a loop.
@@ -40,6 +44,20 @@ answer itself in a loop.
 Envelopes are acked before any work (inside Slack's 3s budget), then decoded
 with the same accept() as the Events API adapter, so dedupe and filtering are
 identical. Close triggers a reconnect with exponential backoff, capped at 30s.
+
+## Sendblue iMessage adapter
+
+    const sendblue = new SendblueTransport();
+
+- Requires SENDBLUE_API_KEY, SENDBLUE_API_SECRET, SENDBLUE_FROM_NUMBER, and
+  SENDBLUE_WEBHOOK_SECRET at construction.
+- verify() constant-time compares the x-sendblue-secret header with the
+  configured webhook secret.
+- parse() accepts inbound received messages only, maps the sender's phone
+  number to the channel and reply target, retains the provider payload (including
+  any display name) in raw, and ignores attachments.
+- send() reuses SlackDelivery's message splitter and waits through Sendblue
+  rate-limit windows before retrying.
 
 ## Tests
 

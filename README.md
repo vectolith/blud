@@ -1,6 +1,6 @@
 # blud
 
-Headless agent runtime. Six npm workspaces, one process, no platform
+Headless agent runtime. Seven npm workspaces, one process, no platform
 framework underneath it.
 
 The loop, the store, the model client, the scheduler, the HTTP server and the
@@ -12,6 +12,7 @@ Slack delivery path are implemented in the packages below.
 packages/
   transport/    types only: Transport, Envelope, Outbound. The contract.
   transports/   adapters: Slack (Events API + Socket Mode), Telegram, dev HTTP.
+  sdk/          typed HTTP and SSE client for the runtime API.
   skills/       lazy skill registry; markdown skill dirs -> typed functions.
   computer/     sandboxed code execution (child process, JSON wire protocol).
   core/         the agent loop, tool runtime, session store.
@@ -56,12 +57,13 @@ The GitHub Actions workflow lives at .github/workflows/ci.yml.
 
 ## Packages
 
-The runtime is six packages with one direction of dependency, enforced by
+The runtime is seven packages with one direction of dependency, enforced by
 .dependency-cruiser.cjs in CI (npm run depcruise) rather than by convention:
 
 | Package | Holds | May import |
 |---|---|---|
 | @blud/transport | Transport, InboundMessage, ChannelDefinition - types only | nothing in the workspace |
+| @blud/sdk | typed HTTP and SSE client | @blud/transport |
 | @blud/transports | webhook adapters, Telegram, dev HTTP | @blud/transport |
 | @blud/computer | shell, files, HTTP fetch, code sandbox in its own process | nothing in the workspace |
 | @blud/skills | skill registry: listSkills(), loadSkills(), markdown loader | nothing in the workspace |

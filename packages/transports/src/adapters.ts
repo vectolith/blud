@@ -1,6 +1,8 @@
 import { createPrivateKey, createPublicKey, createSign, verify as cryptoVerify } from "node:crypto";
 import { hmacSha1Base64, hmacSha256Base64, hmacSha256Hex, safeEqual, verifyHmacHex, verifyJwt } from "./verify.js";
 import type { ChannelAdapter, InboundMessage } from "@blud/transport";
+import { hasSendblueConfiguration } from "./sendblue/env.js";
+import { SendblueTransport } from "./sendblue.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -438,6 +440,7 @@ export function buildAdapters(env: Env): Map<string, ChannelAdapter> {
     twilioAdapter(env),
     linearAdapter(env)
   ];
+  if (hasSendblueConfiguration(env)) adapters.push(new SendblueTransport({ env }));
   return new Map(adapters.map((adapter) => [adapter.id, adapter]));
 }
 

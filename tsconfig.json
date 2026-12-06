@@ -5,6 +5,9 @@
       "path": "packages/transport"
     },
     {
+      "path": "packages/sdk"
+    },
+    {
       "path": "packages/computer"
     },
     {

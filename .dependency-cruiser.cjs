@@ -29,6 +29,13 @@ module.exports = {
       to: { path: "^packages/(core|skills|computer|transports|runtime)/" }
     },
     {
+      name: "sdk-may-import-only-transport",
+      severity: "error",
+      comment: "@blud/sdk is a client leaf and may depend only on the shared transport types.",
+      from: { path: "^packages/sdk/" },
+      to: { path: "^packages/(?!transport/)|^node_modules/" }
+    },
+    {
       name: "computer-may-not-import-core",
       severity: "error",
       comment: "The sandbox has its own process, its own allowlist and no knowledge of the agent loop.",
