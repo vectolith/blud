@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, resolve } from "node:path";
 import type { Agent, AgentEvent, SessionRecord } from "@blud/core/agent.js";
 import type { Config } from "@blud/core/config.js";
-import type { Store } from "@blud/core/store.js";
+import type { Entity, Store } from "@blud/core/store.js";
 import type { ToolRegistry } from "@blud/core/tools.js";
 import type { SkillRegistry } from "@blud/skills";
 import type { Scheduler } from "@blud/core/scheduler.js";
@@ -25,6 +25,9 @@ export interface JobRecord {
 }
 
 export const JOBS = "jobs";
+
+const EXPORT_TABLES = ["sessions", "session_state", "memories", JOBS, "channels"] as const;
+const DELETE_ALL_CONFIRMATION = "DELETE ALL DATA";
 
 export interface ServerDeps {
   config: Config;
@@ -200,6 +203,52 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           return;
         }
         json(res, 200, { session });
+        return;
+      }
+
+      if (sessionMatch && method === "DELETE") {
+        const sessionId = sessionMatch[1] as string;
+        const session = await agent.getSession(sessionId);
+        if (!session) {
+          json(res, 404, { error: "unknown session" });
+          return;
+        }
+        await store.remove("sessions", sessionId);
+        const state = await store.list<{ id: string; sessionId?: string }>("session_state");
+        for (const row of state) {
+          if (row.sessionId === sessionId || row.id.startsWith(sessionId + ":")) await store.remove("session_state", row.id);
+        }
+        json(res, 200, { removed: true, sessionId });
+        return;
+      }
+
+      /* ---- operator data export and deletion */
+
+      if (path === "/v1/data/export" && method === "GET") {
+        const tables = Object.fromEntries(
+          await Promise.all(
+            EXPORT_TABLES.map(async (table) => [table, await store.list<Entity>(table)] as const)
+          )
+        );
+        json(res, 200, {
+          schemaVersion: 1,
+          exportedAt: nowIso(),
+          store: config.store.kind,
+          workspaceExcluded: true,
+          tables
+        });
+        return;
+      }
+
+      if (path === "/v1/data" && method === "DELETE") {
+        const body = JSON.parse(await readBody(req)) as { confirmation?: string };
+        if (body.confirmation !== DELETE_ALL_CONFIRMATION) {
+          json(res, 400, { error: "confirmation must be " + DELETE_ALL_CONFIRMATION });
+          return;
+        }
+        for (const entry of scheduler.list()) scheduler.unschedule(entry.id);
+        for (const table of EXPORT_TABLES) await store.drop(table);
+        json(res, 200, { removed: true, tables: EXPORT_TABLES });
         return;
       }
 
