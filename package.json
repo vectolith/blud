@@ -30,9 +30,8 @@
     "start:check": "node packages/runtime/dist/src/main.js --check"
   },
   "devDependencies": {
-    "@types/node": "^22.7.5",
-    "dependency-cruiser": "^16.4.2",
-    "typescript": "^5.6.3"
-  },
-  "dependencies": {}
+    "@types/node": "^26.6.12",
+    "dependency-cruiser": "^18.9.1",
+    "typescript": "^6.0.3"
+  }
 }

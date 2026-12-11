@@ -6,7 +6,7 @@ import { loadConfig } from "@blud/core/config.js";
 import { FileStore, type Store } from "@blud/core/store.js";
 import { SqliteStore } from "@blud/core/store_sqlite.js";
 import { SkillRegistry } from "@blud/skills";
-import { ToolRegistry, stringArg, type Tool } from "@blud/core/tools.js";
+import { ToolRegistry, stringArg } from "@blud/core/tools.js";
 import { Scheduler } from "@blud/core/scheduler.js";
 import { Agent } from "@blud/core/agent.js";
 import { EchoModel, OpenAICompatibleModel, type ModelProvider } from "@blud/core/model.js";
@@ -15,6 +15,7 @@ import { ChannelRegistry } from "./channel-registry.js";
 import { buildAdapters } from "@blud/transports/adapters.js";
 import { SlackSocketTransport } from "@blud/transports/slack-socket.js";
 import { registerComputerTools } from "@blud/core/tools/builtin.js";
+import { registerMemoryTools } from "@blud/core/tools/memory.js";
 import { registerSkillTools } from "@blud/core/tools/skills-tools.js";
 import { createRuntimeServer, JOBS, type JobRecord } from "./server.js";
 
@@ -33,62 +34,6 @@ async function loadEnvFile(path: string): Promise<void> {
     }
     if (process.env[key] === undefined) process.env[key] = value;
   }
-}
-
-interface MemoryRecord {
-  id: string;
-  text: string;
-  tags: string;
-  sessionId: string;
-  createdAt: string;
-}
-
-const MEMORIES = "memories";
-
-function memoryTools(store: Store): Tool[] {
-  return [
-    {
-      name: "memory_save",
-      description: "Persist a durable note (a preference, a decision, a fact) so later turns can recall it.",
-      parameters: {
-        type: "object",
-        properties: {
-          text: { type: "string" },
-          tags: { type: "string", description: "Comma separated tags." }
-        },
-        required: ["text"]
-      },
-      async run(args, ctx) {
-        const record: MemoryRecord = {
-          id: newId("mem"),
-          text: stringArg(args, "text"),
-          tags: stringArg(args, "tags", ""),
-          sessionId: ctx.sessionId ?? "",
-          createdAt: nowIso()
-        };
-        await store.put(MEMORIES, record);
-        return { saved: record.id };
-      }
-    },
-    {
-      name: "memory_search",
-      description: "Search saved memories by substring over text and tags.",
-      parameters: {
-        type: "object",
-        properties: { query: { type: "string" }, limit: { type: "number" } },
-        required: ["query"]
-      },
-      async run(args) {
-        const query = stringArg(args, "query").toLowerCase();
-        const limit = typeof args.limit === "number" ? args.limit : 10;
-        const memories = await store.list<MemoryRecord>(MEMORIES);
-        return memories
-          .filter((memory) => (memory.text + " " + memory.tags).toLowerCase().includes(query))
-          .slice(-limit)
-          .map((memory) => ({ id: memory.id, text: memory.text, tags: memory.tags, createdAt: memory.createdAt }));
-      }
-    }
-  ];
 }
 
 const SLACK_VARS = ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "SLACK_SIGNING_SECRET"] as const;
@@ -147,7 +92,8 @@ async function main(): Promise<void> {
   const skills = await SkillRegistry.fromDirectory(join(root, "skills"));
   const tools = new ToolRegistry();
   registerComputerTools(tools);
-  for (const tool of memoryTools(store)) tools.register(tool);
+  registerMemoryTools(tools);
+  registerSkillTools(tools, skills);
 
   const scheduler = new Scheduler({ onError: (id, error) => log("scheduler " + id + " failed: " + String(error)) });
 
