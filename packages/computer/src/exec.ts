@@ -24,14 +24,32 @@ function killProcessTree(child: ReturnType<typeof spawn>): void {
   }
 
   if (process.platform === "win32") {
-    const killer = spawn("taskkill.exe", ["/pid", String(child.pid), "/t", "/f"], {
+    let fallbackStarted = false;
+    const fallback = () => child.kill("SIGKILL");
+    const legacyKill = () => {
+      if (fallbackStarted) return;
+      fallbackStarted = true;
+      const legacy = spawn("taskkill.exe", ["/pid", String(child.pid), "/t", "/f"], {
+        stdio: "ignore",
+        windowsHide: true
+      });
+      legacy.on("error", fallback);
+      legacy.on("close", (code) => {
+        if (code !== 0) fallback();
+      });
+    };
+    const killer = spawn("pwsh.exe", [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `([System.Diagnostics.Process]::GetProcessById(${child.pid})).Kill($true)`
+    ], {
       stdio: "ignore",
       windowsHide: true
     });
-    const fallback = () => child.kill("SIGKILL");
-    killer.on("error", fallback);
+    killer.on("error", legacyKill);
     killer.on("close", (code) => {
-      if (code !== 0) fallback();
+      if (code !== 0) legacyKill();
     });
     return;
   }

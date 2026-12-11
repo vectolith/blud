@@ -52,6 +52,9 @@ Key HTTP endpoints on the runtime server:
 - `POST /v1/chat` — one-shot API chat turn
 - `GET/POST /v1/sessions` and `POST /v1/sessions/:id/messages` (supports `Accept: text/event-stream` SSE)
 - `GET/POST/DELETE /v1/jobs` — recurring cron jobs
+- `GET /v1/data/export` — authenticated export of durable runtime tables
+- `DELETE /v1/sessions/:id` — authenticated deletion of one session and its scratch state
+- `DELETE /v1/data` — authenticated, explicitly confirmed deletion of all durable runtime tables
 - `GET /v1/channels`, `POST|PATCH /v1/channels/:id`, `POST /v1/webhooks/:channel`
 - `GET /v1/skills`, `GET /v1/tools`
 
@@ -61,6 +64,9 @@ docs/SLACK-APP-MIGRATION.md for the request URL and how to verify it.
 Slack has two supported shapes: the Events API (`POST /slack/events`, needs
 `SLACK_SIGNING_SECRET`) and Socket Mode (needs `SLACK_APP_TOKEN`, no public
 URL). See docs/SLACK-SOCKET.md.
+
+For self-hosted release verification and data operations, see
+[docs/GO-LIVE.md](./docs/GO-LIVE.md).
 
 Licensed under the [MIT License](./LICENSE).
 
