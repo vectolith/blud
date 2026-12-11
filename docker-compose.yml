@@ -6,22 +6,29 @@
 services:
   blud:
     build: .
+    init: true
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
-      BLUD_HOST: 0.0.0.0
+      BLUD_HOST: ${BLUD_HOST:-0.0.0.0}
       BLUD_PORT: 8080
-      BLUD_API_KEY: change-me
+      BLUD_API_KEY: ${BLUD_API_KEY:?set BLUD_API_KEY in .env}
       BLUD_STORE: sqlite
       BLUD_DB_PATH: /app/data/blud.db
       BLUD_DATA_DIR: /app/data
       BLUD_WORKSPACE_DIR: /app/workspace
-      BLUD_MODEL_PROVIDER: echo
-      # BLUD_MODEL_PROVIDER: openai
-      # BLUD_MODEL_BASE_URL: https://api.openai.com/v1
-      # BLUD_MODEL_API_KEY:
-      # BLUD_MODEL: gpt-4o-mini
+      BLUD_MODEL_PROVIDER: ${BLUD_MODEL_PROVIDER:-echo}
+      BLUD_MODEL_BASE_URL: ${BLUD_MODEL_BASE_URL:-https://api.openai.com/v1}
+      BLUD_MODEL_API_KEY: ${BLUD_MODEL_API_KEY:-}
+      BLUD_MODEL: ${BLUD_MODEL:-gpt-4o-mini}
     ports:
-      - "8080:8080"
+      - "${BLUD_PORT:-8080}:8080"
     volumes:
       - blud-data:/app/data
       - blud-workspace:/app/workspace
