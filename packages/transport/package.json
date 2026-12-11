@@ -3,7 +3,16 @@
   "version": "0.3.0",
   "private": false,
   "description": "Shared TypeScript contracts for Blud transports and clients.",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vectolith/blud.git",
+    "directory": "packages/transport"
+  },
+  "homepage": "https://github.com/vectolith/blud#readme",
+  "bugs": {
+    "url": "https://github.com/vectolith/blud/issues"
+  },
   "engines": {
     "node": ">=22"
   },

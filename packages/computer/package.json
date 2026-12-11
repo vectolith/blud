@@ -2,9 +2,34 @@
   "name": "@blud/computer",
   "version": "0.3.0",
   "private": false,
+  "description": "Workspace-confined shell, filesystem, HTTP fetch, and isolated code sandbox for Blud.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vectolith/blud.git",
+    "directory": "packages/computer"
+  },
+  "homepage": "https://github.com/vectolith/blud#readme",
+  "bugs": {
+    "url": "https://github.com/vectolith/blud/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
+  "files": [
+    "dist/src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "prepack": "tsc -b && node -e \"require('node:fs').copyFileSync('src/runner.mjs', 'dist/src/runner.mjs')\""
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "exports": {
     ".": {
       "types": "./dist/src/index.d.ts",

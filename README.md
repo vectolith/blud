@@ -3,20 +3,21 @@
 Headless agent runtime. Seven npm workspaces, one process, no platform
 framework underneath it.
 
-The loop, the store, the model client, the scheduler, the HTTP server and the
-Slack delivery path are implemented in the packages below.
+The loop, the store, the model client, the scheduler, the HTTP/SSE server, and
+channel adapters are implemented in the packages below.
 
 ## Layout
 
 ```
 packages/
-  transport/    types only: Transport, Envelope, Outbound. The contract.
-  transports/   adapters: Slack (Events API + Socket Mode), Telegram, dev HTTP.
+  transport/    types only: Transport, InboundMessage, ChannelDefinition.
+  transports/   adapters: Slack (Events API + Socket Mode), Discord, Google Chat,
+                Microsoft Teams, WhatsApp, Twilio, Telegram, Linear, Sendblue, dev HTTP.
   sdk/          typed HTTP and SSE client for the runtime API.
   skills/       lazy skill registry; markdown skill dirs -> typed functions.
-  computer/     sandboxed code execution (child process, JSON wire protocol).
-  core/         the agent loop, tool runtime, session store.
-  runtime/      composition root: server, socket worker, scheduler, CLI.
+  computer/     workspace tools + sandboxed code execution (child process, JSON wire protocol).
+  core/         the agent loop, tool runtime, session store, scheduler.
+  runtime/      composition root: HTTP/SSE server, socket worker, scheduler, CLI.
 ```
 
 Dependency direction is one-way and enforced in CI by dependency-cruiser:
@@ -36,13 +37,23 @@ That is what keeps a second transport cheap.
 ## Run it
 
 ```
+cp .env.example .env      # configure model provider, API key, and channels
 npm install
 npm run build
 npm test
 
-npm start                 # HTTP server (webhooks) on :8787
-node packages/runtime/dist/src/main.js --check   # verify Slack tokens
+npm start                 # HTTP/SSE server on :8080 (override with BLUD_PORT)
+npm run start:check       # verify Slack tokens
 ```
+
+Key HTTP endpoints on the runtime server:
+
+- `GET /healthz` — health and store status
+- `POST /v1/chat` — one-shot API chat turn
+- `GET/POST /v1/sessions` and `POST /v1/sessions/:id/messages` (supports `Accept: text/event-stream` SSE)
+- `GET/POST/DELETE /v1/jobs` — recurring cron jobs
+- `GET /v1/channels`, `POST|PATCH /v1/channels/:id`, `POST /v1/webhooks/:channel`
+- `GET /v1/skills`, `GET /v1/tools`
 
 The live Slack app points at a host you choose, not at this repo; see
 docs/SLACK-APP-MIGRATION.md for the request URL and how to verify it.
@@ -51,7 +62,7 @@ Slack has two supported shapes: the Events API (`POST /slack/events`, needs
 `SLACK_SIGNING_SECRET`) and Socket Mode (needs `SLACK_APP_TOKEN`, no public
 URL). See docs/SLACK-SOCKET.md.
 
-See [LICENSE](./LICENSE) for the proprietary license terms.
+Licensed under the [MIT License](./LICENSE).
 
 The GitHub Actions workflow lives at .github/workflows/ci.yml.
 

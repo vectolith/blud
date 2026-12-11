@@ -2,9 +2,35 @@
   "name": "@blud/runtime",
   "version": "0.3.0",
   "private": false,
+  "description": "Composition root, HTTP/SSE server, channel registry, and Slack Socket Mode worker for Blud.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vectolith/blud.git",
+    "directory": "packages/runtime"
+  },
+  "homepage": "https://github.com/vectolith/blud#readme",
+  "bugs": {
+    "url": "https://github.com/vectolith/blud/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
+  "files": [
+    "dist/src",
+    "instructions",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "prepack": "tsc -b"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "exports": {
     ".": {
       "types": "./dist/src/index.d.ts",

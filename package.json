@@ -4,7 +4,15 @@
   "private": true,
   "type": "module",
   "description": "Blud agent runtime and SDK: packaged as @blud/transport, @blud/transports, @blud/computer, @blud/skills, @blud/core, @blud/runtime and @blud/sdk.",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vectolith/blud.git"
+  },
+  "homepage": "https://github.com/vectolith/blud#readme",
+  "bugs": {
+    "url": "https://github.com/vectolith/blud/issues"
+  },
   "engines": {
     "node": ">=22"
   },

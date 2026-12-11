@@ -3,7 +3,7 @@
 The request URL lives in the Slack app configuration, not in this repo, so
 code cannot set it. This is the cutover procedure.
 
-App: A0CMCSRM3BR (bot user @blud)
+App: your Slack app (bot user `@blud`)
 
 ## URLs
 
@@ -45,7 +45,7 @@ signature gets 401 and never reaches the agent.
 4. Save Changes.
 5. Repeat the host for any other URL field that points elsewhere: Interactivity
    and Shortcuts, Slash Commands.
-6. Message @blud in #blud-agent. It should answer within a few seconds.
+6. Message `@blud` in your Slack channel. It should answer within a few seconds.
 7. Watch the runtime log. Every request line should show `POST /api/slack/events`.
 
 ## Rollback

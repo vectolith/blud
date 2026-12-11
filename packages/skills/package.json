@@ -2,9 +2,34 @@
   "name": "@blud/skills",
   "version": "0.3.0",
   "private": false,
+  "description": "Lazy markdown skill registry for the Blud runtime.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vectolith/blud.git",
+    "directory": "packages/skills"
+  },
+  "homepage": "https://github.com/vectolith/blud#readme",
+  "bugs": {
+    "url": "https://github.com/vectolith/blud/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
+  "files": [
+    "dist/src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "prepack": "tsc -b"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "exports": {
     ".": {
       "types": "./dist/src/index.d.ts",

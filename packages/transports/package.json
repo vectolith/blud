@@ -2,8 +2,17 @@
   "name": "@blud/transports",
   "version": "0.3.0",
   "private": false,
-  "description": "Webhook and messaging transports for Blud, including Sendblue iMessage.",
-  "license": "SEE LICENSE IN LICENSE",
+  "description": "Webhook and messaging transports for Blud, including Slack, Discord, Google Chat, Microsoft Teams, WhatsApp, Twilio, Telegram, Linear, and Sendblue iMessage.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vectolith/blud.git",
+    "directory": "packages/transports"
+  },
+  "homepage": "https://github.com/vectolith/blud#readme",
+  "bugs": {
+    "url": "https://github.com/vectolith/blud/issues"
+  },
   "engines": {
     "node": ">=22"
   },

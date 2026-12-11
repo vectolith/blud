@@ -1,8 +1,7 @@
 # Transports (@blud/transports)
 
-Two Slack adapters behind one Transport interface, matching the production app
-A0CMCSRM3BR (bot user "blud", private channel C0CFWLMSP9V) and its native
-route /api/slack/events plus socket-mode worker.
+Two Slack adapters behind one `Transport` interface, supporting the Events API
+route (`/api/slack/events` and `/slack/events`) and a Socket Mode worker.
 
 Every adapter here imports @blud/transport and nothing else in the workspace.
 That is enforced by .dependency-cruiser.cjs (rule transports-may-not-import-core),
