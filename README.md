@@ -58,6 +58,8 @@ Key HTTP endpoints on the runtime server:
 The live Slack app points at a host you choose, not at this repo; see
 docs/SLACK-APP-MIGRATION.md for the request URL and how to verify it.
 
+For self-hosted release verification, use [the go-live checklist](./docs/GO-LIVE.md).
+
 Slack has two supported shapes: the Events API (`POST /slack/events`, needs
 `SLACK_SIGNING_SECRET`) and Socket Mode (needs `SLACK_APP_TOKEN`, no public
 URL). See docs/SLACK-SOCKET.md.
