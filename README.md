@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="assets/branding/blud-mark.svg" alt="blud" width="96" />
+</div>
+
 # blud
 
 Headless agent runtime. Seven npm workspaces, one process, no platform
