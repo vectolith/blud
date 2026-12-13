@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/branding/blud-mark.svg" alt="blud" width="96" />
+  <img src="assets/branding/mascot.svg" alt="blud" width="128" />
 </div>
 
 # blud
@@ -71,6 +71,10 @@ URL). See docs/SLACK-SOCKET.md.
 
 For self-hosted release verification and data operations, see
 [docs/GO-LIVE.md](./docs/GO-LIVE.md).
+
+Logo: [assets/branding/blud-mark.svg](./assets/branding/blud-mark.svg). The
+character above is the mascot; both marks and their rules are in
+[assets/branding/README.md](./assets/branding/README.md).
 
 Licensed under the [MIT License](./LICENSE).
 
