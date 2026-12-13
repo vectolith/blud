@@ -137,9 +137,10 @@ async function main(): Promise<void> {
       : new OpenAICompatibleModel({
           baseUrl: config.model.baseUrl,
           apiKey: config.model.apiKey,
-          model: config.model.model,
-          maxTokens: config.model.maxTokens
-        });
+              model: config.model.model,
+              maxTokens: config.model.maxTokens,
+              timeoutMs: config.model.timeoutMs
+            });
 
   const agent = new Agent({ config, store, tools, provider, skills });
   const channels = new ChannelRegistry(store);

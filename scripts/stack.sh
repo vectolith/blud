@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-MODEL="${BLUD_LOCAL_MODEL:-$HOME/models/q.gguf}"
+MODEL="${BLUD_LOCAL_MODEL:-$HOME/models/ash-prime-Q4_K_M.gguf}"
 LLAMA="${LLAMA_SERVER:-$HOME/work/llama.cpp/build/bin/llama-server}"
 MODEL_PORT="${BLUD_MODEL_PORT:-8081}"
 PORT="${BLUD_PORT:-8080}"
@@ -14,6 +14,15 @@ PORT="${BLUD_PORT:-8080}"
 say() { printf '\033[36m%s\033[0m\n' "$*"; }
 
 command -v node >/dev/null || { echo "node is required"; exit 1; }
+
+# A scalar ggml build (AVX/AVX2 off) is ~50x slower than an optimized one:
+# 0.06 tok/s versus 5 tok/s for the same 8B Q4_K_M model. Warn loudly, because
+# the model looks "broken" otherwise - slow, and it times out mid-reply.
+CACHE="$(dirname "$(dirname "$LLAMA")")/CMakeCache.txt"
+if [ -f "$CACHE" ] && grep -q 'GGML_AVX2:BOOL=OFF' "$CACHE" 2>/dev/null; then
+  echo "WARNING: $LLAMA was built without AVX2 (GGML_AVX2=OFF)."
+  echo "         Rebuild: cmake -B build -DGGML_NATIVE=ON -DGGML_AVX2=ON && cmake --build build -j\$(nproc)"
+fi
 
 say "== runtime =="
 [ -d node_modules ] || npm ci
@@ -26,9 +35,13 @@ if [ -f "$MODEL" ] && [ -x "$LLAMA" ]; then
   if ! curl -sf -m 2 -o /dev/null "http://127.0.0.1:$MODEL_PORT/health"; then
     say "starting local model on :$MODEL_PORT"
     pkill -f "llama-server.*$MODEL_PORT" 2>/dev/null || true
-    nohup "$LLAMA" -m "$MODEL" -c 4096 -t "$(nproc)" \
-      --host 127.0.0.1 --port "$MODEL_PORT" --alias qwen > /tmp/blud-model.log 2>&1 &
-    for _ in $(seq 1 60); do
+    # -rea off: Qwen3-style reasoning models spend the token budget inside
+    # reasoning_content first, which leaves the visible reply empty when the
+    # box is slow. Turn thinking off for serving.
+    nohup "$LLAMA" -m "$MODEL" -c 6144 -np 1 -t "$(nproc)" -rea off \
+      --host 127.0.0.1 --port "$MODEL_PORT" --alias "$(basename "$MODEL" .gguf)" \
+      > /tmp/blud-model.log 2>&1 &
+    for _ in $(seq 1 150); do
       curl -sf -m 2 -o /dev/null "http://127.0.0.1:$MODEL_PORT/health" && break
       sleep 2
     done

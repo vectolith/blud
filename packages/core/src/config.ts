@@ -6,6 +6,8 @@ export interface ModelConfig {
   apiKey: string;
   model: string;
   maxTokens: number;
+  /** Per-request timeout for the model endpoint. Slow local models need more than the 120s default. */
+  timeoutMs: number;
 }
 
 export interface AgentConfig {
@@ -75,7 +77,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       baseUrl: (env.BLUD_MODEL_BASE_URL ?? "https://api.openai.com/v1").replace(/\/+$/, ""),
       apiKey: env.BLUD_MODEL_API_KEY ?? "",
       model: env.BLUD_MODEL ?? "gpt-4o-mini",
-      maxTokens: int(env.BLUD_MODEL_MAX_TOKENS, 1200)
+      maxTokens: int(env.BLUD_MODEL_MAX_TOKENS, 1200),
+      timeoutMs: int(env.BLUD_MODEL_TIMEOUT_MS, 120000)
     },
     agent: {
       identity: env.BLUD_IDENTITY ?? DEFAULT_IDENTITY,
