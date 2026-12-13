@@ -10,6 +10,14 @@ EnvironmentFile=/opt/blud/.env
 ExecStart=/usr/bin/node packages/runtime/dist/src/main.js
 Restart=always
 RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/blud/data /opt/blud/workspace
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
 # A socket-mode worker that dies silently is the whole failure mode this file exists for.
 StartLimitIntervalSec=0
 StandardOutput=journal
