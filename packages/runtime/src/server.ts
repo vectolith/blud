@@ -276,11 +276,23 @@ export function createRuntimeServer(deps: ServerDeps): Server {
         res.write(":open\n\n");
         const startedAt = Date.now();
         const send = (event: AgentEvent) => {
+          if (res.writableEnded) return;
           res.write("event: " + event.type + "\n");
           res.write("data: " + JSON.stringify(event) + "\n\n");
         };
-        await agent.run(sessionId, body.text, send);
-        res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
+        // A CPU generation can run past a proxy's idle limit (Cloudflare cuts at
+        // 100s), so keep bytes flowing while the model thinks.
+        const heartbeat = setInterval(() => {
+          if (!res.writableEnded) res.write(":ping\n\n");
+        }, 5000);
+        try {
+          await agent.run(sessionId, body.text, send);
+          res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
+        } catch (error) {
+          res.write("event: error\ndata: " + JSON.stringify({ error: String(error) }) + "\n\n");
+        } finally {
+          clearInterval(heartbeat);
+        }
         res.end();
         return;
       }
@@ -300,6 +312,34 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           json(res, 404, { error: "unknown session" });
           return;
         }
+        if ((req.headers.accept ?? "").includes("text/event-stream")) {
+          res.writeHead(200, {
+            "content-type": "text/event-stream; charset=utf-8",
+            "cache-control": "no-cache, no-transform",
+            connection: "keep-alive",
+            "x-accel-buffering": "no"
+          });
+          res.write(":open\n\n");
+          const startedAt = Date.now();
+          const heartbeat = setInterval(() => {
+            if (!res.writableEnded) res.write(":ping\n\n");
+          }, 5000);
+          try {
+            await agent.run(session.id, body.text, (event) => {
+              if (res.writableEnded) return;
+              res.write("event: " + event.type + "\n");
+              res.write("data: " + JSON.stringify(event) + "\n\n");
+            });
+            res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
+          } catch (error) {
+            res.write("event: error\ndata: " + JSON.stringify({ error: String(error) }) + "\n\n");
+          } finally {
+            clearInterval(heartbeat);
+          }
+          res.end();
+          return;
+        }
+
         const events: AgentEvent[] = await agent.run(session.id, body.text, () => undefined);
         const replies = events.filter((event): event is Extract<AgentEvent, { type: "message" }> => event.type === "message");
         const last = [...replies].reverse().find((event) => event.message.role === "assistant");
