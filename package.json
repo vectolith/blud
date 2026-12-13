@@ -27,7 +27,8 @@
     "typecheck": "tsc -b --force packages/core packages/skills packages/computer packages/transport packages/sdk packages/transports packages/runtime",
     "depcruise": "depcruise packages --config .dependency-cruiser.cjs",
     "check": "npm run typecheck && npm run build && npm test && npm run depcruise",
-    "start:check": "node packages/runtime/dist/src/main.js --check"
+    "start:check": "node packages/runtime/dist/src/main.js --check",
+    "stack": "bash scripts/stack.sh"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

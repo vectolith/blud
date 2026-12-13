@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Bring the whole blud stack up on one box: local model, runtime, public tunnel.
+# Idempotent: run it again after a reboot. Prints the public URL at the end.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+MODEL="${BLUD_LOCAL_MODEL:-$HOME/models/q.gguf}"
+LLAMA="${LLAMA_SERVER:-$HOME/work/llama.cpp/build/bin/llama-server}"
+MODEL_PORT="${BLUD_MODEL_PORT:-8081}"
+PORT="${BLUD_PORT:-8080}"
+
+say() { printf '\033[36m%s\033[0m\n' "$*"; }
+
+command -v node >/dev/null || { echo "node is required"; exit 1; }
+
+say "== runtime =="
+[ -d node_modules ] || npm ci
+if [ ! -f packages/runtime/dist/src/main.js ]; then
+  say "building"
+  npm run build
+fi
+
+if [ -f "$MODEL" ] && [ -x "$LLAMA" ]; then
+  if ! curl -sf -m 2 -o /dev/null "http://127.0.0.1:$MODEL_PORT/health"; then
+    say "starting local model on :$MODEL_PORT"
+    pkill -f "llama-server.*$MODEL_PORT" 2>/dev/null || true
+    nohup "$LLAMA" -m "$MODEL" -c 4096 -t "$(nproc)" \
+      --host 127.0.0.1 --port "$MODEL_PORT" --alias qwen > /tmp/blud-model.log 2>&1 &
+    for _ in $(seq 1 60); do
+      curl -sf -m 2 -o /dev/null "http://127.0.0.1:$MODEL_PORT/health" && break
+      sleep 2
+    done
+  fi
+else
+  echo "no local model at $MODEL - set BLUD_MODEL_BASE_URL to a remote endpoint"
+fi
+
+if ! curl -sf -m 2 -o /dev/null "http://127.0.0.1:$PORT/healthz"; then
+  say "starting runtime on :$PORT"
+  pkill -f "packages/runtime/dist/src/main.js" 2>/dev/null || true
+  sleep 1
+  set -a; [ -f .env ] && . ./.env; set +a
+  nohup node packages/runtime/dist/src/main.js >> /tmp/blud-runtime.log 2>&1 &
+  for _ in $(seq 1 30); do
+    curl -sf -m 2 -o /dev/null "http://127.0.0.1:$PORT/healthz" && break
+    sleep 1
+  done
+fi
+
+say "== health =="
+curl -s -m 5 "http://127.0.0.1:$PORT/healthz" || echo "runtime not answering"
+echo
+
+if [ "${BLUD_TUNNEL:-1}" = "1" ] && [ -x "$HOME/work/cf" ]; then
+  if ! pgrep -f "cloudflared|/cf tunnel" >/dev/null; then
+    say "opening tunnel"
+    : > /tmp/blud-tunnel.log
+    nohup "$HOME/work/cf" tunnel --config /dev/null --no-autoupdate \
+      --url "http://127.0.0.1:$PORT" > /tmp/blud-tunnel.log 2>&1 &
+    sleep 8
+  fi
+fi
+
+URL=$(grep -ho 'https://[a-z0-9-]*\.trycloudflare\.com' /tmp/blud-tunnel.log 2>/dev/null | head -1 || true)
+[ -n "$URL" ] && say "public: $URL" || echo "no tunnel url (see /tmp/blud-tunnel.log)"
