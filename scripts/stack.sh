@@ -77,10 +77,15 @@ if [ -z "$URL" ]; then
   nohup ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 \
     -R 80:127.0.0.1:"$PORT" nokey@localhost.run > /tmp/blud-lhr.log 2>&1 &
   for _ in $(seq 1 20); do
-    URL=$(grep -ho 'https://[a-z0-9-]*\.lhr\.life' /tmp/blud-lhr.log 2>/dev/null | head -1 || true)
+    URL=$(grep -ho 'https://[a-z0-9-]*\(\.app\)\?\.lhr\.life' /tmp/blud-lhr.log 2>/dev/null | head -1 || true)
     [ -n "$URL" ] && break
     sleep 2
   done
 fi
 
-[ -n "$URL" ] && say "public: $URL" || echo "no tunnel url (see /tmp/blud-tunnel.log and /tmp/blud-lhr.log)"
+if [ -n "$URL" ]; then
+  say "public: $URL"
+  curl -sf -m 10 -o /dev/null "$URL/healthz" && say "public health: ok" || echo "public health: unreachable"
+else
+  echo "no tunnel url (see /tmp/blud-tunnel.log and /tmp/blud-lhr.log)"
+fi
