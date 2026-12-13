@@ -1,0 +1,73 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>blud</title>
+<meta name="theme-color" content="#0b0b0c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="blud">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<style>
+body{font-family:-apple-system,system-ui,sans-serif;margin:0;background:#0b0b0c;color:#eee;display:flex;flex-direction:column;height:100vh;height:100dvh}
+#log{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:8px;overscroll-behavior:contain}
+.m{max-width:82%;padding:9px 12px;border-radius:14px;white-space:pre-wrap;line-height:1.35;font-size:15px}
+.u{align-self:flex-end;background:#2563eb}.b{align-self:flex-start;background:#1d1d20}
+.hint{align-self:center;color:#666;font-size:12px;text-align:center;padding:6px 20px}
+form{display:flex;gap:8px;padding:10px;border-top:1px solid #222;padding-bottom:max(10px,env(safe-area-inset-bottom))}
+input{flex:1;padding:11px;border-radius:10px;border:1px solid #333;background:#151517;color:#eee;font-size:16px;min-width:0}
+button{padding:11px 16px;border-radius:10px;border:0;background:#2563eb;color:#fff;font-weight:600}
+</style></head>
+<body>
+<div id="log"></div>
+<form id="f"><input id="q" placeholder="message blud" autocomplete="off" autocapitalize="sentences"><button>Send</button></form>
+<script>
+const log = document.getElementById("log");
+const KEY_STORE = "blud.key";
+let key = localStorage.getItem(KEY_STORE) || "";
+
+function add(text, cls) {
+  const d = document.createElement("div");
+  d.className = "m " + cls;
+  d.textContent = text;
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+  return d;
+}
+
+if (!key) {
+  const h = document.createElement("div");
+  h.className = "hint";
+  h.textContent = "Enter the blud API key to start. It stays on this device.";
+  log.appendChild(h);
+  const k = prompt("blud API key:");
+  if (k && k.trim()) { key = k.trim(); localStorage.setItem(KEY_STORE, key); h.remove(); }
+}
+
+document.getElementById("f").onsubmit = async (e) => {
+  e.preventDefault();
+  const input = document.getElementById("q");
+  const text = input.value.trim();
+  if (!text) return;
+  if (!key) { prompt("blud API key:"); return; }
+  input.value = "";
+  add(text, "u");
+  const p = add("...", "b");
+  try {
+    const r = await fetch("/v1/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-blud-key": key },
+      body: JSON.stringify({ text })
+    });
+    if (r.status === 401) { localStorage.removeItem(KEY_STORE); p.textContent = "unauthorized - clear the key and reload"; return; }
+    const j = await r.json();
+    p.textContent = j.reply || j.text || JSON.stringify(j).slice(0, 900);
+  } catch (err) {
+    p.textContent = "error: " + err.message;
+  }
+  log.scrollTop = log.scrollHeight;
+};
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
+</script></body></html>
