@@ -386,7 +386,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           }
         } else {
           try {
-            await adapter.verify(headers, raw, "http://" + (req.headers.host ?? "localhost") + path);
+            await adapter.verify(headers, raw, "http://" + (req.headers.host ?? "localhost") + path + url.search);
           } catch (error) {
             json(res, 401, { error: (error as Error).message });
             return;

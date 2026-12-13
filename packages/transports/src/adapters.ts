@@ -3,6 +3,7 @@ import { hmacSha1Base64, hmacSha256Base64, hmacSha256Hex, safeEqual, verifyHmacH
 import type { ChannelAdapter, InboundMessage } from "@blud/transport";
 import { hasSendblueConfiguration } from "./sendblue/env.js";
 import { SendblueTransport } from "./sendblue.js";
+import { createBlueBubblesTransport } from "./imessage.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -441,6 +442,8 @@ export function buildAdapters(env: Env): Map<string, ChannelAdapter> {
     linearAdapter(env)
   ];
   if (hasSendblueConfiguration(env)) adapters.push(new SendblueTransport({ env }));
+  const imessage = createBlueBubblesTransport(env);
+  if (imessage) adapters.push(imessage);
   return new Map(adapters.map((adapter) => [adapter.id, adapter]));
 }
 

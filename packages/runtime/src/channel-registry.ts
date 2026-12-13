@@ -53,6 +53,14 @@ export const CHANNELS: ChannelDefinition[] = [
     capabilities: ["rest", "sse-stream", "bearer-auth"]
   },
   {
+    id: "imessage",
+    label: "iMessage",
+    transport: "webhook",
+    defaultEnabled: false,
+    setupRequired: true,
+    capabilities: ["messages", "group-chats", "attachments"]
+  },
+  {
     id: "twilio",
     label: "Twilio",
     transport: "webhook",

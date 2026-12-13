@@ -72,6 +72,45 @@ URL). See docs/SLACK-SOCKET.md.
 For self-hosted release verification and data operations, see
 [docs/GO-LIVE.md](./docs/GO-LIVE.md).
 
+## Channels
+
+Every channel is an adapter in `@blud/transports`; inbound traffic arrives at
+`POST /v1/webhooks/:channel`, outbound replies go back through the same adapter.
+Adapters register themselves only when their credentials are present, and the
+console can toggle each one through `POST|PATCH /v1/channels/:id`.
+
+| Channel | Transport | Environment | Notes |
+| --- | --- | --- | --- |
+| `slack` | Events API or Socket Mode | `SLACK_SIGNING_SECRET`, `SLACK_BOT_TOKEN`, optional `SLACK_APP_TOKEN` | Webhook at `/slack/events`, or no public URL with Socket Mode |
+| `google-chat` | webhook | `GOOGLE_CHAT_SERVICE_ACCOUNT_JSON`, optional `GOOGLE_CHAT_AUDIENCE` | Bearer JWT from a service account |
+| `discord` | webhook | `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN` | Ed25519-signed interactions, slash commands |
+| `ms-teams` | webhook | `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD` | Bot Framework replies |
+| `whatsapp` | webhook | `WHATSAPP_APP_SECRET`, `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` | Cloud API |
+| `twilio` | webhook | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | SMS/MMS |
+| `linear` | webhook | `LINEAR_WEBHOOK_SECRET`, `LINEAR_API_KEY` | Issue events, replies as comments |
+| `imessage` | webhook (BlueBubbles) | `BLUEBUBBLES_SERVER_URL`, `BLUEBUBBLES_PASSWORD`, optional `BLUEBUBBLES_WEBHOOK_PASSWORD` | Needs a Mac running BlueBubbles; see below |
+| `sendblue` | webhook | `SENDBLUE_API_KEY`, `SENDBLUE_API_SECRET`, `SENDBLUE_FROM_NUMBER`, `SENDBLUE_WEBHOOK_SECRET` | Hosted iMessage alternative when there is no Mac |
+
+### iMessage (BlueBubbles)
+
+iMessage cannot be served from the Linux runtime alone. Apple only lets a
+signed-in Mac send and receive it, so the `imessage` adapter is a client of a
+self-hosted [BlueBubbles](https://bluebubbles.app) server:
+
+1. Run BlueBubbles on a Mac signed into iMessage and note its URL and password.
+2. Point it at `https://<your-host>/v1/webhooks/imessage?password=<password>` for
+   `new-message` events.
+3. Set `BLUEBUBBLES_SERVER_URL=http://<mac>:1234` and `BLUEBUBBLES_PASSWORD=...`.
+
+Inbound taps, edits and messages sent from the Mac itself are dropped; text
+replies go to `POST /api/v1/message/text` on the same server, keyed by chat GUID,
+so group chats and 1:1 threads both work. If the webhook URL carries a different
+secret from the server password, set `BLUEBUBBLES_WEBHOOK_PASSWORD`; requests
+whose `?password=` (or `x-bluebubbles-password` header) does not match are rejected.
+
+With no Mac, set the `SENDBLUE_*` variables instead: Sendblue is a hosted relay
+that registers as the separate `sendblue` channel and needs no Apple hardware.
+
 Logo: [assets/branding/blud-mark.svg](./assets/branding/blud-mark.svg). The
 character above is the mascot; both marks and their rules are in
 [assets/branding/README.md](./assets/branding/README.md).
