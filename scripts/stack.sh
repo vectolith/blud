@@ -59,9 +59,28 @@ if [ "${BLUD_TUNNEL:-1}" = "1" ] && [ -x "$HOME/work/cf" ]; then
     : > /tmp/blud-tunnel.log
     nohup "$HOME/work/cf" tunnel --config /dev/null --no-autoupdate \
       --url "http://127.0.0.1:$PORT" > /tmp/blud-tunnel.log 2>&1 &
-    sleep 8
+    for _ in $(seq 1 20); do
+      URL=$(grep -ho 'https://[a-z0-9-]*\.trycloudflare\.com' /tmp/blud-tunnel.log 2>/dev/null | head -1 || true)
+      [ -n "$URL" ] && break
+      sleep 2
+    done
   fi
 fi
 
 URL=$(grep -ho 'https://[a-z0-9-]*\.trycloudflare\.com' /tmp/blud-tunnel.log 2>/dev/null | head -1 || true)
-[ -n "$URL" ] && say "public: $URL" || echo "no tunnel url (see /tmp/blud-tunnel.log)"
+
+# Fallback: cloudflare quick tunnels are rate limited (HTTP 429 on burst).
+if [ -z "$URL" ]; then
+  say "cloudflare tunnel unavailable, falling back to localhost.run"
+  pkill -f 'ssh .*localhost\.run' 2>/dev/null || true
+  : > /tmp/blud-lhr.log
+  nohup ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 \
+    -R 80:127.0.0.1:"$PORT" nokey@localhost.run > /tmp/blud-lhr.log 2>&1 &
+  for _ in $(seq 1 20); do
+    URL=$(grep -ho 'https://[a-z0-9-]*\.lhr\.life' /tmp/blud-lhr.log 2>/dev/null | head -1 || true)
+    [ -n "$URL" ] && break
+    sleep 2
+  done
+fi
+
+[ -n "$URL" ] && say "public: $URL" || echo "no tunnel url (see /tmp/blud-tunnel.log and /tmp/blud-lhr.log)"
