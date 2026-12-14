@@ -1,14 +1,36 @@
 /**
- * Home: the orb, then the entry points into the runtime.
+ * Home: the orb, the topics this runtime lists, its recent sessions, and the
+ * composer that starts a new one.
+ *
+ * Nothing here is sample data. Topics are client.listSkills() and recent
+ * activity is client.listSessions(); when either is empty the screen says so.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import type { SessionSummary, SkillSummary } from "@blud/sdk";
+import { useCallback, useEffect, useState } from "react";
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { Composer } from "../components/Composer";
 import { Orb } from "../components/Orb";
-import { layout, spacing, typography } from "../theme/tokens";
+import { describeError, formatError, type DescribedError } from "../lib/errors";
+import { useRuntime } from "../lib/runtime";
+import { relativeTime } from "../lib/time";
+import { layout, radii, spacing, typography } from "../theme/tokens";
 import { useTheme } from "../theme/theme";
+
+/** Prompt starters, not results: each one fills the composer and sends nothing. */
+const STARTERS = ["Summarize a thread", "Draft a reply", "Plan my week", "Explain a failure"];
 
 export interface HomeScreenProps {
   onOpenSettings: () => void;
@@ -16,12 +38,58 @@ export interface HomeScreenProps {
   onStartConversation: (draft: string) => void;
 }
 
-export function HomeScreen({ onOpenSettings }: HomeScreenProps) {
+export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation }: HomeScreenProps) {
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
+  const { client, loading: configLoading } = useRuntime();
+
+  const [skills, setSkills] = useState<SkillSummary[] | null>(null);
+  const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
+  const [error, setError] = useState<DescribedError | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [draft, setDraft] = useState("");
+
+  const load = useCallback(async () => {
+    if (!client) {
+      setSkills(null);
+      setSessions(null);
+      setError(null);
+      return;
+    }
+    setError(null);
+    try {
+      const [nextSkills, nextSessions] = await Promise.all([client.listSkills(), client.listSessions()]);
+      setSkills(nextSkills);
+      setSessions(nextSessions);
+    } catch (caught) {
+      setError(describeError(caught));
+    }
+  }, [client]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const refresh = useCallback(async () => {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  }, [load]);
+
+  const send = useCallback(() => {
+    const text = draft.trim();
+    if (text.length === 0) return;
+    setDraft("");
+    onStartConversation(text);
+  }, [draft, onStartConversation]);
+
+  const connected = client !== null;
 
   return (
-    <View style={[styles.root, { backgroundColor: palette.surface, paddingTop: insets.top }]}>
+    <KeyboardAvoidingView
+      style={[styles.root, { backgroundColor: palette.surface, paddingTop: insets.top }]}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    >
       <View style={styles.header}>
         <Text style={[typography.title, { color: palette.onSurface }]}>Blud</Text>
         <Pressable onPress={onOpenSettings} accessibilityRole="button" accessibilityLabel="Settings">
@@ -33,11 +101,120 @@ export function HomeScreen({ onOpenSettings }: HomeScreenProps) {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.onSurfaceMuted} />
+        }
       >
         <Orb />
         <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>How can I help you?</Text>
+
+        {configLoading ? null : connected ? null : (
+          <Pressable
+            onPress={onOpenSettings}
+            accessibilityRole="button"
+            style={[styles.card, styles.notice, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}
+          >
+            <Text style={[typography.title, { color: palette.onSurface }]}>No runtime connected</Text>
+            <Text style={[typography.body, styles.noticeBody, { color: palette.onSurfaceMuted }]}>
+              Set the runtime URL and API key in Settings.
+            </Text>
+          </Pressable>
+        )}
+
+        {connected ? (
+          <View style={styles.sections}>
+            <View style={styles.chips}>
+              {STARTERS.map((starter) => (
+                <Pressable
+                  key={starter}
+                  onPress={() => setDraft(starter)}
+                  accessibilityRole="button"
+                  style={[styles.chip, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}
+                >
+                  <Text style={[typography.caption, { color: palette.onSurface }]}>{starter}</Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Text style={[typography.caption, styles.section, { color: palette.onSurfaceMuted }]}>POPULAR TOPICS</Text>
+            {skills === null ? (
+              <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>Loading…</Text>
+            ) : skills.length === 0 ? (
+              <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>This runtime lists no skills yet.</Text>
+            ) : (
+              <View style={styles.grid}>
+                {skills.slice(0, 4).map((skill) => (
+                  <Pressable
+                    key={skill.name}
+                    onPress={() => setDraft(skill.name + ": ")}
+                    accessibilityRole="button"
+                    style={[styles.card, styles.topic, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}
+                  >
+                    <Text style={[typography.title, { color: palette.onSurface }]}>{skill.name}</Text>
+                    <Text
+                      numberOfLines={3}
+                      style={[typography.caption, styles.topicBody, { color: palette.onSurfaceMuted }]}
+                    >
+                      {skill.description}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+
+            <Text style={[typography.caption, styles.section, { color: palette.onSurfaceMuted }]}>RECENT ACTIVITY</Text>
+            {sessions === null ? (
+              <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>Loading…</Text>
+            ) : sessions.length === 0 ? (
+              <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>No sessions on this runtime yet.</Text>
+            ) : (
+              sessions.slice(0, 8).map((session) => (
+                <Pressable
+                  key={session.id}
+                  onPress={() => onOpenSession(session.id)}
+                  accessibilityRole="button"
+                  style={[styles.row, { borderColor: palette.border }]}
+                >
+                  <View style={styles.rowMain}>
+                    <Text numberOfLines={1} style={[typography.body, { color: palette.onSurface }]}>
+                      {session.channel}
+                    </Text>
+                    <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                      {session.messages + (session.messages === 1 ? " message" : " messages")}
+                    </Text>
+                  </View>
+                  <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                    {relativeTime(session.updatedAt)}
+                  </Text>
+                </Pressable>
+              ))
+            )}
+          </View>
+        ) : null}
+
+        {error ? (
+          <View style={[styles.card, styles.notice, { backgroundColor: palette.surfaceRaised, borderColor: palette.accent }]}>
+            <Text style={[typography.title, { color: palette.onSurface }]}>The runtime refused</Text>
+            <Text style={[typography.caption, styles.noticeBody, { color: palette.onSurfaceMuted }]}>
+              {formatError(error)}
+            </Text>
+            <Pressable onPress={() => void load()} accessibilityRole="button">
+              <Text style={[typography.caption, { color: palette.accent }]}>Try again</Text>
+            </Pressable>
+          </View>
+        ) : null}
       </ScrollView>
-    </View>
+
+      <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
+        <Composer
+          value={draft}
+          onChangeText={setDraft}
+          onSend={send}
+          placeholder="Ask anything"
+          disabled={!connected}
+        />
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -50,11 +227,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.gutter,
     paddingVertical: spacing.md
   },
-  content: {
+  content: { paddingHorizontal: layout.gutter, paddingTop: spacing.lg, paddingBottom: spacing.xl },
+  title: { marginTop: spacing.lg, textAlign: "center" },
+  sections: { marginTop: spacing.xl },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, justifyContent: "center" },
+  chip: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radii.pill, borderWidth: 1 },
+  section: { letterSpacing: 1, marginTop: spacing.xl, marginBottom: spacing.sm },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
+  card: { borderWidth: 1, borderRadius: radii.md },
+  topic: { width: "47%", padding: spacing.md, minHeight: 96, gap: spacing.xs },
+  topicBody: { marginTop: spacing.xs },
+  row: {
+    flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: layout.gutter,
-    paddingTop: spacing.xxl,
-    paddingBottom: spacing.xxl
+    justifyContent: "space-between",
+    paddingVertical: spacing.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: spacing.md
   },
-  title: { marginTop: spacing.xl, textAlign: "center" }
+  rowMain: { flex: 1, gap: 2 },
+  notice: { padding: spacing.lg, marginTop: spacing.xl, gap: spacing.sm },
+  noticeBody: { marginBottom: spacing.xs },
+  footer: { paddingHorizontal: layout.gutter, paddingTop: spacing.sm }
 });

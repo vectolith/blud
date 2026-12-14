@@ -11,6 +11,7 @@ import { useCallback, useEffect, useState } from "react";
 import { BackHandler, StatusBar, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { RuntimeProvider } from "./src/lib/runtime";
 import { ConversationScreen } from "./src/screens/ConversationScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
 import { SettingsScreen } from "./src/screens/SettingsScreen";
@@ -63,9 +64,11 @@ function Shell() {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <ThemeProvider>
-        <Shell />
-      </ThemeProvider>
+      <RuntimeProvider>
+        <ThemeProvider>
+          <Shell />
+        </ThemeProvider>
+      </RuntimeProvider>
     </SafeAreaProvider>
   );
 }
