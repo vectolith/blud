@@ -7,7 +7,9 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # self-hosted runner from vectolith-labs/gha: an offline runner queues the job
+    # instead of quietly falling back to a GitHub-hosted machine.
+    runs-on: [self-hosted, linux, x64, gha]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -25,7 +27,7 @@ jobs:
         run: npm run depcruise
 
   smoke:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, gha]
     needs: test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,19 +49,19 @@ jobs:
           node packages/runtime/dist/src/main.js > daemon.log 2>&1 &
           pid=$!
           for i in $(seq 1 40); do
-            curl -sf http://127.0.0.1:8080/healthz && break
+            curl -sf 127.0.0.1:8080/health && break
             sleep 1
           done
 
-          curl -sf http://127.0.0.1:8080/healthz | grep -q '"store":"sqlite"'
-          curl -sf -H 'x-blud-key: ci-key' http://127.0.0.1:8080/v1/channels | grep -q '"slack"'
+          curl -sf 127.0.0.1:8080/health | grep -q '"store":"sqlite"'
+          curl -sf -H 'x-blud-key: ci-key' 127.0.0.1:8080/v1/channels | grep -q '"slack"'
 
-          sid=$(curl -sf -X POST http://127.0.0.1:8080/v1/sessions \
+          sid=$(curl -sf -X POST 127.0.0.1:8080/v1/sessions \
             -H 'x-blud-key: ci-key' -H 'content-type: application/json' \
             -d '{"channel":"api","externalId":"ci"}' | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).session.id))")
           test -n "$sid"
 
-          curl -sf -X POST "http://127.0.0.1:8080/v1/sessions/$sid/messages" \
+          curl -sf -X POST "127.0.0.1:8080/v1/sessions/$sid/messages" \
             -H 'x-blud-key: ci-key' -H 'content-type: application/json' \
             -d '{"text":"ping"}' | grep -q 'blud echo: ping'
 
@@ -67,10 +69,10 @@ jobs:
           node packages/runtime/dist/src/main.js > daemon2.log 2>&1 &
           pid=$!
           for i in $(seq 1 40); do
-            curl -sf http://127.0.0.1:8080/healthz && break
+            curl -sf 127.0.0.1:8080/health && break
             sleep 1
           done
 
-          curl -sf -H 'x-blud-key: ci-key' http://127.0.0.1:8080/v1/sessions | grep -q "$sid"
+          curl -sf -H 'x-blud-key: ci-key' 127.0.0.1:8080/v1/sessions | grep -q "$sid"
           kill "$pid"; wait "$pid" || true
           echo "sqlite persistence verified across restart"
