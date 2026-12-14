@@ -37,7 +37,7 @@ jobs:
         with:
           node-version: 26
           cache: npm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -67,27 +67,29 @@ jobs:
         run: npm run export:ios --prefix apps/blud-mobile
 
       # A real build: no skip, no continue-on-error. If the APK does not come
-      # out, the run fails. The ubuntu-24.04 image ships ANDROID_HOME with
-      # cmdline-tools; the platform and build-tools the Gradle config needs are
-      # installed here and the licences accepted.
+      # out, the run fails. Command line tools and the SDK components are
+      # refreshed to the newest each run, and the log prints what was installed.
       - name: Ensure the Android SDK components
         shell: bash
         run: |
           set -euo pipefail
           if [ -z "${ANDROID_HOME:-}" ] || [ ! -d "${ANDROID_HOME}" ]; then
-            echo "ANDROID_HOME is not set: installing command line tools"
+            echo "ANDROID_HOME is not set: installing the newest command line tools"
             sudo mkdir -p /usr/local/lib/android/sdk/cmdline-tools
             cd /tmp
             curl -fsSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
             unzip -q cmdline-tools.zip
             sudo mv cmdline-tools /usr/local/lib/android/sdk/cmdline-tools/latest
+            echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
             export ANDROID_HOME=/usr/local/lib/android/sdk
-            echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           fi
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          sdkmanager --version
           yes | sdkmanager --licenses > /dev/null
+          sdkmanager --update
           sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
-          echo "sdk: $ANDROID_HOME"; sdkmanager --list_installed | head -20
+          echo "sdk: $ANDROID_HOME"
+          sdkmanager --list_installed
 
       - name: Android debug build
         working-directory: apps/blud-mobile
@@ -97,13 +99,14 @@ jobs:
           npx --no-install expo prebuild --platform android --no-install
           cd android
           ./gradlew --no-daemon --stacktrace assembleDebug
-          ls -l app/build/outputs/apk/debug/
+          cp app/build/outputs/apk/debug/app-debug.apk ./blud.apk
+          ls -l ./blud.apk
 
-      - name: Upload the debug APK
+      - name: Upload blud.apk
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: blud-mobile-apk
-          path: apps/blud-mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          name: blud-apk
+          path: apps/blud-mobile/android/blud.apk
           if-no-files-found: error
           retention-days: 7
 
