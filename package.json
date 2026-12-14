@@ -14,7 +14,7 @@
     "url": "https://github.com/vectolith/blud/issues"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "workspaces": [
     "packages/*"
