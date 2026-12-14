@@ -1,7 +1,7 @@
 # Mobile: typecheck the workspace, export both platform bundles, and try an
 # Android debug build.
 #
-# Runs on GitHub-hosted ubuntu-latest. blud is a public repo, where standard
+# Runs on GitHub-hosted ubuntu-24.04. blud is a public repo, where standard
 # runners are free and unmetered, so this needs nothing from the self-hosted gha
 # runner; gha is only a requirement for the private repos.
 #
@@ -13,9 +13,7 @@
 # THE APP LOCKFILE IS PRODUCED BY THE `lockfile` JOB BELOW, not by hand. It runs
 # only on workflow_dispatch, generates apps/blud-mobile/package-lock.json with
 # `npm install --package-lock-only`, and commits it back to main as
-# github-actions[bot] so a normal push never commits to main. Until that job has
-# run once, the app's install step (`npm ci`, which needs the lockfile) has
-# nothing to read and fails; that is the one run needed to bootstrap it.
+# github-actions[bot] so a normal push never commits to main.
 #
 # KNOWN RISK, NOT DECIDED HERE: app dependencies are file:../../packages/*, and
 # the nested install resolves those from the workspace copies. If
@@ -35,7 +33,7 @@ on:
 
 jobs:
   mobile:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       CI: "1"
       EXPO_NO_TELEMETRY: "1"
@@ -103,7 +101,7 @@ jobs:
   # Nothing here runs on a push, so an ordinary commit never writes to main.
   lockfile:
     if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
