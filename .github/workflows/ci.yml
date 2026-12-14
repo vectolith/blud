@@ -47,31 +47,32 @@ jobs:
 
           node packages/runtime/dist/src/main.js > daemon.log 2>&1 &
           pid=$!
+          # Readiness is /healthz (packages/runtime/src/server.ts), not /health.
           for i in $(seq 1 40); do
-            curl -sf 127.0.0.1:8080/health && break
+            curl -sf 127.0.0.1:8080/healthz && break
             sleep 1
           done
 
-          curl -sf 127.0.0.1:8080/health | grep -q '"store":"sqlite"'
-          curl -sf -H 'x-blud-key: ci-key' 127.0.0.1:8080/v1/channels | grep -q '"slack"'
+          curl -sf 127.0.0.1:8080/healthz | grep -q '"store":"sqlite"'
+          curl -sf 127.0.0.1:8080/v1/channels | grep -q '"slack"'
 
           sid=$(curl -sf -X POST 127.0.0.1:8080/v1/sessions \
-            -H 'x-blud-key: ci-key' -H 'content-type: application/json' \
+            -H 'authorization: Bearer ci-key' -H 'content-type: application/json' \
             -d '{"channel":"api","externalId":"ci"}' | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).session.id))")
           test -n "$sid"
 
           curl -sf -X POST "127.0.0.1:8080/v1/sessions/$sid/messages" \
-            -H 'x-blud-key: ci-key' -H 'content-type: application/json' \
+            -H 'authorization: Bearer ci-key' -H 'content-type: application/json' \
             -d '{"text":"ping"}' | grep -q 'blud echo: ping'
 
           kill "$pid"; wait "$pid" || true
           node packages/runtime/dist/src/main.js > daemon2.log 2>&1 &
           pid=$!
           for i in $(seq 1 40); do
-            curl -sf 127.0.0.1:8080/health && break
+            curl -sf 127.0.0.1:8080/healthz && break
             sleep 1
           done
 
-          curl -sf -H 'x-blud-key: ci-key' 127.0.0.1:8080/v1/sessions | grep -q "$sid"
+          curl -sf -H 'authorization: Bearer ci-key' 127.0.0.1:8080/v1/sessions | grep -q "$sid"
           kill "$pid"; wait "$pid" || true
           echo "sqlite persistence verified across restart"
