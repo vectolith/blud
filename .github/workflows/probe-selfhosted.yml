@@ -1,5 +1,7 @@
 name: probe-selfhosted
 on:
+  push:
+    branches: [ci/probe-selfhosted]
   workflow_dispatch:
 jobs:
   probe:
