@@ -9,8 +9,10 @@
 # on a phone. A host job builds and runs the same program with the runner's own
 # compiler, which also proves the check is not vacuous.
 #
-# GitHub-hosted ubuntu-24.04 only; the self-hosted gha runner is offline and is
-# not involved. This lives in its own file rather than as a job in mobile.yml
+# Runner: `vars.BLUD_RUNNER || 'ubuntu-24.04'`. The self-hosted gha runner is
+# offline, so these jobs run on GitHub-hosted ubuntu-24.04 for now; setting the
+# org variable BLUD_RUNNER=gha moves both jobs onto the self-hosted runner with
+# no code change. This lives in its own file rather than as a job in mobile.yml
 # because another change is editing mobile.yml in the same window.
 name: Native engine
 
@@ -30,7 +32,7 @@ env:
 jobs:
   engine-host:
     name: Host build and run
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.BLUD_RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -78,7 +80,7 @@ jobs:
 
   engine-android:
     name: Android ${{ matrix.abi }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.BLUD_RUNNER || 'ubuntu-24.04' }}
     strategy:
       fail-fast: false
       matrix:
