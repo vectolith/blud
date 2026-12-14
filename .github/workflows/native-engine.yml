@@ -1,0 +1,168 @@
+# Native engine: stage 1 of the standalone Blud app.
+#
+# The app cannot say it has an on-device engine until the engine itself builds
+# for Android. This workflow is that gate and nothing else: it cross-compiles
+# blud.cpp (vectolith-labs/blud.cpp, public, pinned by commit) with the Android
+# NDK for arm64-v8a and x86_64, asserts the archive really holds that machine's
+# objects and the engine symbols the mobile module will call, and cross-links a
+# small program against it, so a missing symbol fails the run here instead of
+# on a phone. A host job builds and runs the same program with the runner's own
+# compiler, which also proves the check is not vacuous.
+#
+# GitHub-hosted ubuntu-24.04 only; the self-hosted gha runner is offline and is
+# not involved. This lives in its own file rather than as a job in mobile.yml
+# because another change is editing mobile.yml in the same window.
+name: Native engine
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/native-engine.yml"
+      - "tools/native/**"
+  workflow_dispatch:
+
+env:
+  BLUD_CPP_SHA: 1fa4b1ae59848c2a070eda8b45190f108da16a8e
+  NDK_VERSION: "27.2.12479018"
+  ANDROID_PLATFORM: android-24
+
+jobs:
+  engine-host:
+    name: Host build and run
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out blud.cpp at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: vectolith-labs/blud.cpp
+          ref: 1fa4b1ae59848c2a070eda8b45190f108da16a8e
+          path: third_party/blud.cpp
+          persist-credentials: false
+
+      - name: Show what is being built
+        shell: bash
+        run: |
+          set -euo pipefail
+          head=$(git -C third_party/blud.cpp rev-parse HEAD)
+          echo "blud.cpp at $head"
+          test "$head" = "$BLUD_CPP_SHA"
+          test -f third_party/blud.cpp/CMakeLists.txt
+          grep -n "add_library(blud" third_party/blud.cpp/CMakeLists.txt
+
+      - name: Configure the host build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S third_party/blud.cpp -B build/host -DCMAKE_BUILD_TYPE=Release -DBLUD_BUILD_TESTS=OFF -DBLUD_BUILD_EXAMPLES=OFF -DBLUD_BUILD_SERVER=OFF
+
+      - name: Build libblud (host)
+        shell: bash
+        run: cmake --build build/host --parallel
+
+      - name: Build the smoke program (host)
+        shell: bash
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Ithird_party/blud.cpp/include tools/native/blud_engine_smoke.cpp build/host/libblud.a -pthread -o build/host/blud_engine_smoke
+
+      - name: Run the smoke program (host)
+        shell: bash
+        run: build/host/blud_engine_smoke
+
+      - name: Assert the archive, its symbols and the linked program (host)
+        shell: bash
+        run: bash tools/native/check-engine-build.sh build/host "Advanced Micro Devices X86-64" host build/host/blud_engine_smoke
+
+  engine-android:
+    name: Android ${{ matrix.abi }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
+        include:
+          - abi: arm64-v8a
+            machine: AArch64
+            triple: aarch64-linux-android24
+          - abi: x86_64
+            machine: Advanced Micro Devices X86-64
+            triple: x86_64-linux-android24
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out blud.cpp at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: vectolith-labs/blud.cpp
+          ref: 1fa4b1ae59848c2a070eda8b45190f108da16a8e
+          path: third_party/blud.cpp
+          persist-credentials: false
+
+      - name: Install the Android NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_HOME:-}" ] || [ ! -d "${ANDROID_HOME}" ]; then
+            echo "ANDROID_HOME is not set: installing the newest command line tools"
+            sudo mkdir -p /usr/local/lib/android/sdk/cmdline-tools
+            cd /tmp
+            curl -fsSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q cmdline-tools.zip
+            sudo mv cmdline-tools /usr/local/lib/android/sdk/cmdline-tools/latest
+            echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+            export ANDROID_HOME=/usr/local/lib/android/sdk
+          fi
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          if ! command -v sdkmanager > /dev/null; then
+            echo "::error::sdkmanager is not on PATH under $ANDROID_HOME"
+            ls -la "$ANDROID_HOME" || true
+            exit 1
+          fi
+          sdkmanager --version
+          set +o pipefail
+          yes | sdkmanager --licenses > /dev/null
+          set -o pipefail
+          sdkmanager --install "ndk;$NDK_VERSION"
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          if [ ! -f "$ndk/build/cmake/android.toolchain.cmake" ]; then
+            echo "::error::the NDK is not where sdkmanager said: $ndk"
+            ls "$ANDROID_HOME/ndk" || true
+            exit 1
+          fi
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          cat "$ndk/source.properties"
+
+      - name: Configure blud.cpp for Android (${{ matrix.abi }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S third_party/blud.cpp -B "build/${{ matrix.abi }}" -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI="${{ matrix.abi }}" -DANDROID_PLATFORM="$ANDROID_PLATFORM" -DCMAKE_BUILD_TYPE=Release -DBLUD_BUILD_TESTS=OFF -DBLUD_BUILD_EXAMPLES=OFF -DBLUD_BUILD_SERVER=OFF
+
+      - name: Build libblud (${{ matrix.abi }})
+        shell: bash
+        run: cmake --build "build/${{ matrix.abi }}" --parallel
+
+      - name: Cross-link the smoke program (${{ matrix.abi }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          "$toolchain/bin/${{ matrix.triple }}-clang++" -std=c++20 -O2 -Wall -Wextra -fPIC -Ithird_party/blud.cpp/include tools/native/blud_engine_smoke.cpp "build/${{ matrix.abi }}/libblud.a" -static-libstdc++ -pthread -o "build/${{ matrix.abi }}/blud_engine_smoke"
+          ls -l "build/${{ matrix.abi }}/blud_engine_smoke"
+
+      - name: Assert the archive, its symbols and the linked program (${{ matrix.abi }})
+        shell: bash
+        run: bash tools/native/check-engine-build.sh "build/${{ matrix.abi }}" "${{ matrix.machine }}" "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin" "build/${{ matrix.abi }}/blud_engine_smoke"
+
+      - name: Upload the library and the linked program
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: native-engine-${{ matrix.abi }}
+          path: |
+            build/${{ matrix.abi }}/libblud.a
+            build/${{ matrix.abi }}/blud_engine_smoke
+          if-no-files-found: error
+          retention-days: 7
