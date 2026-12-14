@@ -1,11 +1,23 @@
 /**
- * Settings: appearance, with the runtime connection beside it in the next commit.
+ * Settings: appearance, the runtime connection, and its status.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { describeError, formatError } from "../lib/errors";
+import { useRuntime } from "../lib/runtime";
 import { layout, radii, spacing, typography } from "../theme/tokens";
 import { useTheme, type ThemeMode } from "../theme/theme";
 
@@ -15,6 +27,8 @@ const MODES: { id: ThemeMode; label: string }[] = [
   { id: "dark", label: "Dark" }
 ];
 
+type CheckState = { state: "idle" | "checking" | "ok" | "failed"; detail: string };
+
 export interface SettingsScreenProps {
   onBack: () => void;
 }
@@ -22,9 +36,62 @@ export interface SettingsScreenProps {
 export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const { palette, mode, setMode } = useTheme();
   const insets = useSafeAreaInsets();
+  const { client, config, save } = useRuntime();
+
+  const [baseUrl, setBaseUrl] = useState(config.baseUrl);
+  const [apiKey, setApiKey] = useState(config.apiKey);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [check, setCheck] = useState<CheckState>({ state: "idle", detail: "" });
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // The stored values arrive after the first paint; adopt them once they land.
+  useEffect(() => {
+    setBaseUrl(config.baseUrl);
+    setApiKey(config.apiKey);
+  }, [config]);
+
+  useEffect(
+    () => () => {
+      if (savedTimer.current) clearTimeout(savedTimer.current);
+    },
+    []
+  );
+
+  const onSave = useCallback(async () => {
+    setSaving(true);
+    try {
+      await save({ baseUrl, apiKey });
+      setSaved(true);
+      if (savedTimer.current) clearTimeout(savedTimer.current);
+      savedTimer.current = setTimeout(() => setSaved(false), 2500);
+    } finally {
+      setSaving(false);
+    }
+  }, [apiKey, baseUrl, save]);
+
+  const onCheck = useCallback(async () => {
+    if (!client) {
+      setCheck({ state: "failed", detail: "Not configured: save a URL and a key first." });
+      return;
+    }
+    setCheck({ state: "checking", detail: "Checking the saved runtime…" });
+    try {
+      const [skills, sessions] = await Promise.all([client.listSkills(), client.listSessions()]);
+      setCheck({
+        state: "ok",
+        detail: "Connected: " + skills.length + " skills, " + sessions.length + " sessions."
+      });
+    } catch (caught) {
+      setCheck({ state: "failed", detail: formatError(describeError(caught)) });
+    }
+  }, [client]);
 
   return (
-    <View style={[styles.root, { backgroundColor: palette.surface, paddingTop: insets.top }]}>
+    <KeyboardAvoidingView
+      style={[styles.root, { backgroundColor: palette.surface, paddingTop: insets.top }]}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    >
       <View style={styles.header}>
         <Pressable onPress={onBack} accessibilityRole="button" accessibilityLabel="Back">
           <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>Back</Text>
@@ -64,8 +131,78 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
             );
           })}
         </View>
+
+        <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>RUNTIME</Text>
+        <TextInput
+          value={baseUrl}
+          onChangeText={setBaseUrl}
+          placeholder="http://192.168.1.20:8080"
+          placeholderTextColor={palette.onSurfaceMuted}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          style={[
+            typography.body,
+            styles.input,
+            { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }
+          ]}
+          accessibilityLabel="Runtime base URL"
+        />
+        <TextInput
+          value={apiKey}
+          onChangeText={setApiKey}
+          placeholder="BLUD_API_KEY"
+          placeholderTextColor={palette.onSurfaceMuted}
+          autoCapitalize="none"
+          autoCorrect={false}
+          secureTextEntry
+          style={[
+            typography.body,
+            styles.input,
+            { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }
+          ]}
+          accessibilityLabel="Runtime API key"
+        />
+        <Pressable
+          onPress={() => void onSave()}
+          disabled={saving}
+          accessibilityRole="button"
+          style={[styles.button, { backgroundColor: palette.accent, opacity: saving ? 0.6 : 1 }]}
+        >
+          <Text style={[typography.title, { color: palette.accentContrast }]}>{saving ? "Saving…" : "Save"}</Text>
+        </Pressable>
+        {saved ? (
+          <Text style={[typography.caption, styles.helper, { color: palette.onSurfaceMuted }]}>
+            Saved. Home and Conversation use it from now on.
+          </Text>
+        ) : null}
+
+        <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>CONNECTION</Text>
+        <Pressable
+          onPress={() => void onCheck()}
+          accessibilityRole="button"
+          style={[styles.button, styles.secondary, { borderColor: palette.border }]}
+        >
+          <Text style={[typography.title, { color: palette.onSurface }]}>Check connection</Text>
+        </Pressable>
+        {check.detail.length > 0 ? (
+          <Text
+            style={[
+              typography.caption,
+              styles.helper,
+              { color: check.state === "ok" ? palette.onSurface : palette.onSurfaceMuted }
+            ]}
+          >
+            {check.detail}
+          </Text>
+        ) : null}
+
+        <Text style={[typography.caption, styles.footnote, { color: palette.onSurfaceMuted }]}>
+          The URL and key are stored on this device in AsyncStorage, unencrypted. Use a key minted for this
+          phone, not the runtime's only key.
+        </Text>
       </ScrollView>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -80,7 +217,7 @@ const styles = StyleSheet.create({
   },
   spacer: { width: 40 },
   content: { paddingHorizontal: layout.gutter, paddingTop: spacing.lg, paddingBottom: spacing.xxl },
-  sectionLabel: { letterSpacing: 1, marginBottom: spacing.sm },
+  sectionLabel: { letterSpacing: 1, marginTop: spacing.xl, marginBottom: spacing.sm },
   group: {
     flexDirection: "row",
     borderWidth: StyleSheet.hairlineWidth,
@@ -95,5 +232,22 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     borderRadius: radii.sm,
     borderWidth: StyleSheet.hairlineWidth
-  }
+  },
+  input: {
+    borderWidth: 1,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+    marginBottom: spacing.sm
+  },
+  button: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: spacing.md,
+    borderRadius: radii.md,
+    marginTop: spacing.xs
+  },
+  secondary: { borderWidth: 1, backgroundColor: "transparent" },
+  helper: { marginTop: spacing.sm },
+  footnote: { marginTop: spacing.xl, lineHeight: 18 }
 });
