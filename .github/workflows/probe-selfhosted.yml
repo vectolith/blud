@@ -1,0 +1,12 @@
+name: probe-selfhosted
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: [self-hosted, linux, x64, ubuntu-26.04]
+    steps:
+      - name: Identify host
+        run: |
+          . /etc/os-release
+          echo "runner=$RUNNER_NAME host=$PRETTY_NAME"
+          uname -a
