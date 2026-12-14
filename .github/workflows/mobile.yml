@@ -1,4 +1,5 @@
-# Mobile: typecheck the workspace and export both platform bundles.
+# Mobile: typecheck the workspace, export both platform bundles, and try an
+# Android debug build.
 #
 # Runs on the self-hosted runner from vectolith-labs/gha (labels gha and
 # ubuntu-26.04). An offline runner queues the job; it never falls back to a
@@ -7,7 +8,20 @@
 # The app is not a root workspace member, on purpose: the root
 # package-lock.json belongs to the packages, and a workspace member with its own
 # dependency tree would put it out of sync and break `npm ci`. So the workspace
-# installs with npm ci and the app installs its own tree with npm install.
+# installs with npm ci and the app installs its own tree at its own prefix.
+#
+# THE APP LOCKFILE IS PRODUCED BY THE `lockfile` JOB BELOW, not by hand. It runs
+# only on workflow_dispatch, generates apps/blud-mobile/package-lock.json with
+# `npm install --package-lock-only` on the runner, and commits it back to main as
+# github-actions[bot] so a normal push never commits to main. Until that job has
+# run once, the app's install step (`npm ci`, which needs the lockfile) has
+# nothing to read and fails; that is the one run needed to bootstrap it.
+#
+# KNOWN RISK, NOT DECIDED HERE: app dependencies are file:../../packages/*, and
+# the nested install resolves those from the workspace copies. If
+# @blud/transport 0.3.0 being unpublished makes the nested install fail with a
+# 404, the owner's fix is to add apps/* to the root workspaces so npm resolves
+# both by name. That is not applied blind: the first real run decides it.
 name: Mobile
 
 on:
@@ -43,8 +57,9 @@ jobs:
       - name: Build the workspace packages
         run: npm run build
 
+      # npm ci, not npm install: the lockfile comes from the `lockfile` job.
       - name: Install the mobile app
-        run: npm install --no-audit --no-fund --prefix apps/blud-mobile
+        run: npm ci --no-audit --no-fund --prefix apps/blud-mobile
 
       - name: Typecheck the mobile app
         run: npm run typecheck --prefix apps/blud-mobile
@@ -55,6 +70,27 @@ jobs:
       - name: Export the iOS JS bundle
         run: npm run export:ios --prefix apps/blud-mobile
 
+      # An Android debug APK only when this runner actually carries an Android
+      # SDK, and continue-on-error because no APK has ever come out of this tree:
+      # a missing SDK, an empty Gradle cache or a prebuild that wants the npm
+      # registry must not hide the bundles the steps above produced. Drop
+      # continue-on-error the first time this is green on a real run.
+      - name: Android debug build (only if the runner has an Android SDK)
+        continue-on-error: true
+        working-directory: apps/blud-mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then
+            echo "::warning::No Android SDK on this runner (ANDROID_HOME and ANDROID_SDK_ROOT are unset or empty); skipping the debug APK."
+            exit 0
+          fi
+          echo "Android SDK: $SDK"
+          npx --no-install expo prebuild --platform android --no-install
+          cd android
+          ./gradlew --no-daemon --stacktrace assembleDebug
+
       - name: Upload the bundles
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -62,3 +98,39 @@ jobs:
           path: apps/blud-mobile/dist
           if-no-files-found: error
           retention-days: 7
+
+  # workflow_dispatch only: generate the app's lockfile and commit it to main.
+  # Nothing here runs on a push, so an ordinary commit never writes to main.
+  lockfile:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, linux, x64, gha]
+    permissions:
+      contents: write
+    env:
+      CI: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      # --package-lock-only resolves the tree and writes the lockfile without
+      # installing it, which is all npm ci needs to read.
+      - name: Generate the app lockfile
+        run: npm install --prefix apps/blud-mobile --package-lock-only --no-audit --no-fund
+
+      - name: Commit the lockfile to main
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if [ -z "$(git status --porcelain apps/blud-mobile/package-lock.json)" ]; then
+            echo "apps/blud-mobile/package-lock.json is already committed and current; nothing to push."
+            exit 0
+          fi
+          git add apps/blud-mobile/package-lock.json
+          git commit -m "chore(mobile): lockfile generated by the gha runner"
+          git push origin HEAD:refs/heads/main
