@@ -1,3 +1,36 @@
+/**
+ * @blud/sdk - typed HTTP and SSE client for a running Blud runtime.
+ *
+ * The surface, in the order a conversation uses it:
+ *
+ *   createSession(input)         POST /v1/sessions. Returns { id, channel }.
+ *   startConversation(input)     createSession + replies, as one event stream.
+ *   replies(sessionId, text)     POST /v1/sessions/:id/messages as SSE.
+ *   sendMessage(sessionId, text) the same call without the stream.
+ *   send(input)                  createSession + sendMessage.
+ *   listSessions(), getSession(id), listSkills().
+ *
+ * startConversation(input) is the entry point for the FIRST message of a new
+ * conversation, so that turn streams exactly like a later one. It creates the
+ * session, then reads the SSE reply stream, and yields:
+ *
+ *   { type: "session", id, session }   once, before any reply byte
+ *   { type: "delta", text }            zero or more
+ *   { type: "done", ms? }              once, last
+ *
+ * The session event comes first on purpose: the caller learns the session id
+ * before the runtime has said anything, so it can keep the id even when the
+ * stream is aborted midway, and every later turn goes through
+ * replies(sessionId, text) from there. ReplyEvent keeps its two members; the
+ * union with the session event is ConversationEvent.
+ *
+ * createSession() returns CreatedSession, not Session: the runtime's 201 body
+ * carries only { session: { id, channel } }, and getSession() is what fills in
+ * skills, timestamps and messages. Typing it as Session would put four
+ * undefined fields behind a promise the runtime does not answer.
+ *
+ * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
+ */
 import type { ChannelId } from "@blud/transport";
 
 export type MessageId = string;
@@ -13,6 +46,12 @@ export interface BludClientOptions {
 export interface SendInput {
   channel: ChannelId;
   text: string;
+}
+
+export interface CreateSessionInput {
+  channel: ChannelId;
+  externalId?: string;
+  skills?: string[];
 }
 
 export interface SessionSummary {
@@ -40,6 +79,12 @@ export interface Session {
   messages: StoredMessage[];
 }
 
+/** What POST /v1/sessions actually answers: the id and the channel, nothing more. */
+export interface CreatedSession {
+  id: string;
+  channel: ChannelId;
+}
+
 export interface SkillSummary {
   name: string;
   description: string;
@@ -47,6 +92,9 @@ export interface SkillSummary {
 }
 
 export type ReplyEvent = { type: "delta"; text: string } | { type: "done"; ms?: number };
+
+/** What startConversation() yields: the session it created, then the reply events. */
+export type ConversationEvent = { type: "session"; id: string; session: CreatedSession } | ReplyEvent;
 
 export class BludError extends Error {
   readonly status: number;
@@ -180,14 +228,34 @@ export class BludClient {
     return (await response.json()) as T;
   }
 
-  async send(input: SendInput): Promise<MessageId> {
+  /** Creates an empty session and returns the id the runtime assigned it. */
+  async createSession(input: CreateSessionInput): Promise<CreatedSession> {
+    const body: { channel: ChannelId; externalId?: string; skills?: string[] } = { channel: input.channel };
+    if (input.externalId !== undefined) body.externalId = input.externalId;
+    if (input.skills !== undefined) body.skills = input.skills;
     const result = await this.json<SessionResponse>("/v1/sessions", {
       method: "POST",
-      body: JSON.stringify({ channel: input.channel })
+      body: JSON.stringify(body)
     });
-    const sessionId = result.session?.id;
-    if (!sessionId) throw new Error("Blud API did not return a created session id");
-    return this.sendMessage(sessionId, input.text);
+    const id = result.session?.id;
+    if (!id) throw new Error("Blud API did not return a created session id");
+    return { id, channel: result.session?.channel ?? input.channel };
+  }
+
+  /**
+   * The first message of a new conversation, streamed: it creates the session
+   * and then yields the session event followed by the reply events, so the
+   * caller never has to send a first turn down a non-streaming path.
+   */
+  async *startConversation(input: SendInput): AsyncGenerator<ConversationEvent, void, void> {
+    const session = await this.createSession({ channel: input.channel });
+    yield { type: "session", id: session.id, session };
+    yield* this.replies(session.id, input.text);
+  }
+
+  async send(input: SendInput): Promise<MessageId> {
+    const session = await this.createSession({ channel: input.channel });
+    return this.sendMessage(session.id, input.text);
   }
 
   async sendMessage(sessionId: string, text: string): Promise<MessageId> {

@@ -17,20 +17,34 @@ const client = new BludClient({
   apiKey: process.env.BLUD_API_KEY!
 });
 
-const sendId = await client.send({ channel: "api", text: "Hello" });
-const sessions = await client.listSessions();
-const session = await client.getSession(sessions[0].id);
-const skills = await client.listSkills();
+// A new conversation: the first message streams too.
+let sessionId = "";
+for await (const event of client.startConversation({ channel: "api", text: "Hello" })) {
+  if (event.type === "session") sessionId = event.id;
+  if (event.type === "delta") process.stdout.write(event.text);
+  if (event.type === "done") process.stdout.write("\n");
+}
 
-for await (const event of client.replies(session.id, "Summarize this session")) {
+// A later turn in the same conversation.
+for await (const event of client.replies(sessionId, "Summarize this session")) {
   if (event.type === "delta") process.stdout.write(event.text);
   if (event.type === "done") process.stdout.write("\n");
 }
 ```
 
-`send()` creates a runtime session and sends its first message.
-`sendMessage(sessionId, text)` sends a message to an existing session. Both
-return a runtime-provided message id when available. The current runtime API
+`startConversation(input)` creates the session and reads its first reply stream
+in one call. It yields `{ type: "session", id, session }` once, before any reply
+byte, then the same `delta` and `done` events `replies()` yields, so the caller
+learns the session id before the runtime has said anything and keeps talking
+through `replies(sessionId, text)`.
+
+`createSession({ channel })` creates an empty session and returns `{ id,
+channel }` — what the runtime's `POST /v1/sessions` answers. `getSession(id)`
+is what fills in skills, timestamps and messages.
+
+`send()` creates a runtime session and sends its first message without
+streaming. `sendMessage(sessionId, text)` sends a message to an existing session.
+Both return a runtime-provided message id when available. The current runtime API
 does not expose per-message ids, so it returns the session id as the handle.
 
 Non-2xx responses throw `BludError` with `status`, `code`, `message`, and
