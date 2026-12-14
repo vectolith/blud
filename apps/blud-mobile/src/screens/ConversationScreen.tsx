@@ -222,7 +222,7 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
           contentContainerStyle={styles.list}
           keyboardShouldPersistTaps="handled"
           ListEmptyComponent={
-            loading ? null : (
+            loading ? undefined : (
               <Text style={[typography.body, styles.emptyText, { color: palette.onSurfaceMuted }]}>
                 {draft ? "Sending your first message…" : "Nothing in this session yet."}
               </Text>
@@ -243,7 +243,7 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
                   </View>
                 )}
               </View>
-            ) : null
+            ) : undefined
           }
         />
       )}
