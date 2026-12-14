@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "Blud",
+    "slug": "blud-mobile",
+    "version": "0.3.0",
+    "orientation": "portrait",
+    "scheme": "blud",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#050F18",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "dev.vectolith.blud"
+    },
+    "android": {
+      "package": "dev.vectolith.blud"
+    }
+  }
+}

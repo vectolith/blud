@@ -1,0 +1,31 @@
+{
+  "name": "@blud/mobile",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Blud mobile: an Expo client for the Blud runtime that streams through @blud/sdk.",
+  "license": "MIT",
+  "main": "index.js",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios",
+    "typecheck": "tsc --noEmit",
+    "export:android": "expo export --platform android --output-dir dist/android",
+    "export:ios": "expo export --platform ios --output-dir dist/ios",
+    "export": "npm run export:android && npm run export:ios"
+  },
+  "dependencies": {
+    "@blud/sdk": "file:../../packages/sdk",
+    "@blud/transport": "file:../../packages/transport",
+    "@react-native-async-storage/async-storage": "^3.1.1",
+    "expo": "~58.1.3",
+    "expo-linear-gradient": "~58.0.4",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "^5.11.1"
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.0",
+    "typescript": "~6.0.3"
+  }
+}
