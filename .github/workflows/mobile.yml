@@ -67,9 +67,10 @@ jobs:
       - name: Export the iOS JS bundle
         run: npm run export:ios --prefix apps/blud-mobile
 
-      # ubuntu-24.04 ships a root-owned SDK at /usr/local/lib/android/sdk, so the
-      # licence acceptance and the component install run as root. --update is
-      # gone: on the preinstalled command line tools it fails regardless.
+      # A real build: no skip, no continue-on-error. If the APK does not come
+      # out, the run fails. Licences are accepted with pipefail off, because
+      # `yes | sdkmanager --licenses` ends with SIGPIPE on yes (exit 141) and
+      # would fail the step for a reason that has nothing to do with the SDK.
       - name: Ensure the Android SDK components
         shell: bash
         run: |
@@ -85,12 +86,18 @@ jobs:
             export ANDROID_HOME=/usr/local/lib/android/sdk
           fi
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-          echo "using the preinstalled SDK at $ANDROID_HOME as-is (no sdkmanager --update)"
+          if ! command -v sdkmanager > /dev/null; then
+            echo "::error::sdkmanager is not on PATH under $ANDROID_HOME"
+            ls -la "$ANDROID_HOME" || true
+            exit 1
+          fi
           sdkmanager --version
-          yes | sudo sdkmanager --licenses > /dev/null
-          sudo sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          set +o pipefail
+          yes | sdkmanager --licenses > /dev/null
+          set -o pipefail
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
           echo "sdk: $ANDROID_HOME"
-          sudo sdkmanager --list_installed
+          sdkmanager --list_installed || true
 
       - name: Android debug build
         working-directory: apps/blud-mobile
