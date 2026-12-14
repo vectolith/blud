@@ -6,6 +6,7 @@
 import { BludClient, type BludClientOptions } from "@blud/sdk";
 import type { ChannelId } from "@blud/transport";
 import { fetch as expoFetch } from "expo/fetch";
+import { Platform } from "react-native";
 
 export interface RuntimeConfig {
   baseUrl: string;
@@ -64,13 +65,41 @@ export function cancelStream(): void {
   activeStream = null;
 }
 
-export function createClient(config: RuntimeConfig): BludClient {
+/**
+ * What this device will carry, before a client is built from a URL.
+ *
+ * https is always accepted, and a normal certificate chain is enough: the app
+ * adds no pinning and no proxy, so the platform's own TLS rules apply.
+ *
+ * Plain http is refused on iOS unless the user turns on "Allow plain http" in
+ * Settings. app.json carries NSAppTransportSecurity with NSAllowsLocalNetworking
+ * only, never NSAllowsArbitraryLoads, so a LAN runtime over http keeps working
+ * while cleartext to anything else does not.
+ *
+ * Returns the reason, or null when the URL may be used. Empty is "not
+ * configured", which is not an error.
+ */
+export function baseUrlProblem(baseUrl: string, allowInsecureHttp: boolean): string | null {
+  const trimmed = baseUrl.trim();
+  if (trimmed.length === 0) return null;
+
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(trimmed)?.[1]?.toLowerCase();
+  if (!scheme) return "Add the scheme: https://runtime.example:8080, or http://192.168.1.20:8080.";
+  if (scheme === "https") return null;
+  if (scheme !== "http") return "A runtime URL starts with https:// or http://, not " + scheme + "://.";
+  if (Platform.OS !== "ios" || allowInsecureHttp) return null;
+  return 'iOS blocks a plain http runtime. Use an https:// URL, or turn on "Allow plain http" for a local one.';
+}
+
+export function createClient(config: RuntimeConfig, options?: { allowInsecureHttp?: boolean }): BludClient {
+  const problem = baseUrlProblem(config.baseUrl, options?.allowInsecureHttp ?? false);
+  if (problem) throw new Error(problem);
   ensureAbortSignalTimeout();
-  const options: BludClientOptions = {
+  const optionsForSdk: BludClientOptions = {
     baseUrl: config.baseUrl,
     apiKey: config.apiKey,
     retries: 1,
     fetch: bridgingFetch
   };
-  return new BludClient(options);
+  return new BludClient(optionsForSdk);
 }

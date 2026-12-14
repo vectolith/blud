@@ -8,12 +8,40 @@
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#050F18",
     "newArchEnabled": true,
+    "icon": "./assets/icon.png",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "dev.vectolith.blud"
+      "bundleIdentifier": "dev.vectolith.blud",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        }
+      }
     },
     "android": {
-      "package": "dev.vectolith.blud"
-    }
+      "package": "dev.vectolith.blud",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0033CC"
+      }
+    },
+    "plugins": [
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "imageWidth": 220,
+          "resizeMode": "contain",
+          "backgroundColor": "#0B0D12",
+          "dark": {
+            "image": "./assets/splash.png",
+            "backgroundColor": "#0B0D12"
+          }
+        }
+      ],
+      "./plugins/withAndroidReleaseSigning.js"
+    ]
   }
 }

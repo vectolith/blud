@@ -10,12 +10,14 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { baseUrlProblem } from "../lib/client";
 import { describeError, formatError } from "../lib/errors";
 import { useRuntime } from "../lib/runtime";
 import { layout, radii, spacing, typography } from "../theme/tokens";
@@ -36,12 +38,14 @@ export interface SettingsScreenProps {
 export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const { palette, mode, setMode } = useTheme();
   const insets = useSafeAreaInsets();
-  const { client, config, save } = useRuntime();
+  const { client, config, save, allowInsecureHttp } = useRuntime();
 
   const [baseUrl, setBaseUrl] = useState(config.baseUrl);
   const [apiKey, setApiKey] = useState(config.apiKey);
+  const [allowHttp, setAllowHttp] = useState(allowInsecureHttp);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [refused, setRefused] = useState("");
   const [check, setCheck] = useState<CheckState>({ state: "idle", detail: "" });
   const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -49,7 +53,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   useEffect(() => {
     setBaseUrl(config.baseUrl);
     setApiKey(config.apiKey);
-  }, [config]);
+    setAllowHttp(allowInsecureHttp);
+  }, [config, allowInsecureHttp]);
 
   useEffect(
     () => () => {
@@ -59,16 +64,25 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   );
 
   const onSave = useCallback(async () => {
+    // Saving a URL this platform will refuse would leave a stored runtime that
+    // can never connect, so it is refused here with the reason.
+    const problem = baseUrlProblem(baseUrl, allowHttp);
+    if (problem) {
+      setRefused(problem);
+      setSaved(false);
+      return;
+    }
+    setRefused("");
     setSaving(true);
     try {
-      await save({ baseUrl, apiKey });
+      await save({ baseUrl, apiKey }, allowHttp);
       setSaved(true);
       if (savedTimer.current) clearTimeout(savedTimer.current);
       savedTimer.current = setTimeout(() => setSaved(false), 2500);
     } finally {
       setSaving(false);
     }
-  }, [apiKey, baseUrl, save]);
+  }, [allowHttp, apiKey, baseUrl, save]);
 
   const onCheck = useCallback(async () => {
     if (!client) {
@@ -136,7 +150,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         <TextInput
           value={baseUrl}
           onChangeText={setBaseUrl}
-          placeholder="http://192.168.1.20:8080"
+          placeholder="https://runtime.example or http://192.168.1.20:8080"
           placeholderTextColor={palette.onSurfaceMuted}
           autoCapitalize="none"
           autoCorrect={false}
@@ -163,6 +177,22 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
           ]}
           accessibilityLabel="Runtime API key"
         />
+        <View style={[styles.switchRow, { borderColor: palette.border }]}>
+          <View style={styles.switchText}>
+            <Text style={[typography.body, { color: palette.onSurface }]}>Allow plain http</Text>
+            <Text style={[typography.caption, styles.switchHint, { color: palette.onSurfaceMuted }]}>
+              iOS refuses a plain http runtime unless this is on. Leave it off when the runtime has a
+              certificate: https is used as it comes.
+            </Text>
+          </View>
+          <Switch
+            value={allowHttp}
+            onValueChange={setAllowHttp}
+            trackColor={{ true: palette.accent, false: palette.surfaceInset }}
+            thumbColor={palette.onSurface}
+            accessibilityLabel="Allow plain http"
+          />
+        </View>
         <Pressable
           onPress={() => void onSave()}
           disabled={saving}
@@ -171,6 +201,9 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         >
           <Text style={[typography.title, { color: palette.accentContrast }]}>{saving ? "Saving…" : "Save"}</Text>
         </Pressable>
+        {refused.length > 0 ? (
+          <Text style={[typography.caption, styles.helper, { color: palette.accent }]}>{refused}</Text>
+        ) : null}
         {saved ? (
           <Text style={[typography.caption, styles.helper, { color: palette.onSurfaceMuted }]}>
             Saved. Home and Conversation use it from now on.
@@ -198,8 +231,9 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         ) : null}
 
         <Text style={[typography.caption, styles.footnote, { color: palette.onSurfaceMuted }]}>
-          The URL and key are stored on this device in AsyncStorage, unencrypted. Use a key minted for this
-          phone, not the runtime's only key.
+          The URL and the plain-http switch are kept in this device's app storage. The API key is kept in
+          the iOS Keychain or the Android Keystore through SecureStore, never in plaintext. Use a key
+          minted for this phone, not the runtime's only key.
         </Text>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -240,6 +274,19 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
     marginBottom: spacing.sm
   },
+  switchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+    marginBottom: spacing.sm
+  },
+  switchText: { flex: 1, gap: spacing.xs },
+  switchHint: { lineHeight: 18 },
   button: {
     alignItems: "center",
     justifyContent: "center",
