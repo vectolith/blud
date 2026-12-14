@@ -1,15 +1,16 @@
 /**
  * Conversation: one session, streamed from the runtime.
  *
- * The first message of a new conversation goes through client.send(), because
- * the SDK has no create-session-only call: send() creates the session and posts
- * the text in one request, and on this runtime its return value is the session
- * id (the API exposes no per-message id). Every later turn streams through
- * client.replies().
+ * Every turn streams, including the first one of a new conversation. With no
+ * session yet, the screen calls client.startConversation(), which creates the
+ * session and reads the reply stream in one call; the session event it yields
+ * first gives the id the screen keeps for every later turn, which then goes
+ * through client.replies(). Stopping (the Stop control) aborts the request, and
+ * what already arrived is kept and marked stopped.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import type { Session } from "@blud/sdk";
+import type { BludClient, ConversationEvent, Session } from "@blud/sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -44,6 +45,23 @@ function turnsOf(session: Session): Turn[] {
       role: message.role === "user" ? "user" : "assistant",
       text: message.content
     }));
+}
+
+/**
+ * One stream either way: startConversation() for a new conversation, replies()
+ * for a later turn. Both yield ConversationEvents (the session event only
+ * arrives on the first), so the caller reads one shape and never branches.
+ */
+async function* streamFor(
+  client: BludClient,
+  sessionId: string | undefined,
+  text: string
+): AsyncGenerator<ConversationEvent, void, void> {
+  if (sessionId) {
+    yield* client.replies(sessionId, text);
+    return;
+  }
+  yield* client.startConversation({ channel: API_CHANNEL, text });
 }
 
 export interface ConversationScreenProps {
@@ -90,35 +108,9 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
     };
   }, [client, sessionId]);
 
-  const start = useCallback(
-    async (text: string) => {
-      if (!client) return;
-      setTurns((current) => [...current, { id: "local-" + current.length, role: "user", text }]);
-      setBusy(true);
-      setError(null);
-      setStopped(false);
-      try {
-        const created = await client.send({ channel: API_CHANNEL, text });
-        setId(created);
-        const session = await client.getSession(created);
-        setTurns(turnsOf(session));
-      } catch (caught) {
-        setError(describeError(caught));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [client]
-  );
-
   const send = useCallback(
     async (text: string) => {
       if (!client) return;
-      if (!id) {
-        await start(text);
-        return;
-      }
-
       setTurns((current) => [...current, { id: "local-" + current.length, role: "user", text }]);
       setBusy(true);
       setError(null);
@@ -127,8 +119,11 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
 
       let buffer = "";
       try {
-        for await (const event of client.replies(id, text)) {
-          if (event.type === "delta") {
+        for await (const event of streamFor(client, id, text)) {
+          if (event.type === "session") {
+            // The id of the conversation just created, before its first token.
+            setId(event.id);
+          } else if (event.type === "delta") {
             buffer += event.text;
             setStreamText(buffer);
           } else if (event.type === "done") {
@@ -142,8 +137,9 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
           ]);
         }
       } catch (caught) {
+        // A BludError carries the runtime's own status, code and message; a
+        // stopped request is not an error and says so instead.
         if (isAbort(caught)) {
-          // Stopping keeps what already arrived, and says that it stopped.
           if (buffer.length > 0) {
             setTurns((current) => [
               ...current,
@@ -159,7 +155,7 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
         setBusy(false);
       }
     },
-    [client, id, start]
+    [client, id]
   );
 
   // A conversation opened from the home composer carries its first message.
@@ -168,8 +164,8 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
     const text = (draft ?? "").trim();
     if (text.length === 0) return;
     draftSent.current = true;
-    void start(text);
-  }, [client, draft, sessionId, start]);
+    void send(text);
+  }, [client, draft, sessionId, send]);
 
   const submit = useCallback(() => {
     const text = input.trim();
