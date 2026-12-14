@@ -37,7 +37,8 @@ jobs:
         with:
           node-version: 26
           cache: npm
-      - uses: actions/setup-java@v5
+      # v4 is the newest published major; v5 does not exist.
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
@@ -67,8 +68,9 @@ jobs:
         run: npm run export:ios --prefix apps/blud-mobile
 
       # A real build: no skip, no continue-on-error. If the APK does not come
-      # out, the run fails. Command line tools and the SDK components are
-      # refreshed to the newest each run, and the log prints what was installed.
+      # out, the run fails. Licences are accepted with pipefail off, because
+      # `yes | sdkmanager --licenses` ends with SIGPIPE on yes (exit 141) and
+      # would fail the step for a reason that has nothing to do with the SDK.
       - name: Ensure the Android SDK components
         shell: bash
         run: |
@@ -84,12 +86,18 @@ jobs:
             export ANDROID_HOME=/usr/local/lib/android/sdk
           fi
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          if ! command -v sdkmanager > /dev/null; then
+            echo "::error::sdkmanager is not on PATH under $ANDROID_HOME"
+            ls -la "$ANDROID_HOME" || true
+            exit 1
+          fi
           sdkmanager --version
+          set +o pipefail
           yes | sdkmanager --licenses > /dev/null
-          sdkmanager --update
+          set -o pipefail
           sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
           echo "sdk: $ANDROID_HOME"
-          sdkmanager --list_installed
+          sdkmanager --list_installed || true
 
       - name: Android debug build
         working-directory: apps/blud-mobile
