@@ -25,7 +25,7 @@ on:
   workflow_dispatch:
 
 env:
-  BLUD_CPP_SHA: 1fa4b1ae59848c2a070eda8b45190f108da16a8e
+  BLUD_CPP_SHA: c3f31bbcd5ff12121349052bac415622c338770f
   NDK_VERSION: "27.2.12479018"
   ANDROID_PLATFORM: android-24
 
@@ -40,7 +40,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: vectolith-labs/blud.cpp
-          ref: 1fa4b1ae59848c2a070eda8b45190f108da16a8e
+          ref: c3f31bbcd5ff12121349052bac415622c338770f
           path: third_party/blud.cpp
           persist-credentials: false
 
@@ -99,7 +99,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: vectolith-labs/blud.cpp
-          ref: 1fa4b1ae59848c2a070eda8b45190f108da16a8e
+          ref: c3f31bbcd5ff12121349052bac415622c338770f
           path: third_party/blud.cpp
           persist-credentials: false
 
