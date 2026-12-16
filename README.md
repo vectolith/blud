@@ -19,7 +19,7 @@
 ## What is blud
 
 blud is a personal AI assistant that lives on your phone and in your browser.
-You open the app, sign in, and talk to **Ash Prime**. The answer streams back
+You open the app, sign in, and talk to **blud**. The answer streams back
 as it is written.
 
 There is nothing to configure: no API key to paste, no model to pick, no
@@ -27,7 +27,7 @@ command line. Install, sign in, chat.
 
 ## What you can do
 
-- **Chat with Ash Prime.** Replies stream in, word by word.
+- **Chat with blud.** Replies stream in, word by word.
 - **Start from a topic.** The home screen offers starter topics to get going.
 - **Pick up where you left off.** Your recent conversations are one tap away.
 - **Sign in with your email.** A six-digit code confirms it is you.

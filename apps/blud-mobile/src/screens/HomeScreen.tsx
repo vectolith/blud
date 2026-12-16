@@ -33,12 +33,12 @@ import { useTheme } from "../theme/theme";
 /** Prompt starters, not results: each one fills the composer and sends nothing. */
 const STARTERS = ["Summarize a thread", "Draft a reply", "Plan my week", "Explain a failure"];
 
-/** The runtime reports its model label; Ash Prime's label reads a little friendlier. */
+/** The runtime reports its model label; blud's label reads a little friendlier. */
 function modelLabel(model: string): string {
   const ash = /^ash-prime(?:[-_](.+))?$/i.exec(model.trim());
   if (!ash) return model;
   const quant = ash[1];
-  return quant ? "Ash Prime · " + quant : "Ash Prime";
+  return quant ? "blud · " + quant : "blud";
 }
 
 export interface HomeScreenProps {
