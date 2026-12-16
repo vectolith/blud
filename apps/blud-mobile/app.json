@@ -42,6 +42,9 @@
         }
       ],
       "./plugins/withAndroidReleaseSigning.js"
-    ]
+    ],
+    "extra": {
+      "bludBaseUrl": "https://ganiyusail101--blud-ash-prime-serve.us-east.modal.run"
+    }
   }
 }
