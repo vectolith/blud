@@ -11,6 +11,7 @@ import type { ChannelAdapter } from "@blud/transport";
 import type { ChannelRegistry } from "./channel-registry.js";
 import { verifyLinearSignature } from "@blud/transports/adapters.js";
 import { newId, nowIso } from "@blud/core/ids.js";
+import { Accounts, accountInputProblem } from "./accounts.js";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
@@ -82,9 +83,17 @@ function bearer(req: IncomingMessage): string {
 export function createRuntimeServer(deps: ServerDeps): Server {
   const { config, store, agent, tools, skills, channels, adapters, scheduler, consoleDir } = deps;
 
+  // Sign-in accounts live beside the runtime data; a session token is a valid
+  // bearer for the /v1 API, so an app never needs the runtime's own API key.
+  const accounts = new Accounts(join(config.dataDir, "accounts.db"));
+  const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+  const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+  const LOGIN_MAX_ATTEMPTS = 10;
+
   const authorized = (req: IncomingMessage): boolean => {
-    if (config.apiKey.length === 0) return true;
     const token = bearer(req);
+    if (accounts.authenticate(token)) return true;
+    if (config.apiKey.length === 0) return true;
     const header = req.headers["x-blud-key"];
     const supplied = typeof header === "string" ? header : token;
     return supplied === config.apiKey;
@@ -110,9 +119,10 @@ export function createRuntimeServer(deps: ServerDeps): Server {
       if (path === "/healthz") {
         json(res, 200, {
           ok: true,
-          version: "0.3.0",
-          store: config.store.kind,
-          uptimeSeconds: Math.round(process.uptime())
+              version: "0.3.0",
+              store: config.store.kind,
+              model: config.model.model,
+              uptimeSeconds: Math.round(process.uptime())
         });
         return;
       }
@@ -133,9 +143,82 @@ export function createRuntimeServer(deps: ServerDeps): Server {
         return;
       }
 
-      // Channel metadata is the console's bootstrap and holds no secrets.
-      const publicRead = method === "GET" && path === "/v1/channels";
-      if (!publicRead && !slackAlias && !authorized(req)) {
+          /* ---- accounts: the app signs in here; no runtime API key needed */
+
+          if (path === "/v1/auth/register" && method === "POST") {
+            let body: { email?: unknown; password?: unknown };
+            try {
+              body = JSON.parse(await readBody(req)) as { email?: unknown; password?: unknown };
+            } catch {
+              json(res, 400, { error: "invalid JSON body" });
+              return;
+            }
+            const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+            const password = typeof body.password === "string" ? body.password : "";
+            const problem = accountInputProblem(email, password);
+            if (problem) {
+              json(res, 400, { error: problem });
+              return;
+            }
+            const session = accounts.register(email, password);
+            if (!session) {
+              json(res, 409, { error: "that email is already registered" });
+              return;
+            }
+            json(res, 201, session);
+            return;
+          }
+
+          if (path === "/v1/auth/login" && method === "POST") {
+            let body: { email?: unknown; password?: unknown };
+            try {
+              body = JSON.parse(await readBody(req)) as { email?: unknown; password?: unknown };
+            } catch {
+              json(res, 400, { error: "invalid JSON body" });
+              return;
+            }
+            const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+            const password = typeof body.password === "string" ? body.password : "";
+            const ip = req.socket.remoteAddress ?? "unknown";
+            const key = email + "|" + ip;
+            const now = Date.now();
+            const attempt = loginAttempts.get(key);
+            if (attempt && attempt.resetAt > now && attempt.count >= LOGIN_MAX_ATTEMPTS) {
+              json(res, 429, { error: "too many attempts, try again later" });
+              return;
+            }
+            const session = accounts.login(email, password);
+            if (!session) {
+              if (!attempt || attempt.resetAt <= now) loginAttempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+              else attempt.count += 1;
+              json(res, 401, { error: "email or password is wrong" });
+              return;
+            }
+            loginAttempts.delete(key);
+            json(res, 200, session);
+            return;
+          }
+
+          if (path === "/v1/auth/me" && method === "GET") {
+            const account = accounts.authenticate(bearer(req));
+            if (!account) {
+              json(res, 401, { error: "sign in first" });
+              return;
+            }
+            json(res, 200, { account });
+            return;
+          }
+
+          if (path === "/v1/auth/logout" && method === "POST") {
+            accounts.logout(bearer(req));
+            res.writeHead(204);
+            res.end();
+            return;
+          }
+
+          // Channel metadata is the console's bootstrap and holds no secrets.
+          const publicRead = method === "GET" && path === "/v1/channels";
+          if (!publicRead && !slackAlias && !authorized(req)) {
         json(res, 401, { error: "missing or invalid api key" });
         return;
       }
