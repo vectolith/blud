@@ -381,12 +381,19 @@ export function createRuntimeServer(deps: ServerDeps): Server {
       /* ---- sessions */
 
       if (path === "/v1/sessions" && method === "GET") {
-        const sessions = (await agent.listSessions()).slice(0, 50).map((session) => ({
-          id: session.id,
-          channel: session.channel,
-          updatedAt: session.updatedAt,
-          messages: session.messages.length
-        }));
+        const sessions = (await agent.listSessions()).slice(0, 50).map((session) => {
+          const firstUser = session.messages.find((message) => message.role === "user");
+          const preview = firstUser
+            ? firstUser.content.replace(/\s+/g, " ").trim().slice(0, 80)
+            : "";
+          return {
+            id: session.id,
+            channel: session.channel,
+            updatedAt: session.updatedAt,
+            messages: session.messages.length,
+            preview
+          };
+        });
         json(res, 200, { sessions });
         return;
       }
