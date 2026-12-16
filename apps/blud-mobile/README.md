@@ -88,15 +88,15 @@ one to make now, because it cannot be tested offline.
   Xcode project. Prebuild writes `ios/` and `android/` into the tree; this repo
   does not commit them, and a managed app does not need them until a native
   module is added.
-    - **CI, Android debug APK** — every push touching the app builds one: the
-      `mobile` job installs the Android SDK, runs `expo prebuild --platform android`
-      and `./gradlew assembleDebug`, and uploads `blud-apk` (the APK is
-      `apps/blud-mobile/android/blud.apk` inside the artifact).
-    - **CI, signed Android App Bundle** — `workflow_dispatch` runs the
-      `android-release` job, which decodes the release keystore, builds
-      `bundleRelease` and uploads `blud-aab` (the .aab the Play Console takes).
-      It only builds when the four signing secrets below are set; otherwise it
-      reports which are missing and finishes green without building.
+- **CI, Android debug APK** — every push touching the app builds one: the
+  `mobile` job installs the Android SDK, runs `expo prebuild --platform android`
+  and `./gradlew assembleDebug`, and uploads `blud-apk` (the APK is
+  `apps/blud-mobile/android/blud.apk` inside the artifact).
+- **CI, signed Android App Bundle** — `workflow_dispatch` runs the
+  `android-release` job, which decodes the release keystore, builds
+  `bundleRelease` and uploads `blud-aab` (the .aab the Play Console takes).
+  It only builds when the four signing secrets below are set; otherwise it
+  reports which are missing and finishes green without building.
 
 The app is managed rather than bare because it has no native module of its own:
 there is nothing in it that EAS cannot build from `app.json` and this source.
@@ -147,10 +147,10 @@ carry. Re-cut the palette with a designer before this is called a brand.
 `npm ci` and typecheck, workspace build (the app needs `@blud/sdk`'s `dist/`),
 then the app's install, typecheck and both platform exports, uploaded as the
 `blud-mobile-bundles` artifact, then the Android debug build uploaded as
-`blud-apk`. Two more jobs run only on `workflow_dispatch`: `lockfile` commits
-the app's lockfile back to `main` (see above), `android-release` builds and
-uploads the signed `blud-aab`, and `ios` archives and uploads `blud-ipa` on a
-Mac. The last two skip green, naming the missing secrets, until an owner adds
+`blud-apk`. Three more jobs run only on `workflow_dispatch`: `lockfile`
+commits the app's lockfile back to `main` (see above), `android-release` builds
+and uploads the signed `blud-aab`, and `ios` archives and uploads `blud-ipa`
+on a Mac. The last two skip green, naming the missing secrets, until an owner adds
 them.
 
 `EXPO_NO_TELEMETRY=1` is set for the job. The app carries no analytics or
