@@ -107,8 +107,12 @@ export class Accounts {
     if (!columns.has("verify_expires_at")) added.push("verify_expires_at TEXT");
     if (!columns.has("verify_sent_at")) added.push("verify_sent_at TEXT");
     for (const definition of added) {
-      this.db.exec("ALTER TABLE accounts ADD COLUMN " + definition);
-    }
+        this.db.exec("ALTER TABLE accounts ADD COLUMN " + definition);
+      }
+      // Accounts that existed before email verification was introduced are trusted.
+      if (added.some((definition) => definition.startsWith("email_verified"))) {
+        this.db.exec("UPDATE accounts SET email_verified = 1");
+      }
   }
 
   /** Create the account row. No session is issued until the emailed code is confirmed. */
