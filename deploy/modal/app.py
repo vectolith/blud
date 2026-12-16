@@ -91,7 +91,7 @@ def _commit_loop() -> None:
 @app.function(
     image=image,
     cpu=2.0,
-    memory=8192,
+    memory=12288,
     volumes={"/data": volume},
     secrets=[
         modal.Secret.from_name("blud-ash-prime"),
@@ -99,8 +99,9 @@ def _commit_loop() -> None:
     ],
     timeout=3600,
     scaledown_window=60,
-    max_containers=1,
+    max_containers=2,
 )
+@modal.concurrent(max_inputs=4)
 @modal.web_server(8080, startup_timeout=600)
 def serve() -> None:
     os.makedirs("/data/workspace", exist_ok=True)
@@ -128,10 +129,10 @@ def serve() -> None:
             "/opt/llama/llama-server",
             "-m",
             MODEL_PATH,
-            "-c",
-            "4096",
-            "-np",
-            "1",
+                "-c",
+                "16384",
+                "-np",
+                "4",
             "-t",
             threads,
             "-rea",
