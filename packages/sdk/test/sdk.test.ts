@@ -141,3 +141,17 @@ test("SDK replies yields three incremental deltas and a terminal done event", as
   assert.equal(new Headers(request.init?.headers).get("accept"), "text/event-stream");
   assert.equal(request.init?.body, JSON.stringify({ text: "question" }));
 });
+
+test("SDK omits the Authorization header when no apiKey is given", async () => {
+  let headers: Headers | undefined;
+  const client = new BludClient({
+    baseUrl: "https://runtime.test",
+    fetch: async (_input, init) => {
+      headers = new Headers(init?.headers);
+      return jsonResponse({ sessions: [] });
+    }
+  });
+
+  assert.deepEqual(await client.listSessions(), []);
+  assert.equal(headers?.get("authorization"), null);
+});

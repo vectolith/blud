@@ -10,7 +10,6 @@ import { Platform } from "react-native";
 
 export interface RuntimeConfig {
   baseUrl: string;
-  apiKey: string;
 }
 
 /** The runtime's channel id for API clients; its own smoke test posts the same one. */
@@ -97,7 +96,6 @@ export function createClient(config: RuntimeConfig, options?: { allowInsecureHtt
   ensureAbortSignalTimeout();
   const optionsForSdk: BludClientOptions = {
     baseUrl: config.baseUrl,
-    apiKey: config.apiKey,
     retries: 1,
     fetch: bridgingFetch
   };

@@ -41,7 +41,6 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const { client, config, save, allowInsecureHttp } = useRuntime();
 
   const [baseUrl, setBaseUrl] = useState(config.baseUrl);
-  const [apiKey, setApiKey] = useState(config.apiKey);
   const [allowHttp, setAllowHttp] = useState(allowInsecureHttp);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -52,7 +51,6 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   // The stored values arrive after the first paint; adopt them once they land.
   useEffect(() => {
     setBaseUrl(config.baseUrl);
-    setApiKey(config.apiKey);
     setAllowHttp(allowInsecureHttp);
   }, [config, allowInsecureHttp]);
 
@@ -75,18 +73,18 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
     setRefused("");
     setSaving(true);
     try {
-      await save({ baseUrl, apiKey }, allowHttp);
+      await save({ baseUrl }, allowHttp);
       setSaved(true);
       if (savedTimer.current) clearTimeout(savedTimer.current);
       savedTimer.current = setTimeout(() => setSaved(false), 2500);
     } finally {
       setSaving(false);
     }
-  }, [allowHttp, apiKey, baseUrl, save]);
+  }, [allowHttp, baseUrl, save]);
 
   const onCheck = useCallback(async () => {
     if (!client) {
-      setCheck({ state: "failed", detail: "Not configured: save a URL and a key first." });
+      setCheck({ state: "failed", detail: "Not configured: save a runtime URL first." });
       return;
     }
     setCheck({ state: "checking", detail: "Checking the saved runtime…" });
@@ -162,21 +160,6 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
           ]}
           accessibilityLabel="Runtime base URL"
         />
-        <TextInput
-          value={apiKey}
-          onChangeText={setApiKey}
-              placeholder="API key"
-          placeholderTextColor={palette.onSurfaceMuted}
-          autoCapitalize="none"
-          autoCorrect={false}
-          secureTextEntry
-          style={[
-            typography.body,
-            styles.input,
-            { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }
-          ]}
-          accessibilityLabel="Runtime API key"
-        />
         <View style={[styles.switchRow, { borderColor: palette.border }]}>
           <View style={styles.switchText}>
             <Text style={[typography.body, { color: palette.onSurface }]}>Allow plain http</Text>
@@ -231,9 +214,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         ) : null}
 
         <Text style={[typography.caption, styles.footnote, { color: palette.onSurfaceMuted }]}>
-          The URL and the plain-http switch are kept in this device's app storage. The API key is kept in
-          the iOS Keychain or the Android Keystore through SecureStore, never in plaintext. Use a key
-          minted for this phone, not the runtime's only key.
+          The URL and the plain-http switch are kept in this device's app storage. No account or API key
+          is needed: the app talks to the runtime at this URL directly.
         </Text>
       </ScrollView>
     </KeyboardAvoidingView>

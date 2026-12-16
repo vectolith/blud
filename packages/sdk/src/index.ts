@@ -37,7 +37,8 @@ export type MessageId = string;
 
 export interface BludClientOptions {
   baseUrl: string;
-  apiKey: string;
+  /** Sent as "Authorization: Bearer <key>" when present; omitted for an unauthenticated runtime. */
+  apiKey?: string;
   timeoutMs?: number;
   retries?: number;
   fetch?: typeof fetch;
@@ -192,9 +193,8 @@ export class BludClient {
 
   constructor(options: BludClientOptions) {
     if (!options.baseUrl.trim()) throw new Error("BludClient needs baseUrl");
-    if (!options.apiKey.trim()) throw new Error("BludClient needs apiKey");
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
-    this.apiKey = options.apiKey;
+    this.apiKey = options.apiKey?.trim() ?? "";
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.retries = options.retries ?? DEFAULT_RETRIES;
     this.fetcher = options.fetch ?? fetch;
@@ -202,7 +202,7 @@ export class BludClient {
 
   private async response(path: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
-    headers.set("authorization", "Bearer " + this.apiKey);
+    if (this.apiKey.length > 0) headers.set("authorization", "Bearer " + this.apiKey);
     if (init.body !== undefined && !headers.has("content-type")) {
       headers.set("content-type", "application/json");
     }

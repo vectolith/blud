@@ -116,7 +116,7 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
           >
             <Text style={[typography.title, { color: palette.onSurface }]}>No runtime connected</Text>
             <Text style={[typography.body, styles.noticeBody, { color: palette.onSurfaceMuted }]}>
-              Set the runtime URL and API key in Settings.
+              Set the runtime URL in Settings.
             </Text>
           </Pressable>
         )}

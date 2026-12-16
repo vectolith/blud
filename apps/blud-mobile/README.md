@@ -9,8 +9,9 @@ through `startConversation()` and `replies()`.
 ## Requirements
 
 - Node 26, the version the repo's `engines` asks for.
-- A running runtime. See the root README: `.env`, `npm run build`, `npm start`,
-  and set `BLUD_API_KEY`, because the app authenticates with it.
+    - A running runtime. See the root README: `.env`, `npm run build`, `npm start`.
+      Leave `BLUD_API_KEY` unset: the runtime's API is then unauthenticated, and the
+      app needs no key.
 
 ## First run
 
@@ -25,7 +26,8 @@ Then open Settings in the app and fill in:
 
 - **Runtime base URL** — `http://<host>:8080`. On a phone, `localhost` is the
   phone itself, so use the LAN address of the machine running the runtime.
-- **Runtime API key** — the `BLUD_API_KEY` the runtime was started with.
+
+There is no sign-in and no API key: users only enter where the runtime lives.
 
 Save, then *Check connection*. The status line is a live read: `Connected: N
 skills, M sessions`, or the runtime's own `status code - message`.
@@ -163,9 +165,7 @@ phoned home.
   `mobile` job's debug APK is built and uploaded on every push; `android-release`
   and `ios` only build once the four Android and seven Apple secrets above are
   in place.
-- **The API key is stored in `expo-secure-store`** (iOS Keychain / Android
-  Keystore), never in plaintext. A pre-SecureStore install is migrated on first
-  read.
+
 - **Theme tokens are provisional** — see above; re-cut the palette with a designer
   before this is called a brand.
 
