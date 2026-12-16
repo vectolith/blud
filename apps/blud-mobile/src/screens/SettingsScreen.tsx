@@ -1,5 +1,10 @@
 /**
- * Settings: appearance, the runtime connection, and its status.
+ * Settings: appearance, the signed-in account, and the runtime connection.
+ *
+ * With a runtime URL baked into the build (defaultBaseUrl), users never see a
+ * URL field: the runtime section sits behind a Developer section that opens
+ * after five taps on the version line. Builds without a baked-in URL keep the
+ * manual URL and connection check in plain sight for self-hosters.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
@@ -17,9 +22,10 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { baseUrlProblem } from "../lib/client";
+import appConfig from "../../app.json";
+import { baseUrlProblem, fetchHealth } from "../lib/client";
 import { describeError, formatError } from "../lib/errors";
-import { useRuntime } from "../lib/runtime";
+import { defaultBaseUrl, useRuntime } from "../lib/runtime";
 import { layout, radii, spacing, typography } from "../theme/tokens";
 import { useTheme, type ThemeMode } from "../theme/theme";
 
@@ -38,7 +44,12 @@ export interface SettingsScreenProps {
 export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const { palette, mode, setMode } = useTheme();
   const insets = useSafeAreaInsets();
-  const { client, config, save, allowInsecureHttp } = useRuntime();
+  const { client, config, save, allowInsecureHttp, session, signOut } = useRuntime();
+
+  const hasDefault = defaultBaseUrl.length > 0;
+  const version = (appConfig.expo as { version?: string }).version ?? "";
+  const [developer, setDeveloper] = useState(false);
+  const [versionTaps, setVersionTaps] = useState(0);
 
   const [baseUrl, setBaseUrl] = useState(config.baseUrl);
   const [allowHttp, setAllowHttp] = useState(allowInsecureHttp);
@@ -60,6 +71,15 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
     },
     []
   );
+
+  const onVersionTap = useCallback(() => {
+    const next = versionTaps + 1;
+    setVersionTaps(next);
+    // Developer section: five taps on the version line reveal the runtime URL.
+    if (next >= 5) setDeveloper(true);
+  }, [versionTaps]);
+
+  const showRuntime = !hasDefault || developer;
 
   const onSave = useCallback(async () => {
     // Saving a URL this platform will refuse would leave a stored runtime that
@@ -83,21 +103,33 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   }, [allowHttp, baseUrl, save]);
 
   const onCheck = useCallback(async () => {
-    if (!client) {
+    if (config.baseUrl.trim().length === 0) {
       setCheck({ state: "failed", detail: "Not configured: save a runtime URL first." });
       return;
     }
     setCheck({ state: "checking", detail: "Checking the saved runtime…" });
     try {
-      const [skills, sessions] = await Promise.all([client.listSkills(), client.listSessions()]);
+      if (client) {
+        const [skills, sessions] = await Promise.all([client.listSkills(), client.listSessions()]);
+        setCheck({
+          state: "ok",
+          detail: "Connected: " + skills.length + " skills, " + sessions.length + " sessions."
+        });
+        return;
+      }
+      const health = await fetchHealth(config, { allowInsecureHttp });
+      if (!health) {
+        setCheck({ state: "failed", detail: "No answer from the runtime at this URL." });
+        return;
+      }
       setCheck({
         state: "ok",
-        detail: "Connected: " + skills.length + " skills, " + sessions.length + " sessions."
+        detail: "Connected: " + (health.model ? health.model : "runtime") + "."
       });
     } catch (caught) {
       setCheck({ state: "failed", detail: formatError(describeError(caught)) });
     }
-  }, [client]);
+  }, [allowInsecureHttp, client, config]);
 
   return (
     <KeyboardAvoidingView
@@ -113,7 +145,31 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
       </View>
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>APPEARANCE</Text>
+        {session ? (
+          <>
+            <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>
+              ACCOUNT
+            </Text>
+            <View
+              style={[styles.accountRow, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}
+            >
+              <Text numberOfLines={1} style={[typography.body, { color: palette.onSurface }]}>
+                {session.email}
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => void signOut()}
+              accessibilityRole="button"
+              style={[styles.button, styles.secondary, { borderColor: palette.border }]}
+            >
+              <Text style={[typography.title, { color: palette.onSurface }]}>Sign out</Text>
+            </Pressable>
+          </>
+        ) : null}
+
+        <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>
+          APPEARANCE
+        </Text>
         <View style={[styles.group, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}>
           {MODES.map((option) => {
             const selected = option.id === mode;
@@ -144,79 +200,96 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
           })}
         </View>
 
-        <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>RUNTIME</Text>
-        <TextInput
-          value={baseUrl}
-          onChangeText={setBaseUrl}
-          placeholder="https://runtime.example or http://192.168.1.20:8080"
-          placeholderTextColor={palette.onSurfaceMuted}
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          style={[
-            typography.body,
-            styles.input,
-            { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }
-          ]}
-          accessibilityLabel="Runtime base URL"
-        />
-        <View style={[styles.switchRow, { borderColor: palette.border }]}>
-          <View style={styles.switchText}>
-            <Text style={[typography.body, { color: palette.onSurface }]}>Allow plain http</Text>
-            <Text style={[typography.caption, styles.switchHint, { color: palette.onSurfaceMuted }]}>
-              iOS refuses a plain http runtime unless this is on. Leave it off when the runtime has a
-              certificate: https is used as it comes.
+        {showRuntime ? (
+          <>
+            <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>
+              RUNTIME
             </Text>
-          </View>
-          <Switch
-            value={allowHttp}
-            onValueChange={setAllowHttp}
-            trackColor={{ true: palette.accent, false: palette.surfaceInset }}
-            thumbColor={palette.onSurface}
-            accessibilityLabel="Allow plain http"
-          />
-        </View>
-        <Pressable
-          onPress={() => void onSave()}
-          disabled={saving}
-          accessibilityRole="button"
-          style={[styles.button, { backgroundColor: palette.accent, opacity: saving ? 0.6 : 1 }]}
-        >
-          <Text style={[typography.title, { color: palette.accentContrast }]}>{saving ? "Saving…" : "Save"}</Text>
-        </Pressable>
-        {refused.length > 0 ? (
-          <Text style={[typography.caption, styles.helper, { color: palette.accent }]}>{refused}</Text>
-        ) : null}
-        {saved ? (
-          <Text style={[typography.caption, styles.helper, { color: palette.onSurfaceMuted }]}>
-            Saved. Home and Conversation use it from now on.
-          </Text>
-        ) : null}
+            <TextInput
+              value={baseUrl}
+              onChangeText={setBaseUrl}
+              placeholder="https://runtime.example or http://192.168.1.20:8080"
+              placeholderTextColor={palette.onSurfaceMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              style={[
+                typography.body,
+                styles.input,
+                { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }
+              ]}
+              accessibilityLabel="Runtime base URL"
+            />
+            <View style={[styles.switchRow, { borderColor: palette.border }]}>
+              <View style={styles.switchText}>
+                <Text style={[typography.body, { color: palette.onSurface }]}>Allow plain http</Text>
+                <Text style={[typography.caption, styles.switchHint, { color: palette.onSurfaceMuted }]}>
+                  iOS refuses a plain http runtime unless this is on. Leave it off when the runtime has a
+                  certificate: https is used as it comes.
+                </Text>
+              </View>
+              <Switch
+                value={allowHttp}
+                onValueChange={setAllowHttp}
+                trackColor={{ true: palette.accent, false: palette.surfaceInset }}
+                thumbColor={palette.onSurface}
+                accessibilityLabel="Allow plain http"
+              />
+            </View>
+            <Pressable
+              onPress={() => void onSave()}
+              disabled={saving}
+              accessibilityRole="button"
+              style={[styles.button, { backgroundColor: palette.accent, opacity: saving ? 0.6 : 1 }]}
+            >
+              <Text style={[typography.title, { color: palette.accentContrast }]}>
+                {saving ? "Saving…" : "Save"}
+              </Text>
+            </Pressable>
+            {refused.length > 0 ? (
+              <Text style={[typography.caption, styles.helper, { color: palette.accent }]}>{refused}</Text>
+            ) : null}
+            {saved ? (
+              <Text style={[typography.caption, styles.helper, { color: palette.onSurfaceMuted }]}>
+                Saved. Home and Conversation use it from now on.
+              </Text>
+            ) : null}
 
-        <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>CONNECTION</Text>
-        <Pressable
-          onPress={() => void onCheck()}
-          accessibilityRole="button"
-          style={[styles.button, styles.secondary, { borderColor: palette.border }]}
-        >
-          <Text style={[typography.title, { color: palette.onSurface }]}>Check connection</Text>
-        </Pressable>
-        {check.detail.length > 0 ? (
-          <Text
-            style={[
-              typography.caption,
-              styles.helper,
-              { color: check.state === "ok" ? palette.onSurface : palette.onSurfaceMuted }
-            ]}
-          >
-            {check.detail}
-          </Text>
+            <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>
+              CONNECTION
+            </Text>
+            <Pressable
+              onPress={() => void onCheck()}
+              accessibilityRole="button"
+              style={[styles.button, styles.secondary, { borderColor: palette.border }]}
+            >
+              <Text style={[typography.title, { color: palette.onSurface }]}>Check connection</Text>
+            </Pressable>
+            {check.detail.length > 0 ? (
+              <Text
+                style={[
+                  typography.caption,
+                  styles.helper,
+                  { color: check.state === "ok" ? palette.onSurface : palette.onSurfaceMuted }
+                ]}
+              >
+                {check.detail}
+              </Text>
+            ) : null}
+          </>
         ) : null}
 
         <Text style={[typography.caption, styles.footnote, { color: palette.onSurfaceMuted }]}>
-          The URL and the plain-http switch are kept in this device's app storage. No account or API key
-          is needed: the app talks to the runtime at this URL directly.
+          {showRuntime
+            ? "The URL and the plain-http switch are kept in this device's app storage. The session token is kept in the iOS Keychain or Android Keystore; the app never holds the runtime's API key."
+            : "The runtime is built into this app. The session token is kept in the iOS Keychain or Android Keystore."}
         </Text>
+
+        <Pressable onPress={onVersionTap} accessibilityRole="button" accessibilityLabel={"Version " + version}>
+          <Text style={[typography.caption, styles.version, { color: palette.onSurfaceMuted }]}>
+            Blud {version}
+          </Text>
+        </Pressable>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -234,6 +307,12 @@ const styles = StyleSheet.create({
   spacer: { width: 40 },
   content: { paddingHorizontal: layout.gutter, paddingTop: spacing.lg, paddingBottom: spacing.xxl },
   sectionLabel: { letterSpacing: 1, marginTop: spacing.xl, marginBottom: spacing.sm },
+  accountRow: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md
+  },
   group: {
     flexDirection: "row",
     borderWidth: StyleSheet.hairlineWidth,
@@ -278,5 +357,6 @@ const styles = StyleSheet.create({
   },
   secondary: { borderWidth: 1, backgroundColor: "transparent" },
   helper: { marginTop: spacing.sm },
-  footnote: { marginTop: spacing.xl, lineHeight: 18 }
+  footnote: { marginTop: spacing.xl, lineHeight: 18 },
+  version: { marginTop: spacing.md, textAlign: "center" }
 });

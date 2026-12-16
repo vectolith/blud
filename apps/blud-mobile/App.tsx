@@ -11,7 +11,8 @@ import { useCallback, useEffect, useState } from "react";
 import { BackHandler, StatusBar, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
-import { RuntimeProvider } from "./src/lib/runtime";
+import { RuntimeProvider, useRuntime } from "./src/lib/runtime";
+import { AuthScreen } from "./src/screens/AuthScreen";
 import { ConversationScreen } from "./src/screens/ConversationScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
 import { SettingsScreen } from "./src/screens/SettingsScreen";
@@ -61,12 +62,30 @@ function Shell() {
   );
 }
 
+/**
+ * No stored session -> the sign-in screen. A session (written by AuthScreen,
+ * dropped on sign-out or on a 401 outside sign-in) -> the shell.
+ */
+function Gate() {
+  const { loading, session } = useRuntime();
+  const [runtimeRoute, setRuntimeRoute] = useState(false);
+
+  if (loading) return <View style={styles.root} />;
+
+  if (!session) {
+    if (runtimeRoute) return <SettingsScreen onBack={() => setRuntimeRoute(false)} />;
+    return <AuthScreen onOpenRuntimeSettings={() => setRuntimeRoute(true)} />;
+  }
+
+  return <Shell />;
+}
+
 export default function App() {
   return (
     <SafeAreaProvider>
       <RuntimeProvider>
         <ThemeProvider>
-          <Shell />
+          <Gate />
         </ThemeProvider>
       </RuntimeProvider>
     </SafeAreaProvider>

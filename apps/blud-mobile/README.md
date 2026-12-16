@@ -27,7 +27,15 @@ Then open Settings in the app and fill in:
 - **Runtime base URL** — `http://<host>:8080`. On a phone, `localhost` is the
   phone itself, so use the LAN address of the machine running the runtime.
 
-There is no sign-in and no API key: users only enter where the runtime lives.
+There is no API key to enter. Users sign in with email and password against the
+runtime's /v1/auth endpoints; the app keeps the session token in the iOS Keychain
+or Android Keystore (expo-secure-store) and sends it as the Bearer for every call.
+
+A build with a runtime URL baked in (EXPO_PUBLIC_BLUD_BASE_URL or app.json
+extra.bludBaseUrl) shows no URL field at all: open, sign in, chat. Home shows the
+model label the runtime reports on /healthz (Ash Prime when it serves
+ash-prime-Q4_K_M). A build without a baked-in URL keeps the Settings URL field
+above, for self-hosters.
 
 Save, then *Check connection*. The status line is a live read: `Connected: N
 skills, M sessions`, or the runtime's own `status code - message`.

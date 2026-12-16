@@ -23,6 +23,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Composer } from "../components/Composer";
 import { Orb } from "../components/Orb";
+import { fetchHealth } from "../lib/client";
 import { describeError, formatError, type DescribedError } from "../lib/errors";
 import { useRuntime } from "../lib/runtime";
 import { relativeTime } from "../lib/time";
@@ -31,6 +32,14 @@ import { useTheme } from "../theme/theme";
 
 /** Prompt starters, not results: each one fills the composer and sends nothing. */
 const STARTERS = ["Summarize a thread", "Draft a reply", "Plan my week", "Explain a failure"];
+
+/** The runtime reports its model label; Ash Prime's label reads a little friendlier. */
+function modelLabel(model: string): string {
+  const ash = /^ash-prime(?:[-_](.+))?$/i.exec(model.trim());
+  if (!ash) return model;
+  const quant = ash[1];
+  return quant ? "Ash Prime · " + quant : "Ash Prime";
+}
 
 export interface HomeScreenProps {
   onOpenSettings: () => void;
@@ -41,9 +50,10 @@ export interface HomeScreenProps {
 export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation }: HomeScreenProps) {
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
-  const { client, loading: configLoading } = useRuntime();
+  const { client, loading: configLoading, config, allowInsecureHttp } = useRuntime();
 
   const [skills, setSkills] = useState<SkillSummary[] | null>(null);
+  const [model, setModel] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [error, setError] = useState<DescribedError | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -66,9 +76,24 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
     }
   }, [client]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+      useEffect(() => {
+        void load();
+      }, [load]);
+
+      // The model the runtime is serving comes from /healthz (Ash Prime via llama-server).
+      useEffect(() => {
+        if (!client) {
+          setModel(null);
+          return;
+        }
+        let cancelled = false;
+        void fetchHealth(config, { allowInsecureHttp }).then((health) => {
+          if (!cancelled) setModel(health?.model ?? null);
+        });
+        return () => {
+          cancelled = true;
+        };
+      }, [client, config, allowInsecureHttp]);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -106,7 +131,12 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
         }
       >
         <Orb />
-        <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>How can I help you?</Text>
+            <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>How can I help you?</Text>
+            {model ? (
+              <Text style={[typography.caption, styles.model, { color: palette.onSurfaceMuted }]}>
+                {modelLabel(model)}
+              </Text>
+            ) : null}
 
         {configLoading ? null : connected ? null : (
           <Pressable
@@ -228,7 +258,8 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md
   },
   content: { paddingHorizontal: layout.gutter, paddingTop: spacing.lg, paddingBottom: spacing.xl },
-  title: { marginTop: spacing.lg, textAlign: "center" },
+      title: { marginTop: spacing.lg, textAlign: "center" },
+      model: { marginTop: spacing.xs, textAlign: "center" },
   sections: { marginTop: spacing.xl },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, justifyContent: "center" },
   chip: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radii.pill, borderWidth: 1 },

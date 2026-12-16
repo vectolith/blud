@@ -47,16 +47,30 @@ let activeStream: AbortController | null = null;
  *
  * One stream at a time is the app's own rule, which is why one handle is enough.
  */
-const bridgingFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-  const controller = new AbortController();
-  activeStream = controller;
-  const outer = init?.signal;
-  if (outer) {
-    if (outer.aborted) controller.abort();
-    else outer.addEventListener("abort", () => controller.abort(), { once: true });
-  }
-  return expoFetch(input as string, { ...init, signal: controller.signal } as never) as unknown as Promise<Response>;
-}) as FetchLike;
+function isAuthEndpoint(input: RequestInfo | URL): boolean {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+  return /\/v1\/auth\/(login|register)$/.test(url.split("?")[0] ?? url);
+}
+
+function makeBridgingFetch(onUnauthorized?: () => void): FetchLike {
+  return ((input: RequestInfo | URL, init?: RequestInit) => {
+    const controller = new AbortController();
+    activeStream = controller;
+    const outer = init?.signal;
+    if (outer) {
+      if (outer.aborted) controller.abort();
+      else outer.addEventListener("abort", () => controller.abort(), { once: true });
+    }
+    const pending = expoFetch(input as string, { ...init, signal: controller.signal } as never) as unknown as Promise<Response>;
+    if (!onUnauthorized) return pending;
+    return pending.then((response) => {
+      // A 401 outside the sign-in calls means the session is gone (expired or
+      // revoked): drop it so the app returns to the sign-in screen.
+      if (response.status === 401 && !isAuthEndpoint(input)) onUnauthorized();
+      return response;
+    });
+  }) as FetchLike;
+}
 
 export function cancelStream(): void {
   if (!activeStream) return;
@@ -90,14 +104,52 @@ export function baseUrlProblem(baseUrl: string, allowInsecureHttp: boolean): str
   return 'iOS blocks a plain http runtime. Use an https:// URL, or turn on "Allow plain http" for a local one.';
 }
 
-export function createClient(config: RuntimeConfig, options?: { allowInsecureHttp?: boolean }): BludClient {
+export interface CreateClientOptions {
+  allowInsecureHttp?: boolean;
+  /** The signed-in session token; sent as the Bearer for every /v1 call. */
+  apiKey?: string;
+  /** Called when the runtime answers 401 to a call that is not sign-in itself. */
+  onUnauthorized?: () => void;
+}
+
+export function createClient(config: RuntimeConfig, options?: CreateClientOptions): BludClient {
   const problem = baseUrlProblem(config.baseUrl, options?.allowInsecureHttp ?? false);
   if (problem) throw new Error(problem);
   ensureAbortSignalTimeout();
   const optionsForSdk: BludClientOptions = {
     baseUrl: config.baseUrl,
     retries: 1,
-    fetch: bridgingFetch
+    fetch: makeBridgingFetch(options?.onUnauthorized),
+    ...(options?.apiKey ? { apiKey: options.apiKey } : {})
   };
   return new BludClient(optionsForSdk);
+}
+
+export interface HealthInfo {
+  ok: boolean;
+  model?: string;
+  version?: string;
+}
+
+/** GET /healthz: what the runtime says it is running, including the model label. */
+export async function fetchHealth(
+  config: RuntimeConfig,
+  options?: { allowInsecureHttp?: boolean }
+): Promise<HealthInfo | null> {
+  if (config.baseUrl.trim().length === 0) return null;
+  if (baseUrlProblem(config.baseUrl, options?.allowInsecureHttp ?? false) !== null) return null;
+  ensureAbortSignalTimeout();
+  try {
+    const response = await expoFetch(config.baseUrl.replace(/\/+$/, "") + "/healthz", {
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!response.ok) return null;
+    const body = (await response.json()) as { ok?: unknown; model?: unknown; version?: unknown };
+    const info: HealthInfo = { ok: body.ok === true };
+    if (typeof body.model === "string") info.model = body.model;
+    if (typeof body.version === "string") info.version = body.version;
+    return info;
+  } catch {
+    return null;
+  }
 }
