@@ -330,3 +330,144 @@ jobs:
           path: apps/blud-mobile/build/ipa
           if-no-files-found: error
           retention-days: 7
+
+  # Android release, workflow_dispatch only: prebuild, bundleRelease, and upload
+  # the signed .aab the Play Console takes. The keystore and its four values live
+  # in repository secrets and are absent until an owner adds them; like the ios
+  # job, a missing secret is named in the log and summary and the job finishes
+  # green without building, so a release nobody has configured yet never turns an
+  # ordinary dispatch red.
+  #
+  # The keystore is written to RUNNER_TEMP only and handed to Gradle through
+  # ANDROID_KEYSTORE_PATH. plugins/withAndroidReleaseSigning.js reads the four
+  # environment variables and points the release build type at a release
+  # signingConfig; a release build with any of them missing fails closed by name.
+  android-release:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'vectolith/blud'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      CI: "1"
+      EXPO_NO_TELEMETRY: "1"
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the Android signing secrets are present
+        id: creds
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=""
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              missing="$missing $name"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Android release skipped::No .aab was built. Missing repository secrets:$missing"
+            {
+              echo "### Android release skipped"
+              echo ""
+              echo "Nothing was built: the Android signing secrets are not in this repository's secrets."
+              echo ""
+              echo "Missing:`$missing`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            echo "All four Android signing secrets are set; building."
+          fi
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.creds.outputs.present == 'true'
+        with:
+          node-version: 26
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        if: steps.creds.outputs.present == 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install the workspace
+        if: steps.creds.outputs.present == 'true'
+        run: npm ci --no-audit --no-fund
+
+      - name: Build the workspace packages
+        if: steps.creds.outputs.present == 'true'
+        run: npm run build
+
+      - name: Install the mobile app
+        if: steps.creds.outputs.present == 'true'
+        run: npm ci --no-audit --no-fund --prefix apps/blud-mobile
+
+      - name: Ensure the Android SDK components
+        if: steps.creds.outputs.present == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_HOME:-}" ] || [ ! -d "${ANDROID_HOME}" ]; then
+            echo "ANDROID_HOME is not set: installing the newest command line tools"
+            sudo mkdir -p /usr/local/lib/android/sdk/cmdline-tools
+            cd /tmp
+            curl -fsSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q cmdline-tools.zip
+            sudo mv cmdline-tools /usr/local/lib/android/sdk/cmdline-tools/latest
+            echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+            export ANDROID_HOME=/usr/local/lib/android/sdk
+          fi
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          sdkmanager --version
+          set +o pipefail
+          yes | sdkmanager --licenses > /dev/null
+          set -o pipefail
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Decode the release keystore
+        if: steps.creds.outputs.present == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$ANDROID_KEYSTORE_BASE64" "$RUNNER_TEMP/blud-release.keystore" <<'PY'
+          import base64, sys
+          with open(sys.argv[2], "wb") as handle:
+              handle.write(base64.b64decode("".join(sys.argv[1].split())))
+          PY
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/blud-release.keystore" >> "$GITHUB_ENV"
+
+      - name: Android release bundle
+        if: steps.creds.outputs.present == 'true'
+        working-directory: apps/blud-mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --no-install expo prebuild --platform android --no-install
+          cd android
+          ./gradlew --no-daemon --stacktrace bundleRelease
+          cp app/build/outputs/bundle/release/app-release.aab ./blud.aab
+          ls -l ./blud.aab
+
+      # jarsigner ships with the JDK setup-java installed and exits non-zero on
+      # an unsigned bundle, so this is a real gate, not a formality.
+      - name: Verify the bundle is signed
+        if: steps.creds.outputs.present == 'true'
+        working-directory: apps/blud-mobile/android
+        shell: bash
+        run: |
+          set -euo pipefail
+          jarsigner -verify ./blud.aab | tail -n 3
+
+      - name: Upload blud-aab
+        if: steps.creds.outputs.present == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: blud-aab
+          path: apps/blud-mobile/android/blud.aab
+          if-no-files-found: error
+          retention-days: 7
