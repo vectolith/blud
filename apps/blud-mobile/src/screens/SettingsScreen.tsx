@@ -165,7 +165,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         <TextInput
           value={apiKey}
           onChangeText={setApiKey}
-          placeholder="BLUD_API_KEY"
+              placeholder="API key"
           placeholderTextColor={palette.onSurfaceMuted}
           autoCapitalize="none"
           autoCorrect={false}
