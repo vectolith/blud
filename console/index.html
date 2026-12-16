@@ -16,14 +16,110 @@ body{font-family:-apple-system,system-ui,sans-serif;margin:0;background:#0b0b0c;
 form{display:flex;gap:8px;padding:10px;border-top:1px solid #222;padding-bottom:max(10px,env(safe-area-inset-bottom))}
 input{flex:1;padding:11px;border-radius:10px;border:1px solid #333;background:#151517;color:#eee;font-size:16px;min-width:0}
 button{padding:11px 16px;border-radius:10px;border:0;background:#2563eb;color:#fff;font-weight:600}
+#signin{flex:1;display:flex;flex-direction:column;justify-content:center;gap:12px;padding:22px}
+#signin[hidden],#chat[hidden]{display:none}
+#signin h1{margin:0 0 4px;font-size:22px}
+#signin p{margin:0;color:#999;font-size:14px;line-height:1.4}
+#signin form{flex-direction:column;border:0;padding:0}
+#signin input{width:100%;box-sizing:border-box}
+#mode{background:none;color:#7aa2ff;font-weight:500;padding:6px 0;text-align:left}
+#msg{min-height:18px;font-size:13px;color:#f87171}
+#chat{flex:1;display:flex;flex-direction:column;min-height:0}
+#bar{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:8px 14px;font-size:12px;color:#777;border-bottom:1px solid #1a1a1c}
+#bar button{background:none;color:#7aa2ff;font-weight:500;padding:4px 0;font-size:12px}
 </style></head>
 <body>
-<div id="log"></div>
-<form id="f"><input id="q" placeholder="message blud" autocomplete="off" autocapitalize="sentences"><button>Send</button></form>
+<section id="signin" hidden>
+  <h1>blud</h1>
+  <p>Sign in to chat with Ash Prime.</p>
+  <form id="sf">
+    <input id="email" type="email" placeholder="email" autocomplete="email" autocapitalize="none" required>
+    <input id="pw" type="password" placeholder="password (8+ characters)" autocomplete="current-password" required>
+    <button id="go">Sign in</button>
+  </form>
+  <p id="msg"></p>
+  <button id="mode" type="button">New here? Create an account</button>
+</section>
+<section id="chat" hidden>
+  <div id="bar"><span id="who"></span><button id="out" type="button">Sign out</button></div>
+  <div id="log"></div>
+  <form id="f"><input id="q" placeholder="message blud" autocomplete="off" autocapitalize="sentences"><button>Send</button></form>
+</section>
 <script>
-const log = document.getElementById("log");
-const KEY_STORE = "blud.key";
-let key = localStorage.getItem(KEY_STORE) || "";
+const $ = (id) => document.getElementById(id);
+const TOKEN_STORE = "blud.session";
+const log = $("log");
+let token = localStorage.getItem(TOKEN_STORE) || "";
+let mode = "login";
+
+localStorage.removeItem("blud.key");
+
+function show(screen) {
+  $("signin").hidden = screen !== "signin";
+  $("chat").hidden = screen !== "chat";
+}
+
+function setMode(next) {
+  mode = next;
+  $("go").textContent = mode === "login" ? "Sign in" : "Create account";
+  $("pw").autocomplete = mode === "login" ? "current-password" : "new-password";
+  $("mode").textContent = mode === "login" ? "New here? Create an account" : "Already have an account? Sign in";
+  $("msg").textContent = "";
+}
+
+$("mode").onclick = () => setMode(mode === "login" ? "register" : "login");
+
+$("sf").onsubmit = async (e) => {
+  e.preventDefault();
+  const email = $("email").value.trim();
+  const password = $("pw").value;
+  $("msg").textContent = "";
+  $("go").disabled = true;
+  try {
+    const r = await fetch("/v1/auth/" + mode, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, password })
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) { $("msg").textContent = body.error || "something went wrong"; return; }
+    token = body.token;
+    localStorage.setItem(TOKEN_STORE, token);
+    $("pw").value = "";
+    enterChat(body.account && body.account.email);
+  } catch (err) {
+    $("msg").textContent = "network error - try again";
+  } finally {
+    $("go").disabled = false;
+  }
+};
+
+$("out").onclick = async () => {
+  await fetch("/v1/auth/logout", { method: "POST", headers: { authorization: "Bearer " + token } }).catch(() => {});
+  token = "";
+  localStorage.removeItem(TOKEN_STORE);
+  log.replaceChildren();
+  show("signin");
+};
+
+function enterChat(email) {
+  $("who").textContent = email || "";
+  show("chat");
+}
+
+async function check() {
+  if (!token) { show("signin"); return; }
+  try {
+    const r = await fetch("/v1/auth/me", { headers: { authorization: "Bearer " + token } });
+    if (!r.ok) throw new Error("expired");
+    const body = await r.json();
+    enterChat(body.account && body.account.email);
+  } catch {
+    token = "";
+    localStorage.removeItem(TOKEN_STORE);
+    show("signin");
+  }
+}
 
 function add(text, cls) {
   const d = document.createElement("div");
@@ -34,31 +130,30 @@ function add(text, cls) {
   return d;
 }
 
-if (!key) {
-  const h = document.createElement("div");
-  h.className = "hint";
-  h.textContent = "Enter the blud API key to start. It stays on this device.";
-  log.appendChild(h);
-  const k = prompt("blud API key:");
-  if (k && k.trim()) { key = k.trim(); localStorage.setItem(KEY_STORE, key); h.remove(); }
+function signedOut(text) {
+  token = "";
+  localStorage.removeItem(TOKEN_STORE);
+  log.replaceChildren();
+  setMode("login");
+  $("msg").textContent = text;
+  show("signin");
 }
 
-document.getElementById("f").onsubmit = async (e) => {
+$("f").onsubmit = async (e) => {
   e.preventDefault();
-  const input = document.getElementById("q");
+  const input = $("q");
   const text = input.value.trim();
   if (!text) return;
-  if (!key) { prompt("blud API key:"); return; }
   input.value = "";
   add(text, "u");
   const p = add("...", "b");
   try {
     const r = await fetch("/v1/chat", {
       method: "POST",
-      headers: { "content-type": "application/json", "x-blud-key": key, accept: "text/event-stream" },
+      headers: { "content-type": "application/json", authorization: "Bearer " + token, accept: "text/event-stream" },
       body: JSON.stringify({ text })
     });
-    if (r.status === 401) { localStorage.removeItem(KEY_STORE); p.textContent = "unauthorized - clear the key and reload"; return; }
+    if (r.status === 401) { signedOut("Session expired - sign in again."); return; }
     if (!r.ok || !r.body) { p.textContent = "error: http " + r.status; return; }
     const reader = r.body.getReader();
     const dec = new TextDecoder();
@@ -91,4 +186,6 @@ document.getElementById("f").onsubmit = async (e) => {
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
+
+check();
 </script></body></html>
