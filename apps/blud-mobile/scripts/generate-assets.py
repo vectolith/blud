@@ -1,77 +1,113 @@
 #!/usr/bin/env python3
-"""Regenerate the app icon, Android adaptive foreground and splash from the
-branding master (assets/branding/mascot.svg).
+"""Derive the mobile app images from the two branding masters.
 
-Icon:     1024 full-bleed #0033CC, white body, blue eyes (the on-blue variant).
-Adaptive: 1024 transparent foreground, white body, blue eyes, scaled so the body
-          sits inside the 66% safe circle of the 108dp adaptive canvas.
-Splash:   1024 transparent, blue body, white eyes, centred; the #0B0D12 ground
-          is the splash backgroundColor in app.json.
+Masters (never redrawn, never recoloured):
 
-Needs rsvg-convert (librsvg). Run from the repository root:
+    assets/branding/app-icon.png   the peeking tile: app icon and link preview
+    assets/branding/mascot.png     the full mascot tile
+
+Outputs, all plain Lanczos resizes of a master:
+
+    icon.png           1024  peek tile, flattened onto the tile's own white
+                             (the iOS icon slot cannot carry alpha)
+    adaptive-icon.png  1024  peek tile centred inside the 66% Android safe circle,
+                             canvas filled with the tile's own edge colour
+    splash.png         1024  full mascot tile on the dark splash ground
+    mascot.png          512  full mascot tile, used on the sign-in and home screens
+
+Needs Pillow. Run from the repository root:
     python3 apps/blud-mobile/scripts/generate-assets.py
 """
-import re
-import subprocess
-import sys
+import math
 from pathlib import Path
 
+from PIL import Image
+
 ROOT = Path(__file__).resolve().parents[3]
-MASTER = ROOT / "assets" / "branding" / "mascot.svg"
+BRANDING = ROOT / "assets" / "branding"
 OUT = ROOT / "apps" / "blud-mobile" / "assets"
 
-BLUE = "#0033CC"
-WHITE = "#FFFFFF"
+APP_ICON = BRANDING / "app-icon.png"
+MASCOT = BRANDING / "mascot.png"
+
+SPLASH_GROUND = (0x0B, 0x0B, 0x0C)
+SAFE_CIRCLE = 0.66
 
 
-def parts():
-    svg = MASTER.read_text()
-    path = re.search(r"<path[^>]*/>", svg).group(0)
-    circles = re.findall(r"<circle[^>]*/>", svg)
-    assert len(circles) == 2
-    return path, circles
+def rgb(image: Image.Image, size: int) -> Image.Image:
+    return image.resize((size, size), Image.LANCZOS)
 
 
-def recolour(path, circles, body, eyes):
-    path = re.sub(r'fill="[^"]*"', 'fill="' + body + '"', path)
-    circles = [re.sub(r'fill="[^"]*"', 'fill="' + eyes + '"', c) for c in circles]
-    return path, circles
+def flatten(image: Image.Image, colour: tuple[int, int, int]) -> Image.Image:
+    ground = Image.new("RGBA", image.size, colour + (255,))
+    ground.alpha_composite(image)
+    return ground.convert("RGB")
 
 
-def render(name, inner, width=1024):
-    svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" '
-        f'width="{width}" height="{width}">{inner}</svg>'
+def tile_edge_colour(image: Image.Image) -> tuple[int, int, int]:
+    """The tile's own surface just inside its edge: median of the opaque edge band."""
+    width, height = image.size
+    pixels = image.load()
+    samples = []
+    for x in range(width // 5, width - width // 5, 4):
+        for y in list(range(10, 18)) + list(range(height - 18, height - 10)):
+            r, g, b, a = pixels[x, y]
+            if a == 255:
+                samples.append((r, g, b))
+    for y in range(height // 5, height - height // 5, 4):
+        for x in list(range(10, 18)) + list(range(width - 18, width - 10)):
+            r, g, b, a = pixels[x, y]
+            if a == 255:
+                samples.append((r, g, b))
+    middle = len(samples) // 2
+    return tuple(sorted(pixel[i] for pixel in samples)[middle] for i in range(3))
+
+
+def visible_radius(alpha: Image.Image) -> tuple[float, float, float]:
+    """Largest distance from the tile centre to any visible pixel of the tile."""
+    box = alpha.point(lambda v: 255 if v > 8 else 0).getbbox()
+    assert box is not None
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    pixels = alpha.load()
+    largest = 0.0
+    for y in range(box[1], box[3], 3):
+        for x in range(box[0], box[2], 3):
+            if pixels[x, y] > 8:
+                largest = max(largest, math.hypot(x - cx, y - cy))
+    return largest, cx, cy
+
+
+def main() -> None:
+    peek = Image.open(APP_ICON).convert("RGBA")
+    full = Image.open(MASCOT).convert("RGBA")
+    OUT.mkdir(parents=True, exist_ok=True)
+
+    edge = tile_edge_colour(peek)
+
+    # icon: flattened onto the tile's own white for the iOS icon slot.
+    flatten(rgb(peek, 1024), edge).save(OUT / "icon.png", optimize=True)
+
+    # adaptive foreground: tile centred, nothing opaque outside the safe circle.
+    radius, cx, cy = visible_radius(peek.getchannel("A"))
+    canvas_size = 1024
+    scale = (SAFE_CIRCLE / 2 * canvas_size) / radius
+    side = round(peek.width * scale)
+    canvas = Image.new("RGBA", (canvas_size, canvas_size), edge + (255,))
+    canvas.alpha_composite(
+        peek.resize((side, side), Image.LANCZOS),
+        (round(canvas_size / 2 - cx * scale), round(canvas_size / 2 - cy * scale)),
     )
-    tmp = OUT / (".tmp-" + name + ".svg")
-    tmp.write_text(svg)
-    subprocess.run(["rsvg-convert", "-w", str(width), "-h", str(width), str(tmp), "-o", str(OUT / name)], check=True)
-    tmp.unlink()
+    canvas.convert("RGB").save(OUT / "adaptive-icon.png", optimize=True)
 
+    # splash: the full mascot tile on the dark ground app.json sets for the splash.
+    flatten(rgb(full, 1024), SPLASH_GROUND).save(OUT / "splash.png", optimize=True)
 
-def main():
-    path, circles = parts()
+    # in-app mascot
+    rgb(full, 512).save(OUT / "mascot.png", optimize=True)
 
-    # Icon: full-bleed brand blue, white body, blue eyes.
-    p, c = recolour(path, circles, WHITE, BLUE)
-    render("icon.png", f'<rect width="512" height="512" fill="{BLUE}"/>' + p + "".join(c))
-
-    # Adaptive foreground: same colours, transparent, body height 60% of the
-    # canvas (the safe circle is 66/108 = 61% across), centred on (256, 256).
-    # Master body bounds: x 139-373, y 110-477 -> centre (256, 293.5), h 367.
-    scale = (0.60 * 512) / 367.0
-    transform = f'translate(256 256) scale({scale:.4f}) translate(-256 -293.5)'
-    p, c = recolour(path, circles, WHITE, BLUE)
-    render("adaptive-icon.png", f'<g transform="{transform}">' + p + "".join(c) + "</g>")
-
-    # Splash: blue body, white eyes, transparent, centred at master scale.
-    # The master body centre is (256, 293.5); shift it to the canvas centre.
-    p, c = recolour(path, circles, BLUE, WHITE)
-    render("splash.png", '<g transform="translate(0 -37.5)">' + p + "".join(c) + "</g>")
-
-    for name in ("icon.png", "adaptive-icon.png", "splash.png"):
+    for name in ("icon.png", "adaptive-icon.png", "splash.png", "mascot.png"):
         print(name, (OUT / name).stat().st_size)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

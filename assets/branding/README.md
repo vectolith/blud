@@ -1,36 +1,56 @@
 # branding
 
-Two marks. They are not interchangeable.
+Two masters, one role each. They are not interchangeable.
 
-## blud-mark.svg
+## The two masters
 
-The logo. Hexagonal veil mark, 32-unit box, #0B0B0C on light grounds. This is the identity used
-wherever the project is represented as an organisation: README header, org profile, package banners.
+Both are 1500 × 1500 PNGs, transparent outside the rounded tile. The outer backdrop
+and drop shadow were cut off; the tile itself stays because it is part of the mark.
+The artwork is never redrawn or altered: every other file is a plain Lanczos resize
+of one of these two.
 
-## mascot.svg
+- `app-icon.png`: the peeking tile (peek). **The app icon and the link preview.**
+- `mascot.png`: the blob on the tile. **The full mascot.**
 
-The character. Bare pear body, #0033CC, two white dot eyes. Not the logo, never used in its place.
+The full mascot carries one global luminance curve so its blob and tile white match
+the peek's grade; the peek file is the original. Textures are not touched.
 
-- One path and two circles. No gradients, no filters, no embedded raster, 1233 bytes.
-- Body is a single closed curve fitted in a 512 box; bounds x 139-373, y 110-477.
-- Eyes r=18 at (224,296) and (296,302). The 6px vertical offset is the only expression.
-- Crown leans right. That lean is the identity.
+## Files
 
-### Rules
+    assets/branding/app-icon.png             the peek master, 1500
+    assets/branding/mascot.png               the full mascot master, 1500
+    assets/branding/mascot-blink.gif         README blink, light, 256
+    assets/branding/mascot-blink-dark.gif    README blink, dark, 256
 
-- Clear space 0.25 of body height. Nothing crosses it.
-- Minimum 32px for clean render, 24px absolute floor. No 16px: the dots fuse into a bar.
-- Never flip horizontally. Never recolour. Never add a mouth, limbs or a face.
-- On light or neutral grounds use avatar/mascot-light.png. On dark use avatar/mascot-dark.png.
-  On brand blue the body would vanish, so avatar/mascot-on-blue.png inverts it: white body, blue eyes.
+Derived from the peek master (app icon and link preview):
 
-### Files
+    console/icon-512.png         512   manifest icon, og:image, Twitter image
+    console/icon-192.png         192   manifest icon
+    console/apple-touch-icon.png 180   iOS home screen
+    console/favicon.ico          16/32/48
+    apps/blud-mobile/assets/icon.png         1024  iOS/Android icon, flattened on the tile white (iOS forbids alpha)
+    apps/blud-mobile/assets/adaptive-icon.png       peek inside the 66% safe circle, Android adaptive
 
-    mascot.svg                    master, never redrawn
-    avatar/mascot-256.png         plain render, transparent
-    avatar/mascot-light.png       512, #F7F6F2 ground
-    avatar/mascot-dark.png        512, #0B0D12 ground
-    avatar/mascot-on-blue.png     512, #0033CC ground, inverted
+Derived from the full mascot:
 
-PNG sizes 512 through 24 and a favicon (32, 64) are built from the master with rsvg-convert; regenerate
-rather than edit.
+    console/mascot.png           512   sign-in screen on the web console
+    apps/blud-mobile/assets/mascot.png  512  sign-in and home screens
+    apps/blud-mobile/assets/splash.png  1024  on #0b0b0c
+
+## The blink
+
+`mascot-blink.gif` and `mascot-blink-dark.gif` are built from `mascot.png`, 256 px,
+one loop every 4 seconds: 3.6 s open, then a 0.4 s blink. The master is not modified;
+the blink frames are derived in memory. The README picks the light or dark file with
+`<picture>` and `prefers-color-scheme`.
+
+## Rules
+
+- Never redraw, recolour, flip or add to either master.
+- The tile is part of both marks; do not crop it away.
+- The app icon is the peek, never the full mascot. The full mascot is for avatars,
+  the splash, in-app headers and sign-in screens.
+- Keep clear space of 0.25 of the tile width around the app icon.
+
+Regenerate the derived files from the masters with `apps/blud-mobile/scripts/generate-assets.py`
+and the blink GIFs from `mascot.png` with the blink builder.

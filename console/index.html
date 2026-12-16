@@ -6,12 +6,16 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="blud">
 <link rel="manifest" href="/manifest.json">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="any">
-<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta property="og:title" content="blud">
 <meta property="og:image" content="https://ganiyusail101--blud-ash-prime-serve.us-east.modal.run/icon-512.png">
-<meta name="twitter:card" content="summary">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="512">
+<meta property="og:image:height" content="512">
+<meta property="og:image:alt" content="blud mascot peeking from the app icon">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://ganiyusail101--blud-ash-prime-serve.us-east.modal.run/icon-512.png">
 <style>
 body{font-family:-apple-system,system-ui,sans-serif;margin:0;background:#0b0b0c;color:#eee;display:flex;flex-direction:column;height:100vh;height:100dvh}
 #log{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:8px;overscroll-behavior:contain}
@@ -24,6 +28,7 @@ button{padding:11px 16px;border-radius:10px;border:0;background:#2563eb;color:#f
 #signin,#verify{flex:1;display:flex;flex-direction:column;justify-content:center;gap:12px;padding:22px}
 #signin[hidden],#verify[hidden],#chat[hidden]{display:none}
 #signin h1,#verify h1{margin:0 0 4px;font-size:22px}
+#signin .mascot{width:96px;height:96px;display:block;margin:0 auto 4px}
 #signin p,#verify p{margin:0;color:#999;font-size:14px;line-height:1.4}
 #signin form,#verify form{flex-direction:column;border:0;padding:0}
 #signin input,#verify input{width:100%;box-sizing:border-box}
@@ -37,6 +42,7 @@ button{padding:11px 16px;border-radius:10px;border:0;background:#2563eb;color:#f
 </style></head>
 <body>
 <section id="signin" hidden>
+  <img class="mascot" src="/mascot.png" alt="" width="96" height="96">
   <h1>blud</h1>
   <p>Sign in to chat with Ash Prime.</p>
   <form id="sf">

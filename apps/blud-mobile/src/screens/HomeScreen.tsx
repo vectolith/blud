@@ -10,6 +10,7 @@
 import type { SessionSummary, SkillSummary } from "@blud/sdk";
 import { useCallback, useEffect, useState } from "react";
 import {
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -22,7 +23,6 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Composer } from "../components/Composer";
-import { Orb } from "../components/Orb";
 import { fetchHealth } from "../lib/client";
 import { describeError, formatError, type DescribedError } from "../lib/errors";
 import { useRuntime } from "../lib/runtime";
@@ -130,7 +130,7 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
           <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.onSurfaceMuted} />
         }
       >
-        <Orb />
+        <Image source={require("../../assets/mascot.png")} style={styles.mascot} resizeMode="contain" />
             <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>How can I help you?</Text>
             {model ? (
               <Text style={[typography.caption, styles.model, { color: palette.onSurfaceMuted }]}>
@@ -258,6 +258,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md
   },
   content: { paddingHorizontal: layout.gutter, paddingTop: spacing.lg, paddingBottom: spacing.xl },
+      mascot: { width: 150, height: 150, alignSelf: "center" },
       title: { marginTop: spacing.lg, textAlign: "center" },
       model: { marginTop: spacing.xs, textAlign: "center" },
   sections: { marginTop: spacing.xl },
