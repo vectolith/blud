@@ -18,49 +18,45 @@
 
 ## What is blud
 
-blud is a personal AI assistant that lives on your phone and in your browser.
-You open the app, sign in, and talk to **blud**. The answer streams back
-as it is written.
+blud is an AI assistant you talk to like a friend. Ask it anything —
+homework, a message you need to send, a recipe, a question about your
+phone — and it answers.
 
-There is nothing to configure: no API key to paste, no model to pick, no
-command line. Install, sign in, chat.
+You do not need to know anything technical to use it. There is nothing to
+set up, no API key, no model to choose, no settings to learn. You open
+it, you sign in, you chat.
 
-## What you can do
+## How to use it
 
-- **Chat with blud.** Replies stream in, word by word.
-- **Start from a topic.** The home screen offers starter topics to get going.
-- **Pick up where you left off.** Your recent conversations are one tap away.
-- **Sign in with your email.** A six-digit code confirms it is you.
-- **Light or dark.** blud follows your system theme, or you pick one.
-- **Phone and web.** The same account and the same conversations, wherever
-  you are.
+1. **Open blud.** Use the web link below, or the phone app.
+2. **Sign in with your email.** The first time, this creates your account.
+   blud emails you a six-digit code — type it in to confirm it is you.
+3. **Type what you want and send.** The answer appears as blud writes it.
+
+That is the whole app. If you don't know what to ask, tap one of the
+starter topics on the home screen. Your recent chats are one tap away.
 
 ## Get blud
 
-- **Web:** <https://ganiyusail101--blud-ash-prime-serve.us-east.modal.run> —
-  open it, sign in, chat. Add it to your Home Screen for a full-screen app
-  window.
-- **Android and iOS:** the phone app is in [apps/blud-mobile](./apps/blud-mobile)
-  (Expo, with the same sign-in and chat).
-
-The first time you sign in, you create an account with your email address and
-a password. A six-digit code is sent to your email to confirm the address.
+- **On the web:** <https://ganiyusail101--blud-ash-prime-serve.us-east.modal.run> —
+  open it, sign in, chat. Add it to your Home Screen and it opens like a
+  normal app.
+- **On your phone:** the iPhone and Android app is in
+  [apps/blud-mobile](./apps/blud-mobile), with the same sign-in and chat.
 
 ## Your data
 
 - No ads, no analytics, no trackers.
-- Your session token is kept in the iOS Keychain or the Android Keystore.
-- Your conversations live on the runtime you are signed in to.
+- Your conversations are kept on the blud server you signed in to.
+- On the phone app, your sign-in is kept in the iOS Keychain or the
+  Android Keystore.
 - The full policy is in [PRIVACY.md](./PRIVACY.md).
 
 ## For developers
 
-blud also ships its own assistant runtime: one process, no platform framework
-underneath it, with an HTTP/SSE API, web and phone clients, and adapters for
-the chat channels you run it on. Build, run and architecture notes are in
-[docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md).
-
-The mascot, the app icon and the rules for using them are in
+blud also ships its own assistant runtime — build, run and architecture
+notes are in [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md), and the
+mascot, app icon and rules for using them are in
 [assets/branding/README.md](./assets/branding/README.md).
 
 ## License
