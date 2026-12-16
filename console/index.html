@@ -16,14 +16,16 @@ body{font-family:-apple-system,system-ui,sans-serif;margin:0;background:#0b0b0c;
 form{display:flex;gap:8px;padding:10px;border-top:1px solid #222;padding-bottom:max(10px,env(safe-area-inset-bottom))}
 input{flex:1;padding:11px;border-radius:10px;border:1px solid #333;background:#151517;color:#eee;font-size:16px;min-width:0}
 button{padding:11px 16px;border-radius:10px;border:0;background:#2563eb;color:#fff;font-weight:600}
-#signin{flex:1;display:flex;flex-direction:column;justify-content:center;gap:12px;padding:22px}
-#signin[hidden],#chat[hidden]{display:none}
-#signin h1{margin:0 0 4px;font-size:22px}
-#signin p{margin:0;color:#999;font-size:14px;line-height:1.4}
-#signin form{flex-direction:column;border:0;padding:0}
-#signin input{width:100%;box-sizing:border-box}
-#mode{background:none;color:#7aa2ff;font-weight:500;padding:6px 0;text-align:left}
-#msg{min-height:18px;font-size:13px;color:#f87171}
+#signin,#verify{flex:1;display:flex;flex-direction:column;justify-content:center;gap:12px;padding:22px}
+#signin[hidden],#verify[hidden],#chat[hidden]{display:none}
+#signin h1,#verify h1{margin:0 0 4px;font-size:22px}
+#signin p,#verify p{margin:0;color:#999;font-size:14px;line-height:1.4}
+#signin form,#verify form{flex-direction:column;border:0;padding:0}
+#signin input,#verify input{width:100%;box-sizing:border-box}
+#mode,#resend,#back{background:none;color:#7aa2ff;font-weight:500;padding:6px 0;text-align:left}
+#msg,#vmsg{min-height:18px;font-size:13px;color:#f87171}
+#vmsg.ok{color:#999}
+#code{letter-spacing:6px;text-align:center;font-size:20px}
 #chat{flex:1;display:flex;flex-direction:column;min-height:0}
 #bar{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:8px 14px;font-size:12px;color:#777;border-bottom:1px solid #1a1a1c}
 #bar button{background:none;color:#7aa2ff;font-weight:500;padding:4px 0;font-size:12px}
@@ -39,6 +41,17 @@ button{padding:11px 16px;border-radius:10px;border:0;background:#2563eb;color:#f
   </form>
   <p id="msg"></p>
   <button id="mode" type="button">New here? Create an account</button>
+</section>
+<section id="verify" hidden>
+  <h1>Check your email</h1>
+  <p>Enter the 6-digit code we sent to <span id="vemail"></span>.</p>
+  <form id="vf">
+    <input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" autocapitalize="none" required>
+    <button id="vgo">Verify</button>
+  </form>
+  <p id="vmsg"></p>
+  <button id="resend" type="button">Send a new code</button>
+  <button id="back" type="button">Use a different email</button>
 </section>
 <section id="chat" hidden>
   <div id="bar"><span id="who"></span><button id="out" type="button">Sign out</button></div>
@@ -56,8 +69,71 @@ localStorage.removeItem("blud.key");
 
 function show(screen) {
   $("signin").hidden = screen !== "signin";
+  $("verify").hidden = screen !== "verify";
   $("chat").hidden = screen !== "chat";
 }
+
+let pendingEmail = "";
+
+function setVMsg(text, ok) {
+  $("vmsg").textContent = text;
+  $("vmsg").className = ok ? "ok" : "";
+}
+
+function showVerify(email, note) {
+  pendingEmail = email;
+  $("vemail").textContent = email;
+  $("code").value = "";
+  setVMsg(note || "", true);
+  show("verify");
+}
+
+async function resendCode() {
+  setVMsg("", true);
+  try {
+    const r = await fetch("/v1/auth/resend", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: pendingEmail })
+    });
+    const body = await r.json().catch(() => ({}));
+    setVMsg(r.ok ? "new code sent - check your email" : (body.error || "could not send a new code"), r.ok);
+  } catch (err) {
+    setVMsg("network error - try again", false);
+  }
+}
+
+$("resend").onclick = resendCode;
+
+$("back").onclick = () => {
+  setMode("register");
+  show("signin");
+};
+
+$("vf").onsubmit = async (e) => {
+  e.preventDefault();
+  const code = $("code").value.trim();
+  if (!/^\d{6}$/.test(code)) { setVMsg("enter the 6-digit code from the email", false); return; }
+  setVMsg("", true);
+  $("vgo").disabled = true;
+  try {
+    const r = await fetch("/v1/auth/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: pendingEmail, code })
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) { setVMsg(body.error || "something went wrong", false); return; }
+    token = body.token;
+    localStorage.setItem(TOKEN_STORE, token);
+    $("code").value = "";
+    enterChat(body.account && body.account.email);
+  } catch (err) {
+    setVMsg("network error - try again", false);
+  } finally {
+    $("vgo").disabled = false;
+  }
+};
 
 function setMode(next) {
   mode = next;
@@ -82,6 +158,17 @@ $("sf").onsubmit = async (e) => {
       body: JSON.stringify({ email, password })
     });
     const body = await r.json().catch(() => ({}));
+    if (r.status === 202 && body.pending) {
+      $("pw").value = "";
+      showVerify(body.email || email, "we sent a 6-digit code to your email");
+      return;
+    }
+    if (r.status === 403 && body.code === "email_unverified") {
+      $("pw").value = "";
+      showVerify(email, "");
+      resendCode();
+      return;
+    }
     if (!r.ok) { $("msg").textContent = body.error || "something went wrong"; return; }
     token = body.token;
     localStorage.setItem(TOKEN_STORE, token);

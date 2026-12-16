@@ -10,10 +10,14 @@ Modal routes the public *.modal.run URL to port 8080. The model is baked into th
 image, so a cold container only has to load it from disk. SQLite state (accounts,
 sessions, memories) lives on the blud-ash-prime-data volume at /data.
 
-Deploy from the repo root:
+    Deploy from the repo root:
 
-  modal secret create blud-ash-prime BLUD_API_KEY=<random hex>
-  modal deploy deploy/modal/app.py
+      modal secret create blud-ash-prime BLUD_API_KEY=<random hex>
+      modal secret create blud-smtp \
+          BLUD_SMTP_HOST=smtp-relay.brevo.com BLUD_SMTP_PORT=587 \
+          BLUD_SMTP_USER=... BLUD_SMTP_PASS=... \
+          BLUD_SMTP_FROM="blud <you@example.com>"
+      modal deploy deploy/modal/app.py
 """
 
 from __future__ import annotations
@@ -89,7 +93,10 @@ def _commit_loop() -> None:
     cpu=2.0,
     memory=8192,
     volumes={"/data": volume},
-    secrets=[modal.Secret.from_name("blud-ash-prime")],
+    secrets=[
+        modal.Secret.from_name("blud-ash-prime"),
+        modal.Secret.from_name("blud-smtp"),
+    ],
     timeout=3600,
     scaledown_window=60,
     max_containers=1,

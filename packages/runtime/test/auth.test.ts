@@ -11,7 +11,7 @@ import { ChannelRegistry } from "@blud/runtime/channel-registry.js";
 import { createRuntimeServer } from "@blud/runtime/server.js";
 import { Scheduler } from "@blud/core/scheduler.js";
 
-test("app sign-in: register, login, /me, session-authorized /v1 route, revoked token, API key", async () => {
+test("app sign-in: register mails a code, verify issues a session, login, /me, revoked token, API key", async () => {
   const root = await mkdtemp(join(tmpdir(), "blud-auth-"));
   const store = new FileStore(join(root, "store"));
   await store.init();
@@ -30,6 +30,7 @@ test("app sign-in: register, login, /me, session-authorized /v1 route, revoked t
   const skills = new SkillRegistry([]);
   const agent = new Agent({ config, store, tools, provider: new EchoModel(), skills });
   const scheduler = new Scheduler();
+  const sent: { email: string; code: string }[] = [];
 
   const server = createRuntimeServer({
     config,
@@ -41,7 +42,10 @@ test("app sign-in: register, login, /me, session-authorized /v1 route, revoked t
     adapters: new Map(),
     scheduler,
     consoleDir: join(root, "console"),
-    log: () => undefined
+    log: () => undefined,
+    sendVerificationCode: async (email, code) => {
+      sent.push({ email, code });
+    }
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address() as AddressInfo;
@@ -54,16 +58,30 @@ test("app sign-in: register, login, /me, session-authorized /v1 route, revoked t
     const healthBody = (await health.json()) as { model?: string };
     assert.equal(healthBody.model, "ash-prime-Q4_K_M");
 
-    // Register needs no runtime API key and returns a session token.
+    // Register needs no runtime API key: it creates a pending account and mails a code.
     const register = await fetch(base + "/v1/auth/register", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email: "Ganiyu@Example.com", password: "correct horse battery" })
     });
-    assert.equal(register.status, 201);
-    const registered = (await register.json()) as { token: string; account: { id: string; email: string } };
-    assert.equal(registered.account.email, "ganiyu@example.com");
-    assert.ok(registered.token.length >= 32);
+    assert.equal(register.status, 202);
+    const registered = (await register.json()) as { pending?: boolean; email?: string; token?: string };
+    assert.equal(registered.pending, true);
+    assert.equal(registered.email, "ganiyu@example.com");
+    assert.equal(registered.token, undefined);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]?.email, "ganiyu@example.com");
+    assert.match(sent[0]?.code ?? "", /^\d{6}$/);
+
+    // The account cannot be used before the code is confirmed.
+    const unverified = await fetch(base + "/v1/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "ganiyu@example.com", password: "correct horse battery" })
+    });
+    assert.equal(unverified.status, 403);
+    const unverifiedBody = (await unverified.json()) as { code?: string };
+    assert.equal(unverifiedBody.code, "email_unverified");
 
     // The same email cannot register twice.
     const duplicate = await fetch(base + "/v1/auth/register", {
@@ -80,6 +98,35 @@ test("app sign-in: register, login, /me, session-authorized /v1 route, revoked t
       body: JSON.stringify({ email: "new@example.com", password: "short" })
     });
     assert.equal(weak.status, 400);
+
+    // A wrong code is refused and does not verify the account.
+    const realCode = sent[0]?.code ?? "";
+    const wrongCode = realCode === "000000" ? "000001" : "000000";
+    const wrongVerify = await fetch(base + "/v1/auth/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "ganiyu@example.com", code: wrongCode })
+    });
+    assert.equal(wrongVerify.status, 400);
+
+    // The emailed code verifies the account and returns a session token.
+    const verify = await fetch(base + "/v1/auth/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "ganiyu@example.com", code: realCode })
+    });
+    assert.equal(verify.status, 200);
+    const verified = (await verify.json()) as { token: string; account: { id: string; email: string } };
+    assert.equal(verified.account.email, "ganiyu@example.com");
+    assert.ok(verified.token.length >= 32);
+
+    // A code cannot be replayed once the account is verified.
+    const replay = await fetch(base + "/v1/auth/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "ganiyu@example.com", code: realCode })
+    });
+    assert.equal(replay.status, 400);
 
     // Login returns a fresh token; a wrong password is 401 with the same text.
     const login = await fetch(base + "/v1/auth/login", {
@@ -138,6 +185,27 @@ test("app sign-in: register, login, /me, session-authorized /v1 route, revoked t
       headers: { authorization: "Bearer " + loggedIn.token }
     });
     assert.equal(sessionsAfter.status, 401);
+
+    // A fresh registration gets a resend cooldown; unknown emails get a generic 200.
+    const second = await fetch(base + "/v1/auth/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "second@example.com", password: "another password" })
+    });
+    assert.equal(second.status, 202);
+    const cooldown = await fetch(base + "/v1/auth/resend", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "second@example.com" })
+    });
+    assert.equal(cooldown.status, 429);
+    const unknownResend = await fetch(base + "/v1/auth/resend", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "nobody@example.com" })
+    });
+    assert.equal(unknownResend.status, 200);
+    assert.equal(sent.length, 2);
 
     // The operator API key keeps working.
     const apiKey = await fetch(base + "/v1/sessions", { headers: { authorization: "Bearer test-key" } });

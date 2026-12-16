@@ -12,6 +12,7 @@ import type { ChannelRegistry } from "./channel-registry.js";
 import { verifyLinearSignature } from "@blud/transports/adapters.js";
 import { newId, nowIso } from "@blud/core/ids.js";
 import { Accounts, accountInputProblem } from "./accounts.js";
+import { sendMail } from "./smtp.js";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
@@ -41,6 +42,8 @@ export interface ServerDeps {
   scheduler: Scheduler;
   consoleDir: string;
   log: (message: string) => void;
+  /** Sends the sign-up verification code. Defaults to SMTP using config.mail. */
+  sendVerificationCode?: (email: string, code: string) => Promise<void>;
 }
 
 const MIME: Record<string, string> = {
@@ -89,6 +92,31 @@ export function createRuntimeServer(deps: ServerDeps): Server {
   const loginAttempts = new Map<string, { count: number; resetAt: number }>();
   const LOGIN_WINDOW_MS = 15 * 60 * 1000;
   const LOGIN_MAX_ATTEMPTS = 10;
+
+  const sendVerificationCode =
+    deps.sendVerificationCode ??
+    (async (email: string, code: string): Promise<void> => {
+      if (config.mail.host.length === 0 || config.mail.from.length === 0) {
+        throw new Error("email sending is not configured");
+      }
+      await sendMail(
+        {
+          host: config.mail.host,
+          port: config.mail.port,
+          user: config.mail.user,
+          pass: config.mail.pass,
+          from: config.mail.from
+        },
+        {
+          to: email,
+          subject: "Your blud verification code",
+          text:
+            "Your blud verification code is " + code + "\n\n" +
+            "Enter it on the sign-in screen within 15 minutes.\n\n" +
+            "If you did not create a blud account, you can ignore this email."
+        }
+      );
+    });
 
   const authorized = (req: IncomingMessage): boolean => {
     const token = bearer(req);
@@ -160,12 +188,101 @@ export function createRuntimeServer(deps: ServerDeps): Server {
               json(res, 400, { error: problem });
               return;
             }
-            const session = accounts.register(email, password);
-            if (!session) {
+            const account = accounts.register(email, password);
+            if (!account) {
               json(res, 409, { error: "that email is already registered" });
               return;
             }
-            json(res, 201, session);
+            const started = accounts.startVerification(email);
+            if (!started.ok) {
+              json(res, 500, { error: "could not start verification" });
+              return;
+            }
+            try {
+              await sendVerificationCode(account.email, started.code);
+            } catch (error) {
+              deps.log("verification email to " + account.email + " failed: " + (error instanceof Error ? error.message : String(error)));
+              json(res, 502, { error: "could not send the verification email, try again" });
+              return;
+            }
+            json(res, 202, {
+              pending: true,
+              email: account.email,
+              message: "we sent a 6-digit code to " + account.email
+            });
+            return;
+          }
+
+          if (path === "/v1/auth/verify" && method === "POST") {
+            let body: { email?: unknown; code?: unknown };
+            try {
+              body = JSON.parse(await readBody(req)) as { email?: unknown; code?: unknown };
+            } catch {
+              json(res, 400, { error: "invalid JSON body" });
+              return;
+            }
+            const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+            const code = typeof body.code === "string" ? body.code.trim() : "";
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+              json(res, 400, { error: "enter a valid email address" });
+              return;
+            }
+            if (!/^\d{6}$/.test(code)) {
+              json(res, 400, { error: "enter the 6-digit code from the email" });
+              return;
+            }
+            const ip = req.socket.remoteAddress ?? "unknown";
+            const key = "verify|" + email + "|" + ip;
+            const now = Date.now();
+            const attempt = loginAttempts.get(key);
+            if (attempt && attempt.resetAt > now && attempt.count >= LOGIN_MAX_ATTEMPTS) {
+              json(res, 429, { error: "too many attempts, try again later" });
+              return;
+            }
+            const result = accounts.verifyCode(email, code);
+            if (!result.ok) {
+              if (!attempt || attempt.resetAt <= now) loginAttempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+              else attempt.count += 1;
+              json(res, 400, { error: "the code is wrong or has expired" });
+              return;
+            }
+            loginAttempts.delete(key);
+            json(res, 200, result.session);
+            return;
+          }
+
+          if (path === "/v1/auth/resend" && method === "POST") {
+            let body: { email?: unknown };
+            try {
+              body = JSON.parse(await readBody(req)) as { email?: unknown };
+            } catch {
+              json(res, 400, { error: "invalid JSON body" });
+              return;
+            }
+            const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+              json(res, 400, { error: "enter a valid email address" });
+              return;
+            }
+            const started = accounts.startVerification(email);
+            if (!started.ok) {
+              if (started.reason === "cooldown") {
+                json(res, 429, { error: "wait a minute before requesting another code" });
+                return;
+              }
+              // Unknown or already-verified accounts get the same answer, so this
+              // endpoint cannot be used to probe which emails have accounts.
+              json(res, 200, { pending: true, message: "if that account needs verification, a new code is on its way" });
+              return;
+            }
+            try {
+              await sendVerificationCode(email, started.code);
+            } catch (error) {
+              deps.log("verification email to " + email + " failed: " + (error instanceof Error ? error.message : String(error)));
+              json(res, 502, { error: "could not send the verification email, try again" });
+              return;
+            }
+            json(res, 200, { pending: true, message: "a new code is on its way" });
             return;
           }
 
@@ -187,15 +304,22 @@ export function createRuntimeServer(deps: ServerDeps): Server {
               json(res, 429, { error: "too many attempts, try again later" });
               return;
             }
-            const session = accounts.login(email, password);
-            if (!session) {
+            const result = accounts.login(email, password);
+            if (!result.ok) {
+              if (result.reason === "unverified") {
+                json(res, 403, {
+                  error: "confirm your email first - enter the 6-digit code we emailed you",
+                  code: "email_unverified"
+                });
+                return;
+              }
               if (!attempt || attempt.resetAt <= now) loginAttempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
               else attempt.count += 1;
               json(res, 401, { error: "email or password is wrong" });
               return;
             }
             loginAttempts.delete(key);
-            json(res, 200, session);
+            json(res, 200, result.session);
             return;
           }
 

@@ -34,12 +34,23 @@ export interface StoreConfig {
   path: string;
 }
 
+export interface MailConfig {
+  /** SMTP host. Empty disables outgoing mail (sign-up codes will fail to send). */
+  host: string;
+  port: number;
+  user: string;
+  pass: string;
+  /** From header for verification mail, e.g. "blud <you@example.com>". */
+  from: string;
+}
+
 export interface Config {
   host: string;
   port: number;
   dataDir: string;
   workspaceDir: string;
   apiKey: string;
+  mail: MailConfig;
   model: ModelConfig;
   agent: AgentConfig;
   exec: ExecConfig;
@@ -72,6 +83,13 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         dataDir,
     workspaceDir: resolve(env.BLUD_WORKSPACE_DIR ?? "./workspace"),
     apiKey: env.BLUD_API_KEY ?? "",
+    mail: {
+      host: env.BLUD_SMTP_HOST ?? "",
+      port: int(env.BLUD_SMTP_PORT, 587),
+      user: env.BLUD_SMTP_USER ?? "",
+      pass: env.BLUD_SMTP_PASS ?? "",
+      from: env.BLUD_SMTP_FROM ?? ""
+    },
     model: {
       provider,
       baseUrl: (env.BLUD_MODEL_BASE_URL ?? "https://api.openai.com/v1").replace(/\/+$/, ""),

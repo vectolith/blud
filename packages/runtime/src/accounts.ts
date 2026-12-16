@@ -1,9 +1,11 @@
 /**
  * Accounts for the Blud runtime: email + password sign-in and session tokens.
+ * New accounts must confirm the 6-digit code mailed to their address before a
+ * session is issued.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
 export interface Account {
@@ -16,10 +18,28 @@ export interface AuthSession {
   account: Account;
 }
 
+export type LoginResult =
+  | { ok: true; session: AuthSession }
+  | { ok: false; reason: "invalid" | "unverified" };
+
+export type VerifyResult =
+  | { ok: true; session: AuthSession }
+  | { ok: false; reason: "invalid" | "unknown" };
+
+export type StartVerificationResult =
+  | { ok: true; code: string }
+  | { ok: false; reason: "unknown" | "verified" | "cooldown" };
+
 interface AccountRow {
   id: string;
   email: string;
   password_hash: string;
+  email_verified: number;
+}
+
+interface VerifyRow extends AccountRow {
+  verify_code_hash: string | null;
+  verify_expires_at: string | null;
 }
 
 interface SessionRow {
@@ -31,6 +51,8 @@ interface SessionRow {
 
 const SESSION_DAYS = 30;
 const KEY_LEN = 64;
+const CODE_TTL_MS = 15 * 60 * 1000;
+const CODE_RESEND_COOLDOWN_MS = 60 * 1000;
 
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -50,6 +72,10 @@ function verifyPassword(password: string, stored: string): boolean {
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
+function codeHash(email: string, code: string): string {
+  return sha256(email + ":" + code);
+}
+
 export function accountInputProblem(email: string, password: string): string | null {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return "enter a valid email address";
   if (password.length < 8) return "password must be at least 8 characters";
@@ -64,33 +90,101 @@ export class Accounts {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS accounts (" +
         "id TEXT PRIMARY KEY, email TEXT UNIQUE COLLATE NOCASE NOT NULL, " +
-        "password_hash TEXT NOT NULL, created_at TEXT NOT NULL);" +
+        "password_hash TEXT NOT NULL, created_at TEXT NOT NULL, " +
+        "email_verified INTEGER NOT NULL DEFAULT 0, verify_code_hash TEXT, " +
+        "verify_expires_at TEXT, verify_sent_at TEXT);" +
         "CREATE TABLE IF NOT EXISTS sessions (" +
         "token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL, " +
         "created_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT)"
     );
+    // Databases created before email verification existed lack these columns.
+    const columns = new Set(
+      (this.db.prepare("PRAGMA table_info(accounts)").all() as unknown as { name: string }[]).map((column) => column.name)
+    );
+    const added: string[] = [];
+    if (!columns.has("email_verified")) added.push("email_verified INTEGER NOT NULL DEFAULT 0");
+    if (!columns.has("verify_code_hash")) added.push("verify_code_hash TEXT");
+    if (!columns.has("verify_expires_at")) added.push("verify_expires_at TEXT");
+    if (!columns.has("verify_sent_at")) added.push("verify_sent_at TEXT");
+    for (const definition of added) {
+      this.db.exec("ALTER TABLE accounts ADD COLUMN " + definition);
+    }
   }
 
-  register(email: string, password: string): AuthSession | null {
+  /** Create the account row. No session is issued until the emailed code is confirmed. */
+  register(email: string, password: string): Account | null {
     const existing = this.db.prepare("SELECT id FROM accounts WHERE email = ?").get(email);
     if (existing) return null;
     const id = randomBytes(16).toString("hex");
     try {
       this.db
-        .prepare("INSERT INTO accounts (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)")
+        .prepare(
+          "INSERT INTO accounts (id, email, password_hash, created_at, email_verified) VALUES (?, ?, ?, ?, 0)"
+        )
         .run(id, email, hashPassword(password), new Date().toISOString());
     } catch {
       return null;
     }
-    return this.createSession({ id, email });
+    return { id, email };
   }
 
-  login(email: string, password: string): AuthSession | null {
+  /** Create a fresh 6-digit code for an unverified account; null code on cooldown. */
+  startVerification(email: string): StartVerificationResult {
     const row = this.db
-      .prepare("SELECT id, email, password_hash FROM accounts WHERE email = ?")
+      .prepare("SELECT id, email_verified, verify_sent_at FROM accounts WHERE email = ?")
+      .get(email) as unknown as { id: string; email_verified: number; verify_sent_at: string | null } | undefined;
+    if (!row) return { ok: false, reason: "unknown" };
+    if (row.email_verified) return { ok: false, reason: "verified" };
+    if (row.verify_sent_at && Date.now() - Date.parse(row.verify_sent_at) < CODE_RESEND_COOLDOWN_MS) {
+      return { ok: false, reason: "cooldown" };
+    }
+    const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+    const now = new Date();
+    this.db
+      .prepare(
+        "UPDATE accounts SET verify_code_hash = ?, verify_expires_at = ?, verify_sent_at = ? WHERE id = ?"
+      )
+      .run(
+        codeHash(email, code),
+        new Date(now.getTime() + CODE_TTL_MS).toISOString(),
+        now.toISOString(),
+        row.id
+      );
+    return { ok: true, code };
+  }
+
+  /** Confirm the emailed code; on success the account is verified and gets a session. */
+  verifyCode(email: string, code: string): VerifyResult {
+    const row = this.db
+      .prepare(
+        "SELECT id, email, password_hash, email_verified, verify_code_hash, verify_expires_at FROM accounts WHERE email = ?"
+      )
+      .get(email) as unknown as VerifyRow | undefined;
+    if (!row) return { ok: false, reason: "unknown" };
+    if (row.email_verified || !row.verify_code_hash || !row.verify_expires_at) {
+      return { ok: false, reason: "invalid" };
+    }
+    if (Date.parse(row.verify_expires_at) <= Date.now()) return { ok: false, reason: "invalid" };
+    const expected = Buffer.from(row.verify_code_hash, "hex");
+    const actual = Buffer.from(codeHash(row.email, code), "hex");
+    if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
+      return { ok: false, reason: "invalid" };
+    }
+    this.db
+      .prepare(
+        "UPDATE accounts SET email_verified = 1, verify_code_hash = NULL, verify_expires_at = NULL, verify_sent_at = NULL WHERE id = ?"
+      )
+      .run(row.id);
+    return { ok: true, session: this.createSession({ id: row.id, email: row.email }) };
+  }
+
+  login(email: string, password: string): LoginResult {
+    const row = this.db
+      .prepare("SELECT id, email, password_hash, email_verified FROM accounts WHERE email = ?")
       .get(email) as unknown as AccountRow | undefined;
-    if (!row || !verifyPassword(password, row.password_hash)) return null;
-    return this.createSession({ id: row.id, email: row.email });
+    if (!row || !verifyPassword(password, row.password_hash)) return { ok: false, reason: "invalid" };
+    if (!row.email_verified) return { ok: false, reason: "unverified" };
+    return { ok: true, session: this.createSession({ id: row.id, email: row.email }) };
   }
 
   authenticate(token: string): Account | null {
@@ -98,7 +192,7 @@ export class Accounts {
     const row = this.db
       .prepare(
         "SELECT s.account_id AS account_id, s.expires_at AS expires_at, s.revoked_at AS revoked_at, a.email AS email " +
-          "FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ?"
+          "FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ? AND a.email_verified = 1"
       )
       .get(sha256(token)) as unknown as SessionRow | undefined;
     if (!row || row.revoked_at !== null) return null;

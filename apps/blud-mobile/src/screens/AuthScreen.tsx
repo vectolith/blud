@@ -35,6 +35,8 @@ interface AuthResponseBody {
   token?: unknown;
   account?: { email?: unknown };
   error?: unknown;
+  code?: unknown;
+  pending?: unknown;
 }
 
 export function AuthScreen({ onOpenRuntimeSettings }: AuthScreenProps) {
@@ -43,12 +45,63 @@ export function AuthScreen({ onOpenRuntimeSettings }: AuthScreenProps) {
   const { config, signIn } = useRuntime();
 
   const [mode, setMode] = useState<Mode>("login");
+  const [stage, setStage] = useState<"credentials" | "verify">("credentials");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const baseUrl = config.baseUrl.trim().replace(/\/+$/, "");
+
+  const resend = useCallback(async (targetEmail: string) => {
+    try {
+      await expoFetch(baseUrl + "/v1/auth/resend", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: targetEmail }),
+        signal: AbortSignal.timeout(15000)
+      });
+    } catch {
+      // The user can tap "Send a new code" again.
+    }
+  }, [baseUrl]);
+
+  const verify = useCallback(async () => {
+    const trimmedEmail = email.trim().toLowerCase();
+    const trimmedCode = code.trim();
+    if (!/^\d{6}$/.test(trimmedCode)) {
+      setError("Enter the 6-digit code from the email.");
+      return;
+    }
+    setError("");
+    setBusy(true);
+    try {
+      const response = await expoFetch(baseUrl + "/v1/auth/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: trimmedEmail, code: trimmedCode }),
+        signal: AbortSignal.timeout(15000)
+      });
+      const body = (await response.json().catch(() => null)) as AuthResponseBody | null;
+      if (!response.ok) {
+        setError(typeof body?.error === "string" ? body.error : "The runtime refused (" + response.status + ").");
+        return;
+      }
+      const token = typeof body?.token === "string" ? body.token : "";
+      if (token.length === 0) {
+        setError("The runtime did not return a session.");
+        return;
+      }
+      const accountEmail = typeof body?.account?.email === "string" ? body.account.email : trimmedEmail;
+      await signIn({ token, email: accountEmail });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(false);
+    }
+  }, [baseUrl, code, email, signIn]);
 
   const submit = useCallback(async () => {
     const trimmedEmail = email.trim().toLowerCase();
@@ -71,6 +124,19 @@ export function AuthScreen({ onOpenRuntimeSettings }: AuthScreenProps) {
         signal: AbortSignal.timeout(15000)
       });
       const body = (await response.json().catch(() => null)) as AuthResponseBody | null;
+      if (response.status === 202 && body?.pending) {
+        setCode("");
+        setNotice("We sent a 6-digit code to " + trimmedEmail + ".");
+        setStage("verify");
+        return;
+      }
+      if (response.status === 403 && body?.code === "email_unverified") {
+        setCode("");
+        setNotice("Confirm your email first. A new code is on its way to " + trimmedEmail + ".");
+        setStage("verify");
+        void resend(trimmedEmail);
+        return;
+      }
       if (!response.ok) {
         setError(typeof body?.error === "string" ? body.error : "The runtime refused (" + response.status + ").");
         return;
@@ -87,7 +153,7 @@ export function AuthScreen({ onOpenRuntimeSettings }: AuthScreenProps) {
     } finally {
       setBusy(false);
     }
-  }, [baseUrl, email, mode, password, signIn]);
+  }, [baseUrl, email, mode, password, resend, signIn]);
 
   const toggleMode = useCallback(() => {
     setError("");
@@ -103,7 +169,7 @@ export function AuthScreen({ onOpenRuntimeSettings }: AuthScreenProps) {
         <Orb size={96} />
         <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>Blud</Text>
         <Text style={[typography.body, styles.subtitle, { color: palette.onSurfaceMuted }]}>
-          {mode === "login" ? "Sign in to continue." : "Create your account."}
+          {stage === "verify" ? "Check your email." : mode === "login" ? "Sign in to continue." : "Create your account."}
         </Text>
 
         {baseUrl.length === 0 ? (
@@ -120,6 +186,60 @@ export function AuthScreen({ onOpenRuntimeSettings }: AuthScreenProps) {
               <Text style={[typography.title, { color: palette.accentContrast }]}>Runtime settings</Text>
             </Pressable>
           </View>
+        ) : stage === "verify" ? (
+          <>
+            <Text style={[typography.body, styles.subtitle, { color: palette.onSurfaceMuted }]}>{notice}</Text>
+            <TextInput
+              value={code}
+              onChangeText={setCode}
+              placeholder="6-digit code"
+              placeholderTextColor={palette.onSurfaceMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="number-pad"
+              maxLength={6}
+              textContentType="oneTimeCode"
+              editable={!busy}
+              style={[
+                typography.body,
+                styles.input,
+                { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }
+              ]}
+              accessibilityLabel="Verification code"
+            />
+            {error.length > 0 ? (
+              <Text style={[typography.caption, styles.error, { color: palette.accent }]}>{error}</Text>
+            ) : null}
+            <Pressable
+              onPress={() => void verify()}
+              disabled={busy}
+              accessibilityRole="button"
+              style={[styles.button, { backgroundColor: palette.accent, opacity: busy ? 0.6 : 1 }]}
+            >
+              <Text style={[typography.title, { color: palette.accentContrast }]}>
+                {busy ? "Please wait…" : "Verify"}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void resend(email.trim().toLowerCase())}
+              accessibilityRole="button"
+              style={styles.toggle}
+              disabled={busy}
+            >
+              <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>Send a new code</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setError("");
+                setStage("credentials");
+              }}
+              accessibilityRole="button"
+              style={styles.toggle}
+              disabled={busy}
+            >
+              <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>Use a different email</Text>
+            </Pressable>
+          </>
         ) : (
           <>
             <TextInput
