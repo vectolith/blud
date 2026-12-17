@@ -104,7 +104,8 @@ export class BlueBubblesTransport implements Transport {
     if (!options.password) throw new Error("bluebubbles transport needs BLUEBUBBLES_PASSWORD");
     this.serverUrl = options.serverUrl.replace(/\/+$/, "");
     this.password = options.password;
-    this.webhookPassword = options.webhookPassword ?? options.password;
+    // Empty string must not silently disable verification.
+    this.webhookPassword = options.webhookPassword || options.password;
     this.timeoutMs = options.timeoutMs ?? 15000;
     this.fetcher = options.fetch ?? fetch;
   }

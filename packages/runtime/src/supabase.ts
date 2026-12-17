@@ -48,8 +48,11 @@ interface Jwk {
 }
 
 const JWKS_TTL_MS = 60 * 60 * 1000;
+/** Minimum gap between unknown-kid forced refetches (rotation vs DoS). */
+const JWKS_REFETCH_MIN_MS = 60 * 1000;
 
 let jwksCache: { url: string; fetchedAt: number; keys: Jwk[] } | null = null;
+let lastForcedRefetchAt = 0;
 
 function decodeJsonPart<T>(part: string): T | null {
   try {
@@ -59,8 +62,13 @@ function decodeJsonPart<T>(part: string): T | null {
   }
 }
 
-async function fetchJwks(jwksUrl: string): Promise<Jwk[] | null> {
-  if (jwksCache && jwksCache.url === jwksUrl && Date.now() - jwksCache.fetchedAt < JWKS_TTL_MS) {
+async function fetchJwks(jwksUrl: string, force = false): Promise<Jwk[] | null> {
+  if (
+    !force &&
+    jwksCache &&
+    jwksCache.url === jwksUrl &&
+    Date.now() - jwksCache.fetchedAt < JWKS_TTL_MS
+  ) {
     return jwksCache.keys;
   }
   try {
@@ -99,8 +107,16 @@ export async function verifySupabaseToken(
     const expected = createHmac("sha256", jwtSecret).update(signedData).digest();
     valid = expected.length === signature.length && timingSafeEqual(expected, signature);
   } else if (alg === "ES256") {
-    const keys = await fetchJwks(base + "/auth/v1/.well-known/jwks.json");
-    const key = keys?.find((candidate) => typeof header.kid === "string" && candidate.kid === header.kid);
+    const jwksUrl = base + "/auth/v1/.well-known/jwks.json";
+    const findKey = (keys: Jwk[] | null) =>
+      keys?.find((candidate) => typeof header.kid === "string" && candidate.kid === header.kid);
+    let key = findKey(await fetchJwks(jwksUrl));
+    if (!key && Date.now() - lastForcedRefetchAt >= JWKS_REFETCH_MIN_MS) {
+      // Unknown kid may be a just-rotated signing key: refetch once
+      // (rate-limited) instead of rejecting valid tokens for the TTL.
+      lastForcedRefetchAt = Date.now();
+      key = findKey(await fetchJwks(jwksUrl, true));
+    }
     if (!key) return null;
     try {
       const publicKey = createPublicKey({ key, format: "jwk" });

@@ -318,9 +318,10 @@ export class BludClient {
     for (let attempt = 0; ; attempt += 1) {
       // A caller-owned signal (streaming idle/abandon control) replaces
       // the total timeout; otherwise each attempt gets timeoutMs.
+      const effectiveTimeout = options.timeoutMs ?? this.timeoutMs;
       const signal =
         options.signal ??
-        (options.timeoutMs === 0 ? undefined : AbortSignal.timeout(options.timeoutMs ?? this.timeoutMs));
+        (effectiveTimeout === 0 ? undefined : AbortSignal.timeout(effectiveTimeout));
       const response = await this.fetcher(this.baseUrl + path, {
         ...init,
         headers,
@@ -589,6 +590,12 @@ export class BludClient {
       let data: string[] = [];
 
       const dispatch = (): ReplyEvent | undefined => {
+        // Data-less events (heartbeat/truncation) carry no answer;
+        // yielding an empty delta would blank a consumer's buffer.
+        if (data.length === 0 && eventName !== "error") {
+          eventName = "";
+          return undefined;
+        }
         const event = streamEvent(eventName, data.join("\n"));
         eventName = "";
         data = [];

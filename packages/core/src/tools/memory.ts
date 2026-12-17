@@ -64,6 +64,10 @@ function tokens(value: string): Set<string> {
   return new Set(meaningful.length > 0 ? meaningful : all);
 }
 
+function literalTokens(value: string): Set<string> {
+  return new Set(value.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+}
+
 /**
  * Keyword-overlap memory search (meaningful-token intersection, newest
  * first on ties). Shared by the memory_search tool and the agent's
@@ -79,7 +83,10 @@ export function searchMemories(
 
   return memories
     .map((memory) => {
-      const memoryTokens = tokens(memory.text + " " + memory.tags.join(" "));
+      // Memory side keeps stopwords: query tokens are already
+      // stopword-filtered (or pure-stopword literal), so including
+      // them here only enables the literal search above.
+      const memoryTokens = literalTokens(memory.text + " " + memory.tags.join(" "));
       const score = [...queryTokens].filter((token) => memoryTokens.has(token)).length;
       return { memory, score };
     })

@@ -294,6 +294,17 @@ function tooMany(res: ServerResponse, retryAfterMs: number, error: string): void
   json(res, 429, { error }, { "retry-after": String(Math.max(1, Math.ceil(retryAfterMs / 1000))) });
 }
 
+/**
+ * Parse a JSON request body as an object. Malformed JSON throws
+ * SyntaxError (mapped to 400 by the top-level handler); a literal
+ * null/array/scalar body reads as {} so field validation, not a
+ * TypeError 500, answers it.
+ */
+async function readJson(req: IncomingMessage, maxBytes: number = MAX_BODY_BYTES): Promise<any> {
+  const parsed: unknown = JSON.parse(await readBody(req, maxBytes));
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+}
+
 async function readBody(req: IncomingMessage, maxBytes: number = MAX_BODY_BYTES): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -1006,7 +1017,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           if (path === "/v1/auth/register" && method === "POST") {
             let body: { email?: unknown; password?: unknown };
             try {
-              body = JSON.parse(await readBody(req)) as { email?: unknown; password?: unknown };
+              body = await readJson(req) as { email?: unknown; password?: unknown };
             } catch {
               json(res, 400, { error: "invalid JSON body" });
               return;
@@ -1075,7 +1086,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           if (path === "/v1/auth/verify" && method === "POST") {
             let body: { email?: unknown; code?: unknown };
             try {
-              body = JSON.parse(await readBody(req)) as { email?: unknown; code?: unknown };
+              body = await readJson(req) as { email?: unknown; code?: unknown };
             } catch {
               json(res, 400, { error: "invalid JSON body" });
               return;
@@ -1114,7 +1125,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           if (path === "/v1/auth/resend" && method === "POST") {
             let body: { email?: unknown };
             try {
-              body = JSON.parse(await readBody(req)) as { email?: unknown };
+              body = await readJson(req) as { email?: unknown };
             } catch {
               json(res, 400, { error: "invalid JSON body" });
               return;
@@ -1167,7 +1178,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           if (path === "/v1/auth/password-reset/request" && method === "POST") {
             let body: { email?: unknown };
             try {
-              body = JSON.parse(await readBody(req)) as { email?: unknown };
+              body = await readJson(req) as { email?: unknown };
             } catch {
               json(res, 400, { error: "invalid JSON body" });
               return;
@@ -1206,7 +1217,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           if (path === "/v1/auth/password-reset/confirm" && method === "POST") {
             let body: { email?: unknown; code?: unknown; password?: unknown };
             try {
-              body = JSON.parse(await readBody(req)) as { email?: unknown; code?: unknown; password?: unknown };
+              body = await readJson(req) as { email?: unknown; code?: unknown; password?: unknown };
             } catch {
               json(res, 400, { error: "invalid JSON body" });
               return;
@@ -1245,7 +1256,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           if (path === "/v1/auth/login" && method === "POST") {
             let body: { email?: unknown; password?: unknown };
             try {
-              body = JSON.parse(await readBody(req)) as { email?: unknown; password?: unknown };
+              body = await readJson(req) as { email?: unknown; password?: unknown };
             } catch {
               json(res, 400, { error: "invalid JSON body" });
               return;
@@ -1279,7 +1290,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           if (path === "/v1/auth/google" && method === "POST") {
             let body: { accessToken?: unknown };
             try {
-              body = JSON.parse(await readBody(req)) as { accessToken?: unknown };
+              body = await readJson(req) as { accessToken?: unknown };
             } catch {
               json(res, 400, { error: "invalid JSON body" });
               return;
@@ -1356,7 +1367,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             }
             let body: { sharing?: unknown };
             try {
-              body = JSON.parse(await readBody(req)) as { sharing?: unknown };
+              body = await readJson(req) as { sharing?: unknown };
             } catch {
               json(res, 400, { error: "invalid JSON body" });
               return;
@@ -1383,7 +1394,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             }
             let body: { currentPassword?: unknown; newPassword?: unknown };
             try {
-              body = JSON.parse(await readBody(req)) as { currentPassword?: unknown; newPassword?: unknown };
+              body = await readJson(req) as { currentPassword?: unknown; newPassword?: unknown };
             } catch {
               json(res, 400, { error: "invalid JSON body" });
               return;
@@ -1514,7 +1525,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             }
             let body: { password?: unknown; googleAccessToken?: unknown; confirmation?: unknown };
             try {
-              body = JSON.parse(await readBody(req)) as { password?: unknown; googleAccessToken?: unknown; confirmation?: unknown };
+              body = await readJson(req) as { password?: unknown; googleAccessToken?: unknown; confirmation?: unknown };
             } catch {
               json(res, 400, { error: "invalid JSON body" });
               return;
@@ -1646,7 +1657,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             }
             let body: { token?: unknown };
             try {
-              body = JSON.parse(await readBody(req)) as { token?: unknown };
+              body = await readJson(req) as { token?: unknown };
             } catch {
               json(res, 400, { error: "invalid JSON body" });
               return;
@@ -1706,7 +1717,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             }
             let body: { flowId?: unknown };
             try {
-              body = JSON.parse(await readBody(req)) as { flowId?: unknown };
+              body = await readJson(req) as { flowId?: unknown };
             } catch {
               json(res, 400, { error: "invalid JSON body" });
               return;
@@ -1824,7 +1835,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       }
 
       if (channelMatch && (method === "POST" || method === "PATCH")) {
-        const body = JSON.parse(await readBody(req)) as { enabled?: boolean };
+        const body = await readJson(req) as { enabled?: boolean };
         if (typeof body.enabled !== "boolean") {
           json(res, 400, { error: "enabled must be a boolean" });
           return;
@@ -1951,7 +1962,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       }
 
       if (path === "/v1/sessions" && method === "POST") {
-        const body = JSON.parse(await readBody(req)) as { channel?: string; externalId?: string; skills?: string[] };
+        const body = await readJson(req) as { channel?: string; externalId?: string; skills?: string[] };
         if (typeof body.channel !== "string") {
           json(res, 400, { error: "channel is required" });
           return;
@@ -2021,7 +2032,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
         let body: { title?: unknown; pinned?: unknown; archived?: unknown; projectId?: unknown };
         try {
-          body = JSON.parse(await readBody(req)) as typeof body;
+          body = await readJson(req) as typeof body;
         } catch {
           json(res, 400, { error: "invalid JSON body" });
           return;
@@ -2250,7 +2261,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
         let body: { messageIndex?: unknown; text?: unknown };
         try {
-          body = JSON.parse(await readBody(req)) as typeof body;
+          body = await readJson(req) as typeof body;
         } catch {
           json(res, 400, { error: "invalid JSON body" });
           return;
@@ -2367,7 +2378,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         let body: { name?: unknown; mime?: unknown; dataBase64?: unknown };
         try {
           // 4MB file ≈ 5.6MB base64 + JSON overhead.
-          body = JSON.parse(await readBody(req, 8 * 1024 * 1024)) as typeof body;
+          body = await readJson(req, 8 * 1024 * 1024) as typeof body;
         } catch (error) {
           const tooLarge = error instanceof Error && error.message === "request body too large";
           json(res, tooLarge ? 413 : 400, { error: tooLarge ? "upload too large" : "invalid JSON body" });
@@ -2514,7 +2525,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       if (path === "/v1/projects" && method === "POST") {
         let body: { name?: unknown; instructions?: unknown };
         try {
-          body = JSON.parse(await readBody(req)) as typeof body;
+          body = await readJson(req) as typeof body;
         } catch {
           json(res, 400, { error: "invalid JSON body" });
           return;
@@ -2559,7 +2570,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
         let body: { name?: unknown; instructions?: unknown };
         try {
-          body = JSON.parse(await readBody(req)) as typeof body;
+          body = await readJson(req) as typeof body;
         } catch {
           json(res, 400, { error: "invalid JSON body" });
           return;
@@ -2606,7 +2617,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       if (path === "/v1/account/settings" && method === "PUT") {
         let body: { customInstructions?: unknown; persona?: unknown; showTools?: unknown };
         try {
-          body = JSON.parse(await readBody(req)) as typeof body;
+          body = await readJson(req) as typeof body;
         } catch {
           json(res, 400, { error: "invalid JSON body" });
           return;
@@ -2678,7 +2689,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
         let body: { text?: unknown };
         try {
-          body = JSON.parse(await readBody(req)) as typeof body;
+          body = await readJson(req) as typeof body;
         } catch {
           json(res, 400, { error: "invalid JSON body" });
           return;
@@ -2845,7 +2856,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       if (path === "/v1/push/subscribe" && method === "POST") {
         let body: { endpoint?: unknown; keys?: unknown };
         try {
-          body = JSON.parse(await readBody(req)) as typeof body;
+          body = await readJson(req) as typeof body;
         } catch {
           json(res, 400, { error: "invalid JSON body" });
           return;
@@ -2880,7 +2891,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         let endpoint = url.searchParams.get("endpoint") ?? "";
         if (!endpoint) {
           try {
-            const body = JSON.parse(await readBody(req)) as { endpoint?: unknown };
+            const body = await readJson(req) as { endpoint?: unknown };
             if (typeof body.endpoint === "string") endpoint = body.endpoint;
           } catch {
             /* no body: handled below */
@@ -2920,7 +2931,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       }
 
       if (path === "/v1/data" && method === "DELETE") {
-        const body = JSON.parse(await readBody(req)) as { confirmation?: string };
+        const body = await readJson(req) as { confirmation?: string };
         if (body.confirmation !== DELETE_ALL_CONFIRMATION) {
           json(res, 400, { error: "confirmation must be " + DELETE_ALL_CONFIRMATION });
           return;
@@ -2954,7 +2965,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       const messageMatch = /^\/v1\/sessions\/([A-Za-z0-9_-]+)\/messages$/.exec(path);
       if (messageMatch && method === "POST") {
         const sessionId = messageMatch[1] as string;
-        const body = JSON.parse(await readBody(req)) as { text?: string };
+        const body = await readJson(req) as { text?: string };
         const session = await agent.getSession(sessionId);
         if (!session || !sessionVisible(who, session)) {
           json(res, 404, { error: "unknown session" });
@@ -3135,7 +3146,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           projectId?: unknown;
         };
         try {
-          body = JSON.parse(await readBody(req)) as typeof body;
+          body = await readJson(req) as typeof body;
         } catch {
           json(res, 400, { error: "invalid JSON body" });
           return;
@@ -3290,7 +3301,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       }
 
       if (path === "/v1/jobs" && method === "POST") {
-        const body = JSON.parse(await readBody(req)) as { name?: string; expression?: string; prompt?: string };
+        const body = await readJson(req) as { name?: string; expression?: string; prompt?: string };
         if (typeof body.expression !== "string" || typeof body.prompt !== "string") {
           json(res, 400, { error: "expression and prompt are required" });
           return;
@@ -3562,6 +3573,14 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       deps.log("request failed: " + method + " " + path + ": " + message);
       if (res.headersSent) {
         res.end();
+        return;
+      }
+      if (error instanceof SyntaxError) {
+        json(res, 400, { error: "invalid json" });
+        return;
+      }
+      if (message === "request body too large") {
+        json(res, 413, { error: "request body too large" });
         return;
       }
       // Detail goes to the log above, never to the caller: error

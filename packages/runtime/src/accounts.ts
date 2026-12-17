@@ -239,8 +239,8 @@ export class Accounts {
   /** Create a fresh 6-digit code for an unverified account; null code on cooldown. */
   startVerification(email: string): StartVerificationResult {
     const row = this.db
-      .prepare("SELECT id, email_verified, verify_sent_at FROM accounts WHERE email = ?")
-      .get(email) as unknown as { id: string; email_verified: number; verify_sent_at: string | null } | undefined;
+      .prepare("SELECT id, email, email_verified, verify_sent_at FROM accounts WHERE email = ?")
+      .get(email) as unknown as { id: string; email: string; email_verified: number; verify_sent_at: string | null } | undefined;
     if (!row) return { ok: false, reason: "unknown" };
     if (row.email_verified) return { ok: false, reason: "verified" };
     if (row.verify_sent_at && Date.now() - Date.parse(row.verify_sent_at) < CODE_RESEND_COOLDOWN_MS) {
@@ -253,7 +253,7 @@ export class Accounts {
         "UPDATE accounts SET verify_code_hash = ?, verify_expires_at = ?, verify_sent_at = ?, verify_attempts = 0 WHERE id = ?"
       )
       .run(
-        codeHash(randomBytes(16).toString("hex"), email, code),
+        codeHash(randomBytes(16).toString("hex"), row.email, code),
         new Date(now.getTime() + CODE_TTL_MS).toISOString(),
         now.toISOString(),
         row.id
@@ -516,8 +516,8 @@ export class Accounts {
    */
   startPasswordReset(email: string): string | null {
     const row = this.db
-      .prepare("SELECT id, reset_sent_at FROM accounts WHERE email = ?")
-      .get(email) as { id: string; reset_sent_at: string | null } | undefined;
+      .prepare("SELECT id, email, reset_sent_at FROM accounts WHERE email = ?")
+      .get(email) as { id: string; email: string; reset_sent_at: string | null } | undefined;
     if (!row) return null;
     if (row.reset_sent_at && Date.now() - Date.parse(row.reset_sent_at) < CODE_RESEND_COOLDOWN_MS) {
       return null;
@@ -527,7 +527,7 @@ export class Accounts {
     this.db
       .prepare("UPDATE accounts SET reset_code_hash = ?, reset_expires_at = ?, reset_sent_at = ?, reset_attempts = 0 WHERE id = ?")
       .run(
-        codeHash(randomBytes(16).toString("hex"), email, code),
+        codeHash(randomBytes(16).toString("hex"), row.email, code),
         new Date(now.getTime() + CODE_TTL_MS).toISOString(),
         now.toISOString(),
         row.id

@@ -128,22 +128,41 @@ class SlowModel implements ModelProvider {
 
 test("webhook ack-first: 200 before the turn runs, reply after drain", async () => {
   const sent: { replyTo: string; text: string }[] = [];
+  // Gated model: the turn cannot complete until released, so the ack
+  // returning at all (within a generous deadline) proves ack-first —
+  // no wall-clock race against a loaded CI runner.
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const gated: ModelProvider = {
+    name: "gated-fake",
+    async complete(input) {
+      await gate;
+      const last = [...input.messages].reverse().find((entry) => entry.role === "user");
+      return { content: "echo: " + (last?.content ?? ""), toolCalls: [] };
+    }
+  };
   const h = await harness({
-    provider: new SlowModel(400),
+    provider: gated,
     adapters: new Map([["slack", fakeAdapter(sent)]])
   });
   try {
-    const started = Date.now();
-    const response = await postWebhook(h, [message()]);
-    const elapsed = Date.now() - started;
+    const response = await Promise.race([
+      postWebhook(h, [message()]),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("ack blocked on the turn")), 5000)
+      )
+    ]);
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { accepted: 1, dropped: 0, duplicates: 0 });
-    assert.ok(elapsed < 300, "ack took " + elapsed + "ms, turn should not block it");
     assert.equal(sent.length, 0);
+    release();
     await h.server.drainWebhooks();
     assert.equal(sent.length, 1);
     assert.match(sent[0]?.text ?? "", /echo: hello/);
   } finally {
+    release();
     await h.close();
   }
 });

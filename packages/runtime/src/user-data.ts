@@ -252,8 +252,8 @@ function pdfStreamText(content: string): string[] {
       if (!parsed) break;
       // Only keep strings actually shown: followed (after optional
       // array closers/numbers) by Tj, TJ, ' or ".
-      const tail = content.slice(parsed.next, parsed.next + 40);
-      if (/^\s*(?:\]|\d|[-. ])*\s*(Tj|TJ|'|")/.test(tail) || /^\s*\]/.test(tail)) {
+      const tail = content.slice(parsed.next, parsed.next + 200);
+      if (/^\s*(?:\]|\d|[-. ]|\([^)]*\))*\s*(Tj|TJ|'|")/.test(tail) || /^\s*\]/.test(tail)) {
         if (parsed.text.trim().length > 0) out.push(parsed.text);
       }
       i = parsed.next;

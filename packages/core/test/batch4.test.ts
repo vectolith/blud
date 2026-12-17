@@ -132,14 +132,25 @@ test("concurrent turns on one session serialize without losing history", async (
 });
 
 test("turns on different sessions run in parallel", async () => {
+  // Deterministic barrier, not a timing window: each completion waits
+  // until both are inside (or a generous deadline), so a loaded CI
+  // runner scheduling one turn late cannot fake serialization.
   let active = 0;
   let maxActive = 0;
+  let release!: () => void;
+  const bothInside = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const slow: ModelProvider = {
     name: "slow",
     async complete() {
       active += 1;
       maxActive = Math.max(maxActive, active);
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      if (active === 2) release();
+      await Promise.race([
+        bothInside,
+        new Promise((resolve) => setTimeout(resolve, 5000))
+      ]);
       active -= 1;
       return { content: "ok", toolCalls: [] };
     }

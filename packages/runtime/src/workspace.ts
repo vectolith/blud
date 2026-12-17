@@ -26,7 +26,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
-import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { createConnection, createServer as createNetServer, isIP } from "node:net";
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -287,7 +287,9 @@ export class WorkspaceApi {
     if (!cookieHeader) return undefined;
     const match = new RegExp("(?:^|;\\s*)" + PREVIEW_COOKIE + "=([^;]+)").exec(cookieHeader);
     if (!match) return undefined;
-    const [payload, sig] = (match[1] ?? "").split(".");
+    const parts = (match[1] ?? "").split(".");
+    if (parts.length !== 2) return undefined;
+    const [payload, sig] = parts as [string, string];
     if (!payload || !sig) return undefined;
     const expected = createHmac("sha256", this.previewKey()).update(payload).digest("base64url");
     const a = Buffer.from(sig);
@@ -532,7 +534,7 @@ export class WorkspaceApi {
       if (children.length > 0) {
         throw new HttpError(409, "directory is not empty — pass recursive=1 to delete it and its contents");
       }
-      await rm(target, { recursive: false });
+      await rmdir(target);
     } else {
       // rm on a symlink removes the link, never its target.
       await rm(target, { recursive: info.isDirectory(), force: false });

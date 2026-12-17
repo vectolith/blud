@@ -43,6 +43,7 @@ function scrubbedEnv(cwd: string, extra?: Record<string, string | undefined>): R
     const value = process.env[name];
     if (value) env[name] = value;
   }
+  // Windows-only env allowlist (uncovered on Linux CI/dev).
   if (process.platform === "win32") {
     for (const name of ["SystemRoot", "windir", "ComSpec", "PATHEXT"]) {
       const value = process.env[name];
@@ -76,6 +77,7 @@ function killProcessTree(child: ReturnType<typeof spawn>): void {
     return;
   }
 
+  // Windows process-tree kill (uncovered on Linux CI/dev).
   if (process.platform === "win32") {
     let fallbackStarted = false;
     const fallback = () => child.kill("SIGKILL");
@@ -162,13 +164,31 @@ export function execCommand(command: string, options: ExecOptions): Promise<Exec
       // A missing TMPDIR only breaks tools that need it; the spawn below
       // reports the real problem if cwd itself is unusable.
     }
-    const child = spawn(wrapped.file, wrapped.args, {
-      cwd: wrapped.workspaceDir,
-      detached: process.platform !== "win32",
-      windowsVerbatimArguments: process.platform === "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-      env
-    });
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(wrapped.file, wrapped.args, {
+        cwd: wrapped.workspaceDir,
+        detached: process.platform !== "win32",
+        windowsVerbatimArguments: process.platform === "win32",
+        stdio: ["ignore", "pipe", "pipe"],
+        env
+      });
+    } catch (error) {
+      // spawn throws synchronously for some bad-cwd cases (ENOTDIR)
+      // instead of emitting "error"; report it as a failed result,
+      // never as a rejection callers don't expect.
+      resolve({
+        code: null,
+        signal: null,
+        stdout: "",
+        stderr: "spawn error: " + (error instanceof Error ? error.message : String(error)),
+        durationMs: Date.now() - startedAt,
+        timedOut: false,
+        aborted: false,
+        truncated: false
+      });
+      return;
+    }
 
     const out = { text: "", bytes: 0, truncated: false };
     const err = { text: "", bytes: 0, truncated: false };
