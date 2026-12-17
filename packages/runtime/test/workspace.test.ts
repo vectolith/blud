@@ -356,7 +356,10 @@ test("workspace terminal: NDJSON streaming, cwd, timeout, abort kills the comman
     assert.equal(status, 200);
     assert.equal(events[0]?.type, "meta");
     assert.equal(events[0]?.cwd, "sub");
-    assert.equal(events[0]?.network, false);
+    // Network is withheld only inside a working jail; without one
+    // (e.g. CI runners where bubblewrap is unavailable/restricted)
+    // meta honestly reports network:true instead of claiming isolation.
+    assert.equal(events[0]?.network, events[0]?.jailed ? false : true);
     assert.match(stdoutOf(events), /one\nin-sub/);
     assert.ok(events.some((event) => event.type === "stderr" && String(event.data).includes("two")));
     const exit = events.at(-1);
