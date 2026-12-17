@@ -43,13 +43,21 @@ export function parseSkillMarkdown(path: string, text: string): MarkdownSkill {
   };
 }
 
-export async function readSkillDirectory(dir: string): Promise<MarkdownSkill[]> {
+export async function readSkillDirectory(
+  dir: string,
+  log: (message: string) => void = (m) => console.error(m)
+): Promise<MarkdownSkill[]> {
   const entries = await readdir(dir).catch(() => [] as string[]);
   const skills: MarkdownSkill[] = [];
   for (const entry of entries.sort()) {
     if (!entry.endsWith(".md")) continue;
     const path = join(dir, entry);
-    skills.push(parseSkillMarkdown(path, await readFile(path, "utf8")));
+    try {
+      skills.push(parseSkillMarkdown(path, await readFile(path, "utf8")));
+    } catch (error) {
+      // One malformed skill file must not crash startup; skip it loudly.
+      log("skills: skipping malformed skill file " + path + ": " + String(error));
+    }
   }
   return skills;
 }
@@ -64,11 +72,15 @@ export function fromMarkdown(skill: MarkdownSkill): SkillDefinition {
     description: skill.description,
     instructions: skill.body,
     functions: [],
-    loadWhen: skill.loadWhen
+    loadWhen: skill.loadWhen,
+    tools: skill.tools
   };
 }
 
 /** Convenience: read every .md skill in a directory into a registry. */
-export async function loadMarkdownSkills(dir: string): Promise<SkillDefinition[]> {
-  return (await readSkillDirectory(dir)).map(fromMarkdown);
+export async function loadMarkdownSkills(
+  dir: string,
+  log?: (message: string) => void
+): Promise<SkillDefinition[]> {
+  return (await readSkillDirectory(dir, log)).map(fromMarkdown);
 }

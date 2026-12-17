@@ -2,14 +2,20 @@ import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { loadConfig } from "@blud/core/config.js";
+import { assertBootConfig, loadConfig } from "@blud/core/config.js";
 import { FileStore, type Store } from "@blud/core/store.js";
 import { SqliteStore } from "@blud/core/store_sqlite.js";
 import { SkillRegistry } from "@blud/skills";
 import { ToolError, ToolRegistry, stringArg } from "@blud/core/tools.js";
 import { Scheduler } from "@blud/core/scheduler.js";
 import { Agent } from "@blud/core/agent.js";
-import { EchoModel, OpenAICompatibleModel, type ModelProvider } from "@blud/core/model.js";
+import {
+  CostMeter,
+  EchoModel,
+  OpenAICompatibleModel,
+  type ModelProvider,
+  type PriceBook
+} from "@blud/core/model.js";
 import { newId, nowIso } from "@blud/core/ids.js";
 import { ChannelRegistry } from "./channel-registry.js";
 import { buildAdapters } from "@blud/transports/adapters.js";
@@ -93,22 +99,28 @@ async function main(): Promise<void> {
   }
 
   const config = loadConfig();
+  assertBootConfig(config);
   const log = (message: string) => console.log("[" + new Date().toISOString() + "] " + message);
 
   await mkdir(config.workspaceDir, { recursive: true });
   await mkdir(config.dataDir, { recursive: true });
   const store: Store =
-    config.store.kind === "file" ? new FileStore(join(config.dataDir, "store")) : new SqliteStore(config.store.path);
+    config.store.kind === "file"
+      ? new FileStore(join(config.dataDir, "store"))
+      : new SqliteStore(config.store.path, log);
   await store.init();
 
-  const skills = await SkillRegistry.fromDirectory(join(root, "skills"));
+  const skills = await SkillRegistry.fromDirectory(join(root, "skills"), [], log);
   const tools = new ToolRegistry();
   registerComputerTools(tools);
   registerMemoryTools(tools);
   registerSkillTools(tools, skills);
   registerGitHubTools(tools);
 
-  const scheduler = new Scheduler({ onError: (id, error) => log("scheduler " + id + " failed: " + String(error)) });
+  const scheduler = new Scheduler({
+    onError: (id, error) => log("scheduler " + id + " failed: " + String(error)),
+    ...(config.timeZone ? { timeZone: config.timeZone } : {})
+  });
 
   // One connections store shared with the server, so cron turns resolve
   // the job owner's GitHub token from the same place sign-in writes to.
@@ -145,7 +157,9 @@ async function main(): Promise<void> {
         enabled: true,
         createdAt: nowIso()
       };
-      scheduler.schedule(job.id, expression, () => runCronJob(cronDeps, job.id));
+      scheduler.schedule(job.id, expression, () => runCronJob(cronDeps, job.id), {
+        skipCurrentMinute: true
+      });
       await store.put(JOBS, job);
       return { jobId: job.id, expression };
     }
@@ -158,11 +172,45 @@ async function main(): Promise<void> {
           baseUrl: config.model.baseUrl,
           apiKey: config.model.apiKey,
               model: config.model.model,
-              maxTokens: config.model.maxTokens,
-              timeoutMs: config.model.timeoutMs
-            });
+          maxTokens: config.model.maxTokens,
+          timeoutMs: config.model.timeoutMs,
+          firstByteTimeoutMs: config.model.firstByteTimeoutMs
+        });
 
-  const agent = new Agent({ config, store, tools, provider, skills });
+  // Process-wide usage/cost totals, surfaced on /healthz and at
+  // shutdown. Prices are optional operator config (USD per million
+  // tokens); without them the meter still counts tokens and calls.
+  const price = (name: string): number | undefined => {
+    const raw = (process.env[name] ?? "").trim();
+    if (!raw) return undefined;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < 0) throw new Error(name + " must be a non-negative number");
+    return value;
+  };
+  const inputPrice = price("BLUD_MODEL_PRICE_INPUT_PER_MILLION");
+  const outputPrice = price("BLUD_MODEL_PRICE_OUTPUT_PER_MILLION");
+  const cachedPrice = price("BLUD_MODEL_PRICE_CACHED_PER_MILLION");
+  const prices: PriceBook | undefined =
+    inputPrice !== undefined && outputPrice !== undefined
+      ? {
+          inputPerMillion: inputPrice,
+          outputPerMillion: outputPrice,
+          ...(cachedPrice !== undefined ? { cachedPerMillion: cachedPrice } : {})
+        }
+      : undefined;
+  const meter = new CostMeter(prices);
+  const agent = new Agent({ config, store, tools, provider, skills, meter });
+
+  // Skill front-matter declares the tools its instructions rely on;
+  // warn at startup when a declaration names a tool that does not exist.
+  for (const declared of skills.allDeclaredTools()) {
+    if (!tools.get(declared.tool)) {
+      log(
+        "warning: skill " + declared.skill + " declares unknown tool " + declared.tool +
+          " (its instructions may not work as written)"
+      );
+    }
+  }
   const cronDeps: CronJobDeps = {
     store,
     agent,
@@ -176,7 +224,11 @@ async function main(): Promise<void> {
   for (const job of await store.list<JobRecord>(JOBS)) {
     if (!job.enabled) continue;
     try {
-      scheduler.schedule(job.id, job.expression, () => runCronJob(cronDeps, job.id));
+      scheduler.schedule(job.id, job.expression, () => runCronJob(cronDeps, job.id), {
+        // Restart inside the firing minute must not double-fire a job
+        // that already ran; missed minutes are never caught up.
+        ...(job.lastRunAt ? { lastRunAt: job.lastRunAt } : {})
+      });
     } catch (error) {
       log("skipping invalid cron job " + job.id + ": " + String(error));
     }
@@ -209,7 +261,10 @@ async function main(): Promise<void> {
     webhookDedupe,
     rateLimiter,
     turnGate,
-    health: () => (socketTransport ? { slackSocket: socketTransport.health() } : {})
+    health: () => ({
+      ...(socketTransport ? { slackSocket: socketTransport.health() } : {}),
+      modelUsage: meter.summary()
+    })
   });
 
   // Any sender may talk on a channel with no allowlist (in their own
@@ -348,6 +403,7 @@ async function main(): Promise<void> {
 
   const shutdown = (signal: string) => {
     log("shutting down on " + signal);
+    log("model usage: " + JSON.stringify(meter.summary()));
     if (pumpTimer) clearInterval(pumpTimer);
     socketTransport?.close();
     scheduler.stop();

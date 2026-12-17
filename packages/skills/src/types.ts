@@ -27,6 +27,14 @@ export interface SkillDefinition {
   functions: SkillFunctionDef[];
   /** "always", "on-request", or a free-form hint for the router. */
   loadWhen: SkillLoadWhen;
+  /**
+   * Runtime tools this skill's instructions rely on (markdown
+   * front-matter `tools:`). Declared, validated at startup against the
+   * tool registry, and shown in the catalog — activation does not
+   * restrict the offered tool set, because a turn may legitimately
+   * need tools beyond its active skills.
+   */
+  tools?: string[];
 }
 
 /** What listSkills() returns: enough to route, nothing more. */
@@ -40,4 +48,5 @@ export interface LoadedSkill {
   name: string;
   instructions: string;
   functions: SkillFunctionDef[];
+  tools: string[];
 }

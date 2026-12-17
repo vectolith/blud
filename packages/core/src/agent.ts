@@ -1,7 +1,19 @@
 import type { Config } from "./config.js";
 import type { Store } from "./store.js";
 import type { ToolContext, ToolRegistry } from "./tools.js";
-import type { ChatMessage, CostMeter, ModelProvider, StreamingModelProvider, ToolCall, ToolSpec } from "./model.js";
+import {
+  estimateTokens,
+  normalizeCompletion,
+  type ChatMessage,
+  type Completion,
+  type CostMeter,
+  type ModelProvider,
+  type StreamingModelProvider,
+  type ToolCall,
+  type ToolSpec,
+  type Usage
+} from "./model.js";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { SkillRegistry } from "@blud/skills";
@@ -32,9 +44,17 @@ export type AgentEvent =
   | { type: "turn_start"; sessionId: string }
   | { type: "message"; sessionId: string; message: ChatMessage }
   | { type: "tool_call"; sessionId: string; id: string; name: string; arguments: string }
-  | { type: "tool_result"; sessionId: string; id: string; name: string; ok: boolean; result: string }
+  // delta text is CUMULATIVE (the whole visible answer so far), matching
+  // the web console and SDK contract; callers replace, not append.
   | { type: "delta"; sessionId: string; text: string }
-  | { type: "turn_end"; sessionId: string; steps: number; usage?: { inputTokens: number; outputTokens: number } }
+  | { type: "tool_result"; sessionId: string; id: string; name: string; ok: boolean; result: string }
+  | {
+      type: "turn_end";
+      sessionId: string;
+      steps: number;
+      usage?: { inputTokens: number; outputTokens: number };
+      finishReason?: string;
+    }
   | { type: "error"; sessionId: string; message: string };
 
 export interface AgentDeps {
@@ -48,30 +68,273 @@ export interface AgentDeps {
 }
 
 const TOOL_RESULT_CAP = 8000;
+const SUMMARY_CAP_CHARS = 3000;
 
-function normalizeToolArgs(raw: string): string {
+/**
+ * Tools that only read. A successful call to anything else clears the
+ * dedupe cache, because state may have changed under a repeated read
+ * (fs_read after fs_write must see the new file, not the cached one).
+ */
+const READ_ONLY_TOOLS = new Set([
+  "fs_read",
+  "fs_list",
+  "memory_search",
+  "recall",
+  "github_whoami",
+  "github_list_repos",
+  "github_search_repos",
+  "github_list_issues",
+  "github_get_issue",
+  "github_list_pull_requests"
+]);
+
+/** Canonical JSON for dedupe comparison: key order and whitespace vanish. */
+function canonicalArgs(raw: string): string {
   if (!raw.trim()) return "{}";
   try {
-    return JSON.stringify(JSON.parse(raw));
+    const parsed = JSON.parse(raw) as unknown;
+    const sort = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(sort);
+      if (value && typeof value === "object") {
+        return Object.fromEntries(
+          Object.entries(value as Record<string, unknown>)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([key, entry]) => [key, sort(entry)])
+        );
+      }
+      return value;
+    };
+    return JSON.stringify(sort(parsed));
   } catch {
     return raw.trim();
   }
 }
 
+/** Cap a tool result keeping head AND tail: stderr's end is often the point. */
 function cap(text: string, limit: number): string {
-  return text.length <= limit ? text : text.slice(0, limit) + "\n[truncated " + (text.length - limit) + " chars]";
+  if (text.length <= limit) return text;
+  const head = Math.floor(limit * 0.7);
+  const tail = limit - head;
+  return (
+    text.slice(0, head) +
+    "\n[truncated " + (text.length - limit) + " chars]\n" +
+    text.slice(text.length - tail)
+  );
 }
+
+function messageTokens(message: ChatMessage): number {
+  let tokens = estimateTokens(message.content ?? "") + 4;
+  for (const call of message.toolCalls ?? []) {
+    tokens += estimateTokens(call.name + call.arguments) + 4;
+  }
+  return tokens;
+}
+
+function historyTokens(messages: ChatMessage[]): number {
+  return messages.reduce((sum, message) => sum + messageTokens(message), 0);
+}
+
+/**
+ * Repair a stored history into one a provider will accept:
+ * - orphaned tool messages (no matching assistant call) are dropped;
+ * - assistant tool calls without results get a synthesized error
+ *   result, preserving the step instead of wedging the session;
+ * - duplicated tool-call ids are renamed, with results matched to
+ *   calls in order;
+ * - non-string content/arguments and nameless calls are normalized.
+ * A session poisoned by a crash mid-step recovers on its next turn.
+ */
+export function sanitizeHistory(messages: ChatMessage[]): ChatMessage[] {
+  const out: ChatMessage[] = [];
+  // Calls from the most recent assistant message still awaiting results,
+  // in order, keyed by their original id.
+  let pending: { originalId: string; id: string; name: string }[] = [];
+
+  const flushPending = () => {
+    for (const call of pending) {
+      out.push({
+        role: "tool",
+        content: "tool result was not recorded (the turn was interrupted); treat this call as failed",
+        toolCallId: call.id,
+        name: call.name
+      });
+    }
+    pending = [];
+  };
+
+  const usedIds = new Set<string>();
+  for (const raw of messages) {
+    const message = raw as ChatMessage;
+    if (!message || typeof message !== "object") continue;
+    const content =
+      typeof message.content === "string" ? message.content : message.content == null ? "" : String(message.content);
+
+    if (message.role === "tool") {
+      const index = pending.findIndex((call) => call.originalId === message.toolCallId);
+      if (index === -1) continue; // Orphan: drop.
+      const [call] = pending.splice(index, 1) as [{ originalId: string; id: string; name: string }];
+      out.push({ role: "tool", content, toolCallId: call.id, name: message.name ?? call.name });
+      continue;
+    }
+
+    // Any non-tool message closes the previous step.
+    flushPending();
+
+    if (message.role === "assistant" && message.toolCalls && message.toolCalls.length > 0) {
+      const normalized = normalizeCompletion({ content, toolCalls: message.toolCalls });
+      const calls: ToolCall[] = [];
+      for (const call of normalized.toolCalls) {
+        let id = call.id;
+        if (usedIds.has(id)) {
+          let suffix = 2;
+          while (usedIds.has(id + "_" + suffix)) suffix += 1;
+          id = id + "_" + suffix;
+        }
+        usedIds.add(id);
+        calls.push({ ...call, id });
+        pending.push({ originalId: call.id, id, name: call.name });
+      }
+      out.push(
+        calls.length > 0
+          ? { role: "assistant", content: normalized.content, toolCalls: calls }
+          : { role: "assistant", content: normalized.content }
+      );
+      continue;
+    }
+
+    if (message.role === "system" || message.role === "user" || message.role === "assistant") {
+      out.push({ role: message.role, content });
+    }
+    // Unknown roles are dropped.
+  }
+  flushPending();
+  return out;
+}
+
+function summarize(older: ChatMessage[]): string {
+  const requests = older
+    .filter((message) => message.role === "user")
+    .slice(-8)
+    .map((message) => "- " + message.content.replace(/\s+/g, " ").slice(0, 160));
+  const decisions = older
+    .filter((message) => message.role === "assistant" && message.content.trim().length > 0)
+    .slice(-4)
+    .map((message) => "- " + message.content.replace(/\s+/g, " ").slice(0, 160));
+  const tools = [...new Set(older.filter((m) => m.role === "tool").map((m) => m.name ?? "tool"))];
+  const prior = older
+    .filter((message) => message.role === "system" && message.content.startsWith("Earlier in this conversation"))
+    .map((message) => message.content)
+    .join("\n")
+    .slice(0, 1000);
+  const summary = [
+    "Earlier in this conversation (compacted from " + older.length + " messages):",
+    prior ? "Previous summary:\n" + prior : "",
+    requests.length > 0 ? "Recent requests:\n" + requests.join("\n") : "No earlier requests recorded.",
+    decisions.length > 0 ? "Recent answers/decisions:\n" + decisions.join("\n") : "",
+    tools.length > 0 ? "Tools already used: " + tools.join(", ") + "." : ""
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return summary.length <= SUMMARY_CAP_CHARS
+    ? summary
+    : summary.slice(0, SUMMARY_CAP_CHARS) + "\n[summary truncated]";
+}
+
+/**
+ * Fold older messages into one bounded summary so system + history fit
+ * the token budget and the message cap. The recent window is chosen by
+ * tokens (newest first), never splits a tool step, and the summary is
+ * capped, so compaction output is bounded no matter how long the
+ * conversation runs.
+ */
+export function compactHistory(
+  messages: ChatMessage[],
+  options: { tokenBudget: number; maxMessages: number; systemTokens?: number }
+): ChatMessage[] {
+  const systemTokens = options.systemTokens ?? 0;
+  const historyBudget = Math.max(0, options.tokenBudget - systemTokens);
+  if (messages.length <= options.maxMessages && historyTokens(messages) <= historyBudget) {
+    return messages;
+  }
+
+  // Reserve room for the summary itself.
+  const summaryReserve = estimateTokens("x".repeat(SUMMARY_CAP_CHARS));
+  const windowBudget = Math.max(0, historyBudget - summaryReserve);
+
+  let start = messages.length;
+  let windowTokens = 0;
+  while (start > 0) {
+    const candidate = messages[start - 1] as ChatMessage;
+    const tokens = messageTokens(candidate);
+    if (messages.length - (start - 1) > options.maxMessages) break;
+    if (windowTokens + tokens > windowBudget && start < messages.length) break;
+    windowTokens += tokens;
+    start -= 1;
+  }
+  // Never start the window mid tool-step: back up to the assistant
+  // message that made the calls, or drop the orphaned results.
+  while (start > 0 && start < messages.length && messages[start]?.role === "tool") {
+    start -= 1;
+  }
+  let window = messages.slice(start);
+  if (window.length > 0 && window[0]?.role === "tool") {
+    window = sanitizeHistory(window);
+  }
+  const older = messages.slice(0, messages.length - window.length);
+  if (older.length === 0) return window;
+  return [{ role: "system", content: summarize(older) }, ...window];
+}
+
+const CONTEXT_OVERFLOW =
+  /context.{0,30}(length|window|limit)|maximum context|too many tokens|token limit|prompt is too long|input is too long/i;
 
 export class Agent {
   private readonly deps: AgentDeps;
+  /** Per-key async mutex chains (session turns, sessionFor creation). */
+  private readonly locks = new Map<string, Promise<unknown>>();
+  private readonly heldLocks = new AsyncLocalStorage<Set<string>>();
 
   constructor(deps: AgentDeps) {
     this.deps = deps;
   }
 
-  async listSessions(): Promise<SessionRecord[]> {
+  /**
+   * Serialize fn under a key; different keys run in parallel. A tool
+   * that (transitively) re-enters the same key would deadlock, so that
+   * is detected via AsyncLocalStorage and refused loudly instead.
+   * (schedule_create does not run the agent inline — it only registers
+   * a cron entry — and cron runs use fresh sessions, so no legitimate
+   * path re-enters a session lock.)
+   */
+  private async withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const held = this.heldLocks.getStore();
+    if (held?.has(key)) {
+      throw new Error("reentrant turn on locked session " + key + " refused (would deadlock)");
+    }
+    const previous = this.locks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chained = previous.then(() => mine);
+    this.locks.set(key, chained);
+    await previous.catch(() => undefined);
+    try {
+      const nextHeld = new Set(held ?? []);
+      nextHeld.add(key);
+      return await this.heldLocks.run(nextHeld, fn);
+    } finally {
+      release();
+      if (this.locks.get(key) === chained) this.locks.delete(key);
+    }
+  }
+
+  async listSessions(options: { limit?: number; offset?: number } = {}): Promise<SessionRecord[]> {
     const sessions = await this.deps.store.list<SessionRecord>(SESSIONS);
-    return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+    const end = options.limit === undefined ? undefined : offset + Math.max(0, Math.trunc(options.limit));
+    return sessions.slice(offset, end);
   }
 
   async getSession(id: string): Promise<SessionRecord | undefined> {
@@ -101,7 +364,10 @@ export class Agent {
    * Resolve the session bound to a channel thread, creating it on first
    * contact. Ownership is part of the match: an account session is never
    * reused for an operator/channel turn with the same channel + externalId,
-   * and vice versa.
+   * and vice versa. Lookup-then-create is atomic under a lock keyed by
+   * channel + externalId + owner, so two first messages for one thread
+   * cannot create two sessions. Lookup uses the store's session index
+   * when available instead of parsing every history.
    */
   async sessionFor(
     channel: string,
@@ -109,15 +375,25 @@ export class Agent {
     skills: string[] = [],
     accountId?: string
   ): Promise<SessionRecord> {
-    const sessions = await this.deps.store.list<SessionRecord>(SESSIONS);
-    const existing = sessions.find(
-      (session) =>
-        session.channel === channel &&
-        session.externalId === externalId &&
-        (session.accountId ?? undefined) === (accountId ?? undefined)
-    );
-    if (existing) return existing;
-    return this.createSession(channel, externalId, skills, accountId);
+    const key =
+      "sessionFor:" + JSON.stringify([channel, externalId ?? null, accountId ?? null]);
+    return this.withLock(key, async () => {
+      const lookup = { channel, externalId, accountId };
+      let existing: SessionRecord | undefined;
+      if (this.deps.store.findSession) {
+        existing = await this.deps.store.findSession<SessionRecord>(lookup);
+      } else {
+        const sessions = await this.deps.store.list<SessionRecord>(SESSIONS);
+        existing = sessions.find(
+          (session) =>
+            session.channel === channel &&
+            session.externalId === externalId &&
+            (session.accountId ?? undefined) === (accountId ?? undefined)
+        );
+      }
+      if (existing) return existing;
+      return this.createSession(channel, externalId, skills, accountId);
+    });
   }
 
   /**
@@ -137,10 +413,12 @@ export class Agent {
 
   systemPrompt(session: SessionRecord, specs: ToolSpec[] = this.deps.tools.specs()): string {
     const config = this.deps.config;
+    // Stable prefix first (identity, workspace, skills, tools) so the
+    // provider's prefix/KV cache survives across steps and turns; the
+    // timestamp goes last, where its churn costs nothing.
     const parts = [
       config.agent.identity,
       "",
-      "Current time (UTC): " + nowIso(),
       "Workspace directory: " + this.workspaceDirFor(session.accountId),
       "Session channel: " + session.channel,
       "",
@@ -148,58 +426,66 @@ export class Agent {
       this.deps.skills.catalog()
     ];
 
-    if (session.skills.length > 0) {
-      const activation = this.deps.skills.activation(session.skills);
+    const activeSkills = [...new Set([...this.deps.skills.alwaysLoaded(), ...session.skills])];
+    if (activeSkills.length > 0) {
+      const activation = this.deps.skills.activation(activeSkills);
       if (activation.length > 0) parts.push("", "Active skill instructions:", activation);
     }
 
     if (specs.length === 0) {
-      parts.push("", "No tools are available for this request. Answer from what you already know.");
+      parts.push(
+        "",
+        "No tools are available for this request. Do not attempt to call tools or write tool-call syntax. Answer from what you already know."
+      );
     } else {
       parts.push(
         "",
         "Tools you can call. Call them yourself whenever the user's request needs one - the user will describe what they want in plain words, not by tool name, and you must never write a tool name or tool-call syntax in a reply:",
         ...specs.map((spec) => "- " + spec.name + ": " + spec.description.split("\n")[0].slice(0, 200)),
         "",
-        "Rules: if the user asks for something a tool above does (for example \"list my repos\" or \"what are my GitHub repos\"), call that tool directly instead of asking how. Call each tool at most once per request with the same arguments; when you already have a tool result, use it and give the user a normal plain-text answer."
+        "Rules: if the user asks for something a tool above does (for example \"list my repos\" or \"what are my GitHub repos\"), call that tool directly instead of asking how. Repeating an identical successful call returns its cached result; if a call failed, fix the problem before retrying it. When you have the results you need, give the user a normal plain-text answer."
       );
     }
+    parts.push("", "Current time (UTC): " + nowIso());
     return parts.join("\n");
   }
 
+  private context(session: SessionRecord, specs?: ToolSpec[], tokenBudget?: number): ChatMessage[] {
+    const system = this.systemPrompt(session, specs);
+    const history = compactHistory(sanitizeHistory(session.messages), {
+      tokenBudget: tokenBudget ?? this.deps.config.agent.maxContextTokens,
+      maxMessages: this.deps.config.agent.maxContextMessages,
+      systemTokens: estimateTokens(system)
+    });
+    return [{ role: "system", content: system }, ...history];
+  }
+
   /**
-   * Older turns are folded into one summary message instead of being dropped:
-   * a tool call whose result was cut off leaves a dangling tool message, which
-   * the provider rejects, and a summary keeps what the user already decided.
+   * Bound the STORED history, not just the sent context: past twice the
+   * context budget (or 4x the message cap) the stored transcript is
+   * replaced by summary + recent window, so session rows cannot grow
+   * without bound. Recent history stays intact for the UI.
    */
-  private compact(messages: ChatMessage[], keep: number): ChatMessage[] {
-    if (messages.length <= keep) return messages;
-    const cut = messages.length - keep;
-    const older = messages.slice(0, cut);
-    const asks = older
-      .filter((message) => message.role === "user")
-      .map((message) => "- " + message.content.replace(/\s+/g, " ").slice(0, 160));
-    const tools = older.filter((message) => message.role === "tool").map((message) => message.name ?? "tool");
-    const summary = [
-      "Earlier in this conversation (compacted from " + older.length + " messages):",
-      asks.length > 0 ? "Requests so far:\n" + asks.join("\n") : "No earlier requests recorded.",
-      tools.length > 0 ? "Tools already used: " + [...new Set(tools)].join(", ") + "." : ""
-    ]
-      .filter(Boolean)
-      .join("\n");
-
-    let rest = messages.slice(cut);
-    // Never start the kept window mid tool-call: a tool message needs its call.
-    while (rest.length > 0 && rest[0].role === "tool") rest = rest.slice(1);
-    return [{ role: "system", content: summary }, ...rest];
+  private pruneStored(session: SessionRecord): void {
+    const budget = this.deps.config.agent.maxContextTokens;
+    const maxMessages = this.deps.config.agent.maxContextMessages;
+    if (
+      session.messages.length <= maxMessages * 4 &&
+      historyTokens(session.messages) <= budget * 2
+    ) {
+      return;
+    }
+    session.messages = compactHistory(sanitizeHistory(session.messages), {
+      tokenBudget: budget * 2,
+      maxMessages: maxMessages * 4
+    });
   }
 
-  private context(session: SessionRecord, specs?: ToolSpec[]): ChatMessage[] {
-    const limit = this.deps.config.agent.maxContextMessages;
-    const history = this.compact(session.messages, limit);
-    return [{ role: "system", content: this.systemPrompt(session, specs) }, ...history];
-  }
-
+  /**
+   * Run one turn. Turns on the same session are serialized (different
+   * sessions run in parallel), so concurrent turns can neither lose
+   * nor interleave history. Unknown sessions throw, as before.
+   */
   async run(
     sessionId: string,
     text: string,
@@ -211,76 +497,188 @@ export class Agent {
       excludeTools?: string[];
     } = {}
   ): Promise<AgentEvent[]> {
+    return this.withLock("session:" + sessionId, () => this.runTurn(sessionId, text, emit, options));
+  }
+
+  private async runTurn(
+    sessionId: string,
+    text: string,
+    emit: (event: AgentEvent) => void,
+    options: {
+      signal?: AbortSignal;
+      connectionToken?: (provider: string) => Promise<string | undefined>;
+      excludeTools?: string[];
+    }
+  ): Promise<AgentEvent[]> {
     const session = await this.getSession(sessionId);
     if (!session) throw new Error("unknown session: " + sessionId);
 
     const events: AgentEvent[] = [];
     const send = (event: AgentEvent) => {
       events.push(event);
-      emit(event);
-    };
-
-    const userMessage: ChatMessage = { role: "user", content: text };
-    session.messages.push(userMessage);
-    send({ type: "message", sessionId, message: userMessage });
-    send({ type: "turn_start", sessionId });
-
-    const workspaceDir = this.workspaceDirFor(session.accountId);
-    await mkdir(workspaceDir, { recursive: true });
-    const ctx: ToolContext = {
-      workspaceDir,
-      store: this.deps.store,
-      config: this.deps.config,
-      sessionId,
-      ...(session.accountId ? { accountId: session.accountId } : {}),
-      signal: options.signal,
-      ...(options.connectionToken ? { connectionToken: options.connectionToken } : {})
-    };
-
-    // GitHub tools are only offered when this account has GitHub connected,
-    // so the model never tries to call a connection that does not exist.
-    let githubConnected = false;
-    if (options.connectionToken) {
       try {
-        githubConnected = Boolean(await options.connectionToken("github"));
+        emit(event);
       } catch {
-        githubConnected = false;
+        // A dead consumer (closed SSE socket) must not poison the turn.
       }
+    };
+
+    // Whole-turn deadline, combined with the caller's signal and handed
+    // to both the provider and the tools (exec is killed on abort).
+    const deadline = new AbortController();
+    const turnTimeoutMs = this.deps.config.agent.turnTimeoutMs;
+    let deadlineTimer: NodeJS.Timeout | undefined;
+    if (turnTimeoutMs > 0) {
+      deadlineTimer = setTimeout(() => {
+        deadline.abort(new Error("turn timed out after " + turnTimeoutMs + "ms"));
+      }, turnTimeoutMs);
+      deadlineTimer.unref?.();
     }
-    const excluded = new Set(options.excludeTools ?? []);
-    const specs = this.deps.tools
-      .specs()
-      .filter((spec) => !excluded.has(spec.name))
-      .filter((spec) => !spec.name.startsWith("github_") || githubConnected);
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, deadline.signal])
+      : deadline.signal;
 
-    // A tool already called in this turn is not called again: a repeat gets a
-    // "you already have the result" reply, and the next step is sent without
-    // tools so the model has to answer in plain text instead of looping.
-    const seenCalls = new Map<string, string>();
-    let toolsDisabled = false;
-
-    let steps = 0;
-    try {
-      for (; steps < this.deps.config.agent.maxSteps; steps += 1) {
-        const request = {
-          messages: this.context(session, specs),
-          tools: toolsDisabled ? [] : specs,
-          signal: options.signal
+    const usageTotal: Usage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0 };
+    let sawUsage = false;
+    const accountUsage = (completion: Completion, requestMessages: ChatMessage[]) => {
+      let usage = completion.usage;
+      if (!usage) {
+        usage = {
+          inputTokens: estimateTokens(JSON.stringify(requestMessages)),
+          outputTokens:
+            estimateTokens(completion.content) +
+            completion.toolCalls.reduce((sum, call) => sum + estimateTokens(call.arguments), 0),
+          estimated: true
         };
-        const streaming = this.deps.provider as Partial<StreamingModelProvider>;
-        const completion =
-          typeof streaming.completeStreaming === "function"
-            ? await streaming.completeStreaming(request, (text) => send({ type: "delta", sessionId, text }))
-            : await this.deps.provider.complete(request);
-        this.deps.meter?.add(completion.usage);
+      }
+      sawUsage = true;
+      usageTotal.inputTokens += usage.inputTokens;
+      usageTotal.outputTokens += usage.outputTokens;
+      usageTotal.cachedTokens = (usageTotal.cachedTokens ?? 0) + (usage.cachedTokens ?? 0);
+      if (usage.estimated) usageTotal.estimated = true;
+      this.deps.meter?.add(usage);
+    };
+
+    try {
+      const userMessage: ChatMessage = { role: "user", content: text };
+      session.messages.push(userMessage);
+      // Crash-safe order: the user message is durable before the first
+      // model call, so an acked message is never lost to a crash.
+      await this.persist(session);
+      send({ type: "message", sessionId, message: userMessage });
+      send({ type: "turn_start", sessionId });
+
+      const workspaceDir = this.workspaceDirFor(session.accountId);
+      await mkdir(workspaceDir, { recursive: true });
+      const ctx: ToolContext = {
+        workspaceDir,
+        store: this.deps.store,
+        config: this.deps.config,
+        sessionId,
+        ...(session.accountId ? { accountId: session.accountId } : {}),
+        signal,
+        ...(options.connectionToken ? { connectionToken: options.connectionToken } : {})
+      };
+
+      // GitHub tools are only offered when this account has GitHub connected,
+      // so the model never tries to call a connection that does not exist.
+      let githubConnected = false;
+      if (options.connectionToken) {
+        try {
+          githubConnected = Boolean(await options.connectionToken("github"));
+        } catch {
+          githubConnected = false;
+        }
+      }
+      const excluded = new Set(options.excludeTools ?? []);
+      const specs = this.deps.tools
+        .specs()
+        .filter((spec) => !excluded.has(spec.name))
+        .filter((spec) => !spec.name.startsWith("github_") || githubConnected);
+
+      // Dedupe: only identical SUCCESSFUL calls are served from cache,
+      // with the cached result actually returned. Failed calls may be
+      // retried. Any successful non-read-only call clears the cache.
+      // A second repeat of the same call disables tools for the next
+      // step (with a prompt that says so) to break small-model loops.
+      const seenCalls = new Map<string, { text: string; repeats: number }>();
+      let toolsDisabled = false;
+
+      const completeStep = async (stepSpecs: ToolSpec[]): Promise<Completion> => {
+        let deltaEmitted = false;
+        const attempt = async (tokenBudget?: number): Promise<Completion> => {
+          const messages = this.context(session, stepSpecs, tokenBudget);
+          const request = { messages, tools: stepSpecs, signal };
+          const streaming = this.deps.provider as Partial<StreamingModelProvider>;
+          const raw =
+            typeof streaming.completeStreaming === "function"
+              ? await streaming.completeStreaming(request, (deltaText) => {
+                  deltaEmitted = true;
+                  send({ type: "delta", sessionId, text: deltaText });
+                })
+              : await this.deps.provider.complete(request);
+          const completion = normalizeCompletion(raw);
+          accountUsage(completion, messages);
+          return completion;
+        };
+        try {
+          return await attempt();
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          // Provider says the prompt is too long: shrink the budget and
+          // retry once, unless text already reached the user.
+          if (!deltaEmitted && CONTEXT_OVERFLOW.test(message)) {
+            return attempt(Math.floor(this.deps.config.agent.maxContextTokens / 2));
+          }
+          throw error;
+        }
+      };
+
+      const finish = async (
+        content: string,
+        steps: number,
+        finishReason?: string
+      ): Promise<AgentEvent[]> => {
+        let finalContent = content;
+        if (finishReason === "length") {
+          finalContent += "\n\n[Reply truncated: the model hit its output limit.]";
+        } else if (finishReason === "content_filter") {
+          finalContent += "\n\n[Reply cut short by the provider's content filter.]";
+        }
+        const assistant: ChatMessage = { role: "assistant", content: finalContent };
+        session.messages.push(assistant);
+        send({ type: "message", sessionId, message: assistant });
+        await this.persist(session);
+        send({
+          type: "turn_end",
+          sessionId,
+          steps,
+          ...(sawUsage
+            ? { usage: { inputTokens: usageTotal.inputTokens, outputTokens: usageTotal.outputTokens } }
+            : {}),
+          ...(finishReason ? { finishReason } : {})
+        });
+        return events;
+      };
+
+      // A provider that only listens for the abort EVENT misses an
+      // abort that landed before it was called, so check the signal
+      // state around every step as well.
+      const throwIfAborted = () => {
+        if (signal.aborted) {
+          throw signal.reason instanceof Error ? signal.reason : new Error("aborted");
+        }
+      };
+
+      let steps = 0;
+      for (; steps < this.deps.config.agent.maxSteps; steps += 1) {
+        throwIfAborted();
+        const stepSpecs = toolsDisabled ? [] : specs;
+        const completion = await completeStep(stepSpecs);
+        throwIfAborted();
 
         if (completion.toolCalls.length === 0) {
-          const assistant: ChatMessage = { role: "assistant", content: completion.content };
-          session.messages.push(assistant);
-          send({ type: "message", sessionId, message: assistant });
-          await this.persist(session);
-          send({ type: "turn_end", sessionId, steps: steps + 1, usage: completion.usage });
-          return events;
+          return await finish(completion.content, steps + 1, completion.finishReason);
         }
 
         const assistant: ChatMessage = {
@@ -289,26 +687,36 @@ export class Agent {
           toolCalls: completion.toolCalls
         };
         session.messages.push(assistant);
+        // The tool-call step is durable before any tool runs, so a
+        // crash after a side effect still records that it was asked.
+        await this.persist(session);
         send({ type: "message", sessionId, message: assistant });
 
-        let repeated = false;
         for (const call of completion.toolCalls) {
-          const key = call.name + "|" + normalizeToolArgs(call.arguments);
-          const previous = seenCalls.get(key);
-          if (previous !== undefined) {
-            repeated = true;
-            const already = "You already called " + call.name + " with these arguments in this turn. Its result is above; do not call it again. Answer the user in plain text.";
-            send({ type: "tool_call", sessionId, id: call.id, name: call.name, arguments: call.arguments });
-            send({ type: "tool_result", sessionId, id: call.id, name: call.name, ok: true, result: already });
-            session.messages.push({ role: "tool", content: already, toolCallId: call.id, name: call.name });
-            continue;
-          }
+          throwIfAborted();
+          const key = call.name + "|" + canonicalArgs(call.arguments);
+          const cached = seenCalls.get(key);
           send({ type: "tool_call", sessionId, id: call.id, name: call.name, arguments: call.arguments });
-          // Withheld tools stay withheld even if the model names one anyway.
-          const outcome = excluded.has(call.name)
-            ? { ok: false, text: "tool " + call.name + " is not available in this conversation" }
-            : await this.invokeTool(call, ctx);
-          seenCalls.set(key, outcome.text);
+
+          let outcome: { ok: boolean; text: string };
+          if (cached) {
+            cached.repeats += 1;
+            if (cached.repeats >= 2) toolsDisabled = true;
+            outcome = {
+              ok: true,
+              text:
+                "[cached result: identical successful call earlier in this turn]\n" + cached.text
+            };
+          } else {
+            // Withheld tools stay withheld even if the model names one anyway.
+            outcome = excluded.has(call.name)
+              ? { ok: false, text: "tool " + call.name + " is not available in this conversation" }
+              : await this.invokeTool(call, ctx);
+            if (outcome.ok) {
+              if (!READ_ONLY_TOOLS.has(call.name)) seenCalls.clear();
+              seenCalls.set(key, { text: outcome.text, repeats: 0 });
+            }
+          }
           send({
             type: "tool_result",
             sessionId,
@@ -323,35 +731,50 @@ export class Agent {
             toolCallId: call.id,
             name: call.name
           });
+          // Each result is durable as it lands.
+          await this.persist(session);
         }
-        // On a repeat, or as soon as the same step already had a repeated
-        // call, the next completion goes out without tools so it must answer.
-        if (repeated) toolsDisabled = true;
-        await this.persist(session);
       }
 
-      const notice: ChatMessage = {
-        role: "assistant",
-        content: "(stopped after " + this.deps.config.agent.maxSteps + " tool steps to avoid a loop)"
-      };
-      session.messages.push(notice);
-      send({ type: "message", sessionId, message: notice });
-      await this.persist(session);
-      send({ type: "turn_end", sessionId, steps });
-      return events;
+      // Step budget exhausted: one final no-tools completion to
+      // synthesize an answer from the results already gathered,
+      // instead of a canned notice. Fall back to the notice only if
+      // that completion fails or comes back empty.
+      try {
+        const synthesis = await completeStep([]);
+        if (synthesis.content.trim().length > 0) {
+          return await finish(synthesis.content, steps + 1, synthesis.finishReason);
+        }
+      } catch {
+        // Fall through to the notice; the turn's work is already stored.
+      }
+      return await finish(
+        "(stopped after " + this.deps.config.agent.maxSteps + " tool steps to avoid a loop)",
+        steps
+      );
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message =
+        signal.aborted && deadline.signal.aborted
+          ? "turn timed out after " + turnTimeoutMs + "ms"
+          : error instanceof Error
+            ? error.message
+            : String(error);
       send({ type: "error", sessionId, message });
-      await this.persist(session);
+      // Best-effort: a failing store must not throw out of run() and
+      // mask the error (or a reply already generated).
+      await this.persist(session).catch(() => undefined);
       return events;
+    } finally {
+      if (deadlineTimer) clearTimeout(deadlineTimer);
     }
   }
 
   private async invokeTool(call: ToolCall, ctx: ToolContext): Promise<{ ok: boolean; text: string }> {
     let args: Record<string, unknown> = {};
-    if (call.arguments.trim().length > 0) {
+    const rawArgs = typeof call.arguments === "string" ? call.arguments : "";
+    if (rawArgs.trim().length > 0) {
       try {
-        const parsed = JSON.parse(call.arguments) as unknown;
+        const parsed = JSON.parse(rawArgs) as unknown;
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
           args = parsed as Record<string, unknown>;
         } else {
@@ -364,7 +787,7 @@ export class Agent {
 
     try {
       const result = await this.deps.tools.call(call.name, args, ctx);
-      const text = typeof result === "string" ? result : JSON.stringify(result);
+      const text = typeof result === "string" ? result : JSON.stringify(result) ?? "";
       return { ok: true, text: cap(text, TOOL_RESULT_CAP) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -373,6 +796,7 @@ export class Agent {
   }
 
   private async persist(session: SessionRecord): Promise<void> {
+    this.pruneStored(session);
     session.updatedAt = nowIso();
     await this.deps.store.put(SESSIONS, session);
   }

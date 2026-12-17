@@ -500,6 +500,12 @@ test("concurrent turns per account are capped; SSE disconnect aborts the turn", 
   const slow: ModelProvider = {
     name: "slow",
     complete(request) {
+      // An abort that landed before the provider was called is visible
+      // in the signal state even though no abort event will fire.
+      if (request.signal?.aborted) {
+        aborted = true;
+        return Promise.reject(new Error("aborted"));
+      }
       return new Promise((resolve, reject) => {
         const timer = setTimeout(
           () => resolve({ content: "slow reply", toolCalls: [] }),
@@ -545,11 +551,28 @@ test("concurrent turns per account are capped; SSE disconnect aborts the turn", 
     assert.equal(stream.status, 200);
     controller.abort();
     await stream.text().catch(() => "");
+    // The abort may land before the provider is even called (the agent
+    // checks signal state around each step), in which case the provider
+    // never sees an abort event. Either way the turn must stop: wait
+    // past the provider's 400ms reply and assert it never landed.
     const deadline = Date.now() + 3000;
     while (!aborted && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 25));
+      const sessions = await h.agent.listSessions();
+      const last = sessions[0];
+      if (last && last.messages.some((m) => m.role === "user" && m.content === "hi again")) break;
     }
-    assert.equal(aborted, true);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const sessions = await h.agent.listSessions();
+    const disconnected = sessions.find((session) =>
+      session.messages.some((m) => m.role === "user" && m.content === "hi again")
+    );
+    assert.ok(disconnected);
+    assert.equal(
+      disconnected.messages.some((m) => m.role === "assistant"),
+      false,
+      "disconnected turn must not record a reply"
+    );
   } finally {
     await h.close();
   }

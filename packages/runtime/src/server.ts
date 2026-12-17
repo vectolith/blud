@@ -113,7 +113,15 @@ export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void
   const job = await deps.store.get<JobRecord>(JOBS, jobId);
   if (!job || !job.enabled) return;
   deps.log("cron firing " + job.name + " (" + job.expression + ")");
-  const session = await deps.agent.sessionFor("cron", job.id, ["computer", "scheduling"], job.accountId);
+  // Fresh session per run, as skills/scheduling.md promises: the prompt
+  // stands alone, with no memory of previous runs (durable memories and
+  // the workspace still carry over). Owner-scoped like the job.
+  const session = await deps.agent.createSession(
+    "cron",
+    job.id + ":" + nowIso(),
+    ["computer", "scheduling"],
+    job.accountId
+  );
   const connectionToken =
     job.accountId && deps.connectionTokenForAccount
       ? deps.connectionTokenForAccount(job.accountId)
@@ -1021,6 +1029,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
         for (const entry of scheduler.list()) scheduler.unschedule(entry.id);
         for (const table of EXPORT_TABLES) await store.drop(table);
+        // Physically erase: checkpoint + VACUUM (SQLite) / compaction
+        // (file) so deleted bytes do not linger in freelist/WAL pages.
+        await store.vacuum?.().catch((error) => deps.log("vacuum after delete-all failed: " + String(error)));
         json(res, 200, { removed: true, tables: EXPORT_TABLES });
         return;
       }
@@ -1280,7 +1291,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           createdAt: nowIso()
         };
         try {
-          scheduler.schedule(job.id, job.expression, () => runCronJob(cronDeps, job.id));
+          scheduler.schedule(job.id, job.expression, () => runCronJob(cronDeps, job.id), {
+            skipCurrentMinute: true
+          });
         } catch (error) {
           json(res, 400, { error: "invalid cron expression: " + (error as Error).message });
           return;

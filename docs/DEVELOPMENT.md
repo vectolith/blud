@@ -233,23 +233,61 @@ inside a run (stash('key', value)) is persisted per conversation and readable on
 Nothing under it but Node.
 
 Store. SQLite by default (BLUD_DB_PATH, else <dataDir>/blud.db), WAL mode,
-synchronous=NORMAL, one entities table with the row as JSON. BLUD_STORE=file keeps the
-append-only JSONL store for a read-mostly box. No server, no connection string: the
-database is a file next to the workspace.
+synchronous=NORMAL, one entities table with the row as JSON plus a lookup_key
+index for channel-thread session resolution (backfilled on init). Corrupt rows
+are quarantined (skipped and logged), compaction is VACUUM-only, and
+DELETE /v1/data checkpoints + vacuums so deleted bytes leave the file.
+BLUD_STORE=file keeps the append-only JSONL store: per-table write queue,
+torn-tail repair on load, fsynced compaction (startup when mostly dead, then
+every 500 appends). Values are copied in and out of both backends. No server,
+no connection string: the database is a file next to the workspace.
 
 Model. One OpenAI-compatible client for every provider. Streaming over SSE with tool
-calls stitched from index deltas, retries that honour Retry-After for 429 and 5xx, a
-per-attempt timeout, reasoning blocks stripped before anything reaches a message or the
-history, and a CostMeter that totals tokens and dollars for the process.
+calls stitched from fragments (unindexed fragments never merge), retries that honour
+Retry-After (seconds or HTTP-date) for 429/5xx/network failures — including a
+streaming request that fails before any delta is emitted — separate first-byte
+(BLUD_MODEL_FIRST_BYTE_TIMEOUT_MS) and idle (BLUD_MODEL_TIMEOUT_MS) timeouts, and
+error payloads / empty choices surfaced as errors instead of blank replies.
+Completions are normalized at the boundary (string arguments, unique non-empty
+call ids). Leading reasoning blocks are stripped; mid-reply think blocks are
+content. Delta events are cumulative (whole visible answer so far), matching
+the console and SDK. A CostMeter totals tokens/calls (and dollars when
+BLUD_MODEL_PRICE_* are set) across all steps, exposed on /healthz as modelUsage.
+finishReason length/content_filter appends a truncation notice to the reply.
 
-Context. A session over maxContextMessages is compacted, not truncated: older turns
-become one summary message listing what was asked and which tools ran, and the kept
-window never starts on a tool message whose call was cut.
+Context. Token-budget compaction (BLUD_MAX_CONTEXT_TOKENS, default 24000;
+BLUD_MAX_CONTEXT_MESSAGES remains a secondary cap): older turns become one
+bounded summary (recent requests, recent answers/decisions, tools used), the
+kept window is chosen by tokens and never splits a tool step, and stored
+history is pruned to summary + window past twice the budget so session rows
+stay bounded. A provider context-length error retries once at half budget.
+History is sanitized before every send — orphaned tool messages dropped,
+missing tool results synthesized as errors — so a crash-poisoned session
+recovers instead of failing forever.
+
+Turns. One turn per session at a time (per-session lock; different sessions
+run in parallel), crash-safe persistence (user message before the first model
+call, tool-call step before tools run, each result as it lands), a whole-turn
+deadline (BLUD_TURN_TIMEOUT_MS) whose abort reaches provider and tools, and
+dedupe of identical successful tool calls only (cached result returned;
+failed calls retryable; any mutating call clears the cache). Exhausting
+BLUD_MAX_STEPS makes one final no-tools synthesis attempt.
+
+Cron. Full validation at creation (all fields, ranges, steps, JAN/MON names;
+day-of-week 7 = Sunday inside ranges/steps), evaluated in BLUD_TZ when set
+(else server local; DST skipped times never fire, repeated times fire once).
+No catch-up for missed minutes, no fire in the creation minute, restart in
+the firing minute does not double-fire (lastRunAt). Each run is a fresh,
+owner-scoped session.
 
 Skills. Markdown skills in skills/, front matter for routing, body for instructions.
 Only the loaded skills' functions are bound into the sandbox, so a skill is the unit of
 capability rather than a prompt fragment. run_code is the code path; call_skill_function
-is the JSON path for small models.
+is the JSON path for small models. load-when: always skills are activated on every
+turn. Front-matter tools: declarations are validated against the registry at
+startup (unknown names warn); activation does not restrict the offered tools.
+A malformed skill file is skipped with a log line, never a startup crash.
+Stash is capped per value (256KB) and per session (1MB).
 
 Delivery. splitMessage splits long replies on paragraph, line, then word boundaries,
 closes and reopens a code fence it has to break (inside the limit), never splits a

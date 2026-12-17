@@ -7,6 +7,8 @@ export interface FetchOptions {
   method?: "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
   headers?: Record<string, string>;
   body?: string;
+  /** Caller abort (turn deadline / disconnect), combined with the timeout. */
+  signal?: AbortSignal;
 }
 
 export interface FetchResult {
@@ -175,6 +177,9 @@ export async function fetchLimited(url: string, options: FetchOptions): Promise<
   }
 
   const controller = new AbortController();
+  const onCallerAbort = () => controller.abort(options.signal?.reason);
+  if (options.signal?.aborted) onCallerAbort();
+  else options.signal?.addEventListener("abort", onCallerAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), options.timeoutMs);
   timer.unref?.();
 
@@ -252,5 +257,6 @@ export async function fetchLimited(url: string, options: FetchOptions): Promise<
     }
   } finally {
     clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onCallerAbort);
   }
 }

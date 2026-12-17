@@ -1,6 +1,6 @@
 import { runInSandbox } from "@blud/computer/sandbox.js";
 import type { SkillCallContext, SkillRegistry } from "@blud/skills";
-import { numberArg, stringArg, type ToolContext, type ToolRegistry } from "../tools.js";
+import { numberArg, stringArg, ToolError, type ToolContext, type ToolRegistry } from "../tools.js";
 
 const STATE = "session_state";
 
@@ -16,10 +16,41 @@ function stateId(sessionId: string, key: string): string {
   return sessionId + ":" + key;
 }
 
+/** Stash bounds: one value, and the whole session's scratch space. */
+export const STASH_VALUE_MAX_BYTES = 256 * 1024;
+export const STASH_SESSION_MAX_BYTES = 1024 * 1024;
+const STASH_KEY_MAX_CHARS = 200;
+
+function serializedBytes(value: unknown): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(value) ?? "null", "utf8");
+  } catch {
+    throw new ToolError("stash value must be JSON-serializable");
+  }
+}
+
 /** Session-scoped scratch: a skill can park a big result and read it next turn. */
 export function skillState(store: ToolContext["store"], sessionId: string) {
   return {
     async stash(key: string, value: unknown): Promise<void> {
+      if (key.length === 0 || key.length > STASH_KEY_MAX_CHARS) {
+        throw new ToolError("stash key must be 1-" + STASH_KEY_MAX_CHARS + " characters");
+      }
+      const bytes = serializedBytes(value);
+      if (bytes > STASH_VALUE_MAX_BYTES) {
+        throw new ToolError(
+          "stash value is " + bytes + " bytes; the per-value cap is " + STASH_VALUE_MAX_BYTES
+        );
+      }
+      const existing = await store.list<StateRecord>(STATE);
+      const sessionBytes = existing
+        .filter((record) => record.sessionId === sessionId && record.key !== key)
+        .reduce((sum, record) => sum + serializedBytes(record.value), 0);
+      if (sessionBytes + bytes > STASH_SESSION_MAX_BYTES) {
+        throw new ToolError(
+          "stash session cap exceeded (" + STASH_SESSION_MAX_BYTES + " bytes); recall or overwrite a key first"
+        );
+      }
       await store.put<StateRecord>(STATE, {
         id: stateId(sessionId, key),
         sessionId,
@@ -33,6 +64,14 @@ export function skillState(store: ToolContext["store"], sessionId: string) {
       return record?.value;
     }
   };
+}
+
+function skillNamesArg(args: Record<string, unknown>): string[] | undefined {
+  if (args.skills === undefined) return undefined;
+  if (!Array.isArray(args.skills) || args.skills.some((name) => typeof name !== "string")) {
+    throw new ToolError("argument skills must be an array of strings");
+  }
+  return args.skills as string[];
 }
 
 async function sessionSkillNames(ctx: ToolContext, explicit?: string[]): Promise<string[]> {
@@ -65,7 +104,7 @@ export function registerSkillTools(registry: ToolRegistry, skills: SkillRegistry
       required: ["code"]
     },
     async run(args, ctx) {
-      const names = await sessionSkillNames(ctx, Array.isArray(args.skills) ? (args.skills as string[]) : undefined);
+      const names = await sessionSkillNames(ctx, skillNamesArg(args));
       const sessionId = ctx.sessionId ?? "ad-hoc";
       const state = skillState(ctx.store, sessionId);
       const callCtx: SkillCallContext = {
@@ -88,7 +127,8 @@ export function registerSkillTools(registry: ToolRegistry, skills: SkillRegistry
         functions: globals,
         cwd: ctx.workspaceDir,
         timeoutMs: Math.min(Math.max(numberArg(args, "timeout_ms", ctx.config.exec.timeoutMs), 1), 120000),
-        maxBytes: ctx.config.exec.maxBytes
+        maxBytes: ctx.config.exec.maxBytes,
+        signal: ctx.signal
       });
       return {
         ok: result.ok,
@@ -115,7 +155,7 @@ export function registerSkillTools(registry: ToolRegistry, skills: SkillRegistry
       required: ["name"]
     },
     async run(args, ctx) {
-      const names = await sessionSkillNames(ctx, Array.isArray(args.skills) ? (args.skills as string[]) : undefined);
+      const names = await sessionSkillNames(ctx, skillNamesArg(args));
       const sessionId = ctx.sessionId ?? "ad-hoc";
       const state = skillState(ctx.store, sessionId);
       const fnName = stringArg(args, "name");
@@ -125,9 +165,15 @@ export function registerSkillTools(registry: ToolRegistry, skills: SkillRegistry
         stash: state.stash,
         recall: state.recall
       });
+      if (
+        args.arguments !== undefined &&
+        (!args.arguments || typeof args.arguments !== "object" || Array.isArray(args.arguments))
+      ) {
+        throw new ToolError("argument arguments must be an object");
+      }
       const fn = globals[fnName];
       if (!fn) throw new Error("no function " + fnName + " in skills " + (names.join(", ") || "(none)"));
-      const payload = args.arguments && typeof args.arguments === "object" ? (args.arguments as Record<string, unknown>) : {};
+      const payload = (args.arguments as Record<string, unknown> | undefined) ?? {};
       return await fn(payload);
     }
   });

@@ -87,7 +87,7 @@ for (const [name, makeFixture] of [["file", fileFixture], ["sqlite", sqliteFixtu
       }
     });
 
-    it("rejects missing or empty text and gives duplicate text distinct ids", async () => {
+    it("rejects missing or empty text and dedupes exact duplicate saves", async () => {
       const fixture = await makeFixture();
       try {
         const registry = tools();
@@ -100,8 +100,12 @@ for (const [name, makeFixture] of [["file", fileFixture], ["sqlite", sqliteFixtu
           (error: unknown) => error instanceof ToolError
         );
         const first = (await registry.call("memory_save", { text: "same" }, context(fixture.store, "session"))) as { id: string };
-        const second = (await registry.call("memory_save", { text: "same" }, context(fixture.store, "session"))) as { id: string };
-        assert.notEqual(first.id, second.id);
+        const second = (await registry.call("memory_save", { text: "  same  " }, context(fixture.store, "session"))) as {
+          id: string;
+          duplicate?: boolean;
+        };
+        assert.equal(first.id, second.id);
+        assert.equal(second.duplicate, true);
       } finally {
         await fixture.cleanup();
       }

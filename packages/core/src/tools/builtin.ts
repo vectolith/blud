@@ -29,12 +29,14 @@ export function registerComputerTools(registry: ToolRegistry): void {
       const result = await execCommand(command, {
         cwd: ctx.workspaceDir,
         timeoutMs,
-        maxBytes: ctx.config.exec.maxBytes
+        maxBytes: ctx.config.exec.maxBytes,
+        signal: ctx.signal
       });
       return {
         code: result.code,
         signal: result.signal,
         timedOut: result.timedOut,
+        aborted: result.aborted ?? false,
         truncated: result.truncated,
         durationMs: result.durationMs,
         stdout: result.stdout,
@@ -120,7 +122,8 @@ export function registerComputerTools(registry: ToolRegistry): void {
         maxBytes: ctx.config.fetch.maxBytes,
         method: method as (typeof methods)[number],
         headers,
-        body: args.body as string | undefined
+        body: args.body as string | undefined,
+        signal: ctx.signal
       });
       return {
         url: result.url,

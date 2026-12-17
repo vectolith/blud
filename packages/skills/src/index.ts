@@ -40,12 +40,38 @@ export class SkillRegistry {
     return this;
   }
 
-  /** Registry from a directory of markdown skills, plus any code skills. */
-  static async fromDirectory(dir: string, extra: SkillDefinition[] = []): Promise<SkillRegistry> {
+  /**
+   * Registry from a directory of markdown skills, plus any code skills.
+   * Malformed or duplicate markdown skills are skipped with a log line
+   * rather than crashing startup; code skills still throw on error.
+   */
+  static async fromDirectory(
+    dir: string,
+    extra: SkillDefinition[] = [],
+    log: (message: string) => void = (m) => console.error(m)
+  ): Promise<SkillRegistry> {
     const registry = new SkillRegistry();
-    for (const definition of await loadMarkdownSkills(dir)) registry.register(definition);
+    for (const definition of await loadMarkdownSkills(dir, log)) {
+      try {
+        registry.register(definition);
+      } catch (error) {
+        log("skills: skipping skill " + definition.name + ": " + String(error));
+      }
+    }
     for (const definition of extra) registry.register(definition);
     return registry;
+  }
+
+  /** Tools declared by a skill's front-matter, or [] when undeclared. */
+  declaredTools(name: string): string[] {
+    return this.skills.get(name)?.tools ?? [];
+  }
+
+  /** Every declared tool across skills, for startup validation. */
+  allDeclaredTools(): { skill: string; tool: string }[] {
+    return [...this.skills.values()].flatMap((skill) =>
+      (skill.tools ?? []).map((tool) => ({ skill: skill.name, tool }))
+    );
   }
 
   /** Routing view: name, description and loadWhen only. */
@@ -61,7 +87,12 @@ export class SkillRegistry {
     for (const name of names) {
       const skill = this.skills.get(name);
       if (!skill) continue;
-      loaded.push({ name: skill.name, instructions: skill.instructions, functions: skill.functions });
+      loaded.push({
+        name: skill.name,
+        instructions: skill.instructions,
+        functions: skill.functions,
+        tools: skill.tools ?? []
+      });
     }
     return loaded;
   }

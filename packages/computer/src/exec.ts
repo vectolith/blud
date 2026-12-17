@@ -12,6 +12,8 @@ export interface ExecOptions {
    * decision by the caller, never an implicit leak of runtime secrets.
    */
   env?: Record<string, string | undefined>;
+  /** Aborting kills the whole process tree, like the timeout does. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -54,6 +56,8 @@ export interface ExecResult {
   durationMs: number;
   timedOut: boolean;
   truncated: boolean;
+  /** True when options.signal aborted the command. */
+  aborted?: boolean;
 }
 
 function killProcessTree(child: ReturnType<typeof spawn>): void {
@@ -146,6 +150,13 @@ export function execCommand(command: string, options: ExecOptions): Promise<Exec
     const err = { text: "", bytes: 0, truncated: false };
     let settled = false;
     let timedOut = false;
+    let aborted = false;
+    const onAbort = () => {
+      aborted = true;
+      killProcessTree(child);
+    };
+    if (options.signal?.aborted) onAbort();
+    else options.signal?.addEventListener("abort", onAbort, { once: true });
 
     const timer = setTimeout(() => {
       timedOut = true;
@@ -160,6 +171,7 @@ export function execCommand(command: string, options: ExecOptions): Promise<Exec
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
       resolve({
         code,
         signal,
@@ -167,6 +179,7 @@ export function execCommand(command: string, options: ExecOptions): Promise<Exec
         stderr: err.text,
         durationMs: Date.now() - startedAt,
         timedOut,
+        aborted,
         truncated: out.truncated || err.truncated
       });
     };

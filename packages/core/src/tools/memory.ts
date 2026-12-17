@@ -30,8 +30,26 @@ function tagsArg(args: Record<string, unknown>): string[] {
   return args.tags as string[];
 }
 
+const STOPWORDS = new Set([
+  "a", "an", "the", "and", "or", "but", "if", "then", "else", "when", "at", "by",
+  "for", "with", "about", "into", "through", "after", "over", "between", "out",
+  "against", "during", "without", "before", "under", "around", "among", "is",
+  "are", "was", "were", "be", "been", "being", "have", "has", "had", "do", "does",
+  "did", "will", "would", "shall", "should", "can", "could", "may", "might",
+  "i", "you", "he", "she", "it", "we", "they", "me", "him", "her", "us", "them",
+  "my", "your", "his", "its", "our", "their", "this", "that", "these", "those",
+  "am", "as", "of", "to", "in", "on", "not", "no", "yes", "so", "than", "too",
+  "very", "just", "what", "which", "who", "whom", "how", "where", "why", "all",
+  "any", "each", "few", "more", "most", "other", "some", "such", "only", "own",
+  "same", "from", "up", "down", "there", "here", "once", "again"
+]);
+
 function tokens(value: string): Set<string> {
-  return new Set(value.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+  const all = value.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const meaningful = all.filter((token) => !STOPWORDS.has(token));
+  // A query of pure stopwords still searches literally rather than
+  // matching everything or nothing.
+  return new Set(meaningful.length > 0 ? meaningful : all);
 }
 
 function searchMemories(memories: MemoryRecord[], query: string, limit: number): MemoryResult[] {
@@ -81,6 +99,16 @@ export function registerMemoryTools(registry: ToolRegistry): void {
       const text = stringArg(args, "text");
       if (text.trim().length === 0) throw new ToolError("memory text must not be empty");
       if (text.length > 8000) throw new ToolError("memory text must be 8000 characters or fewer");
+
+      // Exact-duplicate saves (same owner, same normalized text) return
+      // the existing memory instead of piling up copies.
+      const normalized = text.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+      const existing = (await ctx.store.list<MemoryRecord>(MEMORIES)).find(
+        (memory) =>
+          (memory.accountId ?? undefined) === (ctx.accountId ?? undefined) &&
+          memory.text.trim().replace(/\s+/g, " ").toLocaleLowerCase() === normalized
+      );
+      if (existing) return { id: existing.id, stored: true, duplicate: true };
 
       const record: MemoryRecord = {
         id: newId("mem"),

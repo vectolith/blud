@@ -32,13 +32,63 @@ function repoPath(args: Record<string, unknown>): string {
   return "/repos/" + repo;
 }
 
+const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+
+interface GitHubResponse {
+  status: number;
+  text: string;
+  headers: Headers;
+}
+
+async function readCapped(response: Response): Promise<string> {
+  const declared = Number(response.headers.get("content-length") ?? "0");
+  if (declared > MAX_RESPONSE_BYTES) {
+    throw new ToolError(
+      "GitHub response is too large (" + declared + " bytes, cap " + MAX_RESPONSE_BYTES + ")"
+    );
+  }
+  if (!response.body) return response.text();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.length;
+    if (bytes > MAX_RESPONSE_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      throw new ToolError("GitHub response exceeded " + MAX_RESPONSE_BYTES + " bytes and was aborted");
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
+function rateLimitMessage(response: Response): string | undefined {
+  const remaining = response.headers.get("x-ratelimit-remaining");
+  const retryAfter = response.headers.get("retry-after");
+  if (response.status !== 429 && !(response.status === 403 && (remaining === "0" || retryAfter))) {
+    return undefined;
+  }
+  const reset = Number(response.headers.get("x-ratelimit-reset") ?? "0");
+  const when =
+    retryAfter && Number.isFinite(Number(retryAfter))
+      ? "retry after " + retryAfter + "s"
+      : reset > 0
+        ? "rate limit resets at " + new Date(reset * 1000).toISOString()
+        : "retry later";
+  return "GitHub rate limit hit (" + response.status + "); " + when + ". Do not retry immediately.";
+}
+
 async function ghRaw(
   token: string | undefined,
   method: string,
   path: string,
   body?: unknown,
-  accept?: string
-): Promise<{ status: number; text: string }> {
+  accept?: string,
+  signal?: AbortSignal
+): Promise<GitHubResponse> {
   if (!token) {
     throw new ToolError("GitHub is not connected for this account. Connect it in Settings -> Connections first.");
   }
@@ -50,28 +100,65 @@ async function ghRaw(
     "user-agent": "blud-runtime"
   };
   if (body !== undefined) headers["content-type"] = "application/json";
+  const timeout = AbortSignal.timeout(30000);
   const response = await fetch(API + path, {
     method,
     headers,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    signal: AbortSignal.timeout(30000)
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout
   });
-  const text = await response.text();
+  const text = await readCapped(response);
   if (!response.ok) {
+    const limited = rateLimitMessage(response);
+    if (limited) throw new ToolError(limited);
     let message = text.slice(0, 400);
     try {
-      const parsed = JSON.parse(text) as GitHubFailure;
+      const parsed = JSON.parse(text) as GitHubFailure & {
+        errors?: { resource?: string; field?: string; code?: string; message?: string }[];
+      };
       if (parsed.message) message = parsed.message;
+      // 422 validation detail lives in errors[]; surface it, not just
+      // the generic "Validation Failed".
+      if (Array.isArray(parsed.errors) && parsed.errors.length > 0) {
+        const detail = parsed.errors
+          .map((entry) =>
+            [entry.resource, entry.field, entry.code, entry.message].filter(Boolean).join(" ")
+          )
+          .join("; ");
+        if (detail) message += " (" + detail + ")";
+      }
     } catch {
       /* not JSON */
     }
     throw new ToolError("GitHub " + method + " " + path + " failed (" + response.status + "): " + message);
   }
-  return { status: response.status, text };
+  return { status: response.status, text, headers: response.headers };
 }
 
-async function gh(token: string | undefined, method: string, path: string, body?: unknown): Promise<unknown> {
-  const result = await ghRaw(token, method, path, body);
+/** True when GitHub's Link header says another page exists. */
+function hasNextPage(headers: Headers): boolean {
+  return /rel="next"/.test(headers.get("link") ?? "");
+}
+
+/** Wrap a list result with an explicit truncation signal for the model. */
+function paged<T>(items: T[], truncated: boolean, what: string): Record<string, unknown> {
+  return {
+    items,
+    truncated,
+    ...(truncated
+      ? { note: "More " + what + " exist beyond this page; narrow the query or raise limit." }
+      : {})
+  };
+}
+
+async function gh(
+  token: string | undefined,
+  method: string,
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal
+): Promise<unknown> {
+  const result = await ghRaw(token, method, path, body, undefined, signal);
   if (result.text.trim().length === 0) return { status: result.status };
   try {
     return JSON.parse(result.text) as unknown;
@@ -123,7 +210,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
     parameters: { type: "object", properties: {}, required: [] },
     async run(_args, ctx) {
       const token = await tokenOf(ctx);
-      const user = await gh(token, "GET", "/user") as Record<string, unknown>;
+      const user = await gh(token, "GET", "/user", undefined, ctx.signal) as Record<string, unknown>;
       return { login: user.login, name: user.name ?? null, email: user.email ?? null, publicRepos: user.public_repos ?? null };
     }
   });
@@ -143,19 +230,27 @@ export function registerGitHubTools(registry: ToolRegistry): void {
       const token = await tokenOf(ctx);
       const limit = Math.min(Math.max(numberArg(args, "limit", 20), 1), 100);
       const affiliation = stringArg(args, "affiliation", "owner,collaborator");
-      const repos = (await gh(
+      const raw = await ghRaw(
         token,
         "GET",
-        "/user/repos?per_page=" + limit + "&sort=updated&affiliation=" + encodeURIComponent(affiliation)
-      )) as GitHubRepo[];
-      return repos.map((repo) => ({
-        fullName: repo.full_name,
-        private: repo.private,
-        description: repo.description,
-        defaultBranch: repo.default_branch,
-        url: repo.html_url,
-        updatedAt: repo.updated_at
-      }));
+        "/user/repos?per_page=" + limit + "&sort=updated&affiliation=" + encodeURIComponent(affiliation),
+        undefined,
+        undefined,
+        ctx.signal
+      );
+      const repos = JSON.parse(raw.text) as GitHubRepo[];
+      return paged(
+        repos.map((repo) => ({
+          fullName: repo.full_name,
+          private: repo.private,
+          description: repo.description,
+          defaultBranch: repo.default_branch,
+          url: repo.html_url,
+          updatedAt: repo.updated_at
+        })),
+        hasNextPage(raw.headers),
+        "repositories"
+      );
     }
   });
 
@@ -176,14 +271,20 @@ export function registerGitHubTools(registry: ToolRegistry): void {
       const result = (await gh(
         token,
         "GET",
-        "/search/repositories?per_page=" + limit + "&q=" + encodeURIComponent(stringArg(args, "query"))
-      )) as { items?: GitHubRepo[] };
-      return (result.items ?? []).map((repo) => ({
+        "/search/repositories?per_page=" + limit + "&q=" + encodeURIComponent(stringArg(args, "query")),
+        undefined,
+        ctx.signal
+      )) as { items?: GitHubRepo[]; total_count?: number };
+      const items = (result.items ?? []).map((repo) => ({
         fullName: repo.full_name,
         description: repo.description,
         url: repo.html_url,
         updatedAt: repo.updated_at
       }));
+      return {
+        ...paged(items, (result.total_count ?? items.length) > items.length, "repositories"),
+        totalCount: result.total_count ?? items.length
+      };
     }
   });
 
@@ -204,15 +305,21 @@ export function registerGitHubTools(registry: ToolRegistry): void {
       const token = await tokenOf(ctx);
       const limit = Math.min(Math.max(numberArg(args, "limit", 20), 1), 100);
       const state = stringArg(args, "state", "open");
-      const issues = (await gh(
+      const raw = await ghRaw(
         token,
         "GET",
-        repoPath(args) + "/issues?state=" + encodeURIComponent(state) + "&per_page=" + limit
-      )) as GitHubIssue[];
+        repoPath(args) + "/issues?state=" + encodeURIComponent(state) + "&per_page=" + limit,
+        undefined,
+        undefined,
+        ctx.signal
+      );
+      const issues = JSON.parse(raw.text) as GitHubIssue[];
       const includePrs = args.include_pull_requests === true;
-      return issues
-        .filter((issue) => includePrs || !issue.pull_request)
-        .map(issueSummary);
+      return paged(
+        issues.filter((issue) => includePrs || !issue.pull_request).map(issueSummary),
+        hasNextPage(raw.headers),
+        "issues"
+      );
     }
   });
 
@@ -231,20 +338,31 @@ export function registerGitHubTools(registry: ToolRegistry): void {
       const token = await tokenOf(ctx);
       const number = numberArg(args, "number", 0);
       if (number <= 0) throw new ToolError("number must be a positive issue number");
-      const issue = (await gh(token, "GET", repoPath(args) + "/issues/" + number)) as GitHubIssue;
-      const comments = (await gh(
+      const issue = (await gh(token, "GET", repoPath(args) + "/issues/" + number, undefined, ctx.signal)) as GitHubIssue;
+      // Latest 30 comments (newest first from the API), presented
+      // oldest-to-newest. The default order returns the OLDEST 30.
+      const rawComments = await ghRaw(
         token,
         "GET",
-        repoPath(args) + "/issues/" + number + "/comments?per_page=30"
-      )) as { user?: { login?: string } | null; body?: string; created_at?: string }[];
+        repoPath(args) + "/issues/" + number + "/comments?per_page=30&sort=created&direction=desc",
+        undefined,
+        undefined,
+        ctx.signal
+      );
+      const comments = JSON.parse(rawComments.text) as {
+        user?: { login?: string } | null;
+        body?: string;
+        created_at?: string;
+      }[];
       return {
         ...issueSummary(issue),
         body: issue.body ?? "",
-        comments: comments.map((comment) => ({
+        comments: [...comments].reverse().map((comment) => ({
           author: comment.user?.login ?? null,
           body: comment.body ?? "",
           createdAt: comment.created_at ?? null
-        }))
+        })),
+        commentsTruncated: hasNextPage(rawComments.headers)
       };
     }
   });
@@ -269,7 +387,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
         title: stringArg(args, "title"),
         ...(typeof args.body === "string" ? { body: args.body } : {}),
         ...(labels && labels.length > 0 ? { labels } : {})
-      })) as GitHubIssue;
+      }, ctx.signal)) as GitHubIssue;
       return { number: issue.number, title: issue.title, url: issue.html_url };
     }
   });
@@ -313,20 +431,28 @@ export function registerGitHubTools(registry: ToolRegistry): void {
       const token = await tokenOf(ctx);
       const limit = Math.min(Math.max(numberArg(args, "limit", 20), 1), 100);
       const state = stringArg(args, "state", "open");
-      const pulls = (await gh(
+      const raw = await ghRaw(
         token,
         "GET",
-        repoPath(args) + "/pulls?state=" + encodeURIComponent(state) + "&per_page=" + limit
-      )) as { number: number; title: string; state: string; html_url: string; user?: { login?: string } | null; head?: { ref?: string }; base?: { ref?: string } }[];
-      return pulls.map((pull) => ({
-        number: pull.number,
-        title: pull.title,
-        state: pull.state,
-        author: pull.user?.login ?? null,
-        head: pull.head?.ref ?? null,
-        base: pull.base?.ref ?? null,
-        url: pull.html_url
-      }));
+        repoPath(args) + "/pulls?state=" + encodeURIComponent(state) + "&per_page=" + limit,
+        undefined,
+        undefined,
+        ctx.signal
+      );
+      const pulls = JSON.parse(raw.text) as { number: number; title: string; state: string; html_url: string; user?: { login?: string } | null; head?: { ref?: string }; base?: { ref?: string } }[];
+      return paged(
+        pulls.map((pull) => ({
+          number: pull.number,
+          title: pull.title,
+          state: pull.state,
+          author: pull.user?.login ?? null,
+          head: pull.head?.ref ?? null,
+          base: pull.base?.ref ?? null,
+          url: pull.html_url
+        })),
+        hasNextPage(raw.headers),
+        "pull requests"
+      );
     }
   });
 
@@ -351,7 +477,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
         head: stringArg(args, "head"),
         base: stringArg(args, "base"),
         ...(typeof args.body === "string" ? { body: args.body } : {})
-      })) as { number: number; html_url: string };
+      }, ctx.signal)) as { number: number; html_url: string };
       return { number: pull.number, url: pull.html_url };
     }
   });
@@ -385,7 +511,8 @@ export function registerGitHubTools(registry: ToolRegistry): void {
         token,
         "PUT",
         repoPath(args) + "/contents/" + filePath.split("/").map(encodeURIComponent).join("/"),
-        body
+        body,
+        ctx.signal
       )) as { content?: { html_url?: string }; commit?: { sha?: string; html_url?: string } };
       return { commit: result.commit?.sha ?? null, url: result.content?.html_url ?? null };
     }
@@ -418,7 +545,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
         throw new ToolError("github_api refuses writes to credential/membership endpoints: " + path);
       }
       const body = args.body && typeof args.body === "object" ? args.body : undefined;
-      const result = await ghRaw(token, method, path, body);
+      const result = await ghRaw(token, method, path, body, undefined, ctx.signal);
       let parsed: unknown = result.text;
       try {
         parsed = result.text.trim().length > 0 ? (JSON.parse(result.text) as unknown) : null;

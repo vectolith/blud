@@ -1,7 +1,13 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Entity, Store } from "./store.js";
+import {
+  sessionLookupKey,
+  type Entity,
+  type ListOptions,
+  type SessionLookup,
+  type Store
+} from "./store.js";
 
 /**
  * SQLite-backed durable store. The default backend.
@@ -11,13 +17,20 @@ import type { Entity, Store } from "./store.js";
  * only risks the last transaction on a power cut - the right trade for a single
  * agent process. No server, no connection string, no network hop: the database
  * is a file next to the workspace.
+ *
+ * Sessions carry a lookup_key (channel + externalId + owner) with its own
+ * index, backfilled on init for pre-index rows, so resolving a channel
+ * thread never parses every session's history. A row whose JSON is corrupt
+ * is quarantined — skipped and logged — instead of downing every list.
  */
 export class SqliteStore implements Store {
   private db: DatabaseSync | null = null;
   private readonly path: string;
+  private readonly log: (message: string) => void;
 
-  constructor(path: string) {
+  constructor(path: string, log: (message: string) => void = (m) => console.error(m)) {
     this.path = path;
+    this.log = log;
   }
 
   private handle(): DatabaseSync {
@@ -41,36 +54,108 @@ export class SqliteStore implements Store {
         "  id text not null,",
         "  value text not null,",
         "  updated_at text not null",
-        ")",
+        ")"
       ].join("\n")
     );
     db.exec("create unique index if not exists entities_uniq on entities (table_name, id)");
     db.exec("create index if not exists entities_table_seq on entities (table_name, seq)");
+    // Session lookup index. Added as a column so existing databases
+    // migrate in place; backfilled below for rows written before it.
+    const columns = db.prepare("pragma table_info(entities)").all() as { name: string }[];
+    if (!columns.some((column) => column.name === "lookup_key")) {
+      db.exec("alter table entities add column lookup_key text");
+    }
+    db.exec("create index if not exists entities_lookup on entities (table_name, lookup_key)");
     this.db = db;
+    this.backfillLookupKeys();
+  }
+
+  private lookupKeyFor(table: string, value: Entity): string | null {
+    if (table !== "sessions") return null;
+    const session = value as Entity & Partial<SessionLookup>;
+    if (typeof session.channel !== "string") return null;
+    return sessionLookupKey({
+      channel: session.channel,
+      externalId: session.externalId,
+      accountId: session.accountId
+    });
+  }
+
+  private backfillLookupKeys(): void {
+    const db = this.handle();
+    const rows = db
+      .prepare("select id, value from entities where table_name = 'sessions' and lookup_key is null")
+      .all() as { id: string; value: string }[];
+    if (rows.length === 0) return;
+    const update = db.prepare(
+      "update entities set lookup_key = ? where table_name = 'sessions' and id = ?"
+    );
+    db.exec("begin");
+    try {
+      for (const row of rows) {
+        const parsed = this.parseRow<Entity>("sessions", row.id, row.value);
+        if (!parsed) continue;
+        const key = this.lookupKeyFor("sessions", parsed);
+        if (key) update.run(key, row.id);
+      }
+      db.exec("commit");
+    } catch (error) {
+      db.exec("rollback");
+      throw error;
+    }
+  }
+
+  /** Parse one row; corrupt JSON is quarantined (skipped + logged). */
+  private parseRow<T extends Entity>(table: string, id: string, value: string): T | undefined {
+    try {
+      return JSON.parse(value) as T;
+    } catch {
+      this.log(
+        "store: skipping corrupt row " + table + "/" + id + " (invalid JSON); row left in place"
+      );
+      return undefined;
+    }
   }
 
   async put<T extends Entity>(table: string, value: T): Promise<T> {
     this.handle()
       .prepare(
-        "insert into entities (table_name, id, value, updated_at) values (?, ?, ?, ?) " +
-          "on conflict (table_name, id) do update set value = excluded.value, updated_at = excluded.updated_at"
+        "insert into entities (table_name, id, value, updated_at, lookup_key) values (?, ?, ?, ?, ?) " +
+          "on conflict (table_name, id) do update set value = excluded.value, " +
+          "updated_at = excluded.updated_at, lookup_key = excluded.lookup_key"
       )
-      .run(table, value.id, JSON.stringify(value), new Date().toISOString());
-    return value;
+      .run(table, value.id, JSON.stringify(value), new Date().toISOString(), this.lookupKeyFor(table, value));
+    return structuredClone(value);
   }
 
   async get<T extends Entity>(table: string, id: string): Promise<T | undefined> {
     const row = this.handle()
       .prepare("select value from entities where table_name = ? and id = ?")
       .get(table, id) as { value: string } | undefined;
-    return row ? (JSON.parse(row.value) as T) : undefined;
+    return row ? this.parseRow<T>(table, id, row.value) : undefined;
   }
 
-  async list<T extends Entity>(table: string): Promise<T[]> {
+  async list<T extends Entity>(table: string, options: ListOptions = {}): Promise<T[]> {
+    const limit = options.limit === undefined ? -1 : Math.max(0, Math.trunc(options.limit));
+    const offset = Math.max(0, Math.trunc(options.offset ?? 0));
     const rows = this.handle()
-      .prepare("select value from entities where table_name = ? order by seq")
-      .all(table) as { value: string }[];
-    return rows.map((row) => JSON.parse(row.value) as T);
+      .prepare("select id, value from entities where table_name = ? order by seq limit ? offset ?")
+      .all(table, limit, offset) as { id: string; value: string }[];
+    const out: T[] = [];
+    for (const row of rows) {
+      const parsed = this.parseRow<T>(table, row.id, row.value);
+      if (parsed) out.push(parsed);
+    }
+    return out;
+  }
+
+  async findSession<T extends Entity>(lookup: SessionLookup): Promise<T | undefined> {
+    const row = this.handle()
+      .prepare(
+        "select id, value from entities where table_name = 'sessions' and lookup_key = ? order by seq limit 1"
+      )
+      .get(sessionLookupKey(lookup)) as { id: string; value: string } | undefined;
+    return row ? this.parseRow<T>("sessions", row.id, row.value) : undefined;
   }
 
   async remove(table: string, id: string): Promise<boolean> {
@@ -78,14 +163,26 @@ export class SqliteStore implements Store {
     return Number(result.changes) > 0;
   }
 
-  /** Rewrite the table in place, dropping dead pages. Returns rows kept. */
+  /**
+   * Reclaim dead pages. Deliberately NOT delete-and-reinsert: that was
+   * destructive under concurrency and lost rows on crash. VACUUM alone
+   * rewrites the file transactionally. Returns rows kept in the table.
+   */
   async compact(table: string): Promise<number> {
     const db = this.handle();
-    const rows = await this.list(table);
-    db.prepare("delete from entities where table_name = ?").run(table);
-    for (const row of rows) await this.put(table, row);
+    const row = db
+      .prepare("select count(*) as n from entities where table_name = ?")
+      .get(table) as { n: number };
+    await this.vacuum();
+    return Number(row.n);
+  }
+
+  /** Checkpoint the WAL and VACUUM so deleted bytes leave the file. */
+  async vacuum(): Promise<void> {
+    const db = this.handle();
+    db.exec("pragma wal_checkpoint(truncate)");
     db.exec("vacuum");
-    return rows.length;
+    db.exec("pragma wal_checkpoint(truncate)");
   }
 
   async drop(table: string): Promise<void> {

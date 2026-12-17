@@ -6,14 +6,36 @@ export interface ModelConfig {
   apiKey: string;
   model: string;
   maxTokens: number;
-  /** Per-request timeout for the model endpoint. Slow local models need more than the 120s default. */
+  /**
+   * Idle timeout for the model endpoint: how long a response may go
+   * without delivering any bytes before the attempt is abandoned.
+   * Slow local models need more than the 120s default between tokens
+   * only in pathological cases; generation itself may run far longer.
+   */
   timeoutMs: number;
+  /** Time to first response byte (headers), per attempt. Default 120s. */
+  firstByteTimeoutMs: number;
 }
 
 export interface AgentConfig {
   identity: string;
   maxSteps: number;
+  /** Secondary context cap, kept for compatibility with older configs. */
   maxContextMessages: number;
+  /**
+   * Token budget for system prompt + history sent to the model
+   * (BLUD_MAX_CONTEXT_TOKENS). The default suits the server-side llama
+   * deployment (ash-prime slot context was raised well past this; the
+   * budget leaves room for the reply and tool results). The phone's
+   * on-device model has its own 4096-token context and does not use
+   * this. Lower it for small-context providers.
+   */
+  maxContextTokens: number;
+  /**
+   * Hard deadline for one whole turn, all steps and tools included
+   * (BLUD_TURN_TIMEOUT_MS). 0 disables the deadline.
+   */
+  turnTimeoutMs: number;
 }
 
 export interface ExecConfig {
@@ -52,6 +74,11 @@ export interface Config {
   dataDir: string;
   workspaceDir: string;
   apiKey: string;
+  /**
+   * IANA timezone cron expressions are evaluated in (BLUD_TZ).
+   * Undefined means the server's local timezone.
+   */
+  timeZone?: string;
   mail: MailConfig;
   model: ModelConfig;
   agent: AgentConfig;
@@ -61,10 +88,31 @@ export interface Config {
   env: Record<string, string | undefined>;
 }
 
-function int(value: string | undefined, fallback: number): number {
-  if (!value) return fallback;
-  const parsed = Number.parseInt(value, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+/** Empty (or whitespace-only) env values count as unset, everywhere. */
+function str(env: Record<string, string | undefined>, key: string): string | undefined {
+  const value = env[key];
+  if (value === undefined || value.trim() === "") return undefined;
+  return value;
+}
+
+function int(env: Record<string, string | undefined>, key: string, fallback: number): number {
+  const value = str(env, key);
+  if (value === undefined) return fallback;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(key + " must be a positive integer, got: " + JSON.stringify(value));
+  }
+  return parsed;
+}
+
+function intAllowZero(env: Record<string, string | undefined>, key: string, fallback: number): number {
+  const value = str(env, key);
+  if (value === undefined) return fallback;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new Error(key + " must be a non-negative integer (0 disables), got: " + JSON.stringify(value));
+  }
+  return parsed;
 }
 
 const DEFAULT_IDENTITY = [
@@ -75,49 +123,121 @@ const DEFAULT_IDENTITY = [
 ].join("\n");
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
-  const provider = env.BLUD_MODEL_PROVIDER === "echo" ? "echo" : "openai";
-  const kind: StoreKind = env.BLUD_STORE === "file" ? "file" : "sqlite";
-  const dataDir = resolve(env.BLUD_DATA_DIR ?? "./data");
+  // Invalid enum values fail at boot with a clear error instead of
+  // silently switching behavior (a typo'd provider used to mean
+  // "openai", a typo'd store used to mean "sqlite").
+  const providerRaw = str(env, "BLUD_MODEL_PROVIDER") ?? "openai";
+  if (providerRaw !== "openai" && providerRaw !== "echo") {
+    throw new Error(
+      "BLUD_MODEL_PROVIDER must be \"openai\" or \"echo\", got: " + JSON.stringify(providerRaw)
+    );
+  }
+  const kindRaw = str(env, "BLUD_STORE") ?? "sqlite";
+  if (kindRaw !== "sqlite" && kindRaw !== "file") {
+    throw new Error("BLUD_STORE must be \"sqlite\" or \"file\", got: " + JSON.stringify(kindRaw));
+  }
+  const timeZone = str(env, "BLUD_TZ");
+  if (timeZone !== undefined) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone });
+    } catch {
+      throw new Error("BLUD_TZ is not a valid IANA timezone: " + JSON.stringify(timeZone));
+    }
+  }
+  const dataDir = resolve(str(env, "BLUD_DATA_DIR") ?? "./data");
 
   return {
-    host: env.BLUD_HOST ?? "127.0.0.1",
-    port: int(env.BLUD_PORT, 8080),
-        dataDir,
-    workspaceDir: resolve(env.BLUD_WORKSPACE_DIR ?? "./workspace"),
-    apiKey: env.BLUD_API_KEY ?? "",
+    host: str(env, "BLUD_HOST") ?? "127.0.0.1",
+    port: int(env, "BLUD_PORT", 8080),
+    dataDir,
+    workspaceDir: resolve(str(env, "BLUD_WORKSPACE_DIR") ?? "./workspace"),
+    apiKey: str(env, "BLUD_API_KEY") ?? "",
+    ...(timeZone !== undefined ? { timeZone } : {}),
     mail: {
-      host: env.BLUD_SMTP_HOST ?? "",
-      port: int(env.BLUD_SMTP_PORT, 587),
-      user: env.BLUD_SMTP_USER ?? "",
-      pass: env.BLUD_SMTP_PASS ?? "",
-      from: env.BLUD_SMTP_FROM ?? ""
+      host: str(env, "BLUD_SMTP_HOST") ?? "",
+      port: int(env, "BLUD_SMTP_PORT", 587),
+      user: str(env, "BLUD_SMTP_USER") ?? "",
+      pass: str(env, "BLUD_SMTP_PASS") ?? "",
+      from: str(env, "BLUD_SMTP_FROM") ?? ""
     },
     model: {
-      provider,
-      baseUrl: (env.BLUD_MODEL_BASE_URL ?? "https://api.openai.com/v1").replace(/\/+$/, ""),
-      apiKey: env.BLUD_MODEL_API_KEY ?? "",
-      model: env.BLUD_MODEL ?? "gpt-4o-mini",
-      maxTokens: int(env.BLUD_MODEL_MAX_TOKENS, 1200),
-      timeoutMs: int(env.BLUD_MODEL_TIMEOUT_MS, 120000)
+      provider: providerRaw,
+      baseUrl: (str(env, "BLUD_MODEL_BASE_URL") ?? "https://api.openai.com/v1").replace(/\/+$/, ""),
+      apiKey: str(env, "BLUD_MODEL_API_KEY") ?? "",
+      model: str(env, "BLUD_MODEL") ?? "gpt-4o-mini",
+      maxTokens: int(env, "BLUD_MODEL_MAX_TOKENS", 1200),
+      timeoutMs: int(env, "BLUD_MODEL_TIMEOUT_MS", 120000),
+      // Defaults to the idle timeout so existing deployments that only
+      // raised BLUD_MODEL_TIMEOUT_MS (e.g. Modal's 300s for CPU llama)
+      // keep their first-byte headroom too.
+      firstByteTimeoutMs: int(
+        env,
+        "BLUD_MODEL_FIRST_BYTE_TIMEOUT_MS",
+        int(env, "BLUD_MODEL_TIMEOUT_MS", 120000)
+      )
     },
     agent: {
-      identity: env.BLUD_IDENTITY ?? DEFAULT_IDENTITY,
-      maxSteps: int(env.BLUD_MAX_STEPS, 8),
-      maxContextMessages: int(env.BLUD_MAX_CONTEXT_MESSAGES, 40)
+      identity: str(env, "BLUD_IDENTITY") ?? DEFAULT_IDENTITY,
+      maxSteps: int(env, "BLUD_MAX_STEPS", 8),
+      maxContextMessages: int(env, "BLUD_MAX_CONTEXT_MESSAGES", 40),
+      maxContextTokens: int(env, "BLUD_MAX_CONTEXT_TOKENS", 24000),
+      turnTimeoutMs: intAllowZero(env, "BLUD_TURN_TIMEOUT_MS", 600000)
     },
     exec: {
-      timeoutMs: int(env.BLUD_EXEC_TIMEOUT_MS, 60000),
-      maxTimeoutMs: int(env.BLUD_EXEC_MAX_TIMEOUT_MS, 120000),
-      maxBytes: int(env.BLUD_EXEC_MAX_BYTES, 262144)
+      timeoutMs: int(env, "BLUD_EXEC_TIMEOUT_MS", 60000),
+      maxTimeoutMs: int(env, "BLUD_EXEC_MAX_TIMEOUT_MS", 120000),
+      maxBytes: int(env, "BLUD_EXEC_MAX_BYTES", 262144)
     },
     fetch: {
-      timeoutMs: int(env.BLUD_FETCH_TIMEOUT_MS, 20000),
-      maxBytes: int(env.BLUD_FETCH_MAX_BYTES, 1048576)
+      timeoutMs: int(env, "BLUD_FETCH_TIMEOUT_MS", 20000),
+      maxBytes: int(env, "BLUD_FETCH_MAX_BYTES", 1048576)
     },
-        store: {
-          kind,
-          path: resolve(env.BLUD_DB_PATH ?? join(dataDir, "blud.db"))
-        },
+    store: {
+      kind: kindRaw,
+      path: resolve(str(env, "BLUD_DB_PATH") ?? join(dataDir, "blud.db"))
+    },
     env
   };
+}
+
+function isLoopbackBaseUrl(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    return (
+      host === "localhost" ||
+      host === "::1" ||
+      host === "[::1]" ||
+      host === "0.0.0.0" ||
+      /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Boot-time checks loadConfig deliberately does not make, so tests and
+ * tooling can construct a Config without a real provider. The runtime
+ * calls this before listening: a missing model API key must fail here,
+ * loudly, not per-message at 3am. A loopback base URL (local llama.cpp)
+ * needs no key; the echo provider never does.
+ */
+export function assertBootConfig(config: Config): void {
+  if (config.model.provider === "echo") return;
+  let parsed: URL;
+  try {
+    parsed = new URL(config.model.baseUrl);
+  } catch {
+    throw new Error("BLUD_MODEL_BASE_URL is not a valid URL: " + JSON.stringify(config.model.baseUrl));
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("BLUD_MODEL_BASE_URL must be http(s), got: " + JSON.stringify(config.model.baseUrl));
+  }
+  if (config.model.apiKey.length === 0 && !isLoopbackBaseUrl(config.model.baseUrl)) {
+    throw new Error(
+      "BLUD_MODEL_API_KEY is required when BLUD_MODEL_BASE_URL is not loopback (" +
+        config.model.baseUrl +
+        "). Set the key, point the base URL at a local model, or use BLUD_MODEL_PROVIDER=echo."
+    );
+  }
 }

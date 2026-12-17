@@ -30,6 +30,8 @@ export interface SandboxOptions {
   maxBytes?: number;
   /** Extra env for the child. The parent environment is NOT inherited. */
   env?: Record<string, string>;
+  /** Aborting kills the sandbox child immediately. */
+  signal?: AbortSignal;
 }
 
 export interface SandboxResult {
@@ -80,10 +82,20 @@ export async function runInSandbox(options: SandboxOptions): Promise<SandboxResu
     let buffer = "";
     let stdoutBytes = 0;
 
+    const onAbort = () => {
+      finish({
+        ok: false,
+        logs,
+        error: "sandbox aborted",
+        durationMs: Date.now() - startedAt,
+        timedOut
+      });
+    };
     const finish = (value: SandboxResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
       try {
         if (child.pid) process.kill(-child.pid, "SIGKILL");
         else child.kill("SIGKILL");
@@ -182,6 +194,8 @@ export async function runInSandbox(options: SandboxOptions): Promise<SandboxResu
       });
     });
 
+    if (options.signal?.aborted) onAbort();
+    else options.signal?.addEventListener("abort", onAbort, { once: true });
     write({ code: options.code, names: Object.keys(options.functions) });
   });
 }

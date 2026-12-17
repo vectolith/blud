@@ -25,6 +25,8 @@ export interface Usage {
   outputTokens: number;
   /** Present when the provider reports prompt cache hits. */
   cachedTokens?: number;
+  /** True when counts were estimated locally, not reported by the provider. */
+  estimated?: boolean;
 }
 
 export interface Completion {
@@ -46,49 +48,122 @@ export interface ModelProvider {
   complete(request: ModelRequest): Promise<Completion>;
 }
 
-/** A provider that can also stream text as it arrives. */
+/**
+ * A provider that can also stream text as it arrives.
+ *
+ * onDelta receives the full visible text SO FAR (cumulative), not the
+ * increment: callers replace the in-progress message instead of
+ * appending. The web console and the SDK both rely on this contract.
+ */
 export interface StreamingModelProvider extends ModelProvider {
   completeStreaming(request: ModelRequest, onDelta: (text: string) => void): Promise<Completion>;
+}
+
+let synthesizedCallCounter = 0;
+
+/**
+ * Normalize a completion from any provider into the shape the agent
+ * loop can trust: content is always a string, tool-call arguments are
+ * always a string (objects are JSON-encoded), ids are non-empty and
+ * unique within the completion (missing/duplicated ids are
+ * synthesized), and calls without a usable name are dropped. A
+ * provider that returns malformed calls must not poison the session.
+ */
+export function normalizeCompletion(completion: Completion): Completion {
+  const rawContent = (completion as { content?: unknown }).content;
+  const content = typeof rawContent === "string" ? rawContent : rawContent == null ? "" : String(rawContent);
+  const seen = new Set<string>();
+  const toolCalls: ToolCall[] = [];
+  for (const raw of completion.toolCalls ?? []) {
+    const call = raw as { id?: unknown; name?: unknown; arguments?: unknown };
+    const name = typeof call.name === "string" ? call.name.trim() : "";
+    if (name.length === 0) continue;
+    let args: string;
+    if (typeof call.arguments === "string") args = call.arguments;
+    else if (call.arguments == null) args = "{}";
+    else {
+      try {
+        args = JSON.stringify(call.arguments) ?? "{}";
+      } catch {
+        args = "{}";
+      }
+    }
+    let id = typeof call.id === "string" ? call.id.trim() : "";
+    if (id.length === 0 || seen.has(id)) {
+      synthesizedCallCounter += 1;
+      id = "call_synth_" + synthesizedCallCounter.toString(36) + "_" + toolCalls.length;
+      while (seen.has(id)) id += "x";
+    }
+    seen.add(id);
+    toolCalls.push({ id, name, arguments: args });
+  }
+  return { ...completion, content, toolCalls };
 }
 
 const TAG_NAMES = ["think", "thinking", "reasoning", "scratchpad"];
 const TAGS = TAG_NAMES.join("|");
 const OPEN_TAGS = TAG_NAMES.map((tag) => "<" + tag + ">");
-const PAIRED = new RegExp("<(" + TAGS + ")>[\\s\\S]*?<\\/\\1>", "gi");
-const OPEN = new RegExp("<(" + TAGS + ")>[\\s\\S]*$", "i");
+const CLOSE_TAGS = TAG_NAMES.map((tag) => "</" + tag + ">");
 const FENCE = String.fromCharCode(96) + String.fromCharCode(96) + String.fromCharCode(96);
-const FENCED = new RegExp(FENCE + "(?:think|thinking|reasoning)[\\s\\S]*?" + FENCE, "gi");
+// A reasoning block is only stripped at the START of the reply (where
+// reasoning models emit it). A <think> block quoted mid-answer — the
+// user asked about think tags, the model shows an example — is
+// legitimate content and survives.
+const LEADING_PAIRED = new RegExp("^\\s*<(" + TAGS + ")>[\\s\\S]*?<\\/\\1>\\s*", "i");
+const LEADING_OPEN = new RegExp("^\\s*<(" + TAGS + ")>[\\s\\S]*$", "i");
+const LEADING_FENCED = new RegExp(
+  "^\\s*" + FENCE + "(?:think|thinking|reasoning)[^\\n]*\\n[\\s\\S]*?" + FENCE + "\\s*",
+  "i"
+);
 
 /**
- * Reasoning models wrap their scratch work in a think block. It is not part of
- * the answer and must never reach a chat message or the history.
+ * Reasoning models wrap their scratch work in a think block at the
+ * start of the reply. It is not part of the answer and must never
+ * reach a chat message or the history. Mid-reply think blocks are
+ * content, not scratch work, and are preserved.
  */
 export function stripReasoning(text: string): string {
   if (text.length === 0) return text;
-  let out = text.replace(PAIRED, "");
-  out = out.replace(FENCED, "");
-  out = out.replace(OPEN, "");
+  let out = text;
+  for (;;) {
+    const next = out.replace(LEADING_PAIRED, "").replace(LEADING_FENCED, "");
+    if (next === out) break;
+    out = next;
+  }
+  out = out.replace(LEADING_OPEN, "");
   return out.trim();
 }
 
 /**
- * The streaming variant of stripReasoning. A tag arrives a token at a time, so
- * the opening tag itself is briefly a partial one ("<thi"). It is held back
- * until it either completes (and is stripped) or turns out to be plain text,
- * so no fragment of the scratch work is ever shown while the answer streams.
+ * The streaming variant of stripReasoning. A tag arrives a token at a
+ * time, so a partial tag at the tail ("<thi", "</thi") is held back
+ * until it either completes or turns out to be plain text, so no
+ * fragment of scratch work — and no half-tag — is ever shown.
  */
 export function stripReasoningStreaming(text: string): string {
-  const out = stripReasoning(text);
+  let out = stripReasoning(text);
+  // An unterminated think block anywhere in the stream is held back
+  // until it closes: it may be scratch work still arriving. Once
+  // closed, mid-reply blocks are shown as the content they are.
+  const openPattern = new RegExp("<(" + TAGS + ")>", "gi");
+  let match: RegExpExecArray | null;
+  while ((match = openPattern.exec(out)) !== null) {
+    const close = "</" + (match[1] as string).toLowerCase() + ">";
+    if (!out.toLowerCase().includes(close, match.index)) {
+      out = out.slice(0, match.index).trim();
+      break;
+    }
+  }
   const lastLt = out.lastIndexOf("<");
   if (lastLt === -1) return out;
   const tail = out.slice(lastLt).toLowerCase();
-  for (const open of OPEN_TAGS) {
-    if (tail.length < open.length && open.startsWith(tail)) return out.slice(0, lastLt).trim();
+  for (const tag of [...OPEN_TAGS, ...CLOSE_TAGS]) {
+    if (tail.length < tag.length && tag.startsWith(tail)) return out.slice(0, lastLt).trim();
   }
   return out;
 }
 
-/** Rough token count, used only when a provider reports no usage. */
+/** Rough token count, used for context budgeting and unreported usage. */
 export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
@@ -156,19 +231,35 @@ export class EchoModel implements ModelProvider {
   }
 }
 
+export type ScriptedCompletion = Completion & { delayMs?: number };
+
 /** Test provider: replays a fixed list of completions in order. */
 export class ScriptedModel implements ModelProvider {
   readonly name = "scripted";
-  private readonly script: Completion[];
+  private readonly script: ScriptedCompletion[];
 
-  constructor(script: Completion[]) {
+  constructor(script: ScriptedCompletion[]) {
     this.script = [...script];
   }
 
-  async complete(): Promise<Completion> {
+  async complete(request: ModelRequest): Promise<Completion> {
     const next = this.script.shift();
     if (!next) return { content: "(scripted responses exhausted)", toolCalls: [] };
-    return next;
+    if (next.delayMs) {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, next.delayMs);
+        request.signal?.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            reject(new Error("aborted"));
+          },
+          { once: true }
+        );
+      });
+    }
+    const { delayMs: _delayMs, ...completion } = next;
+    return completion;
   }
 }
 
@@ -205,14 +296,22 @@ export interface OpenAIModelOptions {
   apiKey: string;
   model: string;
   maxTokens: number;
-  /** Per-attempt request timeout. Default 120s. */
+  /**
+   * Idle timeout: longest gap with no bytes from the provider before
+   * the attempt is abandoned. Default 120s. Generation may run far
+   * longer than this in total.
+   */
   timeoutMs?: number;
+  /** Time to first byte (response headers) per attempt. Default 120s. */
+  firstByteTimeoutMs?: number;
   /** Retries for 429, 5xx and network errors. Default 3. */
   retries?: number;
   /** Base delay for exponential backoff, default 500ms. */
   backoffMs?: number;
-  /** Optional extra headers, e.g. OpenRouter attribution. */
+  /** Optional extra headers, e.g. OpenRouter attribution. Cannot override auth. */
   headers?: Record<string, string>;
+  /** Fetch override for tests. */
+  fetchFn?: typeof fetch;
 }
 
 const RETRYABLE_STATUS = new Set([408, 409, 425, 429, 500, 502, 503, 504, 529]);
@@ -235,12 +334,40 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** Honour Retry-After when sent, otherwise exponential with jitter. */
+/** Honour Retry-After (seconds or HTTP-date) when sent, else exponential with jitter. */
 function retryDelay(attempt: number, backoffMs: number, header: string | null): number {
-  const seconds = header ? Number.parseFloat(header) : NaN;
-  if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1000, 30000);
+  if (header) {
+    const seconds = Number.parseFloat(header);
+    if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1000, 30000);
+    const when = Date.parse(header);
+    if (!Number.isNaN(when)) return Math.min(Math.max(when - Date.now(), 0), 30000);
+  }
   const base = backoffMs * Math.pow(2, attempt);
   return Math.min(base + Math.random() * base * 0.25, 30000);
+}
+
+/** A well-formed HTTP response whose payload is unusable; retrying won't help. */
+class ModelResponseError extends Error {}
+
+class ModelHttpError extends Error {
+  readonly status: number;
+  readonly retryAfter: string | null;
+  constructor(status: number, detail: string, retryAfter: string | null) {
+    super("model request failed: " + status + " " + detail.slice(0, 400));
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+}
+
+interface Attempt {
+  response: Response;
+  signal: AbortSignal;
+  /** Abort the in-flight body read (idle timeout / caller abort). */
+  controller: AbortController;
+  /** Reset the idle timer; call on every chunk received. */
+  poke: () => void;
+  /** Stop timers and unlink the caller signal. */
+  done: () => void;
 }
 
 /**
@@ -275,48 +402,111 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
   }
 
   private headers(): Record<string, string> {
-    const base: Record<string, string> = {
+    // Extra headers first: they must never override authorization or
+    // content-type, however they were configured.
+    return {
+      ...(this.options.headers ?? {}),
       "content-type": "application/json",
       authorization: "Bearer " + this.options.apiKey
     };
-    return { ...base, ...(this.options.headers ?? {}) };
   }
 
-  private async send(request: ModelRequest, stream: boolean): Promise<Response> {
-    const timeout = AbortSignal.timeout(this.options.timeoutMs ?? 120000);
-    const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
-    return fetch(this.options.baseUrl + "/chat/completions", {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify(this.body(request, stream)),
-      signal
-    });
+  /**
+   * One attempt: first-byte timeout until headers arrive, then an idle
+   * timeout (reset by poke() on each chunk) for the body. The caller's
+   * signal aborts either phase.
+   */
+  private async attempt(request: ModelRequest, stream: boolean): Promise<Attempt> {
+    const controller = new AbortController();
+    const firstByteMs = this.options.firstByteTimeoutMs ?? this.options.timeoutMs ?? 120000;
+    const idleMs = this.options.timeoutMs ?? 120000;
+    let timer: NodeJS.Timeout | undefined;
+    const arm = (ms: number, label: string) => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        controller.abort(new Error("model " + label + " timeout after " + ms + "ms"));
+      }, ms);
+    };
+    const onCallerAbort = () => controller.abort(request.signal?.reason ?? new Error("aborted"));
+    if (request.signal?.aborted) onCallerAbort();
+    else request.signal?.addEventListener("abort", onCallerAbort, { once: true });
+
+    const done = () => {
+      if (timer) clearTimeout(timer);
+      request.signal?.removeEventListener("abort", onCallerAbort);
+    };
+
+    arm(firstByteMs, "first-byte");
+    let response: Response;
+    try {
+      const fetchFn = this.options.fetchFn ?? fetch;
+      response = await fetchFn(this.options.baseUrl + "/chat/completions", {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify(this.body(request, stream)),
+        signal: controller.signal
+      });
+    } catch (error) {
+      done();
+      throw error;
+    }
+    // Headers are in; from here the idle timeout governs.
+    arm(idleMs, "idle");
+    return {
+      response,
+      signal: controller.signal,
+      controller,
+      poke: () => arm(idleMs, "idle"),
+      done
+    };
   }
 
-  private async request(request: ModelRequest, stream: boolean): Promise<Response> {
+  private isRetryable(error: unknown): boolean {
+    if (error instanceof ModelHttpError) return RETRYABLE_STATUS.has(error.status);
+    if (error instanceof ModelResponseError) return false;
+    // Network failures and timeouts are retryable; caller aborts are not
+    // (checked separately), and programming errors surface as-is.
+    return error instanceof Error;
+  }
+
+  /**
+   * Run an attempt, retrying retryable failures. `mayRetry` lets the
+   * streaming path refuse a retry once any delta has been emitted —
+   * re-running then would duplicate visible text and generation.
+   */
+  private async withRetries<T>(
+    request: ModelRequest,
+    stream: boolean,
+    run: (attempt: Attempt) => Promise<T>,
+    mayRetry: () => boolean = () => true
+  ): Promise<T> {
     const retries = this.options.retries ?? 3;
     const backoffMs = this.options.backoffMs ?? 500;
     let lastError: Error | undefined;
 
-    for (let attempt = 0; attempt <= retries; attempt += 1) {
+    for (let attemptIndex = 0; attemptIndex <= retries; attemptIndex += 1) {
       if (request.signal?.aborted) throw new Error("aborted");
+      let attempt: Attempt | undefined;
       try {
-        const response = await this.send(request, stream);
-        if (response.ok) return response;
-        const detail = await response.text().catch(() => "");
-        lastError = new Error("model request failed: " + response.status + " " + detail.slice(0, 400));
-        if (!RETRYABLE_STATUS.has(response.status) || attempt === retries) throw lastError;
-        await sleep(retryDelay(attempt, backoffMs, response.headers.get("retry-after")), request.signal);
+        attempt = await this.attempt(request, stream);
+        if (!attempt.response.ok) {
+          const detail = await attempt.response.text().catch(() => "");
+          throw new ModelHttpError(
+            attempt.response.status,
+            detail,
+            attempt.response.headers.get("retry-after")
+          );
+        }
+        return await run(attempt);
       } catch (error) {
         const failure = error instanceof Error ? error : new Error(String(error));
         lastError = failure;
         if (request.signal?.aborted) throw failure;
-        if (/model request failed: 4\d\d/.test(failure.message) && !RETRYABLE_STATUS.has(400)) {
-          const status = Number.parseInt(failure.message.slice(22, 25), 10);
-          if (!RETRYABLE_STATUS.has(status)) throw failure;
-        }
-        if (attempt === retries) throw failure;
-        await sleep(retryDelay(attempt, backoffMs, null), request.signal);
+        if (!this.isRetryable(failure) || !mayRetry() || attemptIndex === retries) throw failure;
+        const retryAfter = failure instanceof ModelHttpError ? failure.retryAfter : null;
+        await sleep(retryDelay(attemptIndex, backoffMs, retryAfter), request.signal);
+      } finally {
+        attempt?.done();
       }
     }
     throw lastError ?? new Error("model request failed");
@@ -325,6 +515,7 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
   private parse(payload: unknown): Completion {
     const data = payload as {
       model?: string;
+      error?: { message?: string } | string;
       choices?: {
         finish_reason?: string;
         message?: {
@@ -338,12 +529,19 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
         prompt_tokens_details?: { cached_tokens?: number };
       };
     };
+    if (data.error) {
+      const message = typeof data.error === "string" ? data.error : data.error.message;
+      throw new ModelResponseError("model returned an error: " + (message ?? JSON.stringify(data.error).slice(0, 300)));
+    }
     const choice = data.choices?.[0];
-    const message = choice?.message;
-    const toolCalls: ToolCall[] = (message?.tool_calls ?? []).map((call) => ({
+    if (!choice || !choice.message) {
+      throw new ModelResponseError("model response had no choices");
+    }
+    const message = choice.message;
+    const toolCalls: ToolCall[] = (message.tool_calls ?? []).map((call) => ({
       id: call.id,
-      name: call.function.name,
-      arguments: call.function.arguments
+      name: call.function?.name ?? "",
+      arguments: call.function?.arguments as string
     }));
     const usage = data.usage
       ? {
@@ -352,31 +550,110 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
           cachedTokens: data.usage.prompt_tokens_details?.cached_tokens
         }
       : undefined;
-    return {
-      content: stripReasoning(message?.content ?? ""),
+    return normalizeCompletion({
+      content: stripReasoning(message.content ?? ""),
       toolCalls,
       usage,
       model: data.model,
-      finishReason: choice?.finish_reason
-    };
+      finishReason: choice.finish_reason
+    });
   }
 
   async complete(request: ModelRequest): Promise<Completion> {
-    const response = await this.request(request, false);
-    return this.parse(await response.json());
+    return this.withRetries(request, false, async (attempt) => {
+      const text = await this.readBody(attempt);
+      let payload: unknown;
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        throw new ModelResponseError("model response was not JSON: " + text.slice(0, 200));
+      }
+      return this.parse(payload);
+    });
+  }
+
+  /** Read one chunk, rejecting promptly when the attempt aborts. */
+  private async readChunk(
+    attempt: Attempt,
+    reader: ReadableStreamDefaultReader<Uint8Array>
+  ): Promise<Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>> {
+    if (attempt.signal.aborted) {
+      await reader.cancel().catch(() => undefined);
+      throw attempt.signal.reason instanceof Error ? attempt.signal.reason : new Error("aborted");
+    }
+    let onAbort: () => void = () => undefined;
+    try {
+      return await Promise.race([
+        reader.read(),
+        new Promise<never>((_resolve, reject) => {
+          onAbort = () => {
+            // Reject before cancelling: cancelling resolves the pending
+            // read as done, which would otherwise win the race and look
+            // like a clean end of stream.
+            reject(attempt.signal.reason instanceof Error ? attempt.signal.reason : new Error("aborted"));
+            void reader.cancel().catch(() => undefined);
+          };
+          attempt.signal.addEventListener("abort", onAbort, { once: true });
+        })
+      ]);
+    } finally {
+      attempt.signal.removeEventListener("abort", onAbort);
+    }
+  }
+
+  private async readBody(attempt: Attempt): Promise<string> {
+    if (!attempt.response.body) return attempt.response.text();
+    const reader = attempt.response.body.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    for (;;) {
+      const { done, value } = await this.readChunk(attempt, reader);
+      if (done) break;
+      attempt.poke();
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+    return text;
   }
 
   /**
-   * Server-sent events as the provider emits them. Tool-call fragments arrive as
-   * deltas keyed by index and are stitched back together; text is forwarded as it
-   * lands. onDelta receives the full visible text so far, not just the increment,
-   * so a caller can replace a message instead of appending to it.
+   * Server-sent events as the provider emits them. Tool-call fragments
+   * arrive as deltas and are stitched back together; text is forwarded
+   * as it lands. onDelta receives the full visible text so far
+   * (cumulative — see StreamingModelProvider). A failure before any
+   * delta is emitted is retried; after that it surfaces, because a
+   * retry would duplicate what the user already saw.
    */
   async completeStreaming(request: ModelRequest, onDelta: (text: string) => void): Promise<Completion> {
-    const response = await this.request(request, true);
-    if (!response.body) return this.complete(request);
+    let emittedAny = false;
+    const emit = (text: string) => {
+      emittedAny = true;
+      onDelta(text);
+    };
+    return this.withRetries(
+      request,
+      true,
+      async (attempt) => {
+        if (!attempt.response.body) {
+          // No stream to read: fall back to a plain completion. Deltas
+          // have not been emitted, so a failure here may still retry.
+          const text = await attempt.response.text().catch(() => "");
+          let payload: unknown;
+          try {
+            payload = JSON.parse(text);
+          } catch {
+            throw new ModelResponseError("model response was not JSON: " + text.slice(0, 200));
+          }
+          return this.parse(payload);
+        }
+        return this.readStream(attempt, emit);
+      },
+      () => !emittedAny
+    );
+  }
 
-    const reader = response.body.getReader();
+  private async readStream(attempt: Attempt, onDelta: (text: string) => void): Promise<Completion> {
+    const reader = (attempt.response.body as ReadableStream<Uint8Array>).getReader();
     const decoder = new TextDecoder();
     let buffer = "";
     let content = "";
@@ -384,12 +661,19 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
     let model: string | undefined;
     let finishReason: string | undefined;
     let usage: Usage | undefined;
-    const calls = new Map<number, { id: string; name: string; arguments: string }>();
+    let sawChoice = false;
+    // Tool-call fragments keyed by slot. Indexed fragments stitch by
+    // index; unindexed fragments each get their own slot (matched by id
+    // when one is present) instead of all merging into slot 0.
+    const calls = new Map<string, { id: string; name: string; arguments: string; order: number }>();
+    let nextOrder = 0;
+    let nextSyntheticSlot = 0;
 
     const handle = (payload: string) => {
       if (payload === "[DONE]") return;
       let chunk: {
         model?: string;
+        error?: { message?: string } | string;
         usage?: {
           prompt_tokens?: number;
           completion_tokens?: number;
@@ -406,7 +690,11 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
       try {
         chunk = JSON.parse(payload);
       } catch {
-        return;
+        return; // Keepalive / non-JSON frame: not fatal.
+      }
+      if (chunk.error) {
+        const message = typeof chunk.error === "string" ? chunk.error : chunk.error.message;
+        throw new ModelResponseError("model stream returned an error: " + (message ?? JSON.stringify(chunk.error).slice(0, 300)));
       }
       if (chunk.model) model = chunk.model;
       if (chunk.usage) {
@@ -417,7 +705,8 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
         };
       }
       const choice = chunk.choices?.[0];
-      if (!choice) return;
+      if (!choice) return; // Usage-only final chunk.
+      sawChoice = true;
       if (choice.finish_reason) finishReason = choice.finish_reason;
       const delta = choice.delta;
       if (delta?.content) {
@@ -429,38 +718,71 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
         }
       }
       for (const fragment of delta?.tool_calls ?? []) {
-        const index = fragment.index ?? 0;
-        const existing = calls.get(index) ?? { id: "", name: "", arguments: "" };
+        let key: string;
+        if (typeof fragment.index === "number") {
+          key = "idx:" + fragment.index;
+        } else if (fragment.id && [...calls.values()].some((call) => call.id === fragment.id)) {
+          key = [...calls.entries()].find(([, call]) => call.id === fragment.id)?.[0] as string;
+        } else {
+          key = "synth:" + nextSyntheticSlot;
+          nextSyntheticSlot += 1;
+        }
+        const existing = calls.get(key) ?? { id: "", name: "", arguments: "", order: nextOrder++ };
         if (fragment.id) existing.id = fragment.id;
-        if (fragment.function?.name) existing.name += fragment.function.name;
+        const nameFragment = fragment.function?.name ?? "";
+        if (nameFragment) {
+          // Some providers repeat the full name per fragment instead of
+          // sending continuations; don't stitch "exec" + "exec".
+          if (existing.name && (nameFragment.startsWith(existing.name) || existing.name.startsWith(nameFragment))) {
+            existing.name = nameFragment.length >= existing.name.length ? nameFragment : existing.name;
+          } else {
+            existing.name += nameFragment;
+          }
+        }
         if (fragment.function?.arguments) existing.arguments += fragment.function.arguments;
-        calls.set(index, existing);
+        calls.set(key, existing);
       }
     };
 
+    const handleFrame = (frame: string) => {
+      // SSE frame: collect data: lines, joined with "\n" per spec.
+      // Comments, event:, id: and retry: lines are ignored.
+      const dataLines: string[] = [];
+      for (const line of frame.split(/\r\n|\r|\n/)) {
+        if (line.startsWith("data:")) dataLines.push(line.slice(5).replace(/^ /, ""));
+      }
+      if (dataLines.length > 0) handle(dataLines.join("\n").trim());
+    };
+
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await this.readChunk(attempt, reader);
       if (done) break;
+      attempt.poke();
       buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith("data:")) continue;
-        handle(trimmed.slice(5).trim());
+      let boundary: RegExpExecArray | null;
+      while ((boundary = /\r\n\r\n|\n\n|\r\r/.exec(buffer)) !== null) {
+        const frame = buffer.slice(0, boundary.index);
+        buffer = buffer.slice(boundary.index + boundary[0].length);
+        if (frame.trim()) handleFrame(frame);
       }
     }
-    if (buffer.trim().startsWith("data:")) handle(buffer.trim().slice(5).trim());
+    buffer += decoder.decode();
+    if (buffer.trim()) handleFrame(buffer);
 
-    const toolCalls: ToolCall[] = [...calls.entries()]
-      .sort((a, b) => a[0] - b[0])
-      .map(([, call]) => ({
-        id: call.id || "call_" + Math.random().toString(36).slice(2, 10),
-        name: call.name,
-        arguments: call.arguments
-      }))
-      .filter((call) => call.name.length > 0);
+    if (!sawChoice && content.length === 0 && calls.size === 0) {
+      throw new ModelResponseError("model stream ended without any choices");
+    }
 
-    return { content: stripReasoning(content), toolCalls, usage, model, finishReason };
+    const toolCalls: ToolCall[] = [...calls.values()]
+      .sort((a, b) => a.order - b.order)
+      .map((call) => ({ id: call.id, name: call.name, arguments: call.arguments }));
+
+    return normalizeCompletion({
+      content: stripReasoning(content),
+      toolCalls,
+      usage,
+      model,
+      finishReason
+    });
   }
 }

@@ -9,7 +9,13 @@ const CLOSE = "<" + "/think>";
 test("stripReasoning removes closed and unterminated think blocks", () => {
   assert.equal(stripReasoning(OPEN + "plan the steps" + CLOSE + "The answer."), "The answer.");
   assert.equal(stripReasoning("<thinking>cut off mid-thought"), "");
-  assert.equal(stripReasoning("Before <reasoning>hidden</reasoning> after"), "Before  after");
+  // Mid-reply think blocks are legitimate content (quoted examples,
+  // discussion of think tags) and survive; only leading scratch goes.
+  assert.equal(
+    stripReasoning("Before <reasoning>hidden</reasoning> after"),
+    "Before <reasoning>hidden</reasoning> after"
+  );
+  assert.equal(stripReasoning(OPEN + "a" + CLOSE + OPEN + "b" + CLOSE + "Answer"), "Answer");
   assert.equal(stripReasoning("no reasoning here"), "no reasoning here");
 });
 
@@ -17,7 +23,12 @@ test("stripReasoningStreaming holds a partial opening tag until it resolves", ()
   assert.equal(stripReasoningStreaming("The <thi"), "The");
   assert.equal(stripReasoningStreaming("The <think"), "The");
   assert.equal(stripReasoningStreaming("The <think>a"), "The");
-  assert.equal(stripReasoningStreaming("The <think>plan the steps" + CLOSE + "answer"), "The answer");
+  // Closed mid-reply block: shown as content. Unterminated: held back.
+  assert.equal(
+    stripReasoningStreaming("The <think>plan the steps" + CLOSE + "answer"),
+    "The <think>plan the steps" + CLOSE + "answer"
+  );
+  assert.equal(stripReasoningStreaming("The answer </thi"), "The answer");
   assert.equal(stripReasoningStreaming("a < b"), "a < b");
   assert.equal(stripReasoningStreaming("The <taco"), "The <taco");
 });
