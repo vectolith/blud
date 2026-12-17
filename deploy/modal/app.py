@@ -31,7 +31,7 @@ import urllib.request
 import modal
 
 REPO = "https://github.com/vectolith/blud.git"
-REPO_SHA = "ff71906cc679da5f71de81488b7a9cedc2749d16"
+REPO_SHA = "f5470d16ed071974a7848336f076727a9e67c6ad"
 
 # CUDA 12.8 build plus its bundled CUDA runtime libraries (libggml and friends
 # sit beside llama-server in /opt/llama, found through its $ORIGIN rpath).
