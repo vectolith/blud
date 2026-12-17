@@ -232,7 +232,6 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
 .statusDot{width:8px;height:8px;border-radius:99px;background:var(--muted);flex:none;transition:background .3s}
 .statusDot.on{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 22%,transparent)}
 .statusDot.off{background:var(--danger)}
-.brandModel{font-size:12px;color:var(--muted);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* auth card */
 #signin,#verify,#reset{justify-content:center}
 #signin form,#verify form,#reset form{background:color-mix(in srgb,var(--raised) 88%,transparent);border:1px solid var(--hairline);border-radius:24px;padding:18px;box-shadow:var(--shadow);backdrop-filter:blur(10px)}
@@ -460,7 +459,7 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
   <header id="topbar">
     <button id="menuBtn" class="iconbtn" type="button" aria-label="Conversations" title="Conversations"><svg class="ic"><use href="#i-menu"/></svg></button>
     <button id="settingsBack" class="iconbtn" type="button" hidden aria-label="Back" title="Back"><svg class="ic"><use href="#i-back"/></svg></button>
-    <div id="brand"><img src="/mascot-blob.png" alt=""><span class="brandName">blud</span><span id="statusDot" class="statusDot" title="Checking connection" aria-label="Connection status"></span><span id="brandModel" class="brandModel"></span></div>
+    <div id="brand"><img src="/mascot-blob.png" alt=""><span class="brandName">blud</span><span id="statusDot" class="statusDot" title="Checking connection" aria-label="Connection status"></span></div>
     <button id="newChatTop" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-compose"/></svg></button>
     <button id="settingsBtn" class="iconbtn" type="button" aria-label="Settings" title="Settings"><svg class="ic"><use href="#i-settings"/></svg></button>
   </header>
@@ -495,7 +494,6 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
             <img class="mascot" src="/mascot-blob.png" alt="" width="84" height="84">
             <h2 id="greeting">How can I help you?</h2>
             <p class="lede">I can search the web, check weather &amp; news, set reminders, write and code, connect GitHub, and remember what matters.</p>
-            <div class="model" id="modelLabel" hidden></div>
             <div class="starters" id="starters"></div>
             <div id="topicsWrap" hidden>
               <p class="sectionLabel">Popular topics</p>
@@ -567,7 +565,6 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
 
         <p class="sectionLabel">Model</p>
         <div class="box">
-          <div class="rowkv"><span>Model</span><span id="sModel">-</span></div>
           <div class="rowkv"><span>Version</span><span id="sVersion">-</span></div>
               <div class="rowkv"><span>Server</span><span id="sOrigin">-</span></div>
             </div>
@@ -975,10 +972,6 @@ function relativeTime(iso) {
   if (diff < 7 * 86400) return Math.floor(diff / 86400) + "d ago";
   return new Date(t).toLocaleDateString();
 }
-    function modelLabel(model) {
-      if (!model) return "";
-      return "blud";
-    }
 function esc(text) { const d = document.createElement("div"); d.textContent = text; return d.textContent; }
 
 /* ---------- toast / confirm / clipboard / password toggles ---------- */
@@ -1029,9 +1022,6 @@ async function loadHealth() {
     if (!r.ok) return;
     health = await r.json();
     $("statusDot").className = "statusDot on"; $("statusDot").title = "Connected";
-    $("brandModel").textContent = health.model || "";
-    $("modelLabel").textContent = modelLabel(health.model);
-    $("sModel").textContent = modelLabel(health.model) || "-";
     $("sVersion").textContent = health.version || "-";
     $("sOrigin").textContent = location.host;
   } catch { $("statusDot").className = "statusDot off"; $("statusDot").title = "Offline"; }
