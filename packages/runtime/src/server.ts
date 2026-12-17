@@ -700,19 +700,28 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       // stateReady never rejects, so this only bites at startup.
       await stateReady;
       if (path === "/healthz") {
+        // Public liveness/readiness only: ok, version, uptime (plus deep
+        // ok booleans below). Model/chain/usage/backup/socket details are
+        // operator-only, behind the same BLUD_API_KEY gate as /v1/metrics
+        // — the console and mobile app need none of them.
+        const operator = principal(req).kind === "operator";
         let extra: Record<string, unknown> = {};
-        try {
-          extra = deps.health?.() ?? {};
-        } catch {
-          extra = {};
+        if (operator) {
+          try {
+            extra = deps.health?.() ?? {};
+          } catch {
+            extra = {};
+          }
         }
-        const base = {
-          version: "0.0.0",
-          store: config.store.kind,
-          model: config.model.model,
-          uptimeSeconds: Math.round(process.uptime()),
-          ...extra
-        };
+        const base = operator
+          ? {
+              version: "0.0.0",
+              store: config.store.kind,
+              model: config.model.model,
+              uptimeSeconds: Math.round(process.uptime()),
+              ...extra
+            }
+          : { version: "0.0.0", uptimeSeconds: Math.round(process.uptime()) };
         // ?deep=1 additionally probes the store and the model endpoint
         // (2s timeout, 5s cache) and answers 503 when either is down,
         // for readiness checks that must not route to a broken box.
@@ -737,11 +746,17 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           json(res, ok ? 200 : 503, {
             ok,
             ...base,
-            checks: {
-              store: { ok: storeOk, detail: storeDetail },
-              model,
-              backup
-            }
+            checks: operator
+              ? {
+                  store: { ok: storeOk, detail: storeDetail },
+                  model,
+                  backup
+                }
+              : {
+                  store: { ok: storeOk },
+                  model: { ok: model.ok },
+                  backup: { ok: backup.ok }
+                }
           });
           return;
         }

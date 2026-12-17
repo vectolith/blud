@@ -19,7 +19,7 @@ what needs accounts/keys/infrastructure the user does not yet have.
 
 ## Tool budget note (why lazy tool groups)
 
-Groq free tier caps input at 7,000 tokens/minute. All 61 tool schemas
+Groq free tier caps input at 7,000 tokens/minute. All 63 tool schemas
 together are ~5,400 tokens — offering everything every turn would leave
 almost no room for conversation (this is exactly what caused the live
 413 error). Tools therefore carry a `group` + `keywords`: core tools
@@ -79,7 +79,7 @@ offered cannot run.
 
 ## Implemented in the parity pass (2026-12-17)
 
-New tools (61 total registered, was 23): `tool_search`; web group
+New tools (63 total registered, was 23; +2 full-stack builder tools in a follow-up): `tool_search`; web group
 (`web_search`, `web_read`, `weather`, `places_search`, `news`,
 `translate`, `currency_convert`, `calculate`, `datetime`,
 `calendar_read`); personal group (`todo_add/list/update`,
@@ -89,7 +89,7 @@ New tools (61 total registered, was 23): `tool_search`; web group
 (`document_create`, `spreadsheet_create`, `chart_create`,
 `image_generate`, `qr_code`); agents (`delegate`,
 `delegate_parallel`); scheduling (`reminder_create`, `schedule_list`,
-`schedule_delete`). Plus: lazy tool groups in the agent loop,
+`schedule_delete`); apps group (`app_create`, `app_files` — full-stack scaffold + zip delivery, `skills/fullstack.md`). Plus: lazy tool groups in the agent loop,
 `GET /v1/files/download` (authenticated, per-account confined),
 cron/reminder result delivery by email, cron sessions get
 web/personal/documents skills, new skill docs (`web`, `personal`,

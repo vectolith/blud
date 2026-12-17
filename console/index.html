@@ -326,6 +326,21 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
 .toolChip .spin{width:13px;height:13px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:99px;animation:spin .7s linear infinite}
 .toolChip.ok .tState{color:var(--ok)}.toolChip.fail .tState{color:var(--danger)}
 .toolChip pre{margin:0;padding:10px 12px;border-top:1px solid var(--hairline);white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:var(--muted);max-height:220px;overflow-y:auto;font-family:ui-monospace,Menlo,monospace}
+/* working indicator (tool activity hidden by default) */
+.working{display:inline-flex;align-items:center;gap:9px;color:var(--muted);font-size:13.5px;padding:4px 2px}
+.working .wMascot{width:26px;height:26px;animation:wpulse 1.6s ease-in-out infinite}
+@keyframes wpulse{0%,100%{transform:scale(1);opacity:.75}50%{transform:scale(1.12);opacity:1}}
+.working .wVerb{background:linear-gradient(90deg,var(--muted) 40%,var(--on) 50%,var(--muted) 60%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:wshimmer 1.8s linear infinite;font-weight:500}
+@keyframes wshimmer{to{background-position:-200% 0}}
+.working .wElapsed{font-variant-numeric:tabular-nums;opacity:.75;font-size:12.5px}
+@media(prefers-reduced-motion:reduce){.working .wMascot,.working .wVerb{animation:none}.working .wVerb{color:var(--muted)}}
+.toggleRow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px}
+.toggleRow .tLabel{font-weight:500}
+.toggleRow .tHint{display:block;font-size:12.5px;color:var(--muted);font-weight:400;margin-top:2px}
+.switch{position:relative;width:48px;height:28px;flex:none;border-radius:99px;border:1px solid var(--border);background:var(--inset);cursor:pointer;padding:0;transition:background .2s}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:22px;height:22px;border-radius:99px;background:var(--surface);box-shadow:0 1px 3px rgba(0,0,0,.3);transition:left .2s}
+.switch[aria-checked="true"]{background:var(--accent)}
+.switch[aria-checked="true"]::after{left:22px}
 /* empty / starters */
 #empty .mascot{filter:drop-shadow(0 12px 28px rgba(37,153,248,.35))}
 .starter{border-radius:18px}
@@ -563,6 +578,14 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
           <button type="button" data-mode="dark" aria-label="Dark theme" title="Dark theme"><svg class="ic"><use href="#i-moon"/></svg></button>
         </div>
 
+        <p class="sectionLabel">Chat</p>
+        <div class="box">
+          <div class="toggleRow">
+            <span class="tLabel">Show tool activity<span class="tHint">Tool names and results in chat, for debugging. Off by default.</span></span>
+            <button type="button" class="switch" id="showToolsToggle" role="switch" aria-checked="false" aria-label="Show tool activity"></button>
+          </div>
+        </div>
+
         <p class="sectionLabel">Model</p>
         <div class="box">
           <div class="rowkv"><span>Version</span><span id="sVersion">-</span></div>
@@ -608,6 +631,7 @@ const $ = (id) => document.getElementById(id);
 const TOKEN_STORE = "blud.session";
 const ACTIVE_STORE = "blud.activeSession";
 const THEME_STORE = "blud.theme";
+const SHOW_TOOLS_STORE = "blud.showTools";
 const SESSION_PREFIX = "blud.cache.session.";
 const SESSIONS_PREFIX = "blud.cache.sessions.";
 const EMAIL_STORE = "blud.email";
@@ -709,6 +733,21 @@ $("themeSeg").addEventListener("click", (e) => {
   if (!btn) return;
   localStorage.setItem(THEME_STORE, btn.dataset.mode);
   applyTheme();
+
+/* Tool activity is hidden by default: no tool names/args/results in
+   chat, just a working indicator. The settings toggle turns the
+   debug chips back on (persisted per browser). */
+let showTools = localStorage.getItem(SHOW_TOOLS_STORE) === "1";
+function applyShowTools() {
+  $("showToolsToggle").setAttribute("aria-checked", String(showTools));
+}
+$("showToolsToggle").addEventListener("click", () => {
+  showTools = !showTools;
+  localStorage.setItem(SHOW_TOOLS_STORE, showTools ? "1" : "0");
+  applyShowTools();
+  renderTurns(busy ? streamOut : undefined);
+});
+applyShowTools();
 });
 applyTheme();
 
@@ -1313,7 +1352,7 @@ function renderTurns(streamText) {
     const row = document.createElement("div"); row.className = "bRow m";
     const av = document.createElement("img"); av.className = "bAvatar"; av.src = "/mascot-blob.png"; av.alt = "";
     const main = document.createElement("div"); main.className = "bMain";
-    if (t.tools && t.tools.length) main.appendChild(toolChipsEl(t.tools));
+    if (showTools && t.tools && t.tools.length) main.appendChild(toolChipsEl(t.tools));
     const d = document.createElement("div"); d.className = "m b"; renderRich(d, t.text); main.appendChild(d);
     const acts = document.createElement("div"); acts.className = "msgActions";
     acts.appendChild(actionBtn("copy", "Copy message", (b) => copyText(t.text, b)));
@@ -1327,11 +1366,9 @@ function renderTurns(streamText) {
     const row = document.createElement("div"); row.className = "bRow"; row.id = "streamRow";
     const av = document.createElement("img"); av.className = "bAvatar"; av.src = "/mascot-blob.png"; av.alt = "";
     const main = document.createElement("div"); main.className = "bMain";
-    if (liveTools.length) main.appendChild(toolChipsEl(liveTools));
-    if (streamText.length === 0 && liveTools.length === 0) {
-      const im = document.createElement("img");
-      im.className = "typingMascot"; im.alt = "Blud is thinking"; im.src = "/mascot-blink/frame-0.png";
-      main.appendChild(im); startBlink(im);
+    if (showTools && liveTools.length) main.appendChild(toolChipsEl(liveTools));
+    if (streamText.length === 0) {
+      main.appendChild(workingEl());
     } else {
       stopBlink();
       const body = document.createElement("div"); body.id = "streamText"; body.className = "m b";
@@ -1339,6 +1376,7 @@ function renderTurns(streamText) {
       const c = document.createElement("span"); c.className = "cursor"; c.setAttribute("aria-hidden", "true");
       body.appendChild(c);
       main.appendChild(body);
+      if (liveTools.some((t) => t.ok === undefined)) main.appendChild(workingEl());
     }
     row.append(av, main); log.appendChild(row);
   } else stopBlink();
@@ -1493,6 +1531,44 @@ function toolChipsEl(tools) {
   return wrap;
 }
 let liveTools = [];
+let streamOut = "";
+let workStartedAt = 0;
+let workTimer = null;
+/* Generic activity verb for the working indicator — deliberately no
+   tool names. Derived from the running tool's family only. */
+function workingVerb() {
+  const running = liveTools.find((t) => t.ok === undefined);
+  if (!running) return "Thinking";
+  const n = running.name;
+  if (/^(web_|news|places_|weather|calendar_|github_search|github_list|github_get|github_whoami|session_search|people_|memory_search|fs_read|fs_list|http_)/.test(n)) return "Searching";
+  if (/^(document_|spreadsheet_|chart_|app_|fs_write|image_|qr_)/.test(n)) return "Building";
+  if (/^(delegate)/.test(n)) return "Working in parallel";
+  if (/^(exec|run_code)/.test(n)) return "Working";
+  return "Working";
+}
+function workingEl() {
+  const wrap = document.createElement("div");
+  wrap.className = "working"; wrap.setAttribute("role", "status");
+  wrap.setAttribute("aria-label", "Blud is working");
+  const im = document.createElement("img");
+  im.className = "wMascot"; im.alt = ""; im.src = "/mascot-blob.png";
+  const verb = document.createElement("span");
+  verb.className = "wVerb"; verb.textContent = workingVerb() + "…";
+  const elapsed = document.createElement("span");
+  elapsed.className = "wElapsed"; elapsed.id = "workElapsed";
+  const tick = () => {
+    const secs = Math.max(0, Math.floor((Date.now() - workStartedAt) / 1000));
+    elapsed.textContent = secs >= 3 ? secs + "s" : "";
+  };
+  tick();
+  if (workTimer) clearInterval(workTimer);
+  workTimer = setInterval(() => {
+    if (!document.body.contains(elapsed)) { clearInterval(workTimer); workTimer = null; return; }
+    tick();
+  }, 1000);
+  wrap.append(im, verb, elapsed);
+  return wrap;
+}
 let stickBottom = true;
 
 /* Read aloud: one toggle per assistant message; tapping again (or another
@@ -1610,7 +1686,9 @@ async function send(text) {
   const ctl = new AbortController();
   abortCtl = ctl;
   let out = "";
+  streamOut = "";
   liveTools = [];
+  workStartedAt = Date.now();
   stickBottom = true;
   let stopped = false;
   let errored = "";
@@ -1660,8 +1738,8 @@ async function send(text) {
             if (chip) { chip.ok = ev.ok !== false; chip.result = ev.result || ""; }
             renderTurns(out);
           }
-          else if (ev.type === "delta" && ev.text) { out = ev.text; updateStream(out); }
-          else if (ev.type === "message" && ev.message && ev.message.role === "assistant" && ev.message.content) { out = ev.message.content; updateStream(out); }
+          else if (ev.type === "delta" && ev.text) { out = ev.text; streamOut = out; updateStream(out); }
+          else if (ev.type === "message" && ev.message && ev.message.role === "assistant" && ev.message.content) { out = ev.message.content; streamOut = out; updateStream(out); }
           else if (ev.type === "error") { errored = ev.message || ev.error || "something went wrong"; }
         }
       }

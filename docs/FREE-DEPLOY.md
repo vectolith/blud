@@ -238,8 +238,9 @@ not embedded, so secrets stay in their own env vars; entries whose
 key variable is unset are skipped. Any OpenAI-compatible free tier
 can join (OpenRouter `:free` models, Cloudflare Workers AI, NVIDIA
 build endpoints — check each one's current free terms and model ids
-before adding). `/healthz` reports per-entry usage and cooldown
-state as `modelChain` (no keys).
+before adding). Operator `/healthz` (with `BLUD_API_KEY`) reports per-entry usage and
+cooldown state as `modelChain` (no keys); the public form is stripped
+to ok/version/uptime (+ deep ok booleans).
 
 Google AI Studio (<https://aistudio.google.com>) issues free Gemini
 keys with a Google login, no card; the blueprint already carries a
@@ -283,7 +284,7 @@ Render's blueprint is the maintained path; Railway is a fallback.
 
 - [ ] Groq key created, pasted as `BLUD_MODEL_API_KEY` in Render
 - [ ] (Existing service) `BLUD_MODEL_CHAIN` + 5500/1000 budgets set in
-      the dashboard; `/healthz` shows `modelChain` with 3+ entries
+      the dashboard; operator `/healthz` shows `modelChain` with 3+ entries
 - [ ] Blueprint applied, service `blud` on the free plan
 - [ ] `/healthz` and `/healthz?deep=1` both 200
 - [ ] Console loads, register/sign-in works, a chat reply streams

@@ -52,11 +52,15 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
   const base = "http://127.0.0.1:" + address.port;
 
   try {
-    // /healthz carries the model label the app shows on Home.
+    // Public /healthz is stripped: no model label for anonymous callers.
     const health = await fetch(base + "/healthz");
     assert.equal(health.status, 200);
-    const healthBody = (await health.json()) as { model?: string };
-    assert.equal(healthBody.model, "ash-prime-Q4_K_M");
+    const healthBody = (await health.json()) as { ok?: boolean; model?: string };
+    assert.equal(healthBody.ok, true);
+    assert.equal(healthBody.model, undefined);
+    // The operator key still gets the full picture.
+    const opHealth = await fetch(base + "/healthz", { headers: { authorization: "Bearer test-key" } });
+    assert.equal(((await opHealth.json()) as { model?: string }).model, "ash-prime-Q4_K_M");
 
     // Register needs no runtime API key: it creates a pending account and mails a code.
     const register = await fetch(base + "/v1/auth/register", {

@@ -312,12 +312,14 @@ test("twilio form webhook end to end with BLUD_PUBLIC_URL signature", async () =
   }
 });
 
-test("healthz carries socket state from deps.health", async () => {
+test("healthz carries socket state from deps.health for the operator only", async () => {
   const h = await harness({
     health: () => ({ slackSocket: { state: "waiting", connected: false, lastError: "boom" } })
   });
   try {
-    const body = (await (await fetch(h.base + "/healthz")).json()) as {
+    const anon = (await (await fetch(h.base + "/healthz")).json()) as { slackSocket?: unknown };
+    assert.equal(anon.slackSocket, undefined);
+    const body = (await (await fetch(h.base + "/healthz", { headers: { authorization: "Bearer operator-key" } })).json()) as {
       slackSocket?: { state: string; connected: boolean };
     };
     assert.equal(body.slackSocket?.state, "waiting");

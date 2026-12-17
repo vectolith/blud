@@ -57,8 +57,11 @@ memories, jobs and workspaces are scoped to the owning account;
 operator/legacy/channel sessions are operator-only, and another account's
 session answers 404, not 403.
 
-- `GET /healthz` — liveness (public); `?deep=1` also probes store + model
-  and answers 503 when either is down (readiness)
+- `GET /healthz` — liveness (public, stripped: ok/version/uptime only);
+  `?deep=1` also probes store + model + backup and answers 503 when any
+  is down (readiness; public form carries ok booleans only). With the
+  operator `BLUD_API_KEY` it additionally reports model, chain, usage,
+  backup and socket details
 - `GET /v1/metrics` — operator-only process metrics: accounts/sessions/jobs
   counts, request/turn/tool counters, model usage, socket state
 - `POST /v1/chat` — one-shot API chat turn (account or operator)
@@ -104,7 +107,7 @@ retried across a restart can run twice.
 
 | Channel | Transport | Environment | Notes |
 | --- | --- | --- | --- |
-| `slack` | Events API or Socket Mode | `SLACK_SIGNING_SECRET`, `SLACK_BOT_TOKEN`, optional `SLACK_APP_TOKEN`, `SLACK_BOT_USER_ID` | Webhook at `/slack/events` (or `/v1/webhooks/slack`), or no public URL with Socket Mode. In channels only `app_mention` triggers a turn (answered in a thread); DMs always trigger. Socket Mode reconnects forever with backoff+jitter and never blocks API startup; `/healthz` reports `slackSocket` state |
+| `slack` | Events API or Socket Mode | `SLACK_SIGNING_SECRET`, `SLACK_BOT_TOKEN`, optional `SLACK_APP_TOKEN`, `SLACK_BOT_USER_ID` | Webhook at `/slack/events` (or `/v1/webhooks/slack`), or no public URL with Socket Mode. In channels only `app_mention` triggers a turn (answered in a thread); DMs always trigger. Socket Mode reconnects forever with backoff+jitter and never blocks API startup; operator `/healthz` reports `slackSocket` state |
 | `google-chat` | webhook | `GOOGLE_CHAT_SERVICE_ACCOUNT_JSON`, `GOOGLE_CHAT_AUDIENCE` (required) | Bearer JWT verified against Google certs; audience is mandatory — without it the adapter does not register |
 | `discord` | webhook | `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN` | Ed25519-signed slash-command interactions; deferred (type 5) ack, reply edits the original response, followups chunk at 2000, `allowed_mentions` locked to none |
 | `ms-teams` | webhook | `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD` | Bot Framework JWT verified against the Bot Framework JWKS with audience = app id (exp mandatory) |
@@ -271,7 +274,7 @@ Completions are normalized at the boundary (string arguments, unique non-empty
 call ids). Leading reasoning blocks are stripped; mid-reply think blocks are
 content. Delta events are cumulative (whole visible answer so far), matching
 the console and SDK. A CostMeter totals tokens/calls (and dollars when
-BLUD_MODEL_PRICE_* are set) across all steps, exposed on /healthz as modelUsage.
+BLUD_MODEL_PRICE_* are set) across all steps, exposed on operator /healthz as modelUsage.
 finishReason length/content_filter appends a truncation notice to the reply.
 
 Context. Token-budget compaction (BLUD_MAX_CONTEXT_TOKENS, default 24000;

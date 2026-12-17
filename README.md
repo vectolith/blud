@@ -69,13 +69,14 @@ The two are the same assistant in two shapes:
 
 ## What blud can do
 
-61 tools, loaded lazily by group so tool schemas don't eat the
+63 tools, loaded lazily by group so tool schemas don't eat the
 context budget (`tool_search` activates more mid-turn). The full
 ledger — including what blud *cannot* do and why — is
 [docs/CAPABILITY-PARITY.md](./docs/CAPABILITY-PARITY.md).
 
 - **Chat** — streamed replies with markdown (code blocks with copy,
-  tables, images), visible tool-call chips, stop mid-reply, retry on
+  tables, images), a subtle working indicator (tool activity is
+  hidden unless you turn it on in Settings), stop mid-reply, retry on
   error, dictation and read-aloud where the browser supports them,
   conversation list with search, light/dark themes.
 - **Web & world** — web search and page reading, weather, places,
@@ -92,6 +93,11 @@ ledger — including what blud *cannot* do and why — is
 - **Documents & media** — create documents (md/html/txt/csv/json),
   spreadsheets, SVG charts, QR codes and images, with authenticated
   per-account file downloads.
+- **Full-stack apps** — `app_create` scaffolds a complete runnable
+  web app (frontend, zero-dependency Node API, SQLite persistence,
+  tests, Dockerfile + Render blueprint); blud iterates on it, runs
+  its smoke test, and delivers a zip (`app_files`) with free-deploy
+  instructions.
 - **Computer** — a workspace with files, shell (`exec`, jailed with
   bubblewrap where available, network off by default) and sandboxed
   code runs.

@@ -135,10 +135,23 @@ test("deep health probes store and model; shallow stays dependency-free", async 
 
     const deep = await fetch(ok.base + "/healthz?deep=1");
     assert.equal(deep.status, 200);
-    const body = (await deep.json()) as { ok: boolean; checks: { store: { ok: boolean }; model: { ok: boolean } } };
+    const body = (await deep.json()) as {
+      ok: boolean; model?: string;
+      checks: { store: { ok: boolean; detail?: string }; model: { ok: boolean; detail?: string }; backup: { ok: boolean } };
+    };
     assert.equal(body.ok, true);
     assert.equal(body.checks.store.ok, true);
     assert.equal(body.checks.model.ok, true);
+    assert.equal(body.checks.backup.ok, true);
+    // Public deep health: ok booleans only, no model/detail leak.
+    assert.equal(body.model, undefined);
+    assert.equal(body.checks.store.detail, undefined);
+    assert.equal(body.checks.model.detail, undefined);
+    const op = (await (await fetch(ok.base + "/healthz?deep=1", {
+      headers: { authorization: "Bearer operator-key" }
+    })).json()) as { model?: string; checks: { model: { detail?: string } } };
+    assert.equal(typeof op.model, "string");
+    assert.equal(typeof op.checks.model.detail, "string");
   } finally {
     await ok.close();
   }
