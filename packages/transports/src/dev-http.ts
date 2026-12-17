@@ -27,9 +27,9 @@ export class DevHttpTransport implements Transport {
   }
 
   async parse(_headers: Headers, rawBody: string): Promise<InboundMessage[]> {
-    let body: { text?: unknown; threadId?: unknown; userId?: unknown };
+    let body: { text?: unknown; threadId?: unknown; userId?: unknown; id?: unknown; dedupeId?: unknown };
     try {
-      body = JSON.parse(rawBody) as { text?: unknown; threadId?: unknown; userId?: unknown };
+      body = JSON.parse(rawBody) as typeof body;
     } catch {
       throw new Error("dev: body must be JSON");
     }
@@ -41,6 +41,11 @@ export class DevHttpTransport implements Transport {
         channel: this.id,
         externalId: threadId,
         replyTo: threadId,
+        ...(typeof body.dedupeId === "string" && body.dedupeId
+          ? { dedupeId: body.dedupeId }
+          : typeof body.id === "string" && body.id
+            ? { dedupeId: body.id }
+            : {}),
         ...(userId ? { userId } : {}),
         text: body.text,
         raw: body

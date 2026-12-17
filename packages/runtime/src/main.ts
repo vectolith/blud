@@ -26,6 +26,8 @@ import {
   senderAllowed
 } from "./channel-trust.js";
 import { createRuntimeServer, runCronJob, JOBS, type CronJobDeps, type JobRecord } from "./server.js";
+import { DedupeStore } from "./dedupe.js";
+import { RateLimiter, TurnGate, envLimit } from "./rate-limit.js";
 
 /** Minimal .env loader: KEY=value lines, # comments, optional quotes. */
 async function loadEnvFile(path: string): Promise<void> {
@@ -59,7 +61,8 @@ async function slackPreflight(log: (message: string) => void): Promise<void> {
 
   const authResponse = await fetch("https://slack.com/api/auth.test", {
     method: "POST",
-    headers: { authorization: "Bearer " + process.env.SLACK_BOT_TOKEN }
+    headers: { authorization: "Bearer " + process.env.SLACK_BOT_TOKEN },
+    signal: AbortSignal.timeout(10_000)
   });
   const auth = (await authResponse.json()) as { ok?: boolean; error?: string; team?: string; user?: string; bot_id?: string };
   if (!auth.ok) throw new Error("SLACK_BOT_TOKEN rejected by auth.test: " + (auth.error ?? authResponse.status));
@@ -70,7 +73,8 @@ async function slackPreflight(log: (message: string) => void): Promise<void> {
     headers: {
       authorization: "Bearer " + process.env.SLACK_APP_TOKEN,
       "content-type": "application/x-www-form-urlencoded"
-    }
+    },
+    signal: AbortSignal.timeout(10_000)
   });
   const conn = (await connResponse.json()) as { ok?: boolean; error?: string; url?: string };
   if (!conn.ok || !conn.url) throw new Error("SLACK_APP_TOKEN rejected by apps.connections.open: " + (conn.error ?? connResponse.status));
@@ -177,8 +181,18 @@ async function main(): Promise<void> {
       log("skipping invalid cron job " + job.id + ": " + String(error));
     }
   }
-  scheduler.start();
+  // Shared between HTTP webhooks and the socket pump: one dedupe store
+  // (an event delivered both ways runs once), one rate limiter and one
+  // turn gate (socket turns count against the same caps as HTTP turns).
+  const webhookDedupe = new DedupeStore();
+  const rateLimiter = new RateLimiter();
+  const turnGate = new TurnGate(
+    envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS", 8),
+    envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS_PER_ACCOUNT", 2)
+  );
+  const chatPerMinute = envLimit(config.env, "BLUD_RATE_CHAT_PER_MINUTE", 30);
 
+  let socketTransport: SlackSocketTransport | undefined;
   const server = createRuntimeServer({
     config,
     store,
@@ -191,7 +205,11 @@ async function main(): Promise<void> {
     consoleDir: join(root, "console"),
     log,
     connections,
-    channelAllowlist
+    channelAllowlist,
+    webhookDedupe,
+    rateLimiter,
+    turnGate,
+    health: () => (socketTransport ? { slackSocket: socketTransport.health() } : {})
   });
 
   // Any sender may talk on a channel with no allowlist (in their own
@@ -209,73 +227,124 @@ async function main(): Promise<void> {
     }
   };
 
-  // Socket mode: no inbound HTTP at all, so it rides the same agent loop here
-  // rather than through /v1/webhooks. Drained on a timer, one turn at a time.
+  // Listen first: API, console and /healthz must come up even when Slack
+  // is down or its tokens are wrong. A listen failure (port in use) is
+  // fatal and reported as such; later server errors are logged.
+  await new Promise<void>((resolve, reject) => {
+    const onError = (error: Error) => reject(error);
+    server.once("error", onError);
+    server.listen(config.port, config.host, () => {
+      server.removeListener("error", onError);
+      server.on("error", (error) => log("server error: " + String(error)));
+      resolve();
+    });
+  });
+  log("blud runtime listening on http://" + config.host + ":" + config.port);
+  log("store: " + (config.store.kind === "file" ? "file (" + config.dataDir + ")" : "sqlite (" + config.store.path + ")"));
+  log("model: " + provider.name + (provider.name === "echo" ? "" : " (" + config.model.model + ")"));
+  log("skills: " + skills.listSkills().map((skill) => skill.name).join(", "));
+  log("tools: " + tools.names().join(", "));
+  if (config.apiKey.length === 0) {
+    log("warning: BLUD_API_KEY is empty, operator endpoints are disabled (account sign-in still works)");
+  }
+  scheduler.start();
+
+  // Socket mode: no inbound HTTP at all, so it rides the same agent loop
+  // here rather than through /v1/webhooks. Started in the background
+  // after listen; preflight failure is logged, and the transport's own
+  // reconnect loop keeps retrying connections.open with backoff.
   const appToken = (process.env.SLACK_APP_TOKEN ?? "").trim();
-  let socketTransport: SlackSocketTransport | undefined;
   let pumpTimer: ReturnType<typeof setInterval> | undefined;
   if (appToken.length > 0) {
-    await slackPreflight(log);
-    socketTransport = new SlackSocketTransport({
-      botToken: process.env.SLACK_BOT_TOKEN ?? "",
-      signingSecret: process.env.SLACK_SIGNING_SECRET ?? "",
-      ...(process.env.SLACK_BOT_USER_ID ? { botUserId: process.env.SLACK_BOT_USER_ID } : {}),
-      appToken,
-      log
-    });
-    const socket = socketTransport;
+    const missing = SLACK_VARS.filter((name) => (process.env[name] ?? "").trim().length === 0);
+    if (missing.length > 0) {
+      log("error: slack socket mode not started, missing " + missing.join(", ") + " (API/console unaffected)");
+    } else {
+      socketTransport = new SlackSocketTransport({
+        botToken: process.env.SLACK_BOT_TOKEN ?? "",
+        signingSecret: process.env.SLACK_SIGNING_SECRET ?? "",
+        ...(process.env.SLACK_BOT_USER_ID ? { botUserId: process.env.SLACK_BOT_USER_ID } : {}),
+        appToken,
+        log
+      });
+      const socket = socketTransport;
 
-    let pumping = false;
-    const pump = async (): Promise<void> => {
-      if (pumping) return;
-      pumping = true;
-      try {
-        for (const message of socket.drain()) {
-          try {
-            // Same sender trust as webhooks: allowlist drop, per-sender
-            // scope, no schedule_create, no connection token.
+      let pumping = false;
+      const pump = async (): Promise<void> => {
+        if (pumping) return;
+        pumping = true;
+        try {
+          for (const message of socket.drain()) {
+            // Same sender trust as webhooks: allowlist drop, dedupe,
+            // rate limit, turn gate, per-sender scope, no
+            // schedule_create, no connection token.
             if (!senderAllowed(channelAllowlist, "slack", message.userId)) {
               log("channel slack: dropped message from unlisted sender " + (message.userId ?? "(unknown)"));
               continue;
             }
+            if (message.dedupeId && webhookDedupe.checkAndMark("slack:" + message.dedupeId)) {
+              continue;
+            }
             const scope = channelScopeId("slack", message.userId, message.externalId);
-            const session = await agent.sessionFor("slack", message.externalId, ["computer"], scope);
-            let reply = "";
-            await agent.run(
-              session.id,
-              message.text,
-              (event) => {
-                if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
-              },
-              { excludeTools: ["schedule_create"] }
-            );
-            if (reply.trim().length > 0) await socket.send(message.replyTo, reply);
-            else log("slack: empty reply for " + message.externalId);
-          } catch (error) {
-            log("slack turn failed for " + message.externalId + ": " + String(error));
+            if (!rateLimiter.hit("chat|" + scope, chatPerMinute, 60 * 1000).allowed) {
+              log("channel slack: dropped message from " + scope + " (rate limit)");
+              continue;
+            }
+            const release = turnGate.acquire(scope);
+            if (!release) {
+              // Already acked to Slack, so there is no 429 to give:
+              // tell the user instead of dropping silently.
+              log("channel slack: busy, dropped message from " + scope);
+              await socket
+                .send(message.replyTo, "I'm busy with other conversations right now — please try again in a moment.", message.threadId)
+                .catch(() => undefined);
+              continue;
+            }
+            try {
+              const session = await agent.sessionFor("slack", message.externalId, ["computer"], scope);
+              let reply = "";
+              let turnError: string | undefined;
+              await agent.run(
+                session.id,
+                message.text,
+                (event) => {
+                  if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
+                  if (event.type === "error") turnError = event.message;
+                },
+                { excludeTools: ["schedule_create"] }
+              );
+              if (turnError) throw new Error(turnError);
+              if (reply.trim().length > 0) await socket.send(message.replyTo, reply, message.threadId);
+              else throw new Error("empty reply");
+            } catch (error) {
+              log("slack turn failed for " + message.externalId + ": " + String(error));
+              await socket
+                .send(message.replyTo, "Sorry — something went wrong handling that message. Please try again.", message.threadId)
+                .catch(() => undefined);
+            } finally {
+              release();
+            }
           }
+        } finally {
+          pumping = false;
         }
-      } finally {
-        pumping = false;
-      }
-    };
+      };
 
-    await socket.open();
-    pumpTimer = setInterval(() => void pump(), 250);
-    log("slack socket mode active (ack then run)");
-  }
-  await warnUnlistedChannels(socketTransport ? ["slack"] : []);
-
-  server.listen(config.port, config.host, () => {
-    log("blud runtime listening on http://" + config.host + ":" + config.port);
-    log("store: " + (config.store.kind === "file" ? "file (" + config.dataDir + ")" : "sqlite (" + config.store.path + ")"));
-    log("model: " + provider.name + (provider.name === "echo" ? "" : " (" + config.model.model + ")"));
-    log("skills: " + skills.listSkills().map((skill) => skill.name).join(", "));
-    log("tools: " + tools.names().join(", "));
-    if (config.apiKey.length === 0) {
-      log("warning: BLUD_API_KEY is empty, operator endpoints are disabled (account sign-in still works)");
+      pumpTimer = setInterval(() => void pump(), 250);
+      void (async () => {
+        try {
+          await slackPreflight(log);
+        } catch (error) {
+          log("slack preflight failed (socket will keep retrying): " + String(error));
+        }
+        socket.start();
+        log("slack socket mode starting (ack then run, reconnects with backoff)");
+      })();
     }
-  });
+  }
+  void warnUnlistedChannels(socketTransport ? ["slack"] : []).catch((error) =>
+    log("channel warning check failed: " + String(error))
+  );
 
   const shutdown = (signal: string) => {
     log("shutting down on " + signal);
@@ -283,6 +352,10 @@ async function main(): Promise<void> {
     socketTransport?.close();
     scheduler.stop();
     server.close(async () => {
+      await Promise.race([
+        server.drainWebhooks(),
+        new Promise((resolve) => setTimeout(resolve, 4000))
+      ]).catch(() => undefined);
       await store.close().catch((error) => log("store close failed: " + String(error)));
       process.exit(0);
     });

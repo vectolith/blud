@@ -84,6 +84,14 @@ export const CHANNELS: ChannelDefinition[] = [
     capabilities: ["cron-expressions", "recurring-turns"]
   },
   {
+    id: "telegram",
+    label: "Telegram",
+    transport: "webhook",
+    defaultEnabled: false,
+    setupRequired: true,
+    capabilities: ["messages"]
+  },
+  {
     id: "linear",
     label: "Linear",
     transport: "webhook",

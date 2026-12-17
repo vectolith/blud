@@ -49,6 +49,8 @@ export interface BlueBubblesOptions {
    */
   webhookPassword?: string;
   timeoutMs?: number;
+  /** Injectable for tests. */
+  fetch?: typeof fetch;
 }
 
 interface BlueBubblesChat {
@@ -95,6 +97,7 @@ export class BlueBubblesTransport implements Transport {
   private readonly password: string;
   private readonly webhookPassword?: string;
   private readonly timeoutMs: number;
+  private readonly fetcher: typeof fetch;
 
   constructor(options: BlueBubblesOptions) {
     if (!options.serverUrl) throw new Error("bluebubbles transport needs BLUEBUBBLES_SERVER_URL");
@@ -103,6 +106,7 @@ export class BlueBubblesTransport implements Transport {
     this.password = options.password;
     this.webhookPassword = options.webhookPassword ?? options.password;
     this.timeoutMs = options.timeoutMs ?? 15000;
+    this.fetcher = options.fetch ?? fetch;
   }
 
   async verify(headers: Headers, _rawBody: string, url: string): Promise<void> {
@@ -141,6 +145,8 @@ export class BlueBubblesTransport implements Transport {
         channel: this.id,
         externalId: "imessage:" + chatGuid,
         replyTo: chatGuid,
+        roomId: chatGuid,
+        ...(data.guid ? { dedupeId: data.guid } : {}),
         ...(handle ? { userId: handle } : {}),
         text,
         raw: payload
@@ -161,7 +167,7 @@ export class BlueBubblesTransport implements Transport {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
-      const response = await fetch(url, {
+      const response = await this.fetcher(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -181,12 +187,16 @@ export class BlueBubblesTransport implements Transport {
   }
 }
 
-export function createBlueBubblesTransport(env: Env): BlueBubblesTransport | undefined {
+export function createBlueBubblesTransport(
+  env: Env,
+  fetcher?: typeof fetch
+): BlueBubblesTransport | undefined {
   if (!hasBlueBubblesConfiguration(env)) return undefined;
   const { serverUrl, password, webhookPassword } = readBlueBubblesEnvironment(env);
   return new BlueBubblesTransport({
     serverUrl: serverUrl ?? "",
     password: password ?? "",
-    ...(webhookPassword ? { webhookPassword } : {})
+    ...(webhookPassword ? { webhookPassword } : {}),
+    ...(fetcher ? { fetch: fetcher } : {})
   });
 }

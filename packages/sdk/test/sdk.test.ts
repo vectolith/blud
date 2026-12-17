@@ -184,3 +184,154 @@ test("SDK replies yields three incremental deltas and a terminal done event", as
   assert.deepEqual(await client.listSessions(), []);
   assert.equal(headers?.get("authorization"), null);
 });
+
+/* ------------------------------------------------------------ Batch 3 */
+
+function sseResponse(chunks: string[], onCancel?: () => void): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+      controller.close();
+    },
+    cancel() {
+      onCancel?.();
+    }
+  });
+  return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } });
+}
+
+test("SDK replies surfaces a mid-stream error event as BludError", async () => {
+  const client = new BludClient({
+    baseUrl: "https://runtime.test",
+    fetch: async () =>
+      sseResponse([
+        'event: delta\ndata: {"text":"partial"}\n\n',
+        'event: error\ndata: {"error":"model exploded"}\n\n'
+      ])
+  });
+  const events: unknown[] = [];
+  await assert.rejects(
+    async () => {
+      for await (const event of client.replies("s", "hi")) events.push(event);
+    },
+    (error: unknown) =>
+      error instanceof BludError && error.code === "stream_error" && error.message === "model exploded"
+  );
+  assert.deepEqual(events, [{ type: "delta", text: "partial" }]);
+});
+
+test("SDK replies timeout is idle, not total", async () => {
+  const encoder = new TextEncoder();
+  // Chunks every 30ms, total ~150ms, idle timeout 90ms: must complete.
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      for (let i = 0; i < 4; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        controller.enqueue(encoder.encode('event: delta\ndata: {"text":"' + i + '"}\n\n'));
+      }
+      controller.enqueue(encoder.encode('event: done\ndata: {"ms":150}\n\n'));
+      controller.close();
+    }
+  });
+  const client = new BludClient({
+    baseUrl: "https://runtime.test",
+    timeoutMs: 90,
+    fetch: async () => new Response(stream, { status: 200 })
+  });
+  const events = [];
+  for await (const event of client.replies("s", "hi")) events.push(event);
+  assert.equal(events.length, 5);
+  assert.deepEqual(events.at(-1), { type: "done", ms: 150 });
+});
+
+test("SDK replies aborts a stalled stream after the idle timeout", async () => {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode('event: delta\ndata: {"text":"one"}\n\n'));
+      // then silence: never enqueue, never close
+    }
+  });
+  const client = new BludClient({
+    baseUrl: "https://runtime.test",
+    timeoutMs: 60,
+    fetch: async (_input, init) => {
+      // Honour the abort signal like real fetch: error the body on abort.
+      const signal = init?.signal;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            const reader = stream.getReader();
+            signal?.addEventListener("abort", () => {
+              controller.error(signal.reason ?? new Error("aborted"));
+            });
+            const { done, value } = await reader.read();
+            if (done) controller.close();
+            else controller.enqueue(value);
+          }
+        }),
+        { status: 200 }
+      );
+    }
+  });
+  await assert.rejects(async () => {
+    for await (const event of client.replies("s", "hi")) void event;
+  });
+});
+
+test("SDK abandoning replies() cancels the request", async () => {
+  let cancelled = false;
+  let signal: AbortSignal | undefined;
+  const encoder = new TextEncoder();
+  const client = new BludClient({
+    baseUrl: "https://runtime.test",
+    fetch: async (_input, init) => {
+      signal = init?.signal ?? undefined;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode('event: delta\ndata: {"text":"one"}\n\n'));
+        },
+        cancel() {
+          cancelled = true;
+        }
+      });
+      return new Response(stream, { status: 200 });
+    }
+  });
+  for await (const event of client.replies("s", "hi")) {
+    assert.deepEqual(event, { type: "delta", text: "one" });
+    break;
+  }
+  assert.equal(cancelled, true);
+  assert.equal(signal?.aborted, true);
+});
+
+test("SDK sends an idempotency key, reused across 429 retries", async () => {
+  const keys: (string | null)[] = [];
+  let attempts = 0;
+  const client = new BludClient({
+    baseUrl: "https://runtime.test",
+    fetch: async (_input, init) => {
+      keys.push(new Headers(init?.headers).get("idempotency-key"));
+      attempts += 1;
+      if (attempts === 1) {
+        return new Response(JSON.stringify({ error: "busy" }), {
+          status: 429,
+          headers: { "retry-after": "0" }
+        });
+      }
+      return jsonResponse({ events: [] });
+    }
+  });
+  await client.sendMessage("s", "hi");
+  assert.equal(keys.length, 2);
+  assert.ok(keys[0] && keys[0].length >= 32);
+  assert.equal(keys[1], keys[0]);
+
+  // Caller-supplied key is honoured verbatim.
+  keys.length = 0;
+  attempts = 1;
+  await client.sendMessage("s", "hi again", { idempotencyKey: "my-key-123" });
+  assert.deepEqual(keys, ["my-key-123"]);
+});

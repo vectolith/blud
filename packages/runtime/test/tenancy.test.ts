@@ -298,7 +298,7 @@ test("webhooks need no principal but must pass adapter verification", async () =
       body
     });
     assert.equal(signed.status, 200);
-    assert.deepEqual(await signed.json(), { accepted: 0, dropped: 0 });
+    assert.deepEqual(await signed.json(), { accepted: 0, dropped: 0, duplicates: 0 });
 
     const unsigned = await fetch(h.base + "/v1/webhooks/linear", {
       method: "POST",

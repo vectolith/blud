@@ -1,4 +1,4 @@
-import { createHmac, createVerify, timingSafeEqual } from "node:crypto";
+import { createHmac, createPublicKey, createVerify, timingSafeEqual, type KeyObject } from "node:crypto";
 
 export function hmacSha256Hex(secret: string, payload: string): string {
   return createHmac("sha256", secret).update(payload, "utf8").digest("hex");
@@ -21,6 +21,7 @@ export function safeEqual(a: string, b: string): boolean {
 
 interface JwtPayload {
   exp?: number;
+  nbf?: number;
   iat?: number;
   iss?: string;
   aud?: string | string[];
@@ -29,104 +30,137 @@ interface JwtPayload {
 
 interface JwksKey {
   kid?: string;
+  kty?: string;
   x5c?: string[];
   n?: string;
   e?: string;
 }
 
-const keyCache = new Map<string, { fetchedAt: number; keys: Map<string, string> }>();
+const keyCache = new Map<string, { fetchedAt: number; keys: Map<string, KeyObject> }>();
 const KEY_TTL_MS = 10 * 60 * 1000;
 
 function pemFromDer(der: Buffer): string {
   return "-----BEGIN CERTIFICATE-----\n" + der.toString("base64").match(/.{1,64}/g)!.join("\n") + "\n-----END CERTIFICATE-----";
 }
 
-function pemFromJwk(key: JwksKey): string {
-  if (key.x5c && key.x5c.length > 0) return pemFromDer(Buffer.from(key.x5c[0] ?? "", "base64"));
+/**
+ * Turn one JWKS entry into a KeyObject. x5c entries are certificates;
+ * bare RSA keys (n/e, what Bot Framework publishes) go through Node's JWK
+ * import — hand-rolled DER length encoding breaks on 2048-bit moduli.
+ */
+function keyFromJwk(key: JwksKey): KeyObject {
+  if (key.x5c && key.x5c.length > 0) {
+    return createPublicKey(pemFromDer(Buffer.from(key.x5c[0] ?? "", "base64")));
+  }
   if (key.n && key.e) {
-    const modulus = Buffer.from(key.n, "base64url");
-    const exponent = Buffer.from(key.e, "base64url");
-    // Wrap as an RSA public key by hand: SEQUENCE { INTEGER n, INTEGER e } inside SubjectPublicKeyInfo.
-    const intLength = (value: Buffer) => {
-      let bytes = 0;
-      let v = value.length;
-      while (v > 0) {
-        bytes += 1;
-        v >>= 8;
-      }
-      const padded = Buffer.concat([Buffer.alloc(value[0]! & 0x80 ? 1 : 0), value]);
-      return Buffer.concat([Buffer.from([0x02, padded.length]), padded]);
-    };
-    const rsaKey = Buffer.concat([intLength(modulus), intLength(exponent)]);
-    const bitString = Buffer.concat([Buffer.from([0x03, rsaKey.length + 1, 0x00]), rsaKey]);
-    const algorithm = Buffer.from([0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00]);
-    const spki = Buffer.concat([algorithm, bitString]);
-    const der = Buffer.concat([Buffer.from([0x30, spki.length]), spki]);
-    return "-----BEGIN PUBLIC KEY-----\n" + der.toString("base64").match(/.{1,64}/g)!.join("\n") + "\n-----END PUBLIC KEY-----";
+    return createPublicKey({
+      key: { kty: key.kty ?? "RSA", n: key.n, e: key.e },
+      format: "jwk"
+    });
   }
   throw new Error("unsupported jwks key");
 }
 
-async function loadKeys(jwksUrl: string): Promise<Map<string, string>> {
+async function loadKeys(
+  jwksUrl: string,
+  fetcher: typeof fetch,
+  force = false
+): Promise<Map<string, KeyObject>> {
   const cached = keyCache.get(jwksUrl);
-  if (cached && Date.now() - cached.fetchedAt < KEY_TTL_MS) return cached.keys;
+  if (!force && cached && Date.now() - cached.fetchedAt < KEY_TTL_MS) return cached.keys;
 
-  const response = await fetch(jwksUrl);
+  const response = await fetcher(jwksUrl);
   if (!response.ok) throw new Error("jwks fetch failed: " + response.status);
   const payload = (await response.json()) as { keys?: JwksKey[] };
-  const keys = new Map<string, string>();
+  const keys = new Map<string, KeyObject>();
   for (const key of payload.keys ?? []) {
     if (!key.kid) continue;
-    keys.set(key.kid, pemFromJwk(key));
+    try {
+      keys.set(key.kid, keyFromJwk(key));
+    } catch {
+      /* one unusable key must not poison the rest of the set */
+    }
   }
   keyCache.set(jwksUrl, { fetchedAt: Date.now(), keys });
   return keys;
 }
 
+export interface VerifyJwtChecks {
+  audience?: string;
+  issuer?: string;
+  email?: string;
+  skewSeconds?: number;
+  /** Injectable for tests. */
+  fetch?: typeof fetch;
+  nowSeconds?: number;
+}
+
 /**
- * Verify a RS256 JWT against a JWKS (or Google's plain certificate map) and
- * optionally check audience, issuer and email claims.
+ * Verify a RS256 JWT against a JWKS (or Google's plain certificate map).
+ * `exp` is mandatory — a token without one never expires and is rejected —
+ * and `nbf`, when present, must have passed. Audience/issuer/email are
+ * checked when the caller supplies them; channel adapters that know their
+ * audience must supply it (fail-closed registration ensures they can).
  */
 export async function verifyJwt(
   token: string,
   jwksUrl: string,
-  checks: { audience?: string; issuer?: string; email?: string; skewSeconds?: number } = {}
+  checks: VerifyJwtChecks = {}
 ): Promise<JwtPayload> {
+  const fetcher = checks.fetch ?? fetch;
   const parts = token.split(".");
   if (parts.length !== 3) throw new Error("malformed jwt");
   const [headerPart, payloadPart, signaturePart] = parts as [string, string, string];
 
-  const header = JSON.parse(Buffer.from(headerPart, "base64url").toString("utf8")) as { alg?: string; kid?: string };
+  let header: { alg?: string; kid?: string };
+  try {
+    header = JSON.parse(Buffer.from(headerPart, "base64url").toString("utf8")) as { alg?: string; kid?: string };
+  } catch {
+    throw new Error("malformed jwt header");
+  }
   if (header.alg !== "RS256") throw new Error("unsupported jwt alg: " + String(header.alg));
   const kid = header.kid;
   if (!kid) throw new Error("jwt has no kid");
 
-  let pem: string | undefined;
+  let key: KeyObject | undefined;
   try {
-    pem = (await loadKeys(jwksUrl)).get(kid);
+    key = (await loadKeys(jwksUrl, fetcher)).get(kid);
+    if (!key) {
+      // Unknown kid: keys may have rotated since the cache filled.
+      key = (await loadKeys(jwksUrl, fetcher, true)).get(kid);
+    }
   } catch {
-    pem = undefined;
+    key = undefined;
   }
 
-  if (!pem) {
+  if (!key) {
     // Google's oauth2/v1/certs has no "keys" wrapper: the body is a kid -> PEM map.
-    const response = await fetch(jwksUrl);
+    const response = await fetcher(jwksUrl);
     if (!response.ok) throw new Error("cert fetch failed: " + response.status);
     const map = (await response.json()) as Record<string, string>;
     const candidate = map[kid];
-    if (typeof candidate === "string" && candidate.includes("BEGIN CERTIFICATE")) pem = candidate;
+    if (typeof candidate === "string" && candidate.includes("BEGIN CERTIFICATE")) {
+      key = createPublicKey(candidate);
+    }
   }
 
-  if (!pem) throw new Error("no key for jwt kid: " + kid);
+  if (!key) throw new Error("no key for jwt kid: " + kid);
 
   const verifier = createVerify("RSA-SHA256");
   verifier.update(headerPart + "." + payloadPart, "utf8");
-  if (!verifier.verify(pem, Buffer.from(signaturePart, "base64url"))) throw new Error("jwt signature mismatch");
+  if (!verifier.verify(key, Buffer.from(signaturePart, "base64url"))) throw new Error("jwt signature mismatch");
 
-  const payload = JSON.parse(Buffer.from(payloadPart, "base64url").toString("utf8")) as JwtPayload;
-  const now = Math.floor(Date.now() / 1000);
+  let payload: JwtPayload;
+  try {
+    payload = JSON.parse(Buffer.from(payloadPart, "base64url").toString("utf8")) as JwtPayload;
+  } catch {
+    throw new Error("malformed jwt payload");
+  }
+  const now = checks.nowSeconds ?? Math.floor(Date.now() / 1000);
   const skew = checks.skewSeconds ?? 120;
-  if (typeof payload.exp === "number" && payload.exp + skew < now) throw new Error("jwt expired");
+  if (typeof payload.exp !== "number") throw new Error("jwt has no exp");
+  if (payload.exp + skew < now) throw new Error("jwt expired");
+  if (typeof payload.nbf === "number" && payload.nbf - skew > now) throw new Error("jwt not yet valid");
 
   if (checks.audience) {
     const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];

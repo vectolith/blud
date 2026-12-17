@@ -1,11 +1,19 @@
-import { createPrivateKey, createPublicKey, createSign, verify as cryptoVerify } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, createSign, verify as cryptoVerify } from "node:crypto";
 import { hmacSha1Base64, hmacSha256Base64, hmacSha256Hex, safeEqual, verifyHmacHex, verifyJwt } from "./verify.js";
 import type { ChannelAdapter, InboundMessage } from "@blud/transport";
 import { hasSendblueConfiguration } from "./sendblue/env.js";
 import { SendblueTransport } from "./sendblue.js";
 import { createBlueBubblesTransport } from "./imessage.js";
+import { SlackEventsTransport } from "./slack-events.js";
+import { splitMessage } from "./slack-delivery.js";
+import { TelegramTransport } from "./telegram.js";
 
 type Env = Record<string, string | undefined>;
+
+export interface BuildAdaptersOptions {
+  /** Injectable for tests; threaded to every adapter that calls out. */
+  fetch?: typeof fetch;
+}
 
 function need(env: Env, name: string): string {
   const value = env[name];
@@ -27,66 +35,44 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
   }
 }
 
-async function postJson(url: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
-  return fetch(url, {
+function postJson(
+  fetcher: typeof fetch,
+  url: string,
+  body: unknown,
+  headers: Record<string, string> = {}
+): Promise<Response> {
+  return fetcher(url, {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body)
   });
 }
 
-/* ------------------------------------------------------------------ Slack */
-
-function slackAdapter(env: Env): ChannelAdapter {
-  return {
-    id: "slack",
-    async verify(headers, rawBody) {
-      const secret = need(env, "SLACK_SIGNING_SECRET");
-      const timestamp = headers.get("x-slack-request-timestamp") ?? "";
-      const signature = headers.get("x-slack-signature") ?? "";
-      const age = Math.abs(Date.now() / 1000 - Number(timestamp));
-      if (!Number.isFinite(age) || age > 60 * 5) throw new Error("slack request timestamp out of range");
-      const expected = "v0=" + hmacSha256Hex(secret, "v0:" + timestamp + ":" + rawBody);
-      if (!safeEqual(expected, signature)) throw new Error("slack signature mismatch");
-    },
-    async parse(_headers, rawBody) {
-      const payload = JSON.parse(rawBody) as {
-        type?: string;
-        event?: { type?: string; text?: string; channel?: string; ts?: string; thread_ts?: string; user?: string; bot_id?: string };
-      };
-      if (payload.type === "url_verification") return [];
-      const event = payload.event;
-      if (!event || event.type !== "message" || !event.text || event.bot_id) return [];
-      const channel = event.channel ?? "";
-      const thread = event.thread_ts ?? event.ts ?? "";
-      return [
-        {
-          channel: "slack",
-          externalId: "slack:" + channel + ":" + thread,
-          replyTo: JSON.stringify({ channel, thread }),
-          text: event.text,
-          ...(event.user ? { userId: event.user } : {})
-        }
-      ];
-    },
-    async send(replyTo, text) {
-      const token = need(env, "SLACK_BOT_TOKEN");
-      const target = JSON.parse(replyTo) as { channel: string; thread?: string };
-      const body: Record<string, unknown> = { channel: target.channel, text };
-      if (target.thread) body.thread_ts = target.thread;
-      const response = await postJson("https://slack.com/api/chat.postMessage", body, {
-        authorization: "Bearer " + token
-      });
-      const payload = await readJson(response);
-      if (payload.ok !== true) throw new Error("slack send failed: " + JSON.stringify(payload));
-    }
-  };
-}
-
 /* ---------------------------------------------------------------- Discord */
 
-/** Discord signs interactions with Ed25519 over timestamp + raw body. */
-function discordAdapter(env: Env): ChannelAdapter {
+/**
+ * Discord interactions: Ed25519-signed slash commands.
+ *
+ * The interaction must be answered within 3 seconds or Discord shows
+ * "application did not respond", and a turn takes longer than that, so
+ * ack() answers type 5 (deferred channel message) immediately and the
+ * runtime still processes the message. send() then edits the original
+ * interaction response (PATCH .../webhooks/{app}/{token}/messages/@original)
+ * with the first chunk and posts followups for the rest. The interaction
+ * token travels inside replyTo; it is valid for 15 minutes.
+ *
+ * allowed_mentions {parse: []} on every send: model output must never be
+ * able to ping @everyone/@here or roles.
+ */
+const DISCORD_LIMIT = 2000;
+
+interface DiscordReplyTarget {
+  applicationId?: string;
+  token?: string;
+  channelId: string;
+}
+
+function discordAdapter(env: Env, fetcher: typeof fetch): ChannelAdapter {
   const keyCache = new Map<string, ReturnType<typeof createPublicKey>>();
 
   const publicKey = () => {
@@ -99,12 +85,26 @@ function discordAdapter(env: Env): ChannelAdapter {
     return key;
   };
 
+  const parseTarget = (replyTo: string): DiscordReplyTarget => {
+    try {
+      const parsed = JSON.parse(replyTo) as DiscordReplyTarget;
+      if (parsed && typeof parsed.channelId === "string") return parsed;
+    } catch {
+      /* plain channel id from an older payload */
+    }
+    return { channelId: replyTo };
+  };
+
   return {
     id: "discord",
     async verify(headers, rawBody) {
       const signature = headers.get("x-signature-ed25519");
       const timestamp = headers.get("x-signature-timestamp");
       if (!signature || !timestamp) throw new Error("missing discord signature headers");
+      // Replay window: the signature covers the timestamp, so an old
+      // captured interaction must not verify forever.
+      const age = Math.abs(Date.now() / 1000 - Number(timestamp));
+      if (!Number.isFinite(age) || age > 60 * 5) throw new Error("discord request timestamp out of range");
       const ok = cryptoVerify(null, Buffer.from(timestamp + rawBody, "utf8"), publicKey(), Buffer.from(signature, "hex"));
       if (!ok) throw new Error("discord signature mismatch");
     },
@@ -113,9 +113,19 @@ function discordAdapter(env: Env): ChannelAdapter {
       // type 1 is Discord's PING; the HTTP interaction must answer with PONG.
       return payload.type === 1 ? { type: 1 } : undefined;
     },
+    ack(rawBody) {
+      const payload = JSON.parse(rawBody) as { type?: number };
+      // type 2 is an application command: defer now, answer by editing
+      // the original response once the turn finishes.
+      if (payload.type === 2) return { body: { type: 5 }, process: true };
+      return undefined;
+    },
     async parse(_headers, rawBody) {
       const payload = JSON.parse(rawBody) as {
+        id?: string;
         type?: number;
+        application_id?: string;
+        token?: string;
         channel_id?: string;
         guild_id?: string;
         member?: { user?: { id?: string } };
@@ -126,11 +136,18 @@ function discordAdapter(env: Env): ChannelAdapter {
       const prompt = payload.data?.options?.find((option) => option.name === "prompt")?.value;
       if (!prompt) return [];
       const channelId = payload.channel_id ?? "";
+      const target: DiscordReplyTarget = {
+        channelId,
+        ...(payload.application_id ? { applicationId: payload.application_id } : {}),
+        ...(payload.token ? { token: payload.token } : {})
+      };
       return [
         {
           channel: "discord",
           externalId: "discord:" + channelId,
-          replyTo: channelId,
+          replyTo: JSON.stringify(target),
+          roomId: channelId,
+          ...(payload.id ? { dedupeId: payload.id } : {}),
           text: prompt,
           // Guild interactions carry member.user; DMs carry user.
           ...((payload.member?.user?.id ?? payload.user?.id)
@@ -140,18 +157,52 @@ function discordAdapter(env: Env): ChannelAdapter {
       ];
     },
     async send(replyTo, text) {
+      const target = parseTarget(replyTo);
+      const chunks = splitMessage(text, DISCORD_LIMIT);
+      if (chunks.length === 0) return;
+
+      if (target.applicationId && target.token) {
+        const webhook =
+          "https://discord.com/api/v10/webhooks/" +
+          encodeURIComponent(target.applicationId) +
+          "/" +
+          encodeURIComponent(target.token);
+        const [first, ...rest] = chunks as [string, ...string[]];
+        const edited = await fetcher(webhook + "/messages/@original", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ content: first, allowed_mentions: { parse: [] } })
+        });
+        if (!edited.ok) throw new Error("discord edit original response failed: " + edited.status);
+        for (const chunk of rest) {
+          const followup = await postJson(fetcher, webhook, {
+            content: chunk,
+            allowed_mentions: { parse: [] }
+          });
+          if (!followup.ok) throw new Error("discord followup failed: " + followup.status);
+        }
+        return;
+      }
+
+      // No interaction handle (should not happen for parsed messages):
+      // fall back to plain channel messages with the bot token.
       const token = need(env, "DISCORD_BOT_TOKEN");
-      const response = await postJson("https://discord.com/api/v10/channels/" + replyTo + "/messages", { content: text }, {
-        authorization: "Bot " + token
-      });
-      if (!response.ok) throw new Error("discord send failed: " + response.status);
+      for (const chunk of chunks) {
+        const response = await postJson(
+          fetcher,
+          "https://discord.com/api/v10/channels/" + target.channelId + "/messages",
+          { content: chunk, allowed_mentions: { parse: [] } },
+          { authorization: "Bot " + token }
+        );
+        if (!response.ok) throw new Error("discord send failed: " + response.status);
+      }
     }
   };
 }
 
 /* ------------------------------------------------------------ Google Chat */
 
-async function googleServiceToken(env: Env, scope: string): Promise<string> {
+async function googleServiceToken(env: Env, fetcher: typeof fetch, scope: string): Promise<string> {
   const raw = need(env, "GOOGLE_CHAT_SERVICE_ACCOUNT_JSON");
   const account = JSON.parse(raw) as { client_email?: string; private_key?: string; token_uri?: string };
   if (!account.client_email || !account.private_key) throw new Error("service account json missing client_email/private_key");
@@ -172,7 +223,7 @@ async function googleServiceToken(env: Env, scope: string): Promise<string> {
   signer.update(header + "." + claims);
   const signature = signer.sign(createPrivateKey(account.private_key)).toString("base64url");
 
-  const response = await fetch(account.token_uri ?? "https://oauth2.googleapis.com/token", {
+  const response = await fetcher(account.token_uri ?? "https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -185,32 +236,47 @@ async function googleServiceToken(env: Env, scope: string): Promise<string> {
   return payload.access_token;
 }
 
-function googleChatAdapter(env: Env): ChannelAdapter {
+function googleChatAdapter(env: Env, fetcher: typeof fetch): ChannelAdapter {
   return {
     id: "google-chat",
     async verify(headers) {
       const authorization = headers.get("authorization") ?? "";
       const token = authorization.replace(/^Bearer\s+/i, "");
       if (!token) throw new Error("missing google chat bearer token");
+      // Audience is required, not optional: without it any Google-signed
+      // token for any project would verify. Registration requires
+      // GOOGLE_CHAT_AUDIENCE, and need() fails closed if it disappears.
       await verifyJwt(token, "https://www.googleapis.com/oauth2/v1/certs", {
-        ...(env.GOOGLE_CHAT_AUDIENCE ? { audience: env.GOOGLE_CHAT_AUDIENCE } : {}),
-        issuer: "chat@system.gserviceaccount.com"
+        audience: need(env, "GOOGLE_CHAT_AUDIENCE"),
+        issuer: "chat@system.gserviceaccount.com",
+        fetch: fetcher
       });
     },
     async parse(_headers, rawBody) {
       const payload = JSON.parse(rawBody) as {
-        message?: { text?: string; sender?: { name?: string; displayName?: string }; thread?: { name?: string } };
+        type?: string;
+        eventId?: string;
+        message?: {
+          name?: string;
+          text?: string;
+          sender?: { name?: string; displayName?: string };
+          thread?: { name?: string };
+        };
         space?: { name?: string };
       };
       const text = payload.message?.text;
       const space = payload.space?.name;
       if (!text || !space) return [];
       const thread = payload.message?.thread?.name ?? space;
+      const dedupeId = payload.message?.name ?? payload.eventId;
       return [
         {
           channel: "google-chat",
           externalId: "google-chat:" + thread,
           replyTo: JSON.stringify({ space, thread }),
+          roomId: space,
+          threadId: thread,
+          ...(dedupeId ? { dedupeId } : {}),
           text,
           ...(payload.message?.sender?.name ? { userId: payload.message.sender.name } : {})
         }
@@ -218,14 +284,14 @@ function googleChatAdapter(env: Env): ChannelAdapter {
     },
     async send(replyTo, text) {
       const target = JSON.parse(replyTo) as { space: string; thread?: string };
-      const token = await googleServiceToken(env, "https://www.googleapis.com/auth/chat.bot");
+      const token = await googleServiceToken(env, fetcher, "https://www.googleapis.com/auth/chat.bot");
       const url =
         "https://chat.googleapis.com/v1/" +
         target.space.replace(/^spaces\//, "spaces/") +
         "/messages?messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD";
       const body: Record<string, unknown> = { text };
       if (target.thread) body.thread = { name: target.thread };
-      const response = await postJson(url, body, { authorization: "Bearer " + token });
+      const response = await postJson(fetcher, url, body, { authorization: "Bearer " + token });
       if (!response.ok) throw new Error("google chat send failed: " + response.status);
     }
   };
@@ -233,10 +299,10 @@ function googleChatAdapter(env: Env): ChannelAdapter {
 
 /* ---------------------------------------------------------- Microsoft Teams */
 
-async function botFrameworkToken(env: Env): Promise<string> {
+async function botFrameworkToken(env: Env, fetcher: typeof fetch): Promise<string> {
   const appId = need(env, "TEAMS_APP_ID");
   const password = need(env, "TEAMS_APP_PASSWORD");
-  const response = await fetch("https://login.microsoftonline.com/botframework.com/oauth2/v2.0/token", {
+  const response = await fetcher("https://login.microsoftonline.com/botframework.com/oauth2/v2.0/token", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -251,20 +317,27 @@ async function botFrameworkToken(env: Env): Promise<string> {
   return payload.access_token;
 }
 
-function teamsAdapter(env: Env): ChannelAdapter {
+/** Bot Framework's JWKS (the openid-configuration document points here). */
+export const TEAMS_JWKS_URL = "https://login.botframework.com/v1/.well-known/keys";
+
+function teamsAdapter(env: Env, fetcher: typeof fetch): ChannelAdapter {
   return {
     id: "ms-teams",
     async verify(headers) {
       const authorization = headers.get("authorization") ?? "";
       const token = authorization.replace(/^Bearer\s+/i, "");
       if (!token) throw new Error("missing teams bearer token");
-      await verifyJwt(token, "https://login.botframework.com/v1/.well-known/openidconfiguration", {
+      // Audience is our app id, always: a Bot Framework token minted for
+      // another bot must not verify here. exp is mandatory in verifyJwt.
+      await verifyJwt(token, TEAMS_JWKS_URL, {
         issuer: "https://api.botframework.com",
-        ...(env.TEAMS_APP_ID ? { audience: env.TEAMS_APP_ID } : {})
+        audience: need(env, "TEAMS_APP_ID"),
+        fetch: fetcher
       });
     },
     async parse(_headers, rawBody) {
       const activity = JSON.parse(rawBody) as {
+        id?: string;
         type?: string;
         text?: string;
         serviceUrl?: string;
@@ -279,6 +352,8 @@ function teamsAdapter(env: Env): ChannelAdapter {
           channel: "ms-teams",
           externalId: "ms-teams:" + conversationId,
           replyTo: JSON.stringify({ serviceUrl: activity.serviceUrl ?? "", conversationId }),
+          roomId: conversationId,
+          ...(activity.id ? { dedupeId: activity.id } : {}),
           text: activity.text,
           ...(activity.from?.id ? { userId: activity.from.id } : {})
         }
@@ -287,9 +362,13 @@ function teamsAdapter(env: Env): ChannelAdapter {
     async send(replyTo, text) {
       const target = JSON.parse(replyTo) as { serviceUrl: string; conversationId: string };
       if (!target.serviceUrl) throw new Error("teams reply is missing serviceUrl");
-      const token = await botFrameworkToken(env);
-      const url = target.serviceUrl.replace(/\/+$/, "") + "/v3/conversations/" + target.conversationId + "/activities";
-      const response = await postJson(url, { type: "message", text }, { authorization: "Bearer " + token });
+      const token = await botFrameworkToken(env, fetcher);
+      const url =
+        target.serviceUrl.replace(/\/+$/, "") +
+        "/v3/conversations/" +
+        encodeURIComponent(target.conversationId) +
+        "/activities";
+      const response = await postJson(fetcher, url, { type: "message", text }, { authorization: "Bearer " + token });
       if (!response.ok) throw new Error("teams send failed: " + response.status);
     }
   };
@@ -297,7 +376,9 @@ function teamsAdapter(env: Env): ChannelAdapter {
 
 /* --------------------------------------------------------------- WhatsApp */
 
-function whatsappAdapter(env: Env): ChannelAdapter {
+const WHATSAPP_LIMIT = 4096;
+
+function whatsappAdapter(env: Env, fetcher: typeof fetch): ChannelAdapter {
   return {
     id: "whatsapp",
     async verify(headers, rawBody) {
@@ -322,6 +403,8 @@ function whatsappAdapter(env: Env): ChannelAdapter {
               channel: "whatsapp",
               externalId: "whatsapp:" + message.from,
               replyTo: message.from,
+              roomId: message.from,
+              ...(message.id ? { dedupeId: message.id } : {}),
               text,
               userId: message.from
             });
@@ -333,19 +416,29 @@ function whatsappAdapter(env: Env): ChannelAdapter {
     async send(replyTo, text) {
       const token = need(env, "WHATSAPP_TOKEN");
       const phoneId = need(env, "WHATSAPP_PHONE_ID");
-      const response = await postJson(
-        "https://graph.facebook.com/v20.0/" + phoneId + "/messages",
-        { messaging_product: "whatsapp", to: replyTo, type: "text", text: { body: text } },
-        { authorization: "Bearer " + token }
-      );
-      if (!response.ok) throw new Error("whatsapp send failed: " + response.status);
+      for (const chunk of splitMessage(text, WHATSAPP_LIMIT)) {
+        const response = await postJson(
+          fetcher,
+          "https://graph.facebook.com/v20.0/" + phoneId + "/messages",
+          { messaging_product: "whatsapp", to: replyTo, type: "text", text: { body: chunk } },
+          { authorization: "Bearer " + token }
+        );
+        if (!response.ok) throw new Error("whatsapp send failed: " + response.status);
+      }
     }
   };
 }
 
 /* ----------------------------------------------------------------- Twilio */
 
-function twilioAdapter(env: Env): ChannelAdapter {
+/**
+ * Twilio posts form-urlencoded bodies and signs
+ * URL + sorted(key+value...) with HMAC-SHA1. The URL must be the public
+ * URL Twilio was configured with; the runtime reconstructs it (see
+ * webhookUrl in server.ts: BLUD_PUBLIC_URL, else forwarded proto/host
+ * when BLUD_TRUST_PROXY=1, else http://host).
+ */
+function twilioAdapter(env: Env, fetcher: typeof fetch): ChannelAdapter {
   return {
     id: "twilio",
     async verify(headers, rawBody, url) {
@@ -361,11 +454,14 @@ function twilioAdapter(env: Env): ChannelAdapter {
       const text = params.get("Body");
       const from = params.get("From");
       if (!text || !from) return [];
+      const messageSid = params.get("MessageSid") ?? params.get("SmsMessageSid");
       return [
         {
           channel: "twilio",
           externalId: "twilio:" + from,
           replyTo: from,
+          roomId: from,
+          ...(messageSid ? { dedupeId: messageSid } : {}),
           text,
           userId: from
         }
@@ -375,10 +471,10 @@ function twilioAdapter(env: Env): ChannelAdapter {
       const sid = need(env, "TWILIO_ACCOUNT_SID");
       const token = need(env, "TWILIO_AUTH_TOKEN");
       const from = need(env, "TWILIO_FROM");
-      const response = await fetch("https://api.twilio.com/2010-04-01/Accounts/" + sid + "/Messages.json", {
+      const response = await fetcher("https://api.twilio.com/2010-04-01/Accounts/" + sid + "/Messages.json", {
         method: "POST",
         headers: {
-          authorization: "Basic " + Buffer.from(sid + ":" + token).toString("base64"),
+          authorization: "Basic " + Buffer.from(sid + ":" + token, "utf8").toString("base64"),
           "content-type": "application/x-www-form-urlencoded"
         },
         body: new URLSearchParams({ To: replyTo, From: from, Body: text })
@@ -390,40 +486,78 @@ function twilioAdapter(env: Env): ChannelAdapter {
 
 /* ----------------------------------------------------------------- Linear */
 
-function linearAdapter(env: Env): ChannelAdapter {
+/**
+ * Linear issue/comment events. Only create/update trigger a turn —
+ * removals and other resource types are noise the agent cannot act on.
+ * Replies are comments on the issue (for comment events, the parent
+ * issue, not the comment itself).
+ */
+function linearAdapter(env: Env, fetcher: typeof fetch): ChannelAdapter {
   return {
     id: "linear",
     async verify(headers, rawBody) {
       // need() fails closed: an unconfigured secret must never HMAC with "".
       verifyLinearSignature(need(env, "LINEAR_WEBHOOK_SECRET"), rawBody, headers.get("linear-signature"));
     },
-    async parse(_headers, rawBody) {
+    async parse(headers, rawBody) {
       const payload = JSON.parse(rawBody) as {
         action?: string;
         type?: string;
+        createdAt?: string;
         actor?: { id?: string };
         data?: {
           id?: string;
           identifier?: string;
           title?: string;
           description?: string;
+          body?: string;
+          issueId?: string;
           creatorId?: string;
           userId?: string;
         };
       };
+      if (payload.action !== "create" && payload.action !== "update") return [];
       const data = payload.data;
       if (!data?.id) return [];
-      const text = [data.identifier, data.title, data.description].filter(Boolean).join(" — ");
-      if (!text) return [];
+
+      let issueId: string;
+      let text: string;
+      if (payload.type === "Comment") {
+        if (!data.body) return [];
+        issueId = data.issueId ?? data.id;
+        text = "Linear comment " + payload.action + ": " + data.body;
+      } else if (payload.type === "Issue" || payload.type === undefined) {
+        issueId = data.id;
+        const summary = [data.identifier, data.title, data.description].filter(Boolean).join(" — ");
+        if (!summary) return [];
+        text = "Linear " + payload.action + ": " + summary;
+      } else {
+        return [];
+      }
+
       // The actor is who caused the event; creator/user ids are fallbacks
       // for payload shapes that omit it. No id means no allowlist pass.
       const sender = payload.actor?.id ?? data.creatorId ?? data.userId;
+      // Linear-Delivery is the per-delivery UUID; without it, fall back to
+      // a composite that still distinguishes distinct updates.
+      const dedupeId =
+        headers.get("linear-delivery") ??
+        "linear:" +
+          (payload.type ?? "Issue") +
+          ":" +
+          data.id +
+          ":" +
+          payload.action +
+          ":" +
+          (payload.createdAt ?? createHash("sha256").update(rawBody).digest("hex").slice(0, 16));
       return [
         {
           channel: "linear",
-          externalId: "linear:" + data.id,
-          replyTo: data.id,
-          text: "Linear " + (payload.action ?? "event") + ": " + text,
+          externalId: "linear:" + issueId,
+          replyTo: issueId,
+          roomId: issueId,
+          dedupeId,
+          text,
           ...(sender ? { userId: sender } : {})
         }
       ];
@@ -431,6 +565,7 @@ function linearAdapter(env: Env): ChannelAdapter {
     async send(replyTo, text) {
       const apiKey = need(env, "LINEAR_API_KEY");
       const response = await postJson(
+        fetcher,
         "https://api.linear.app/graphql",
         {
           query: "mutation($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success } }",
@@ -439,7 +574,16 @@ function linearAdapter(env: Env): ChannelAdapter {
         { authorization: apiKey }
       );
       const payload = await readJson(response);
-      if (response.status >= 300) throw new Error("linear send failed: " + JSON.stringify(payload));
+      // GraphQL reports failures in a 200 body: errors[] and success:false
+      // are both send failures, not silent drops.
+      const errors = payload.errors;
+      if (response.status >= 300 || (Array.isArray(errors) && errors.length > 0)) {
+        throw new Error("linear send failed: " + JSON.stringify(payload));
+      }
+      const data = payload.data as { commentCreate?: { success?: boolean } } | undefined;
+      if (data?.commentCreate && data.commentCreate.success === false) {
+        throw new Error("linear send failed: commentCreate success=false");
+      }
     }
   };
 }
@@ -456,20 +600,50 @@ export function verifyLinearSignature(secret: string, rawBody: string, header: s
  * 404 instead of reaching a verify() with missing secrets. The channel
  * registry still lists every channel for the console; registration here
  * is about what can actually receive traffic.
+ *
+ * Registration requirements that changed in Batch 3 (fail-closed):
+ * - google-chat now also requires GOOGLE_CHAT_AUDIENCE.
+ * - telegram registers when TELEGRAM_BOT_TOKEN + TELEGRAM_WEBHOOK_SECRET
+ *   are set (it was previously dead code).
+ * WhatsApp additionally needs WHATSAPP_VERIFY_TOKEN for Meta's GET
+ * handshake; without it the handshake fails closed but POSTs still work.
  */
-export function buildAdapters(env: Env): Map<string, ChannelAdapter> {
+export function buildAdapters(env: Env, options: BuildAdaptersOptions = {}): Map<string, ChannelAdapter> {
+  const fetcher = options.fetch ?? fetch;
   const adapters: ChannelAdapter[] = [];
-  if (configured(env, "SLACK_SIGNING_SECRET", "SLACK_BOT_TOKEN")) adapters.push(slackAdapter(env));
-  if (configured(env, "GOOGLE_CHAT_SERVICE_ACCOUNT_JSON")) adapters.push(googleChatAdapter(env));
-  if (configured(env, "DISCORD_PUBLIC_KEY", "DISCORD_BOT_TOKEN")) adapters.push(discordAdapter(env));
-  if (configured(env, "TEAMS_APP_ID", "TEAMS_APP_PASSWORD")) adapters.push(teamsAdapter(env));
-  if (configured(env, "WHATSAPP_APP_SECRET", "WHATSAPP_TOKEN", "WHATSAPP_PHONE_ID")) {
-    adapters.push(whatsappAdapter(env));
+  if (configured(env, "SLACK_SIGNING_SECRET", "SLACK_BOT_TOKEN")) {
+    adapters.push(
+      new SlackEventsTransport({
+        botToken: need(env, "SLACK_BOT_TOKEN"),
+        signingSecret: need(env, "SLACK_SIGNING_SECRET"),
+        ...(env.SLACK_BOT_USER_ID?.trim() ? { botUserId: env.SLACK_BOT_USER_ID.trim() } : {}),
+        fetch: fetcher
+      })
+    );
   }
-  if (configured(env, "TWILIO_AUTH_TOKEN", "TWILIO_ACCOUNT_SID", "TWILIO_FROM")) adapters.push(twilioAdapter(env));
-  if (configured(env, "LINEAR_WEBHOOK_SECRET", "LINEAR_API_KEY")) adapters.push(linearAdapter(env));
-  if (hasSendblueConfiguration(env)) adapters.push(new SendblueTransport({ env }));
-  const imessage = createBlueBubblesTransport(env);
+  if (configured(env, "GOOGLE_CHAT_SERVICE_ACCOUNT_JSON", "GOOGLE_CHAT_AUDIENCE")) {
+    adapters.push(googleChatAdapter(env, fetcher));
+  }
+  if (configured(env, "DISCORD_PUBLIC_KEY", "DISCORD_BOT_TOKEN")) adapters.push(discordAdapter(env, fetcher));
+  if (configured(env, "TEAMS_APP_ID", "TEAMS_APP_PASSWORD")) adapters.push(teamsAdapter(env, fetcher));
+  if (configured(env, "WHATSAPP_APP_SECRET", "WHATSAPP_TOKEN", "WHATSAPP_PHONE_ID")) {
+    adapters.push(whatsappAdapter(env, fetcher));
+  }
+  if (configured(env, "TWILIO_AUTH_TOKEN", "TWILIO_ACCOUNT_SID", "TWILIO_FROM")) {
+    adapters.push(twilioAdapter(env, fetcher));
+  }
+  if (configured(env, "LINEAR_WEBHOOK_SECRET", "LINEAR_API_KEY")) adapters.push(linearAdapter(env, fetcher));
+  if (configured(env, "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET")) {
+    adapters.push(
+      new TelegramTransport({
+        token: need(env, "TELEGRAM_BOT_TOKEN"),
+        webhookSecret: need(env, "TELEGRAM_WEBHOOK_SECRET"),
+        fetch: fetcher
+      })
+    );
+  }
+  if (hasSendblueConfiguration(env)) adapters.push(new SendblueTransport({ env, fetch: fetcher }));
+  const imessage = createBlueBubblesTransport(env, fetcher);
   if (imessage) adapters.push(imessage);
   return new Map(adapters.map((adapter) => [adapter.id, adapter]));
 }

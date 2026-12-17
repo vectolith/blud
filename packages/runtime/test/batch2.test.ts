@@ -190,6 +190,7 @@ interface Harness {
   agent: Agent;
   sent: { email: string; code: string }[];
   logs: string[];
+  drainWebhooks(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -252,6 +253,7 @@ async function harness(options: {
     agent,
     sent,
     logs,
+    drainWebhooks: () => server.drainWebhooks(),
     async close() {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -315,12 +317,14 @@ test("channel webhook: allowlist drops unlisted senders, scopes isolate listed o
     });
 
     const dropped = await post([message("U9")]);
-    assert.deepEqual(await dropped.json(), { accepted: 0, dropped: 1 });
+    assert.deepEqual(await dropped.json(), { accepted: 0, dropped: 1, duplicates: 0 });
     assert.equal(replies.length, 0);
     assert.equal((await h.agent.listSessions()).length, 0);
 
-    assert.deepEqual(await (await post([message("U1")])).json(), { accepted: 1, dropped: 0 });
-    assert.deepEqual(await (await post([message("U2")])).json(), { accepted: 1, dropped: 0 });
+    assert.deepEqual(await (await post([message("U1")])).json(), { accepted: 1, dropped: 0, duplicates: 0 });
+    assert.deepEqual(await (await post([message("U2")])).json(), { accepted: 1, dropped: 0, duplicates: 0 });
+    // Ack-first: turns run after the 200; drain before asserting replies.
+    await h.drainWebhooks();
     assert.equal(replies.length, 2);
     // Same thread, different senders: separate sessions in separate scopes.
     const sessions = await h.agent.listSessions();

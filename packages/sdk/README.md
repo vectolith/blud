@@ -49,7 +49,13 @@ does not expose per-message ids, so it returns the session id as the handle.
 
 Non-2xx responses throw `BludError` with `status`, `code`, `message`, and
 `body`. Requests have a configurable timeout (`timeoutMs`, 30 seconds by
-default); HTTP 429 responses honor `Retry-After` and are retried up to the
-configured `retries` count (2 by default).
+default); for streaming `replies()` it is an idle timeout that resets on
+every chunk, a mid-stream `error` event throws `BludError`
+(`code: "stream_error"`), and abandoning the generator cancels the
+request. HTTP 429 responses honor `Retry-After` and are retried up to the
+configured `retries` count (2 by default). Message sends carry an
+`Idempotency-Key` (generated per logical send, reused across retries;
+pass `{ idempotencyKey }` to make a manual retry safe) — the runtime
+replays the stored response instead of running the turn twice.
 
 The licensing terms are in `LICENSE`.

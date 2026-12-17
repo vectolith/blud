@@ -11,6 +11,10 @@ test("adapters register only when fully configured", () => {
   assert.equal(buildAdapters({ LINEAR_WEBHOOK_SECRET: "s" }).has("linear"), false);
   assert.equal(buildAdapters({ WHATSAPP_APP_SECRET: "s", WHATSAPP_TOKEN: "t" }).has("whatsapp"), false);
   assert.equal(buildAdapters({ SENDBLUE_API_KEY: "k" }).has("sendblue"), false);
+  // Google Chat without an audience does not register (fail-closed).
+  assert.equal(buildAdapters({ GOOGLE_CHAT_SERVICE_ACCOUNT_JSON: "{}" }).has("google-chat"), false);
+  // Telegram needs its webhook secret too.
+  assert.equal(buildAdapters({ TELEGRAM_BOT_TOKEN: "t" }).has("telegram"), false);
   assert.equal(buildAdapters({ SLACK_SIGNING_SECRET: "  ", SLACK_BOT_TOKEN: "t" }).has("slack"), false);
 
   const configured = buildAdapters({
@@ -28,11 +32,14 @@ test("adapters register only when fully configured", () => {
     TWILIO_AUTH_TOKEN: "t",
     TWILIO_ACCOUNT_SID: "sid",
     TWILIO_FROM: "+15125550100",
-    GOOGLE_CHAT_SERVICE_ACCOUNT_JSON: "{}"
+    GOOGLE_CHAT_SERVICE_ACCOUNT_JSON: "{}",
+    GOOGLE_CHAT_AUDIENCE: "123456789",
+    TELEGRAM_BOT_TOKEN: "t",
+    TELEGRAM_WEBHOOK_SECRET: "s"
   });
   assert.deepEqual(
     [...configured.keys()].sort(),
-    ["discord", "google-chat", "linear", "ms-teams", "slack", "twilio", "whatsapp"]
+    ["discord", "google-chat", "linear", "ms-teams", "slack", "telegram", "twilio", "whatsapp"]
   );
 });
 

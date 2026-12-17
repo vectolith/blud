@@ -64,9 +64,25 @@ export interface BludClientOptions {
   baseUrl: string;
   /** Sent as "Authorization: Bearer <key>" when present: the operator API key, or an account session token. */
   apiKey?: string;
+  /**
+   * Request timeout. For streaming replies() this is an *idle* timeout:
+   * it resets on every chunk received, so a long generation that keeps
+   * streaming (the runtime heartbeats) never times out, while a stalled
+   * stream does.
+   */
   timeoutMs?: number;
   retries?: number;
   fetch?: typeof fetch;
+}
+
+export interface SendOptions {
+  /**
+   * Idempotency key for this logical send. Generated when omitted and
+   * reused across the client's own 429 retries; pass your own to make a
+   * manual retry after a timeout safe — the runtime replays the stored
+   * response instead of running the turn twice (10-minute window).
+   */
+  idempotencyKey?: string;
 }
 
 export interface SendInput {
@@ -190,6 +206,18 @@ async function responseError(response: Response): Promise<BludError> {
 }
 
 function streamEvent(name: string, data: string): ReplyEvent | undefined {
+  if (name === "error") {
+    // A mid-stream failure must surface, not look like a finished answer.
+    let message = "stream error";
+    try {
+      const payload = JSON.parse(data) as { error?: unknown; message?: unknown };
+      if (typeof payload.error === "string" && payload.error) message = payload.error;
+      else if (typeof payload.message === "string" && payload.message) message = payload.message;
+    } catch {
+      if (data.trim()) message = data.trim();
+    }
+    throw new BludError(502, "stream_error", message, data);
+  }
   let payload: unknown;
   try {
     payload = JSON.parse(data) as unknown;
@@ -238,7 +266,11 @@ export class BludClient {
     this.fetcher = options.fetch ?? fetch;
   }
 
-  private async response(path: string, init: RequestInit = {}): Promise<Response> {
+  private async response(
+    path: string,
+    init: RequestInit = {},
+    options: { signal?: AbortSignal; timeoutMs?: number } = {}
+  ): Promise<Response> {
     const headers = new Headers(init.headers);
     if (this.apiKey.length > 0) headers.set("authorization", "Bearer " + this.apiKey);
     if (init.body !== undefined && !headers.has("content-type")) {
@@ -246,10 +278,15 @@ export class BludClient {
     }
 
     for (let attempt = 0; ; attempt += 1) {
+      // A caller-owned signal (streaming idle/abandon control) replaces
+      // the total timeout; otherwise each attempt gets timeoutMs.
+      const signal =
+        options.signal ??
+        (options.timeoutMs === 0 ? undefined : AbortSignal.timeout(options.timeoutMs ?? this.timeoutMs));
       const response = await this.fetcher(this.baseUrl + path, {
         ...init,
         headers,
-        signal: AbortSignal.timeout(this.timeoutMs)
+        ...(signal ? { signal } : {})
       });
       if (response.status === 429 && attempt < this.retries) {
         await response.body?.cancel();
@@ -285,21 +322,28 @@ export class BludClient {
    * and then yields the session event followed by the reply events, so the
    * caller never has to send a first turn down a non-streaming path.
    */
-  async *startConversation(input: SendInput): AsyncGenerator<ConversationEvent, void, void> {
+  async *startConversation(
+    input: SendInput,
+    options: SendOptions = {}
+  ): AsyncGenerator<ConversationEvent, void, void> {
     const session = await this.createSession({ channel: input.channel });
     yield { type: "session", id: session.id, session };
-    yield* this.replies(session.id, input.text);
+    yield* this.replies(session.id, input.text, options);
   }
 
-  async send(input: SendInput): Promise<MessageId> {
+  async send(input: SendInput, options: SendOptions = {}): Promise<MessageId> {
     const session = await this.createSession({ channel: input.channel });
-    return this.sendMessage(session.id, input.text);
+    return this.sendMessage(session.id, input.text, options);
   }
 
-  async sendMessage(sessionId: string, text: string): Promise<MessageId> {
+  async sendMessage(sessionId: string, text: string, options: SendOptions = {}): Promise<MessageId> {
     const result = await this.json<MessageResponse>(
       "/v1/sessions/" + encodeURIComponent(sessionId) + "/messages",
-      { method: "POST", body: JSON.stringify({ text }) }
+      {
+        method: "POST",
+        headers: { "idempotency-key": options.idempotencyKey ?? crypto.randomUUID() },
+        body: JSON.stringify({ text })
+      }
     );
     const eventMessageId = [...(result.events ?? [])]
       .reverse()
@@ -374,56 +418,98 @@ export class BludClient {
     return result.sharing === true;
   }
 
-  async *replies(sessionId: string, text: string): AsyncGenerator<ReplyEvent> {
-    const response = await this.response("/v1/sessions/" + encodeURIComponent(sessionId) + "/messages", {
-      method: "POST",
-      headers: { accept: "text/event-stream" },
-      body: JSON.stringify({ text })
-    });
-    if (!response.body) throw new Error("Blud API did not return a streaming response body");
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let eventName = "";
-    let data: string[] = [];
-
-    const dispatch = (): ReplyEvent | undefined => {
-      const event = streamEvent(eventName, data.join("\n"));
-      eventName = "";
-      data = [];
-      return event;
+  async *replies(
+    sessionId: string,
+    text: string,
+    options: SendOptions = {}
+  ): AsyncGenerator<ReplyEvent> {
+    // One controller for the whole stream: the idle timer aborts it when
+    // no chunk arrives within timeoutMs, and abandoning the generator
+    // (break / return / throw in the consumer) aborts it in finally, so
+    // the runtime stops the turn instead of generating into the void.
+    const controller = new AbortController();
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    const armIdleTimer = (): void => {
+      if (idleTimer) clearTimeout(idleTimer);
+      if (this.timeoutMs > 0) {
+        idleTimer = setTimeout(() => {
+          controller.abort(new Error("blud stream idle for " + this.timeoutMs + "ms"));
+        }, this.timeoutMs);
+        idleTimer.unref?.();
+      }
     };
 
-    const line = (value: string): ReplyEvent | undefined => {
-      const current = value.endsWith("\r") ? value.slice(0, -1) : value;
-      if (current.length === 0) return dispatch();
-      if (current.startsWith(":")) return undefined;
-      const separator = current.indexOf(":");
-      const field = separator < 0 ? current : current.slice(0, separator);
-      const content = separator < 0 ? "" : current.slice(separator + 1).replace(/^ /, "");
-      if (field === "event") eventName = content;
-      if (field === "data") data.push(content);
-      return undefined;
-    };
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    try {
+      armIdleTimer();
+      const response = await this.response(
+        "/v1/sessions/" + encodeURIComponent(sessionId) + "/messages",
+        {
+          method: "POST",
+          headers: {
+            accept: "text/event-stream",
+            "idempotency-key": options.idempotencyKey ?? crypto.randomUUID()
+          },
+          body: JSON.stringify({ text })
+        },
+        { signal: controller.signal }
+      );
+      if (!response.body) throw new Error("Blud API did not return a streaming response body");
 
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const current of lines) {
-        const event = line(current);
+      reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let eventName = "";
+      let data: string[] = [];
+
+      const dispatch = (): ReplyEvent | undefined => {
+        const event = streamEvent(eventName, data.join("\n"));
+        eventName = "";
+        data = [];
+        return event;
+      };
+
+      const line = (value: string): ReplyEvent | undefined => {
+        const current = value.endsWith("\r") ? value.slice(0, -1) : value;
+        if (current.length === 0) return dispatch();
+        if (current.startsWith(":")) return undefined;
+        const separator = current.indexOf(":");
+        const field = separator < 0 ? current : current.slice(0, separator);
+        const content = separator < 0 ? "" : current.slice(separator + 1).replace(/^ /, "");
+        if (field === "event") eventName = content;
+        if (field === "data") data.push(content);
+        return undefined;
+      };
+
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        armIdleTimer();
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const current of lines) {
+          const event = line(current);
+          if (event) yield event;
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.length > 0) {
+        const event = line(buffer);
         if (event) yield event;
       }
-    }
-    buffer += decoder.decode();
-    if (buffer.length > 0) {
-      const event = line(buffer);
+      const event = dispatch();
       if (event) yield event;
+    } finally {
+      if (idleTimer) clearTimeout(idleTimer);
+      // Consumer stopped listening (or we finished): cancel the request.
+      // After a clean finish this is a no-op on an exhausted body.
+      controller.abort();
+      try {
+        await reader?.cancel();
+      } catch {
+        /* already closed */
+      }
     }
-    const event = dispatch();
-    if (event) yield event;
   }
 }

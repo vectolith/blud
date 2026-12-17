@@ -63,6 +63,8 @@ test("Sendblue normalises inbound user messages and ignores callbacks", async ()
     channel: "sendblue",
     externalId: "sendblue:+14155550123",
     replyTo: "+14155550123",
+    roomId: "+14155550123",
+    dedupeId: "sb-message-1",
     userId: "+14155550123",
     text: "Hello from iMessage",
     raw: payload

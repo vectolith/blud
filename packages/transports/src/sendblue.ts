@@ -95,6 +95,8 @@ export class SendblueTransport implements Transport {
         channel: this.id,
         externalId: "sendblue:" + phone,
         replyTo: phone,
+        roomId: phone,
+        dedupeId: messageId,
         userId: phone,
         text,
         raw: payload

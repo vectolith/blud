@@ -4,12 +4,13 @@ import { normaliseSlackEvent, REPLAY_WINDOW_SECONDS, type SlackEnvelope } from "
 import { SlackDelivery } from "./slack-delivery.js";
 
 /**
- * Slack Events API adapter: POST /api/slack/events.
+ * Slack Events API adapter: POST /api/slack/events (also /v1/webhooks/slack).
  *
- * verify() does the signing-secret check with a replay window, parse() returns
- * the normalised message and answers url_verification inline via handshake().
- * The runtime acks 200 immediately and processes afterwards; retries are safe
- * because event_id is deduped here.
+ * verify() does the signing-secret check with a replay window, parse()
+ * returns the normalised message (dedupeId = event_id; the runtime dedupes
+ * redeliveries and acks before processing), and url_verification is
+ * answered inline via handshake(). Triggering and addressing rules live
+ * in slack-shared.ts: channel = app_mention only, DM = every message.
  */
 export interface SlackEventsOptions {
   botToken: string;
@@ -18,13 +19,14 @@ export interface SlackEventsOptions {
   apiBase?: string;
   /** Injectable for tests. */
   now?: () => number;
-  post?: (replyTo: string, text: string) => Promise<void>;
+  fetch?: typeof fetch;
+  /** Test seam: replaces delivery; receives (channel, text, threadTs). */
+  post?: (replyTo: string, text: string, threadId?: string) => Promise<void>;
 }
 
 export class SlackEventsTransport implements Transport {
   readonly id = "slack";
   private readonly opts: SlackEventsOptions;
-  private readonly seen = new Set<string>();
   private deliveryClient: SlackDelivery | undefined;
 
   constructor(options: SlackEventsOptions) {
@@ -39,7 +41,7 @@ export class SlackEventsTransport implements Transport {
     if (!timestamp || !signature) throw new Error("slack: missing signature headers");
 
     const now = this.opts.now ? this.opts.now() : Math.floor(Date.now() / 1000);
-    if (Math.abs(now - Number(timestamp)) > REPLAY_WINDOW_SECONDS) {
+    if (!Number.isFinite(Number(timestamp)) || Math.abs(now - Number(timestamp)) > REPLAY_WINDOW_SECONDS) {
       throw new Error("slack: timestamp outside the " + REPLAY_WINDOW_SECONDS + "s replay window");
     }
 
@@ -61,27 +63,26 @@ export class SlackEventsTransport implements Transport {
     return this.accept(envelope);
   }
 
-  /** Socket Mode hands us the same event_callback payload; dedupe is shared. */
+  /** Socket Mode hands us the same event_callback payload. Pure: no dedupe state. */
   accept(envelope: SlackEnvelope): InboundMessage[] {
-    const eventId = envelope.event_id;
-    if (eventId) {
-      if (this.seen.has(eventId)) return [];
-      this.seen.add(eventId);
-      if (this.seen.size > 5000) this.seen.delete(this.seen.values().next().value as string);
-    }
     return normaliseSlackEvent(envelope, { botUserId: this.opts.botUserId });
   }
 
   /** Chunking, threading and rate-limit handling all live in SlackDelivery. */
   delivery(): SlackDelivery {
     if (!this.deliveryClient) {
-      this.deliveryClient = new SlackDelivery({ botToken: this.opts.botToken, apiBase: this.opts.apiBase });
+      this.deliveryClient = new SlackDelivery({
+        botToken: this.opts.botToken,
+        apiBase: this.opts.apiBase,
+        ...(this.opts.fetch ? { fetch: this.opts.fetch } : {})
+      });
     }
     return this.deliveryClient;
   }
 
-  async send(replyTo: string, text: string, channel?: string): Promise<void> {
-    if (this.opts.post) return this.opts.post(replyTo, text);
-    return this.delivery().send(channel ?? replyTo, replyTo, text);
+  /** replyTo is the channel; threadId, when present, is the thread_ts. */
+  async send(replyTo: string, text: string, threadId?: string): Promise<void> {
+    if (this.opts.post) return this.opts.post(replyTo, text, threadId);
+    return this.delivery().send(replyTo, threadId, text);
   }
 }

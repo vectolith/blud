@@ -42,11 +42,17 @@ test("an old timestamp is rejected as a replay", async () => {
   await assert.rejects(() => transport().verify(signed(body, old), body, "https://example.test"), /replay window/);
 });
 
-test("a duplicate event_id is processed once", async () => {
+test("parse is pure and surfaces event_id as dedupeId for runtime dedupe", async () => {
   const t = transport();
   const body = mention("Ev3");
-  assert.equal((await t.parse(new Headers(), body)).length, 1);
-  assert.equal((await t.parse(new Headers(), body)).length, 0);
+  const first = await t.parse(new Headers(), body);
+  const second = await t.parse(new Headers(), body);
+  // Both deliveries parse identically; the runtime dedupes on dedupeId,
+  // so a busy-429 retry is not lost to adapter-side state.
+  assert.equal(first.length, 1);
+  assert.equal(second.length, 1);
+  assert.equal(first[0]?.dedupeId, "Ev3");
+  assert.equal(second[0]?.dedupeId, "Ev3");
 });
 
 test("a message the bot authored is ignored", async () => {

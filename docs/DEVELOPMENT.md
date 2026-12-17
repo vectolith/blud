@@ -86,17 +86,35 @@ Adapters register themselves only when their credentials are present — an
 unconfigured channel has no adapter and its webhook 404s — and the operator
 can toggle each one through `POST|PATCH /v1/channels/:id`.
 
+Dispatch is ack-first: the runtime verifies the delivery, parses it,
+checks the sender allowlist, dedupes on the provider message id (Slack
+`event_id`, WhatsApp `message.id`, Twilio `MessageSid`, BlueBubbles guid,
+Sendblue handle, Telegram `update_id`, Discord interaction id, Linear
+delivery id, Google Chat message name, Teams activity id), and only then
+answers — 200, or Discord's deferred interaction response (type 5) — and
+runs turns asynchronously, one failing message never blocking or 500ing
+the batch. A turn failure sends the user a brief failure notice. When the
+concurrent-turn gate is full the webhook answers 429 *before* anything is
+marked deduped, so the provider's retry still delivers. Dedupe state is
+in-memory with a 10-minute TTL: a restart forgets it, so a delivery
+retried across a restart can run twice.
+
 | Channel | Transport | Environment | Notes |
 | --- | --- | --- | --- |
-| `slack` | Events API or Socket Mode | `SLACK_SIGNING_SECRET`, `SLACK_BOT_TOKEN`, optional `SLACK_APP_TOKEN` | Webhook at `/slack/events`, or no public URL with Socket Mode |
-| `google-chat` | webhook | `GOOGLE_CHAT_SERVICE_ACCOUNT_JSON`, optional `GOOGLE_CHAT_AUDIENCE` | Bearer JWT from a service account |
-| `discord` | webhook | `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN` | Ed25519-signed interactions, slash commands |
-| `ms-teams` | webhook | `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD` | Bot Framework replies |
-| `whatsapp` | webhook | `WHATSAPP_APP_SECRET`, `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` | Cloud API |
-| `twilio` | webhook | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | SMS/MMS |
-| `linear` | webhook | `LINEAR_WEBHOOK_SECRET`, `LINEAR_API_KEY` | Issue events, replies as comments |
-| `imessage` | webhook (BlueBubbles) | `BLUEBUBBLES_SERVER_URL`, `BLUEBUBBLES_PASSWORD`, optional `BLUEBUBBLES_WEBHOOK_PASSWORD` | Needs a Mac running BlueBubbles; see below |
-| `sendblue` | webhook | `SENDBLUE_API_KEY`, `SENDBLUE_API_SECRET`, `SENDBLUE_FROM_NUMBER`, `SENDBLUE_WEBHOOK_SECRET` | Hosted iMessage alternative when there is no Mac |
+| `slack` | Events API or Socket Mode | `SLACK_SIGNING_SECRET`, `SLACK_BOT_TOKEN`, optional `SLACK_APP_TOKEN`, `SLACK_BOT_USER_ID` | Webhook at `/slack/events` (or `/v1/webhooks/slack`), or no public URL with Socket Mode. In channels only `app_mention` triggers a turn (answered in a thread); DMs always trigger. Socket Mode reconnects forever with backoff+jitter and never blocks API startup; `/healthz` reports `slackSocket` state |
+| `google-chat` | webhook | `GOOGLE_CHAT_SERVICE_ACCOUNT_JSON`, `GOOGLE_CHAT_AUDIENCE` (required) | Bearer JWT verified against Google certs; audience is mandatory — without it the adapter does not register |
+| `discord` | webhook | `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN` | Ed25519-signed slash-command interactions; deferred (type 5) ack, reply edits the original response, followups chunk at 2000, `allowed_mentions` locked to none |
+| `ms-teams` | webhook | `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD` | Bot Framework JWT verified against the Bot Framework JWKS with audience = app id (exp mandatory) |
+| `whatsapp` | webhook | `WHATSAPP_APP_SECRET`, `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`, `WHATSAPP_VERIFY_TOKEN` | Cloud API. `WHATSAPP_VERIFY_TOKEN` is required for Meta's GET `hub.challenge` registration handshake (fails closed without it); replies chunk at 4096 |
+| `twilio` | webhook | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | SMS/MMS, form-urlencoded. The signature covers the public URL: set `BLUD_PUBLIC_URL` (public origin, e.g. `https://blud.example.com`) behind a proxy/tunnel, or `BLUD_TRUST_PROXY=1` to honour forwarded proto/host; otherwise `http://<Host>` is assumed |
+| `telegram` | webhook | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` | Bot API; webhook must be registered with the same `secret_token`. Replies chunk at 4096. Disabled by default in the channel registry |
+| `linear` | webhook | `LINEAR_WEBHOOK_SECRET`, `LINEAR_API_KEY` | Issue/comment create+update events only (removals ignored); replies as issue comments; GraphQL errors surface as send failures. Disabled by default |
+| `imessage` | webhook (BlueBubbles) | `BLUEBUBBLES_SERVER_URL`, `BLUEBUBBLES_PASSWORD`, optional `BLUEBUBBLES_WEBHOOK_PASSWORD` | Needs a Mac running BlueBubbles; see below. Disabled by default |
+| `sendblue` | webhook | `SENDBLUE_API_KEY`, `SENDBLUE_API_SECRET`, `SENDBLUE_FROM_NUMBER`, `SENDBLUE_WEBHOOK_SECRET` | Hosted iMessage alternative when there is no Mac. Disabled by default |
+
+`BLUD_PUBLIC_URL` / `BLUD_TRUST_PROXY` also decide the URL handed to every
+adapter's `verify()`; only Twilio signs it today. Set `BLUD_TRUST_PROXY=1`
+only behind a proxy you control that overwrites the forwarded headers.
 
 ### iMessage (BlueBubbles)
 
@@ -233,10 +251,12 @@ Only the loaded skills' functions are bound into the sandbox, so a skill is the 
 capability rather than a prompt fragment. run_code is the code path; call_skill_function
 is the JSON path for small models.
 
-Delivery. SlackDelivery splits long replies on paragraph, line, then word boundaries,
-closes and reopens a code fence it has to break, keeps thread replies in their thread,
-serialises sends so two turns cannot interleave, and waits out a rate-limit instead of
-dropping the message.
+Delivery. splitMessage splits long replies on paragraph, line, then word boundaries,
+closes and reopens a code fence it has to break (inside the limit), never splits a
+surrogate pair, and preserves code indentation; Discord/Telegram/WhatsApp/Sendblue
+chunk with it too. SlackDelivery keeps thread replies in their thread, escapes
+broadcast mentions, serialises sends per channel (one room's rate-limit wait does
+not stall another), and waits out a rate-limit instead of dropping the message.
 
 Sandbox. A child process with no inherited env, a 256 MB heap ceiling, a byte cap on
 output and a wall-clock timeout. Process isolation, not a jail: same kernel, same files.

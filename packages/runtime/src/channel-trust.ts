@@ -27,12 +27,10 @@
  * logs a warning per enabled channel so the operator knows.
  *
  * SLACK_OWNER_USER_ID is honoured as a one-person Slack allowlist when
- * BLUD_CHANNEL_ALLOWLIST has no slack group (see slack/identity.ts).
+ * BLUD_CHANNEL_ALLOWLIST has no slack group.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import { ownerUserId } from "@blud/transports/slack/identity.js";
-
 /** channel id -> allowed sender ids. Absent channel = no allowlist. */
 export type ChannelAllowlist = Map<string, Set<string>>;
 
@@ -56,7 +54,7 @@ export function parseChannelAllowlist(env: Record<string, string | undefined> = 
   }
   // Legacy one-person Slack allowlist; explicit config wins.
   if (!allowlist.has("slack")) {
-    const owner = env.SLACK_OWNER_USER_ID?.trim() || (env === process.env ? ownerUserId() : null);
+    const owner = env.SLACK_OWNER_USER_ID?.trim();
     if (owner) allowlist.set("slack", new Set([owner]));
   }
   return allowlist;

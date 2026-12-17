@@ -8,7 +8,7 @@ import type { Entity, Store } from "@blud/core/store.js";
 import type { ToolRegistry } from "@blud/core/tools.js";
 import type { SkillRegistry } from "@blud/skills";
 import type { Scheduler } from "@blud/core/scheduler.js";
-import type { ChannelAdapter } from "@blud/transport";
+import type { ChannelAdapter, InboundMessage } from "@blud/transport";
 import type { ChannelRegistry } from "./channel-registry.js";
 import { newId, nowIso } from "@blud/core/ids.js";
 import { Accounts, accountInputProblem, type Account } from "./accounts.js";
@@ -30,6 +30,7 @@ import {
   type ChannelAllowlist
 } from "./channel-trust.js";
 import { RateLimiter, TurnGate, envLimit } from "./rate-limit.js";
+import { DedupeStore } from "./dedupe.js";
 import { SUPABASE_URL_DEFAULT, verifySupabaseToken } from "./supabase.js";
 import { sendMail } from "./smtp.js";
 
@@ -73,6 +74,17 @@ export interface ServerDeps {
   connections?: Connections;
   /** Sender allowlists per channel. Defaults to BLUD_CHANNEL_ALLOWLIST. */
   channelAllowlist?: ChannelAllowlist;
+  /** Extra /healthz fields (e.g. Slack socket state), read per request. */
+  health?: () => Record<string, unknown>;
+  /**
+   * Webhook dedupe store. main.ts shares one instance between the HTTP
+   * webhooks and the Slack socket pump so an event delivered both ways
+   * still runs once. Defaults to a fresh in-memory store.
+   */
+  webhookDedupe?: DedupeStore;
+  /** Shared abuse-limit state (main.ts shares with the socket pump). */
+  rateLimiter?: RateLimiter;
+  turnGate?: TurnGate;
   /** GitHub API seams, injectable for tests. Defaults to the real API. */
   github?: {
     startDeviceFlow(clientId: string, scope: string): Promise<DeviceStart>;
@@ -193,7 +205,13 @@ function bearer(req: IncomingMessage): string {
   return header.replace(/^Bearer\s+/i, "").trim();
 }
 
-export function createRuntimeServer(deps: ServerDeps): Server {
+/** The runtime server, plus a drain hook for async webhook processing. */
+export interface RuntimeServer extends Server {
+  /** Resolve when every queued webhook turn has finished. For tests/shutdown. */
+  drainWebhooks(): Promise<void>;
+}
+
+export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   const { config, store, agent, tools, skills, channels, adapters, scheduler, consoleDir } = deps;
 
   // Sign-in accounts live beside the runtime data; a session token is a valid
@@ -221,7 +239,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
   // Abuse/cost limits (env-tunable; see docs/DEVELOPMENT.md). In-memory
   // and per-process: a restart resets counters, which is fine for abuse
   // control. Defaults are set so normal console/mobile use never trips.
-  const limiter = new RateLimiter();
+  const limiter = deps.rateLimiter ?? new RateLimiter();
   const limits = {
     chatPerMinute: envLimit(config.env, "BLUD_RATE_CHAT_PER_MINUTE", 30),
     chatIpPerMinute: envLimit(config.env, "BLUD_RATE_CHAT_IP_PER_MINUTE", 120),
@@ -230,10 +248,71 @@ export function createRuntimeServer(deps: ServerDeps): Server {
     resendIpPerDay: envLimit(config.env, "BLUD_RATE_RESEND_IP_PER_DAY", 20),
     googlePer15Minutes: envLimit(config.env, "BLUD_RATE_GOOGLE_PER_15_MINUTES", 20)
   };
-  const turnGate = new TurnGate(
-    envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS", 8),
-    envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS_PER_ACCOUNT", 2)
-  );
+  const turnGate =
+    deps.turnGate ??
+    new TurnGate(
+      envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS", 8),
+      envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS_PER_ACCOUNT", 2)
+    );
+  // Webhook dedupe (provider message ids) and async processing queue.
+  // Ack-first dispatch: verify+parse+dedupe happen synchronously, the
+  // provider gets its 200/deferred answer immediately, turns run after.
+  const webhookDedupe = deps.webhookDedupe ?? new DedupeStore();
+  const pendingWebhooks = new Set<Promise<void>>();
+  const trackWebhook = (work: Promise<void>): void => {
+    pendingWebhooks.add(work);
+    void work.finally(() => pendingWebhooks.delete(work));
+  };
+
+  // Idempotency-Key dedupe for POST /v1/sessions/:id/messages: a retried
+  // request with the same key replays the stored response instead of
+  // running the turn twice. In-memory, TTL-bounded (see dedupe.ts).
+  type IdempotencyRecord =
+    | { state: "pending"; at: number }
+    | { state: "done"; at: number; status: number; body: unknown; events?: AgentEvent[]; ms?: number };
+  const idempotency = new Map<string, IdempotencyRecord>();
+  const IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
+  const idempotencyGet = (key: string): IdempotencyRecord | undefined => {
+    const record = idempotency.get(key);
+    if (!record) return undefined;
+    if (Date.now() - record.at > IDEMPOTENCY_TTL_MS) {
+      idempotency.delete(key);
+      return undefined;
+    }
+    return record;
+  };
+  const idempotencyPrune = (): void => {
+    if (idempotency.size <= 1000) return;
+    const now = Date.now();
+    for (const [key, record] of idempotency) {
+      if (now - record.at > IDEMPOTENCY_TTL_MS) idempotency.delete(key);
+    }
+    while (idempotency.size > 1000) {
+      idempotency.delete(idempotency.keys().next().value as string);
+    }
+  };
+
+  /**
+   * The public URL a webhook was delivered to, for signature schemes that
+   * sign the URL (Twilio). BLUD_PUBLIC_URL (public origin, e.g.
+   * https://blud.example.com) wins; forwarded proto/host are honoured
+   * only with BLUD_TRUST_PROXY=1 (otherwise they are attacker-controlled);
+   * the fallback is http://<Host>.
+   */
+  const webhookUrl = (req: IncomingMessage, path: string, search: string): string => {
+    const base = (config.env.BLUD_PUBLIC_URL ?? "").trim().replace(/\/+$/, "");
+    if (base) return base + path + search;
+    const host = req.headers.host ?? "localhost";
+    if (config.env.BLUD_TRUST_PROXY === "1") {
+      const first = (value: string | string[] | undefined): string | undefined =>
+        (Array.isArray(value) ? value[0] : value)?.split(",")[0]?.trim() || undefined;
+      const proto = first(req.headers["x-forwarded-proto"]) ?? "http";
+      const forwardedHost = first(req.headers["x-forwarded-host"]) ?? host;
+      return proto + "://" + forwardedHost + path + search;
+    }
+    return "http://" + host + path + search;
+  };
+
   const LOGIN_WINDOW_MS = 15 * 60 * 1000;
   const LOGIN_MAX_ATTEMPTS = 10;
 
@@ -371,12 +450,19 @@ export function createRuntimeServer(deps: ServerDeps): Server {
 
     try {
       if (path === "/healthz") {
+        let extra: Record<string, unknown> = {};
+        try {
+          extra = deps.health?.() ?? {};
+        } catch {
+          extra = {};
+        }
         json(res, 200, {
           ok: true,
-              version: "0.0.0",
-              store: config.store.kind,
-              model: config.model.model,
-              uptimeSeconds: Math.round(process.uptime())
+          version: "0.0.0",
+          store: config.store.kind,
+          model: config.model.model,
+          uptimeSeconds: Math.round(process.uptime()),
+          ...extra
         });
         return;
       }
@@ -794,7 +880,9 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           const webhookMatch = /^\/v1\/webhooks\/([a-z0-9-]+)$/.exec(path);
           const webhookChannel = webhookMatch ? webhookMatch[1] : slackAlias ? "slack" : undefined;
           const publicRead = method === "GET" && path === "/v1/channels";
-          const isWebhook = method === "POST" && webhookChannel !== undefined;
+          const isWebhook =
+            webhookChannel !== undefined &&
+            (method === "POST" || (method === "GET" && webhookChannel === "whatsapp"));
           if (!publicRead && !isWebhook && who.kind === "anonymous") {
             json(res, 401, { error: "sign in first" });
             return;
@@ -950,9 +1038,76 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           json(res, 400, { error: "text is required" });
           return;
         }
-        const turn = acquireTurn(req, res, who.kind === "account" ? who.account.id : "operator");
-        if (!turn) return;
         const wantsStream = (req.headers.accept ?? "").includes("text/event-stream");
+
+        // Idempotency-Key: the SDK generates one per logical send and
+        // reuses it across retries, so a retry after a timeout/429 must
+        // not run the turn twice. Same key + session within the TTL
+        // replays the stored response; while the first attempt is still
+        // running it answers 409. Checked before admission control so a
+        // replay costs no rate/gate budget.
+        const idempotencyHeader = req.headers["idempotency-key"];
+        const idempotencyKey =
+          typeof idempotencyHeader === "string" && idempotencyHeader.trim().length > 0
+            ? idempotencyHeader.trim()
+            : undefined;
+        if (idempotencyKey && idempotencyKey.length > 200) {
+          json(res, 400, { error: "idempotency-key too long" });
+          return;
+        }
+        const idemStoreKey = idempotencyKey ? sessionId + ":" + idempotencyKey : undefined;
+        if (idemStoreKey) {
+          const existing = idempotencyGet(idemStoreKey);
+          if (existing?.state === "pending") {
+            json(res, 409, { error: "a request with this idempotency-key is already in progress" });
+            return;
+          }
+          if (existing?.state === "done") {
+            if (wantsStream && existing.events) {
+              res.writeHead(200, {
+                "content-type": "text/event-stream; charset=utf-8",
+                "cache-control": "no-cache, no-transform",
+                connection: "keep-alive",
+                "x-accel-buffering": "no"
+              });
+              res.write(":open\n\n");
+              for (const event of existing.events) {
+                res.write("event: " + event.type + "\n");
+                res.write("data: " + JSON.stringify(event) + "\n\n");
+              }
+              res.write("event: done\ndata: {\"ms\":" + (existing.ms ?? 0) + "}\n\n");
+              res.end();
+            } else {
+              json(res, existing.status, existing.body);
+            }
+            return;
+          }
+          // Synchronous check-and-set: no await between get and set.
+          idempotency.set(idemStoreKey, { state: "pending", at: Date.now() });
+          idempotencyPrune();
+        }
+        const idemDone = (status: number, responseBody: unknown, events?: AgentEvent[], ms?: number): void => {
+          if (idemStoreKey) {
+            idempotency.set(idemStoreKey, {
+              state: "done",
+              at: Date.now(),
+              status,
+              body: responseBody,
+              ...(events ? { events } : {}),
+              ...(ms !== undefined ? { ms } : {})
+            });
+          }
+        };
+        const idemForget = (): void => {
+          // A failed turn may be retried with the same key.
+          if (idemStoreKey) idempotency.delete(idemStoreKey);
+        };
+
+        const turn = acquireTurn(req, res, who.kind === "account" ? who.account.id : "operator");
+        if (!turn) {
+          idemForget();
+          return;
+        }
         if (!wantsStream) {
           try {
             const events: AgentEvent[] = await agent.run(sessionId, body.text, () => undefined, {
@@ -963,7 +1118,12 @@ export function createRuntimeServer(deps: ServerDeps): Server {
               (event): event is Extract<AgentEvent, { type: "message" }> => event.type === "message" && event.message.role === "assistant"
             );
             shareTurn(req, body.text, lastReply ? lastReply.message.content : "");
+            if (events.some((event) => event.type === "error")) idemForget();
+            else idemDone(200, { events }, events);
             json(res, 200, { events });
+          } catch (error) {
+            idemForget();
+            throw error;
           } finally {
             turn.release();
           }
@@ -979,7 +1139,9 @@ export function createRuntimeServer(deps: ServerDeps): Server {
         res.write(":open\n\n");
         const startedAt = Date.now();
         let reply = "";
+        const collected: AgentEvent[] = [];
         const send = (event: AgentEvent) => {
+          collected.push(event);
           if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
           if (res.writableEnded) return;
           res.write("event: " + event.type + "\n");
@@ -996,8 +1158,12 @@ export function createRuntimeServer(deps: ServerDeps): Server {
             signal: turn.signal
           });
           shareTurn(req, body.text, reply);
-          if (!res.writableEnded) res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
+          const ms = Date.now() - startedAt;
+          if (collected.some((event) => event.type === "error")) idemForget();
+          else idemDone(200, { events: collected }, collected, ms);
+          if (!res.writableEnded) res.write("event: done\ndata: {\"ms\":" + ms + "}\n\n");
         } catch (error) {
+          idemForget();
           if (!res.writableEnded) {
             res.write("event: error\ndata: " + JSON.stringify({ error: String(error) }) + "\n\n");
           }
@@ -1140,6 +1306,37 @@ export function createRuntimeServer(deps: ServerDeps): Server {
 
       /* ---- channel webhooks (adapter-verified, no principal required) */
 
+      // WhatsApp registration handshake: Meta GETs hub.challenge and
+      // expects it echoed back, but only when hub.verify_token matches
+      // WHATSAPP_VERIFY_TOKEN. Unset token fails closed — there is no
+      // default anyone could guess.
+      if (webhookChannel === "whatsapp" && method === "GET") {
+        const adapter = adapters.get("whatsapp");
+        if (!adapter) {
+          json(res, 404, { error: "no adapter for whatsapp" });
+          return;
+        }
+        if (!(await channels.isEnabled("whatsapp"))) {
+          json(res, 403, { error: "channel disabled: whatsapp" });
+          return;
+        }
+        const verifyToken = (config.env.WHATSAPP_VERIFY_TOKEN ?? "").trim();
+        const mode = url.searchParams.get("hub.mode");
+        const supplied = url.searchParams.get("hub.verify_token") ?? "";
+        const challenge = url.searchParams.get("hub.challenge");
+        if (!verifyToken || mode !== "subscribe" || !keyMatches(supplied, verifyToken)) {
+          json(res, 403, { error: "whatsapp verification failed" });
+          return;
+        }
+        if (!challenge) {
+          json(res, 400, { error: "missing hub.challenge" });
+          return;
+        }
+        res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+        res.end(challenge);
+        return;
+      }
+
       if (webhookChannel && method === "POST") {
         const channelId = webhookChannel;
         const adapter = adapters.get(channelId);
@@ -1159,21 +1356,30 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           else if (Array.isArray(value)) headers.set(key, value.join(","));
         }
 
+        // Ack-first dispatch, in three synchronous phases so a provider
+        // retry after a 429 can still deliver everything: (1) verify +
+        // parse + classify (allowlist, dedupe peek, rate check) with no
+        // state mutated, (2) acquire turn-gate slots for the whole batch
+        // or answer 429, (3) mark dedupe + record rate, ack, and process
+        // each message asynchronously with per-message isolation.
         try {
-          await adapter.verify(headers, raw, "http://" + (req.headers.host ?? "localhost") + path + url.search);
+          await adapter.verify(headers, raw, webhookUrl(req, path, url.search));
         } catch (error) {
           json(res, 401, { error: (error as Error).message });
           return;
         }
 
-        const handshake = adapter.handshake?.(raw);
+        let handshake: Record<string, unknown> | undefined;
+        try {
+          handshake = adapter.handshake?.(raw);
+        } catch {
+          handshake = undefined; // non-JSON body (Twilio form): no handshake
+        }
         if (handshake) {
           json(res, 200, handshake);
           return;
         }
-
-        // Slack url_verification is JSON; other providers (Twilio) post
-        // form bodies, so a non-JSON body simply is not a handshake.
+        // Slack url_verification fallback for adapters without handshake().
         let parsedRaw: { type?: string; challenge?: string } = {};
         try {
           parsedRaw = JSON.parse(raw || "{}") as { type?: string; challenge?: string };
@@ -1185,9 +1391,31 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           return;
         }
 
-        const inbound = await adapter.parse(headers, raw);
-        let accepted = 0;
+        let ack: { body: Record<string, unknown>; process?: boolean } | undefined;
+        try {
+          ack = adapter.ack?.(raw);
+        } catch {
+          ack = undefined;
+        }
+
+        let inbound: InboundMessage[];
+        try {
+          inbound = await adapter.parse(headers, raw);
+        } catch (error) {
+          deps.log("channel " + channelId + ": parse failed: " + (error as Error).message);
+          json(res, 400, { error: "could not parse webhook payload" });
+          return;
+        }
+
+        interface QueuedTurn {
+          message: InboundMessage;
+          scope: string;
+          release: () => void;
+        }
+        const candidates: { message: InboundMessage; scope: string }[] = [];
         let dropped = 0;
+        let duplicates = 0;
+        const pendingByScope = new Map<string, number>();
         for (const message of inbound) {
           // Sender trust: with an allowlist configured for this channel,
           // unlisted senders are dropped silently — logged, no reply, so
@@ -1199,40 +1427,92 @@ export function createRuntimeServer(deps: ServerDeps): Server {
             );
             continue;
           }
+          if (message.dedupeId && webhookDedupe.has(channelId + ":" + message.dedupeId)) {
+            duplicates += 1;
+            continue;
+          }
           // Each sender runs in their own scope: isolated workspace and
           // memories, no account privileges, no connection token, and no
           // schedule_create (unattended recurring turns are not a channel
           // sender's to create).
           const scope = channelScopeId(channelId, message.userId, message.externalId);
-          if (!limiter.hit("chat|" + scope, limits.chatPerMinute, 60 * 1000).allowed) {
+          const alreadyPending = pendingByScope.get(scope) ?? 0;
+          if (!limiter.check("chat|" + scope, Math.max(0, limits.chatPerMinute - alreadyPending)).allowed) {
             dropped += 1;
             deps.log("channel " + channelId + ": dropped message from " + scope + " (rate limit)");
             continue;
           }
-          const release = turnGate.acquire(scope);
+          pendingByScope.set(scope, alreadyPending + 1);
+          candidates.push({ message, scope });
+        }
+
+        const queued: QueuedTurn[] = [];
+        for (const candidate of candidates) {
+          const release = turnGate.acquire(candidate.scope);
           if (!release) {
+            for (const held of queued) held.release();
             // Busy: 429 lets the provider retry instead of losing it.
+            // Nothing was marked deduped or rate-recorded, so the retry
+            // delivers the whole batch again.
             tooMany(res, 5000, "busy");
             return;
           }
+          queued.push({ ...candidate, release });
+        }
+        for (const turn of queued) {
+          if (turn.message.dedupeId) webhookDedupe.mark(channelId + ":" + turn.message.dedupeId);
+          limiter.record("chat|" + turn.scope, 60 * 1000);
+        }
+
+        const processTurn = async (turn: QueuedTurn): Promise<void> => {
+          const { message, scope, release } = turn;
           try {
             const session = await agent.sessionFor(channelId, message.externalId, ["computer"], scope);
             let reply = "";
+            let turnError: string | undefined;
             await agent.run(
               session.id,
               message.text,
               (event) => {
                 if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
+                // The agent reports model failures as error events, not
+                // throws; either way the user gets a failure notice.
+                if (event.type === "error") turnError = event.message;
               },
               { excludeTools: ["schedule_create"] }
             );
-            if (reply.trim().length > 0) await adapter.send(message.replyTo, reply, channelId);
-            accepted += 1;
+            if (turnError) throw new Error(turnError);
+            if (reply.trim().length > 0) await adapter.send(message.replyTo, reply, message.threadId);
+            else throw new Error("empty reply");
+          } catch (error) {
+            // Per-message isolation: one failure neither 500s the batch
+            // (already acked) nor blocks the other messages. Best-effort
+            // failure notice so the user is not left with silence.
+            deps.log(
+              "channel " + channelId + ": turn failed for " + message.externalId + ": " +
+                (error instanceof Error ? error.message : String(error))
+            );
+            try {
+              await adapter.send(
+                message.replyTo,
+                "Sorry — something went wrong handling that message. Please try again.",
+                message.threadId
+              );
+            } catch (noticeError) {
+              deps.log(
+                "channel " + channelId + ": failure notice failed: " +
+                  (noticeError instanceof Error ? noticeError.message : String(noticeError))
+              );
+            }
           } finally {
             release();
           }
-        }
-        json(res, 200, { accepted, dropped });
+        };
+        for (const turn of queued) trackWebhook(processTurn(turn));
+
+        // Discord's deferred response (ack.process) is the whole body;
+        // other providers get the accepted/dropped accounting.
+        json(res, 200, ack?.process ? ack.body : { accepted: queued.length, dropped, duplicates });
         return;
       }
 
@@ -1252,7 +1532,13 @@ export function createRuntimeServer(deps: ServerDeps): Server {
     if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
   });
 
-  return server;
+  const runtimeServer = server as RuntimeServer;
+  runtimeServer.drainWebhooks = async (): Promise<void> => {
+    while (pendingWebhooks.size > 0) {
+      await Promise.allSettled([...pendingWebhooks]);
+    }
+  };
+  return runtimeServer;
 }
 
 export type { SessionRecord };
