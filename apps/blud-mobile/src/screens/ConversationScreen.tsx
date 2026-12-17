@@ -13,7 +13,6 @@
 import type { BludClient, ConversationEvent, Session } from "@blud/sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -25,6 +24,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Composer } from "../components/Composer";
+import { MascotBlink } from "../components/MascotBlink";
 import { API_CHANNEL, cancelStream } from "../lib/client";
 import { describeError, formatError, isAbort, type DescribedError } from "../lib/errors";
 import { useRuntime } from "../lib/runtime";
@@ -124,7 +124,8 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
             // The id of the conversation just created, before its first token.
             setId(event.id);
           } else if (event.type === "delta") {
-            buffer += event.text;
+            // delta.text is the whole answer so far, not an increment.
+            buffer = event.text;
             setStreamText(buffer);
           } else if (event.type === "done") {
             break;
@@ -238,8 +239,7 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
                   </Text>
                 ) : (
                   <View style={styles.waiting}>
-                    <ActivityIndicator color={palette.onSurfaceMuted} />
-                    <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>replying</Text>
+                    <MascotBlink size={56} />
                   </View>
                 )}
               </View>

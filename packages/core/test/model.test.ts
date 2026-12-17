@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CostMeter, costOf, estimateTokens, stripReasoning } from "@blud/core/model.js";
+import { CostMeter, costOf, estimateTokens, stripReasoning, stripReasoningStreaming } from "@blud/core/model.js";
 
 const OPEN = "<" + "think>";
 const CLOSE = "<" + "/think>";
@@ -11,6 +11,15 @@ test("stripReasoning removes closed and unterminated think blocks", () => {
   assert.equal(stripReasoning("<thinking>cut off mid-thought"), "");
   assert.equal(stripReasoning("Before <reasoning>hidden</reasoning> after"), "Before  after");
   assert.equal(stripReasoning("no reasoning here"), "no reasoning here");
+});
+
+test("stripReasoningStreaming holds a partial opening tag until it resolves", () => {
+  assert.equal(stripReasoningStreaming("The <thi"), "The");
+  assert.equal(stripReasoningStreaming("The <think"), "The");
+  assert.equal(stripReasoningStreaming("The <think>a"), "The");
+  assert.equal(stripReasoningStreaming("The <think>plan the steps" + CLOSE + "answer"), "The answer");
+  assert.equal(stripReasoningStreaming("a < b"), "a < b");
+  assert.equal(stripReasoningStreaming("The <taco"), "The <taco");
 });
 
 test("costOf prices cached input separately and a meter accumulates", () => {

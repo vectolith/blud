@@ -99,7 +99,9 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 .b { align-self: flex-start; background: var(--raised); border-bottom-left-radius: 6px; }
 .m.err { border: 1px solid var(--danger); color: var(--danger); }
 .m .note { display: block; margin-top: 4px; font-size: 11px; color: var(--muted); }
-.cursor { color: var(--accent); }
+    .cursor { color: var(--accent); }
+    .typing { padding: 6px 8px; }
+    .typingMascot { width: 44px; height: 44px; display: block; }
 
 /* composer */
 #composer { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--border); padding-bottom: max(10px, env(safe-area-inset-bottom)); align-items: flex-end; }
@@ -479,8 +481,22 @@ function setInput(text) { $("q").value = text; autoGrow(); $("q").focus(); }
 function autoGrow() { const q = $("q"); q.style.height = "auto"; q.style.height = Math.min(q.scrollHeight, 140) + "px"; }
 $("q").addEventListener("input", autoGrow);
 
-function renderTurns(streamText) {
-  log.replaceChildren();
+    let blinkTimer = null;
+    function stopBlink() { if (blinkTimer) { clearTimeout(blinkTimer); blinkTimer = null; } }
+    function startBlink(img) {
+      stopBlink();
+      let f = 0;
+      const delays = [1200, 50, 50, 50, 90, 50, 50, 50];
+      const step = () => {
+        f = (f + 1) % delays.length;
+        img.src = "/mascot-blink/frame-" + f + ".png";
+        blinkTimer = setTimeout(step, delays[f]);
+      };
+      blinkTimer = setTimeout(step, delays[0]);
+    }
+
+    function renderTurns(streamText) {
+      log.replaceChildren();
   const showEmpty = turns.length === 0 && streamText === undefined && !busy;
   $("empty").hidden = !showEmpty;
   log.hidden = showEmpty;
@@ -491,16 +507,29 @@ function renderTurns(streamText) {
     if (t.note) { const n = document.createElement("span"); n.className = "note"; n.textContent = t.note; d.appendChild(n); }
     log.appendChild(d);
   }
-  if (streamText !== undefined && streamText !== null) {
-    const d = document.createElement("div");
-    d.className = "m b";
-    d.textContent = streamText;
-    const c = document.createElement("span");
-    c.className = "cursor";
-    c.textContent = "▌";
-    d.appendChild(c);
-    log.appendChild(d);
-  }
+      if (streamText !== undefined && streamText !== null) {
+        const d = document.createElement("div");
+        d.className = "m b";
+        if (streamText.length === 0) {
+          d.className = "m b typing";
+          const im = document.createElement("img");
+          im.className = "typingMascot";
+          im.alt = "Blud is typing";
+          im.src = "/mascot-blink/frame-0.png";
+          d.appendChild(im);
+          startBlink(im);
+        } else {
+          stopBlink();
+          d.textContent = streamText;
+          const c = document.createElement("span");
+          c.className = "cursor";
+          c.textContent = "▌";
+          d.appendChild(c);
+        }
+        log.appendChild(d);
+      } else {
+        stopBlink();
+      }
   log.scrollTop = log.scrollHeight;
 }
 
@@ -579,7 +608,7 @@ async function send(text) {
           let ev;
           try { ev = JSON.parse(line.slice(6)); } catch { continue; }
           if (ev.sessionId && !sessionId) { sessionId = ev.sessionId; localStorage.setItem(ACTIVE_STORE, sessionId); }
-          if (ev.type === "delta" && ev.text) { out += ev.text; renderTurns(out); }
+          if (ev.type === "delta" && ev.text) { out = ev.text; renderTurns(out); }
           else if (ev.type === "message" && ev.message && ev.message.role === "assistant" && ev.message.content) { out = ev.message.content; renderTurns(out); }
           else if (ev.type === "error") { errored = ev.message || ev.error || "something went wrong"; }
         }

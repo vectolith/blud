@@ -51,7 +51,9 @@ export interface StreamingModelProvider extends ModelProvider {
   completeStreaming(request: ModelRequest, onDelta: (text: string) => void): Promise<Completion>;
 }
 
-const TAGS = ["think", "thinking", "reasoning", "scratchpad"].join("|");
+const TAG_NAMES = ["think", "thinking", "reasoning", "scratchpad"];
+const TAGS = TAG_NAMES.join("|");
+const OPEN_TAGS = TAG_NAMES.map((tag) => "<" + tag + ">");
 const PAIRED = new RegExp("<(" + TAGS + ")>[\\s\\S]*?<\\/\\1>", "gi");
 const OPEN = new RegExp("<(" + TAGS + ")>[\\s\\S]*$", "i");
 const FENCE = String.fromCharCode(96) + String.fromCharCode(96) + String.fromCharCode(96);
@@ -67,6 +69,23 @@ export function stripReasoning(text: string): string {
   out = out.replace(FENCED, "");
   out = out.replace(OPEN, "");
   return out.trim();
+}
+
+/**
+ * The streaming variant of stripReasoning. A tag arrives a token at a time, so
+ * the opening tag itself is briefly a partial one ("<thi"). It is held back
+ * until it either completes (and is stripped) or turns out to be plain text,
+ * so no fragment of the scratch work is ever shown while the answer streams.
+ */
+export function stripReasoningStreaming(text: string): string {
+  const out = stripReasoning(text);
+  const lastLt = out.lastIndexOf("<");
+  if (lastLt === -1) return out;
+  const tail = out.slice(lastLt).toLowerCase();
+  for (const open of OPEN_TAGS) {
+    if (tail.length < open.length && open.startsWith(tail)) return out.slice(0, lastLt).trim();
+  }
+  return out;
 }
 
 /** Rough token count, used only when a provider reports no usage. */
@@ -403,7 +422,7 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
       const delta = choice.delta;
       if (delta?.content) {
         content += delta.content;
-        const visible = stripReasoning(content);
+        const visible = stripReasoningStreaming(content);
         if (visible.length > 0 && visible !== emitted) {
           emitted = visible;
           onDelta(visible);
