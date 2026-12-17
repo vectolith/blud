@@ -449,9 +449,10 @@ jobs:
           set -euo pipefail
           npx --no-install expo prebuild --platform android --no-install
           cd android
-          ./gradlew --no-daemon --stacktrace bundleRelease
+          ./gradlew --no-daemon --stacktrace bundleRelease assembleRelease
           cp app/build/outputs/bundle/release/app-release.aab ./blud.aab
-          ls -l ./blud.aab
+          cp app/build/outputs/apk/release/app-release.apk ./blud.apk
+          ls -l ./blud.aab ./blud.apk
 
       # jarsigner ships with the JDK setup-java installed and exits non-zero on
       # an unsigned bundle, so this is a real gate, not a formality.
@@ -463,6 +464,17 @@ jobs:
           set -euo pipefail
           jarsigner -verify ./blud.aab | tail -n 3
 
+      # apksigner is the Android tool that checks the v2/v3 APK signature a phone
+      # actually enforces at install time. Fails when the APK is unsigned.
+      - name: Verify the release APK is signed
+        if: steps.creds.outputs.present == 'true'
+        working-directory: apps/blud-mobile/android
+        shell: bash
+        run: |
+          set -euo pipefail
+          apksigner="${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/36.0.0/apksigner"
+          "$apksigner" verify --verbose ./blud.apk | tail -n 4
+
       - name: Upload blud-aab
         if: steps.creds.outputs.present == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -471,3 +483,14 @@ jobs:
           path: apps/blud-mobile/android/blud.aab
           if-no-files-found: error
           retention-days: 7
+
+      # The installable Android build: a signed release APK that a user can
+      # download and install directly, no Play Console needed.
+      - name: Upload blud-apk-release
+        if: steps.creds.outputs.present == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: blud-apk-release
+          path: apps/blud-mobile/android/blud.apk
+          if-no-files-found: error
+          retention-days: 30
