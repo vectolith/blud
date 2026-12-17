@@ -1,64 +1,69 @@
 /**
- * On-device inference: Blud Lite runs on the phone's own GPU.
+ * On-device inference: Blud Lite runs on the phone's own GPU/CPU.
  *
- * The weights are Qwen3-1.7B Q6_K (Apache-2.0), ~1.4 GB, downloaded once from
- * Hugging Face into the app's private documents directory, then run by llama.rn
- * (llama.cpp bound into React Native: Metal on iOS, OpenCL/GPU on Android).
- * Cost per user: zero. No keys, no server, unlimited users.
+ * The weights are Qwen3-1.7B Q6_K (Apache-2.0), ~1.4 GB, downloaded once
+ * from Hugging Face into the app's private documents directory — only
+ * after the user consents to the size — then run by llama.rn.
  *
- * Q6_K is the pick for quality, matching the Q6 preference for Ash Prime; the
- * weights are the Qwen3-1.7B base model, not an Ash Prime quant (Ash Prime is
- * 8B, so its smallest GGUF is 5 GB, too large for a phone).
+ * Integrity: the URL is pinned to an immutable Hugging Face revision
+ * (not `main`), the downloaded file must match the exact expected byte
+ * size and carry GGUF magic, and when `sha256` is set below it is
+ * verified with the native streaming file digest. The expected SHA-256
+ * was not obtainable from Hugging Face's public pages when this was
+ * pinned, so it is intentionally left unset rather than guessed; fill it
+ * from the repo's LFS oid and verification turns on automatically.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
+import { fitTurnsToContext, type LocalTurn } from "@blud/sdk";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Directory, DownloadTask, File, Paths } from "expo-file-system";
 import { initLlama, type LlamaContext, type TokenData } from "llama.rn";
+import { Platform } from "react-native";
 
 export interface LocalModelSpec {
   name: string;
   fileName: string;
+  revision: string;
   url: string;
-  /** Exact byte size of the GGUF; a file of any other size is a partial download. */
   expectedBytes: number;
+  sha256?: string;
   contextSize: number;
 }
 
-/** The one model the phone runs. Swap the URL, size and name together to change it. */
+const MODEL_REVISION = "d7f544eead698dbd1f15126ef60b45a1e1933222";
+
 export const LOCAL_MODEL: LocalModelSpec = {
   name: "Blud Lite (Qwen3 1.7B)",
   fileName: "qwen3-1.7b-q6_k.gguf",
-  url: "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q6_K.gguf",
+  revision: MODEL_REVISION,
+  url:
+    "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/" +
+    MODEL_REVISION +
+    "/Qwen3-1.7B-Q6_K.gguf",
   expectedBytes: 1417755200,
   contextSize: 4096
 };
 
 export interface LocalDownloadProgress {
   bytesWritten: number;
-  /** -1 when the server did not send a Content-Length header. */
   totalBytes: number;
 }
 
 export type LocalPhase =
   | { phase: "idle" }
+  | { phase: "needs-consent" }
   | { phase: "downloading"; progress: LocalDownloadProgress }
+  | { phase: "verifying" }
   | { phase: "loading" }
   | { phase: "ready" }
   | { phase: "error"; message: string };
 
-export interface LocalTurn {
-  role: "user" | "assistant";
-  text: string;
-}
-
-export interface StoredTurn {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
-}
+export type { LocalTurn };
 
 const SYSTEM_PROMPT = "You are Blud, a friendly, helpful AI assistant. Answer clearly and concisely.";
+const CONSENT_KEY = "blud.model.consent";
+const N_PREDICT = 1024;
 
 let currentPhase: LocalPhase = { phase: "idle" };
 const phaseListeners = new Set<(phase: LocalPhase) => void>();
@@ -68,7 +73,6 @@ function setPhase(next: LocalPhase): void {
   for (const listener of phaseListeners) listener(next);
 }
 
-/** Follow the model's lifecycle (download, load, ready). Returns an unsubscribe. */
 export function onLocalPhase(listener: (phase: LocalPhase) => void): () => void {
   phaseListeners.add(listener);
   listener(currentPhase);
@@ -79,7 +83,9 @@ export function onLocalPhase(listener: (phase: LocalPhase) => void): () => void 
 
 let contextPromise: Promise<LlamaContext> | null = null;
 let activeContext: LlamaContext | null = null;
+let activeContextSize = LOCAL_MODEL.contextSize;
 let cancelRequested = false;
+let activeDownload: DownloadTask | null = null;
 
 function modelDirectory(): Directory {
   return new Directory(Paths.document, "models");
@@ -89,73 +95,54 @@ function modelFile(): File {
   return new File(modelDirectory(), LOCAL_MODEL.fileName);
 }
 
-/** Download the GGUF into app-private storage on first use; reuse it afterwards. */
-async function ensureModelFile(): Promise<File> {
-  const dir = modelDirectory();
-  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+export function modelDownloaded(): boolean {
   const file = modelFile();
-  // Only an exact-size file is the complete model. Anything else (a download cut
-  // short by a closed app or a dropped connection) is removed and fetched again.
-  if (file.exists) {
-    if (file.size === LOCAL_MODEL.expectedBytes) return file;
-    file.delete();
-  }
-  setPhase({ phase: "downloading", progress: { bytesWritten: 0, totalBytes: LOCAL_MODEL.expectedBytes } });
-  const task = File.createDownloadTask(LOCAL_MODEL.url, file, {
-    onProgress: (progress) => {
-      setPhase({ phase: "downloading", progress });
-    }
-  });
-  try {
-    const downloaded = await task.downloadAsync();
-    if (!downloaded) throw new Error("Model download was paused before it finished.");
-    if (downloaded.size !== LOCAL_MODEL.expectedBytes) {
-      throw new Error("Model download is incomplete (" + (downloaded.size ?? 0) + " of " + LOCAL_MODEL.expectedBytes + " bytes).");
-    }
-    return downloaded;
-  } finally {
-    task.release();
-  }
+  return file.exists && file.size === LOCAL_MODEL.expectedBytes;
 }
 
-/** Download (first time) and load the model; resolves to the llama.rn context. */
-export function ensureLocalContext(): Promise<LlamaContext> {
-  if (!contextPromise) {
-    contextPromise = (async () => {
-      try {
-        const file = await ensureModelFile();
-        setPhase({ phase: "loading" });
-        const context = await initLlama({
-          model: file.uri,
-          n_ctx: LOCAL_MODEL.contextSize,
-          n_batch: 512,
-          n_gpu_layers: 99,
-          flash_attn_type: "auto",
-          cache_type_k: "q8_0",
-          cache_type_v: "q8_0"
-        });
-        activeContext = context;
-        setPhase({ phase: "ready" });
-        return context;
-      } catch (caught) {
-        contextPromise = null;
-        setPhase({ phase: "error", message: caught instanceof Error ? caught.message : String(caught) });
-        throw caught;
-      }
-    })();
-  }
-  return contextPromise;
+export async function modelConsentGiven(): Promise<boolean> {
+  if (modelDownloaded()) return true;
+  const stored = await AsyncStorage.getItem(CONSENT_KEY).catch(() => null);
+  return stored === LOCAL_MODEL.revision;
 }
 
-/** Stop the reply that is streaming right now. */
-export function cancelLocalReply(): void {
-  cancelRequested = true;
-  const context = activeContext as unknown as { stopCompletion?: () => void } | null;
+export async function giveModelConsent(): Promise<void> {
+  await AsyncStorage.setItem(CONSENT_KEY, LOCAL_MODEL.revision).catch(() => undefined);
+}
+
+export function deviceProblem(): string | null {
+  if (Platform.OS !== "ios" && Platform.OS !== "android") {
+    return "On-device replies need the iOS or Android app.";
+  }
+  if (Platform.OS === "android") {
+    const api = typeof Platform.Version === "number" ? Platform.Version : Number(Platform.Version);
+    if (Number.isFinite(api) && api < 24) {
+      return "This Android version is too old for on-device replies (needs Android 7 or newer).";
+    }
+  }
+  if (Platform.OS === "ios") {
+    const major = Number.parseInt(String(Platform.Version), 10);
+    if (Number.isFinite(major) && major < 15) {
+      return "This iOS version is too old for on-device replies (needs iOS 15 or newer).";
+    }
+  }
+  return null;
+}
+
+function storageProblem(): string | null {
   try {
-    context?.stopCompletion?.();
+    const free = Paths.availableDiskSpace;
+    if (free > 0 && free < LOCAL_MODEL.expectedBytes + 256 * 1024 * 1024) {
+      return (
+        "Not enough free storage for the on-device model: it needs about " +
+        String(Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10) +
+        " GB plus working room. Free up space, then try again."
+      );
+    }
   } catch {
-    // Nothing is running.
+    // Unknown on this platform; the download itself will fail clearly.
   }
+  return null;
 }
 
 function abortError(): Error {
@@ -164,28 +151,174 @@ function abortError(): Error {
   return error;
 }
 
-/**
- * Stream one reply on the phone. onUpdate gets the whole answer so far after
- * every token (the same shape the runtime stream sends). Resolves to the final
- * text; throws an AbortError-named error when cancelLocalReply() stopped it.
- */
+async function verifyModelFile(file: File): Promise<void> {
+  setPhase({ phase: "verifying" });
+  if (file.size !== LOCAL_MODEL.expectedBytes) {
+    throw new Error(
+      "Model download is incomplete (" + String(file.size ?? 0) + " of " + String(LOCAL_MODEL.expectedBytes) + " bytes)."
+    );
+  }
+  const handle = file.open();
+  try {
+    const head = await handle.readBytes(4);
+    if (String.fromCharCode(...head) !== "GGUF") {
+      throw new Error("Downloaded model file is not a GGUF file. Delete it in Settings and download again.");
+    }
+  } finally {
+    handle.close();
+  }
+  if (LOCAL_MODEL.sha256) {
+    const digest = await file.digest("SHA-256");
+    if (digest.toLowerCase() !== LOCAL_MODEL.sha256.toLowerCase()) {
+      file.delete();
+      throw new Error("Model download failed its SHA-256 check and was deleted. Download it again on a trusted connection.");
+    }
+  }
+}
+
+async function ensureModelFile(): Promise<File> {
+  const dir = modelDirectory();
+  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+  const file = modelFile();
+  if (file.exists) {
+    if (file.size === LOCAL_MODEL.expectedBytes) return file;
+    file.delete();
+  }
+  const problem = storageProblem();
+  if (problem) throw new Error(problem);
+  setPhase({ phase: "downloading", progress: { bytesWritten: 0, totalBytes: LOCAL_MODEL.expectedBytes } });
+  const task = File.createDownloadTask(LOCAL_MODEL.url, file, {
+    onProgress: (progress) => {
+      setPhase({ phase: "downloading", progress });
+    }
+  });
+  activeDownload = task;
+  try {
+    const downloaded = await task.downloadAsync();
+    if (cancelRequested) throw abortError();
+    if (!downloaded) throw new Error("Model download was paused before it finished. Tap download to restart it.");
+    await verifyModelFile(downloaded);
+    return downloaded;
+  } catch (caught) {
+    try {
+      const partial = modelFile();
+      if (partial.exists && partial.size !== LOCAL_MODEL.expectedBytes) partial.delete();
+    } catch {
+      // Best effort.
+    }
+    throw caught;
+  } finally {
+    activeDownload = null;
+    task.release();
+  }
+}
+
+export function ensureLocalContext(): Promise<LlamaContext> {
+  if (!contextPromise) {
+    contextPromise = (async () => {
+      try {
+        const problem = deviceProblem();
+        if (problem) throw new Error(problem);
+        cancelRequested = false;
+        if (!modelDownloaded() && !(await modelConsentGiven())) {
+          setPhase({ phase: "needs-consent" });
+          const error = new Error("The on-device model has not been downloaded yet.");
+          error.name = "NeedsConsent";
+          throw error;
+        }
+        const file = await ensureModelFile();
+        if (cancelRequested) throw abortError();
+        setPhase({ phase: "loading" });
+        let context: LlamaContext;
+        try {
+          context = await initLlama({
+            model: file.uri,
+            n_ctx: LOCAL_MODEL.contextSize,
+            n_batch: 512,
+            n_gpu_layers: 99,
+            flash_attn_type: "auto",
+            cache_type_k: "q8_0",
+            cache_type_v: "q8_0"
+          });
+          activeContextSize = LOCAL_MODEL.contextSize;
+        } catch {
+          context = await initLlama({
+            model: file.uri,
+            n_ctx: 2048,
+            n_batch: 256,
+            n_gpu_layers: 0,
+            cache_type_k: "q8_0",
+            cache_type_v: "q8_0"
+          });
+          activeContextSize = 2048;
+        }
+        if (cancelRequested) {
+          await context.release().catch(() => undefined);
+          throw abortError();
+        }
+        activeContext = context;
+        setPhase({ phase: "ready" });
+        return context;
+      } catch (caught) {
+        contextPromise = null;
+        if (!(caught instanceof Error && caught.name === "NeedsConsent")) {
+          setPhase({ phase: "error", message: caught instanceof Error ? caught.message : String(caught) });
+        }
+        throw caught;
+      }
+    })();
+  }
+  return contextPromise;
+}
+
+/** Stop whatever is happening: download, load, or generation. */
+export function cancelLocalReply(): void {
+  cancelRequested = true;
+  try {
+    activeDownload?.cancel();
+  } catch {
+    // Already finished.
+  }
+  const context = activeContext as unknown as { stopCompletion?: () => void } | null;
+  try {
+    context?.stopCompletion?.();
+  } catch {
+    // Nothing is running.
+  }
+}
+
+export async function deleteLocalModel(): Promise<void> {
+  cancelLocalReply();
+  if (activeContext) {
+    await activeContext.release().catch(() => undefined);
+    activeContext = null;
+  }
+  contextPromise = null;
+  try {
+    const file = modelFile();
+    if (file.exists) file.delete();
+  } catch {
+    // Already gone.
+  }
+  await AsyncStorage.removeItem(CONSENT_KEY).catch(() => undefined);
+  setPhase({ phase: "idle" });
+}
+
 export async function streamLocalReply(
   turns: LocalTurn[],
   onUpdate: (textSoFar: string) => void
 ): Promise<string> {
   const context = await ensureLocalContext();
   cancelRequested = false;
-
-  const messages = [
-    { role: "system", content: SYSTEM_PROMPT },
-    ...turns.map((turn) => ({ role: turn.role, content: turn.text }))
-  ];
-
+  const fitted = fitTurnsToContext(SYSTEM_PROMPT, turns, {
+    contextSize: activeContextSize,
+    nPredict: N_PREDICT
+  });
   let text = "";
   const result = await context.completion(
     {
-      messages,
-      n_predict: 1024,
+      messages: fitted.messages,
+      n_predict: N_PREDICT,
       temperature: 0.7,
       top_p: 0.9
     },
@@ -195,7 +328,6 @@ export async function streamLocalReply(
       onUpdate(text);
     }
   );
-
   const finalText = (result as { text?: string }).text;
   if (typeof finalText === "string" && finalText.length >= text.length) text = finalText;
   if (cancelRequested) {
@@ -203,22 +335,4 @@ export async function streamLocalReply(
     throw abortError();
   }
   return text;
-}
-
-const TURNS_PREFIX = "blud.local.turns.";
-
-/** The conversation transcript is app-private and lives on the phone. */
-export async function loadLocalTurns(sessionId: string): Promise<StoredTurn[]> {
-  const raw = await AsyncStorage.getItem(TURNS_PREFIX + sessionId);
-  if (!raw) return [];
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as StoredTurn[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-export async function saveLocalTurns(sessionId: string, turns: StoredTurn[]): Promise<void> {
-  await AsyncStorage.setItem(TURNS_PREFIX + sessionId, JSON.stringify(turns));
 }

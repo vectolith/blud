@@ -38,6 +38,20 @@
  */
 import type { ChannelId } from "@blud/transport";
 
+export {
+  discoverLegacyEntries,
+  entryFromTurns,
+  estimateTokens,
+  fitTurnsToContext,
+  mergeHomeSessions,
+  titleFromTurns,
+  type FittedContext,
+  type HomeSession,
+  type LocalSessionEntry,
+  type LocalTurn,
+  type ServerSessionSummary
+} from "./local-sessions.js";
+
 export type MessageId = string;
 
 export interface ProviderConnection {
@@ -101,6 +115,30 @@ export interface SessionSummary {
   channel: ChannelId;
   updatedAt: string;
   messages: number;
+  /** First user message, truncated by the runtime. */
+  preview?: string;
+}
+
+export interface AccountDetails {
+  id: string;
+  email: string;
+  hasPassword: boolean;
+  googleLinked: boolean;
+  sharing: boolean;
+  sharingNoticeRequired: boolean;
+}
+
+export interface AccountSessionInfo {
+  id: string;
+  createdAt: string;
+  expiresAt: string;
+  current: boolean;
+}
+
+export interface SharingState {
+  sharing: boolean;
+  noticeRequired: boolean;
+  deletedShares?: number;
 }
 
 export interface StoredMessage {
@@ -411,11 +449,99 @@ export class BludClient {
 
   /** Turn chat sharing on or off for the signed-in account. */
   async setSharing(on: boolean): Promise<boolean> {
-    const result = await this.json<{ sharing: boolean }>("/v1/account/sharing", {
+    return (await this.setSharingState(on)).sharing;
+  }
+
+  /** Full sharing state, including the one-time legacy-default notice flag. */
+  async getSharingState(): Promise<SharingState> {
+    const result = await this.json<SharingState>("/v1/account/sharing");
+    return { sharing: result.sharing === true, noticeRequired: result.noticeRequired === true };
+  }
+
+  /** Turning sharing off also deletes previously shared turns server-side. */
+  async setSharingState(on: boolean): Promise<SharingState> {
+    const result = await this.json<SharingState>("/v1/account/sharing", {
       method: "PUT",
       body: JSON.stringify({ sharing: on })
     });
-    return result.sharing === true;
+    return {
+      sharing: result.sharing === true,
+      noticeRequired: result.noticeRequired === true,
+      ...(typeof result.deletedShares === "number" ? { deletedShares: result.deletedShares } : {})
+    };
+  }
+
+  async dismissSharingNotice(): Promise<void> {
+    await this.response("/v1/account/sharing/notice", { method: "POST", body: "{}" });
+  }
+
+  async getAccount(): Promise<AccountDetails> {
+    const result = await this.json<{ account: AccountDetails }>("/v1/auth/me");
+    return result.account;
+  }
+
+  async logout(): Promise<void> {
+    await this.response("/v1/auth/logout", { method: "POST", body: "{}" });
+  }
+
+  async deleteSession(id: string): Promise<void> {
+    await this.response("/v1/sessions/" + encodeURIComponent(id), { method: "DELETE" });
+  }
+
+  /** Enumeration-safe on the server: resolves the same either way. */
+  async requestPasswordReset(email: string): Promise<void> {
+    await this.response("/v1/auth/password-reset/request", {
+      method: "POST",
+      body: JSON.stringify({ email })
+    });
+  }
+
+  /** Revokes every session on success; sign in again with the new password. */
+  async confirmPasswordReset(email: string, code: string, password: string): Promise<void> {
+    await this.response("/v1/auth/password-reset/confirm", {
+      method: "POST",
+      body: JSON.stringify({ email, code, password })
+    });
+  }
+
+  /** Revokes other sessions; the current one stays signed in. */
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    await this.response("/v1/account/password", {
+      method: "POST",
+      body: JSON.stringify({ currentPassword, newPassword })
+    });
+  }
+
+  async listAccountSessions(): Promise<AccountSessionInfo[]> {
+    const result = await this.json<{ sessions: AccountSessionInfo[] }>("/v1/account/sessions");
+    return result.sessions;
+  }
+
+  async revokeAccountSession(id: string): Promise<void> {
+    await this.response("/v1/account/sessions/" + encodeURIComponent(id), { method: "DELETE" });
+  }
+
+  async revokeAllAccountSessions(keepCurrent: boolean): Promise<void> {
+    await this.response("/v1/account/sessions/revoke-all", {
+      method: "POST",
+      body: JSON.stringify({ keepCurrent })
+    });
+  }
+
+  /** Server-side account data as JSON (sessions, memories, jobs, settings). */
+  async exportAccount(): Promise<Record<string, unknown>> {
+    return this.json<Record<string, unknown>>("/v1/account/export");
+  }
+
+  /**
+   * Delete the account and cascade server-side. Password accounts pass
+   * `password`; Google-only accounts pass a fresh `googleAccessToken`.
+   */
+  async deleteAccount(input: { password?: string; googleAccessToken?: string }): Promise<void> {
+    await this.response("/v1/account", {
+      method: "DELETE",
+      body: JSON.stringify({ ...input, confirmation: "DELETE" })
+    });
   }
 
   async *replies(

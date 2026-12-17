@@ -37,23 +37,23 @@ That's the whole app. The home screen has a few starter prompts and topic pills 
 Both are the same assistant in two shapes:
 
 - **The web console** is a thin client: every reply streams from the runtime you signed in to. Sign-in also supports Google.
-- **The phone app** runs the model on the device. The first launch downloads the model once (Qwen3-1.7B Q6_K, about 1.4 GB) and shows the progress; after that replies are generated locally, token by token. The runtime is only used for your account and conversation ids, so chatting costs the server nothing per message. Conversation history is kept app-private on the phone, with a local copy so saved chats open without a connection.
+- **The phone app** runs the model on the device. It asks before downloading the model once (Qwen3-1.7B Q6_K, about 1.4 GB from Hugging Face, pinned to an immutable revision); after that replies are generated locally, token by token, and work offline. Transcripts stay on the phone and are never sent to the server — the runtime is only used for your account (and an empty session record associating each chat with it), so chatting costs the server nothing per message.
 
 ## What's in the app
 
 - **Chat** — streamed replies, a list of your conversations, delete, and a stop control while blud is writing.
-- **Settings** — your account email, sign out, and the chat-sharing switch (below).
+- **Settings** — account and data (password, sessions, export, account deletion), the chat-sharing switch (below), the on-device model, and the server URL for self-hosting.
 - **Connections** — a GitHub connection. Connecting uses GitHub's device flow: blud shows a short code, you approve it on github.com, and no token is ever typed in. Once connected, blud can act on your repos, issues and pull requests. Disconnect removes the connection.
-- **Plugins** — the add-on section in the web console's sidebar.
+- **Tools** — the web console sidebar lists the tools blud can use in web chats.
 - **Appearance** — system, light or dark theme.
 - **Popular topics and starters** — shortcuts on the home screen that fill the composer.
 
 ## Your data
 
-- No ads, no analytics, no trackers, no third-party network calls of the app's own.
-- Your conversations are kept on the blud server you signed in to — except on the phone app, where replies and transcripts live on the device.
-- Your sign-in is kept in the iOS Keychain or the Android Keystore (the browser's localStorage on web). Your password is never stored on the device. Signing out revokes the session token and deletes it.
-- **Share my chats to help improve blud** is on by default and can be turned off in Settings; turning it off stops sharing immediately. Shared turns carry only the prompt, the answer, a random id and a time — no account id or email.
+- No ads, no analytics, no trackers. The third parties involved are the ones you choose: Hugging Face for the one-time phone model download, Supabase/Google for Google sign-in, and GitHub if you connect it.
+- Web conversations are kept on the blud server you signed in to. Phone-app replies and transcripts live on the device and are never sent to the server.
+- Your sign-in is kept in the iOS Keychain or the Android Keystore (the browser's localStorage on web). Your password is never stored on the device. Signing out revokes the session token and deletes local data (on the phone, that includes transcripts).
+- **Share my web chats to help improve blud** is opt-in (off by default for new accounts; older accounts keep their setting and see a one-time notice). It affects web chats only — phone chats are never shared. Turning it off deletes your previously shared turns. Shared turns store the prompt, the answer, a random id, a time, and your account id (for deletion; excluded from training exports, and your email is never stored).
 - The full policy is in [PRIVACY.md](./PRIVACY.md) and at `/privacy.html` on your blud server.
 
 ## License

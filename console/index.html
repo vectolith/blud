@@ -203,6 +203,10 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.fieldLabel { display: block; font-size: 13px; opacity: .75; margin: 10px 0 4px; }
+.textBtn { background: none; border: none; color: var(--accent); cursor: pointer; font: inherit; padding: 4px 0; }
+.box input[type="password"] { width: 100%; box-sizing: border-box; margin: 4px 0; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--r-md, 10px); background: var(--inset); color: inherit; font: inherit; }
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -241,21 +245,25 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
   <h1>blud</h1>
   <p>Sign in to chat with blud.</p>
   <form id="sf">
+    <label class="fieldLabel" for="email">Email</label>
     <input id="email" type="email" placeholder="email" autocomplete="email" autocapitalize="none" required>
+    <label class="fieldLabel" for="pw">Password</label>
     <input id="pw" type="password" placeholder="password (8+ characters)" autocomplete="current-password" required>
+    <button id="forgot" type="button" class="textBtn">Forgot password?</button>
     <div class="authActions">
       <button id="mode" type="button" class="iconbtn outlineBtn round" aria-label="Create an account" title="Create an account"><svg class="ic"><use href="#i-swap"/></svg></button>
       <button id="google" type="button" class="iconbtn outlineBtn round" aria-label="Continue with Google" title="Continue with Google"><svg class="ic g"><use href="#i-google"/></svg></button>
       <button id="go" type="submit" class="iconbtn primary round" aria-label="Sign in" title="Sign in"><svg class="ic"><use href="#i-login"/></svg></button>
     </div>
   </form>
-  <p id="msg"></p>
+  <p id="msg" role="status" aria-live="polite"></p>
   <p class="legal"><a href="/privacy.html">Privacy policy</a></p>
 </section>
 <section id="verify" hidden>
   <h1>Check your email</h1>
   <p>Enter the 6-digit code we sent to <span id="vemail"></span>.</p>
   <form id="vf">
+    <label class="fieldLabel" for="code">Verification code</label>
     <input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" autocapitalize="none" required>
     <div class="authActions">
       <button id="back" type="button" class="iconbtn outlineBtn round" aria-label="Use a different email" title="Use a different email"><svg class="ic"><use href="#i-back"/></svg></button>
@@ -263,7 +271,27 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
       <button id="vgo" type="submit" class="iconbtn primary round" aria-label="Verify" title="Verify"><svg class="ic"><use href="#i-check"/></svg></button>
     </div>
   </form>
-  <p id="vmsg"></p>
+  <p id="vmsg" role="status" aria-live="polite"></p>
+</section>
+
+<section id="reset" hidden>
+  <h1>Reset your password</h1>
+  <p id="resetNote">Enter your email and we will send a reset code if it has an account.</p>
+  <form id="rf">
+    <label class="fieldLabel" for="remail">Email</label>
+    <input id="remail" type="email" placeholder="email" autocomplete="email" autocapitalize="none" required>
+    <div id="resetSecond" hidden>
+      <label class="fieldLabel" for="rcode">Reset code</label>
+      <input id="rcode" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" autocapitalize="none">
+      <label class="fieldLabel" for="rpw">New password</label>
+      <input id="rpw" type="password" placeholder="new password (8+ characters)" autocomplete="new-password">
+    </div>
+    <div class="authActions">
+      <button id="rback" type="button" class="iconbtn outlineBtn round" aria-label="Back to sign in" title="Back to sign in"><svg class="ic"><use href="#i-back"/></svg></button>
+      <button id="rgo" type="submit" class="iconbtn primary round" aria-label="Send reset code" title="Send reset code"><svg class="ic"><use href="#i-check"/></svg></button>
+    </div>
+  </form>
+  <p id="rmsg" role="status" aria-live="polite"></p>
 </section>
 
 <section id="main" hidden>
@@ -284,7 +312,8 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
               <code id="dGhCode"></code>
               <button id="dGhOpenBtn" class="iconbtn outlineBtn" type="button" aria-label="Open GitHub to authorize" title="Open GitHub to authorize"><svg class="ic"><use href="#i-login"/></svg></button>
             </div>
-            <p class="sectionLabel">Plugins</p>
+            <p class="sectionLabel">Tools</p>
+            <p class="dim" style="padding:0 8px">Tools blud can use in web chats.</p>
             <div id="dPlugins"></div>
             <p class="sectionLabel" id="drawerListLabel">Conversations</p>
             <div id="drawerList"></div>
@@ -309,24 +338,56 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
               <div class="topics" id="topics"></div>
             </div>
           </div>
-      <div id="log"></div>
+      <div id="log" role="log" aria-label="Conversation"></div>
+      <div id="streamStatus" class="srOnly" aria-live="polite"></div>
       <form id="composer">
+        <label class="srOnly" for="q">Message blud</label>
         <textarea id="q" rows="1" placeholder="Ask anything" autocomplete="off" autocapitalize="sentences"></textarea>
         <button id="stop" class="iconbtn outlineBtn" type="button" hidden aria-label="Stop" title="Stop"><svg class="ic"><use href="#i-stop"/></svg></button>
         <button id="send" class="iconbtn primary" type="submit" aria-label="Send" title="Send"><svg class="ic"><use href="#i-send"/></svg></button>
       </form>
     </div>
 
-    <div id="view-settings" hidden>
+    <div id="view-settings" hidden role="dialog" aria-modal="false" aria-label="Settings">
           <div id="settingsScroll">
             <div class="settingsHead"><h2>Settings</h2><button id="settingsClose" class="iconbtn" type="button" aria-label="Close settings" title="Close settings"><svg class="ic"><use href="#i-close"/></svg></button></div>
             <p class="sectionLabel">Account</p>
             <div class="box" id="acctEmail"></div>
+            <div class="box" id="shareNotice" hidden style="margin-top:8px">
+              <p style="margin:0 0 8px">Heads-up: chat sharing was on by default when your account was created, and it is still on. New accounts start with it off. You can turn it off below — that also deletes your previously shared turns.</p>
+              <button id="shareNoticeDismiss" type="button" class="textBtn">Got it</button>
+            </div>
             <label class="box" for="shareChats" style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-top:8px;cursor:pointer">
-              <span>Share my chats to help improve blud<br><small style="opacity:.7">On by default. Your prompt and blud's answer are added to a training dataset that makes blud better. Turn it off any time.</small></span>
+              <span>Share my web chats to help improve blud<br><small style="opacity:.7">Off unless you turn it on. When on, your prompt and blud's answer from web chats are added to a training dataset. Chats in the phone app run on the phone and are never shared. Turning it off deletes your previously shared turns.</small></span>
               <input id="shareChats" type="checkbox" style="margin-top:3px">
             </label>
+            <p id="shareMsg" role="status" aria-live="polite"></p>
             <button id="signOutBtn" class="iconbtn outlineBtn" type="button" aria-label="Sign out" title="Sign out"><svg class="ic"><use href="#i-logout"/></svg></button>
+
+            <p class="sectionLabel">Account &amp; data</p>
+            <div class="box">
+              <div id="changePwBox">
+                <label class="fieldLabel" for="curPw">Current password</label>
+                <input id="curPw" type="password" autocomplete="current-password">
+                <label class="fieldLabel" for="newPw">New password</label>
+                <input id="newPw" type="password" autocomplete="new-password" placeholder="8+ characters">
+                <button id="changePwBtn" type="button" class="textBtn">Change password</button>
+              </div>
+              <p id="noPwNote" hidden style="opacity:.75">This account signs in with Google and has no password. Use “Forgot password?” on the sign-in screen to set one.</p>
+              <p class="sectionLabel">Signed-in sessions</p>
+              <div id="acctSessions"></div>
+              <button id="revokeOthersBtn" type="button" class="textBtn">Sign out all other sessions</button>
+              <br>
+              <button id="exportBtn" type="button" class="textBtn">Export my data (JSON)</button>
+              <p class="sectionLabel">Delete account</p>
+              <p style="opacity:.75">Deletes your account, server chats, memories, jobs, GitHub connection, workspace, and shared training turns. This cannot be undone.</p>
+              <div id="deletePwBox">
+                <label class="fieldLabel" for="delPw">Password</label>
+                <input id="delPw" type="password" autocomplete="current-password">
+              </div>
+              <button id="deleteAcctBtn" type="button" class="textBtn">Delete account…</button>
+              <p id="acctMsg" role="status" aria-live="polite"></p>
+            </div>
 
         <p class="sectionLabel">Appearance</p>
         <div class="seg" id="themeSeg">
@@ -369,7 +430,8 @@ const TOKEN_STORE = "blud.session";
 const ACTIVE_STORE = "blud.activeSession";
 const THEME_STORE = "blud.theme";
 const SESSION_PREFIX = "blud.cache.session.";
-const SESSIONS_KEY = "blud.cache.sessions";
+const SESSIONS_PREFIX = "blud.cache.sessions.";
+const EMAIL_STORE = "blud.email";
 const PKCE_STORE = "blud.pkce";
 /* The Blud Supabase project (public values, the same the phone app uses for Google sign-in). */
 const SUPABASE_URL = "https://ayckgdgzmpdxeyygirzc.supabase.co";
@@ -377,41 +439,65 @@ const SUPABASE_KEY = "sb_publishable_2qgsJin2gVk40_7u8RJBzA_JmF8OmG1";
 let token = localStorage.getItem(TOKEN_STORE) || "";
 
 /* ---------- local cache: what the runtime already sent ----------
-   The console is a thin client: every reply streams from the runtime. This
-   cache only lets saved conversations open when the browser is offline, the
-   way the phone app does. A conversation opened online is re-read from the
-   runtime and the cache is overwritten with its answer. */
+   Account-scoped keys (blud.cache.*.<email>…) so one account never sees
+   another's cached transcripts; sign-out deletes them, and entering the
+   app drops any other account's or pre-scoping legacy cache. */
+function cacheScope() { return (email || localStorage.getItem(EMAIL_STORE) || "").trim().toLowerCase(); }
 function readCachedSession(id) {
   try {
-    const raw = localStorage.getItem(SESSION_PREFIX + id);
+    const raw = localStorage.getItem(SESSION_PREFIX + cacheScope() + "." + id);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     return parsed && parsed.id === id && Array.isArray(parsed.messages) ? parsed : null;
   } catch { return null; }
 }
 function writeCachedSession(session) {
-  try { localStorage.setItem(SESSION_PREFIX + session.id, JSON.stringify(session)); } catch { /* full or blocked store: the cache is a convenience */ }
+  try { localStorage.setItem(SESSION_PREFIX + cacheScope() + "." + session.id, JSON.stringify(session)); } catch { /* full or blocked store: the cache is a convenience */ }
 }
 function readCachedSessions() {
   try {
-    const raw = localStorage.getItem(SESSIONS_KEY);
+    const raw = localStorage.getItem(SESSIONS_PREFIX + cacheScope());
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : null;
   } catch { return null; }
 }
 function writeCachedSessions(list) {
-  try { localStorage.setItem(SESSIONS_KEY, JSON.stringify(list)); } catch { /* same as above */ }
+  try { localStorage.setItem(SESSIONS_PREFIX + cacheScope(), JSON.stringify(list)); } catch { /* same as above */ }
 }
 function clearCache() {
   try {
     const drop = [];
     for (let i = 0; i < localStorage.length; i += 1) {
       const key = localStorage.key(i);
-      if (key && (key.startsWith(SESSION_PREFIX) || key === SESSIONS_KEY)) drop.push(key);
+      if (key && (key.startsWith(SESSION_PREFIX) || key.startsWith(SESSIONS_PREFIX) || key === "blud.cache.sessions")) drop.push(key);
     }
     for (const key of drop) localStorage.removeItem(key);
   } catch { /* nothing to clear is fine */ }
+}
+/* Drop cache that is not this account's (another account's, or legacy
+   unscoped keys from before account scoping). */
+function dropForeignCache() {
+  try {
+    const mine1 = SESSION_PREFIX + cacheScope() + ".";
+    const mine2 = SESSIONS_PREFIX + cacheScope();
+    const drop = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key) continue;
+      if ((key.startsWith(SESSION_PREFIX) && !key.startsWith(mine1)) ||
+          (key.startsWith(SESSIONS_PREFIX) && key !== mine2) ||
+          key === "blud.cache.sessions") drop.push(key);
+    }
+    for (const key of drop) localStorage.removeItem(key);
+  } catch { /* ignore */ }
+}
+function removeCachedSession(id) {
+  try {
+    localStorage.removeItem(SESSION_PREFIX + cacheScope() + "." + id);
+    const list = readCachedSessions();
+    if (list) writeCachedSessions(list.filter((entry) => entry.id !== id));
+  } catch { /* ignore */ }
 }
 function turnsOfSession(session) {
   return ((session && session.messages) || [])
@@ -451,6 +537,7 @@ applyTheme();
 function show(screen) {
   $("signin").hidden = screen !== "signin";
   $("verify").hidden = screen !== "verify";
+  $("reset").hidden = screen !== "reset";
   $("main").hidden = screen !== "main";
 }
 function setView(next) {
@@ -561,6 +648,21 @@ function setMode(next) {
         if (!tr.ok) throw new Error(tb.error_description || tb.msg || "Google sign-in failed");
         const accessToken = tb.access_token || "";
         if (!accessToken) throw new Error("Google sign-in failed");
+        if (sessionStorage.getItem("blud.pendingDelete") === "1") {
+          sessionStorage.removeItem("blud.pendingDelete");
+          const dr = await fetch("/v1/account", {
+            method: "DELETE",
+            headers: { "content-type": "application/json", authorization: "Bearer " + token },
+            body: JSON.stringify({ googleAccessToken: accessToken, confirmation: "DELETE" })
+          });
+          const dbody = await dr.json().catch(() => ({}));
+          if (!dr.ok) throw new Error(dbody.error || "Could not delete the account");
+          sessionId = null;
+          localStorage.removeItem(ACTIVE_STORE);
+          setView("chat");
+          signedOut("Your account was deleted.");
+          return;
+        }
         const r = await fetch("/v1/auth/google", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -600,10 +702,59 @@ function setMode(next) {
   } catch { $("msg").textContent = "network error - try again"; }
   finally { $("go").disabled = false; }
 };
-    function signedOut(text) {
+    /* ---------- password reset ---------- */
+    let resetStage = "request";
+    $("forgot").onclick = () => {
+      resetStage = "request";
+      $("remail").value = $("email").value;
+      $("remail").disabled = false;
+      $("resetSecond").hidden = true;
+      $("resetNote").textContent = "Enter your email and we will send a reset code if it has an account.";
+      $("rmsg").textContent = "";
+      $("rgo").setAttribute("aria-label", "Send reset code");
+      show("reset");
+    };
+    $("rback").onclick = () => { setMode("login"); show("signin"); };
+    $("rf").onsubmit = async (e) => {
+      e.preventDefault();
+      const addr = $("remail").value.trim().toLowerCase();
+      $("rmsg").textContent = "";
+      $("rgo").disabled = true;
+      try {
+        if (resetStage === "request") {
+          await fetch("/v1/auth/password-reset/request", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ email: addr })
+          });
+          // Same answer whether or not the account exists.
+          resetStage = "confirm";
+          $("remail").disabled = true;
+          $("resetSecond").hidden = false;
+          $("resetNote").textContent = "If that email has an account, a 6-digit reset code is on its way to " + addr + ".";
+          $("rgo").setAttribute("aria-label", "Set new password");
+          return;
+        }
+        const r = await fetch("/v1/auth/password-reset/confirm", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ email: addr, code: $("rcode").value.trim(), password: $("rpw").value })
+        });
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok) { $("rmsg").textContent = body.error || "something went wrong"; return; }
+        $("rpw").value = "";
+        $("rcode").value = "";
+        setMode("login");
+        show("signin");
+        $("msg").textContent = "Password updated. Sign in with the new password.";
+      } catch { $("rmsg").textContent = "network error - try again"; }
+      finally { $("rgo").disabled = false; }
+    };
+
+    function signedOut(text, keepCache) {
       token = "";
       localStorage.removeItem(TOKEN_STORE);
-      clearCache();
+      if (!keepCache) { clearCache(); localStorage.removeItem(EMAIL_STORE); }
       log.replaceChildren();
   clearTurns();
   sessions = [];
@@ -624,7 +775,7 @@ $("signOutBtn").onclick = async () => {
 async function api(path, opts = {}) {
   const headers = Object.assign({ authorization: "Bearer " + token }, opts.headers || {});
   const r = await fetch(path, Object.assign({}, opts, { headers }));
-  if (r.status === 401) { signedOut("Session expired - sign in again."); throw new Error("unauthorized"); }
+  if (r.status === 401) { signedOut("Session expired - sign in again.", true); throw new Error("unauthorized"); }
   return r;
 }
 
@@ -693,8 +844,19 @@ async function loadHealth() {
     }
 
 /* ---------- drawer / sessions ---------- */
-function openDrawer() { $("drawer").classList.add("open"); $("scrim").hidden = false; }
-function closeDrawer() { $("drawer").classList.remove("open"); $("scrim").hidden = true; }
+function syncDrawerA11y() {
+  // Below 900px the drawer is an overlay: when closed it must not be
+  // focusable or exposed to assistive tech.
+  const overlay = window.innerWidth < 900;
+  const closed = overlay && !$("drawer").classList.contains("open");
+  $("drawer").inert = closed;
+  if (closed) $("drawer").setAttribute("aria-hidden", "true");
+  else $("drawer").removeAttribute("aria-hidden");
+  $("menuBtn").setAttribute("aria-expanded", String($("drawer").classList.contains("open")));
+}
+function openDrawer() { $("drawer").classList.add("open"); $("scrim").hidden = false; syncDrawerA11y(); }
+function closeDrawer() { $("drawer").classList.remove("open"); $("scrim").hidden = true; syncDrawerA11y(); }
+window.addEventListener("resize", syncDrawerA11y);
     $("menuBtn").onclick = () => { openDrawer(); loadSessions(); loadDrawerPlugins(); };
 $("drawerClose").onclick = closeDrawer;
 $("scrim").onclick = closeDrawer;
@@ -760,7 +922,10 @@ function renderSessions() {
       try {
         const r = await api("/v1/sessions/" + encodeURIComponent(s.id), { method: "DELETE" });
         if (r.ok || r.status === 404) {
+          removeCachedSession(s.id);
+          sessions = sessions.filter((entry) => entry.id !== s.id);
           if (s.id === sessionId) newChat();
+          renderSessions();
           await loadSessions();
         }
       } catch { /* ignore */ }
@@ -816,8 +981,8 @@ function renderSessions() {
       for (const g of PLUGIN_GROUPS) {
         const count = pluginCount(g);
         if (!count && !g.needsConnection) continue;
-        const row = document.createElement("button");
-        row.type = "button";
+        const row = document.createElement(g.id === "github" ? "button" : "div");
+        if (g.id === "github") row.type = "button";
         row.className = "drow";
         const dot = document.createElement("span");
         dot.className = "dDot" + (g.needsConnection && drawerGh.connected ? " on" : "");
@@ -831,7 +996,6 @@ function renderSessions() {
         row.append(dot, name, meta);
         row.insertAdjacentHTML("beforeend", '<svg class="ic"><use href="#' + g.icon + '"/></svg>');
         if (g.id === "github") row.onclick = openGithubConnect;
-        else row.disabled = true;
         box.appendChild(row);
       }
     }
@@ -891,7 +1055,7 @@ $("q").addEventListener("input", autoGrow);
   }
       if (streamText !== undefined && streamText !== null) {
         const d = document.createElement("div");
-        d.className = "m b";
+        d.id = "streamBubble";
         if (streamText.length === 0) {
               d.className = "typing";
           const im = document.createElement("img");
@@ -902,16 +1066,27 @@ $("q").addEventListener("input", autoGrow);
           startBlink(im);
         } else {
           stopBlink();
-          d.textContent = streamText;
+          d.className = "m b";
+          const body = document.createElement("span");
+          body.id = "streamText";
+          body.textContent = streamText;
           const c = document.createElement("span");
           c.className = "cursor";
           c.textContent = "▌";
-          d.appendChild(c);
+          d.append(body, c);
         }
         log.appendChild(d);
       } else {
         stopBlink();
       }
+  log.scrollTop = log.scrollHeight;
+}
+/* Per-delta update: touch only the in-progress bubble, never rebuild the
+   whole transcript (which made long chats O(n^2) per token). */
+function updateStream(text) {
+  const body = $("streamText");
+  if (!body) { renderTurns(text); return; }
+  body.textContent = text;
   log.scrollTop = log.scrollHeight;
 }
 
@@ -1004,7 +1179,7 @@ async function send(text) {
         body: JSON.stringify({ channel: "api" }),
         signal: ctl.signal
       });
-      if (cr.status === 401) { signedOut("Session expired - sign in again."); return; }
+      if (cr.status === 401) { signedOut("Session expired - sign in again.", true); return; }
       if (!cr.ok) { errored = "error: http " + cr.status; return; }
       const cb = await cr.json().catch(() => ({}));
       sessionId = (cb.session && cb.session.id) || null;
@@ -1017,7 +1192,7 @@ async function send(text) {
       body: JSON.stringify({ text }),
       signal: ctl.signal
     });
-    if (r.status === 401) { signedOut("Session expired - sign in again."); return; }
+    if (r.status === 401) { signedOut("Session expired - sign in again.", true); return; }
     if (!r.ok || !r.body) { errored = "error: http " + r.status; return; }
     const reader = r.body.getReader();
     const dec = new TextDecoder();
@@ -1034,8 +1209,8 @@ async function send(text) {
           let ev;
           try { ev = JSON.parse(line.slice(6)); } catch { continue; }
           if (ev.sessionId && !sessionId) { sessionId = ev.sessionId; localStorage.setItem(ACTIVE_STORE, sessionId); }
-          if (ev.type === "delta" && ev.text) { out = ev.text; renderTurns(out); }
-          else if (ev.type === "message" && ev.message && ev.message.role === "assistant" && ev.message.content) { out = ev.message.content; renderTurns(out); }
+          if (ev.type === "delta" && ev.text) { out = ev.text; updateStream(out); }
+          else if (ev.type === "message" && ev.message && ev.message.role === "assistant" && ev.message.content) { out = ev.message.content; updateStream(out); }
           else if (ev.type === "error") { errored = ev.message || ev.error || "something went wrong"; }
         }
       }
@@ -1054,6 +1229,7 @@ async function send(text) {
           errored = "Offline — no connection to blud.";
         }
         if (out) turns.push({ role: "assistant", text: out, note: stopped ? "Stopped" : undefined });
+        $("streamStatus").textContent = errored ? errored : out ? "Blud replied." : "";
         if (errored) turns.push({ role: "err", text: errored });
         renderTurns();
         setBusy(false);
@@ -1075,21 +1251,62 @@ $("q").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("composer").requestSubmit(); }
 });
 
-    $("settingsBtn").onclick = () => { closeDrawer(); setView("settings"); };
+    let settingsReturnFocus = null;
+    function openSettings() {
+      settingsReturnFocus = document.activeElement;
+      closeDrawer();
+      setView("settings");
+      loadAccountSettings();
+      $("settingsClose").focus();
+    }
+    function closeSettings() {
+      setView("chat");
+      renderTurns();
+      loadSessions();
+      if (settingsReturnFocus && settingsReturnFocus.focus) settingsReturnFocus.focus();
+    }
+    $("settingsBtn").onclick = openSettings;
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (settingsOpen) closeSettings();
+        else if ($("drawer").classList.contains("open")) closeDrawer();
+        return;
+      }
+      // Focus trap while Settings is open.
+      if (e.key !== "Tab" || !settingsOpen) return;
+      const focusables = [...$("view-settings").querySelectorAll("button, input, [tabindex]")]
+        .filter((el) => !el.disabled && el.offsetParent !== null);
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
     $("sideSettings").onclick = () => $("settingsBtn").click();
-    $("settingsClose").onclick = () => $("settingsBack").click();
+    $("settingsClose").onclick = () => closeSettings();
     $("sideSignOut").onclick = () => $("signOutBtn").click();
-$("settingsBack").onclick = () => { setView("chat"); renderTurns(); loadSessions(); };
+$("settingsBack").onclick = () => closeSettings();
 
     async function loadSharing() {
       try {
         const r = await api("/v1/account/sharing");
-        if (r.ok) $("shareChats").checked = (await r.json()).sharing === true;
+        if (!r.ok) return;
+        const body = await r.json();
+        $("shareChats").checked = body.sharing === true;
+        $("shareNotice").hidden = body.noticeRequired !== true;
       } catch {}
     }
+    $("shareNoticeDismiss").onclick = async () => {
+      $("shareNotice").hidden = true;
+      try { await api("/v1/account/sharing/notice", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }); } catch {}
+    };
 
     $("shareChats").onchange = async (e) => {
       const on = e.target.checked;
+      if (!on && !confirm("Turn sharing off? Your previously shared web chats will be deleted from the training dataset.")) {
+        e.target.checked = true;
+        return;
+      }
       try {
         const r = await api("/v1/account/sharing", {
           method: "PUT",
@@ -1097,10 +1314,124 @@ $("settingsBack").onclick = () => { setView("chat"); renderTurns(); loadSessions
           body: JSON.stringify({ sharing: on })
         });
         if (!r.ok) throw new Error("failed");
-        $("shareChats").checked = (await r.json()).sharing === true;
+        const body = await r.json();
+        $("shareChats").checked = body.sharing === true;
+        $("shareNotice").hidden = true;
+        $("shareMsg").textContent = !on && body.deletedShares
+          ? "Sharing off. " + body.deletedShares + " previously shared turn(s) were deleted."
+          : "";
       } catch {
         $("shareChats").checked = !on;
       }
+    };
+
+    /* ---------- account lifecycle ---------- */
+    let accountDetails = null;
+    function acctMsg(text) { $("acctMsg").textContent = text || ""; }
+    async function loadAccountSettings() {
+      try {
+        const r = await api("/v1/auth/me");
+        if (r.ok) {
+          accountDetails = (await r.json()).account || null;
+          const hasPw = !!(accountDetails && accountDetails.hasPassword);
+          $("changePwBox").hidden = !hasPw;
+          $("deletePwBox").hidden = !hasPw;
+          $("noPwNote").hidden = hasPw;
+        }
+      } catch {}
+      try {
+        const r = await api("/v1/account/sessions");
+        if (!r.ok) return;
+        const list = (await r.json()).sessions || [];
+        const box = $("acctSessions");
+        box.replaceChildren();
+        for (const entry of list) {
+          const row = document.createElement("div");
+          row.className = "rowkv";
+          const label = document.createElement("span");
+          label.textContent = new Date(entry.createdAt).toLocaleDateString() + (entry.current ? " · this browser" : "");
+          row.appendChild(label);
+          if (!entry.current) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "textBtn";
+            btn.textContent = "Revoke";
+            btn.onclick = async () => {
+              try {
+                await api("/v1/account/sessions/" + encodeURIComponent(entry.id), { method: "DELETE" });
+                acctMsg("Session revoked.");
+                loadAccountSettings();
+              } catch { acctMsg("Could not revoke that session."); }
+            };
+            row.appendChild(btn);
+          }
+          box.appendChild(row);
+        }
+      } catch {}
+    }
+    $("changePwBtn").onclick = async () => {
+      acctMsg("");
+      try {
+        const r = await api("/v1/account/password", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ currentPassword: $("curPw").value, newPassword: $("newPw").value })
+        });
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok) { acctMsg(body.error || "Could not change the password."); return; }
+        $("curPw").value = "";
+        $("newPw").value = "";
+        acctMsg("Password changed. Other sessions were signed out.");
+        loadAccountSettings();
+      } catch { acctMsg("Network error - try again."); }
+    };
+    $("revokeOthersBtn").onclick = async () => {
+      try {
+        const r = await api("/v1/account/sessions/revoke-all", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ keepCurrent: true })
+        });
+        acctMsg(r.ok ? "All other sessions were signed out." : "Could not sign out other sessions.");
+        loadAccountSettings();
+      } catch { acctMsg("Network error - try again."); }
+    };
+    $("exportBtn").onclick = async () => {
+      try {
+        const r = await api("/v1/account/export");
+        if (!r.ok) { acctMsg("Export failed."); return; }
+        const blob = new Blob([JSON.stringify(await r.json(), null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "blud-data-export.json";
+        a.click();
+        URL.revokeObjectURL(a.href);
+        acctMsg("Export downloaded.");
+      } catch { acctMsg("Network error - try again."); }
+    };
+    $("deleteAcctBtn").onclick = async () => {
+      if (!confirm("Delete your account? Everything listed above is deleted permanently.")) return;
+      acctMsg("");
+      const hasPw = !!(accountDetails && accountDetails.hasPassword);
+      if (!hasPw) {
+        // Google-only: re-authenticate with Google, then finish on return.
+        sessionStorage.setItem("blud.pendingDelete", "1");
+        $("google").click();
+        return;
+      }
+      try {
+        const r = await api("/v1/account", {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ password: $("delPw").value, confirmation: "DELETE" })
+        });
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok) { acctMsg(body.error || "Could not delete the account."); return; }
+        sessionId = null;
+        localStorage.removeItem(ACTIVE_STORE);
+        setView("chat");
+        signedOut("Your account was deleted.");
+      } catch { acctMsg("Network error - try again."); }
     };
 
         let ghPollTimer = null;
@@ -1182,7 +1513,9 @@ $("settingsBack").onclick = () => { setView("chat"); renderTurns(); loadSessions
         };
 
     function enterApp(addr) {
-      email = addr || email || "";
+      email = addr || email || localStorage.getItem(EMAIL_STORE) || "";
+      if (email) localStorage.setItem(EMAIL_STORE, email);
+      dropForeignCache();
           $("acctEmail").textContent = email;
           $("sbEmail").textContent = email;
           loadSharing();
@@ -1190,14 +1523,20 @@ $("settingsBack").onclick = () => { setView("chat"); renderTurns(); loadSessions
           loadDrawerPlugins();
           setView("chat");
   show("main");
+  syncDrawerA11y();
       loadHealth();
       loadTopics();
       loadSessions();
-      sessionId = null;
-      localStorage.removeItem(ACTIVE_STORE);
       turns = [];
       offlineNote = "";
-      renderTurns();
+      // Restore the conversation that was open before the reload.
+      const active = localStorage.getItem(ACTIVE_STORE);
+      if (active) {
+        openSession(active);
+      } else {
+        sessionId = null;
+        renderTurns();
+      }
     }
 
     async function check() {
@@ -1212,17 +1551,25 @@ $("settingsBack").onclick = () => { setView("chat"); renderTurns(); loadSessions
       if (!token) { show("signin"); return; }
   try {
     const r = await fetch("/v1/auth/me", { headers: { authorization: "Bearer " + token } });
-    if (!r.ok) throw new Error("expired");
+    if (r.status === 401) {
+      // Only a definite 401 ends the session. A network failure or a 5xx
+      // keeps the token and opens the app offline on the local cache.
+      token = "";
+      localStorage.removeItem(TOKEN_STORE);
+      show("signin");
+      $("msg").textContent = "Session expired - sign in again.";
+      return;
+    }
+    if (!r.ok) { enterApp(""); return; }
     const body = await r.json();
     enterApp(body.account && body.account.email);
   } catch {
-    token = "";
-    localStorage.removeItem(TOKEN_STORE);
-    show("signin");
+    enterApp("");
   }
 }
 
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
     renderDrawerConnections();
+    syncDrawerA11y();
     check();
 </script></body></html>

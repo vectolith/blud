@@ -31,9 +31,9 @@ module.exports = {
     {
       name: "sdk-may-import-only-transport",
       severity: "error",
-      comment: "@blud/sdk is a client leaf and may depend only on the shared transport types.",
+      comment: "@blud/sdk is a client leaf and may depend only on itself and the shared transport types.",
       from: { path: "^packages/sdk/" },
-      to: { path: "^packages/(?!transport/)|^node_modules/" }
+      to: { path: "^packages/(?!transport/|sdk/)|^node_modules/" }
     },
     {
       name: "computer-may-not-import-core",

@@ -2,6 +2,8 @@
 /**
  * Turn the runtime's shared chat turns (data/training/shares.jsonl) into a
  * Hugging Face-ready JSONL dataset: one { messages: [user, assistant] } per line.
+ * Only prompt and reply are emitted: the account id stored with each shared
+ * turn (kept server-side for deletion) never reaches the export.
  *
  *   node scripts/training-export.mjs [--data <dir>] [--out <file>]
  *

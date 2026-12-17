@@ -7,9 +7,10 @@
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import type { SessionSummary } from "@blud/sdk";
+import { mergeHomeSessions, type HomeSession, type SessionSummary } from "@blud/sdk";
 import { useCallback, useEffect, useState } from "react";
 import {
+  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -26,6 +27,7 @@ import { Icon, type IconName } from "../components/Icon";
 import { MascotBlink } from "../components/MascotBlink";
 import { readCachedSessions, writeCachedSessions } from "../lib/cache";
 import { describeError, formatError, isOffline, type DescribedError } from "../lib/errors";
+import { deleteLocalSession, loadLocalIndex } from "../lib/localSessions";
 import { useRuntime } from "../lib/runtime";
 import { relativeTime } from "../lib/time";
 import { layout, radii, spacing, typography } from "../theme/tokens";
@@ -51,37 +53,41 @@ export interface HomeScreenProps {
 export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation }: HomeScreenProps) {
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
-  const { client } = useRuntime();
+  const { client, session } = useRuntime();
+  const email = session?.email ?? "";
 
-  const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
+  const [sessions, setSessions] = useState<HomeSession[] | null>(null);
   const [error, setError] = useState<DescribedError | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [draft, setDraft] = useState("");
   const [offline, setOffline] = useState(false);
 
   const load = useCallback(async () => {
+    setError(null);
+    // Local-first: on-device conversations are always listed, online or
+    // not; the server list merges in when reachable.
+    const local = email ? await loadLocalIndex(email) : [];
     if (!client) {
-      setSessions(null);
-      setError(null);
+      setOffline(true);
+      setSessions(mergeHomeSessions([], local));
       return;
     }
-    setError(null);
     try {
-      const nextSessions = await client.listSessions();
-      setSessions(nextSessions);
+      const nextSessions: SessionSummary[] = await client.listSessions();
+      setSessions(mergeHomeSessions(nextSessions, local));
       setOffline(false);
-      void writeCachedSessions(nextSessions);
+      if (email) void writeCachedSessions(email, nextSessions);
     } catch (caught) {
       if (isOffline(caught)) {
-        // No connection: show the conversations last seen on this device.
-        const cached = await readCachedSessions();
+        const cached = email ? await readCachedSessions(email) : null;
         setOffline(true);
-        setSessions(cached ?? []);
+        setSessions(mergeHomeSessions(cached ?? [], local));
       } else {
         setError(describeError(caught));
+        setSessions(mergeHomeSessions([], local));
       }
     }
-  }, [client]);
+  }, [client, email]);
 
   useEffect(() => {
     void load();
@@ -93,6 +99,28 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
     setRefreshing(false);
   }, [load]);
 
+  const remove = useCallback(
+    (entry: HomeSession) => {
+      Alert.alert("Delete conversation?", "This removes it from this phone" + (entry.serverId ? " and from the server." : "."), [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              if (email) await deleteLocalSession(email, entry.id);
+              if (entry.serverId && client) {
+                await client.deleteSession(entry.serverId).catch(() => undefined);
+              }
+              await load();
+            })();
+          }
+        }
+      ]);
+    },
+    [client, email, load]
+  );
+
   const send = useCallback(() => {
     const text = draft.trim();
     if (text.length === 0) return;
@@ -100,7 +128,7 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
     onStartConversation(text);
   }, [draft, onStartConversation]);
 
-  const connected = client !== null;
+  const connected = true; // Local-first: a new chat never waits on the server.
 
   return (
     <KeyboardAvoidingView
@@ -175,28 +203,38 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
               <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>Loading…</Text>
             ) : sessions.length === 0 ? (
               <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>
-                {offline ? "No saved conversations on this device yet." : "No sessions on this runtime yet."}
+                {"No conversations yet. Start one below — replies run on this phone."}
               </Text>
             ) : (
-              sessions.slice(0, 8).map((session) => (
-                <Pressable
-                  key={session.id}
-                  onPress={() => onOpenSession(session.id)}
-                  accessibilityRole="button"
-                  style={[styles.row, { borderColor: palette.border }]}
-                >
-                  <View style={styles.rowMain}>
+              sessions.slice(0, 20).map((entry) => (
+                <View key={entry.id} style={[styles.row, { borderColor: palette.border }]}>
+                  <Pressable
+                    onPress={() => onOpenSession(entry.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={"Open conversation: " + entry.title}
+                    style={styles.rowMain}
+                  >
                     <Text numberOfLines={1} style={[typography.body, { color: palette.onSurface }]}>
-                      {session.channel}
+                      {entry.title}
                     </Text>
                     <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
-                      {session.messages + (session.messages === 1 ? " message" : " messages")}
+                      {entry.messages +
+                        (entry.messages === 1 ? " message" : " messages") +
+                        (entry.source === "server" ? " · on server" : " · on this phone")}
                     </Text>
-                  </View>
+                  </Pressable>
                   <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
-                    {relativeTime(session.updatedAt)}
+                    {relativeTime(entry.updatedAt)}
                   </Text>
-                </Pressable>
+                  <Pressable
+                    onPress={() => remove(entry)}
+                    accessibilityRole="button"
+                    accessibilityLabel={"Delete conversation: " + entry.title}
+                    style={styles.headerButton}
+                  >
+                    <Icon name="trash" size={18} color={palette.onSurfaceMuted} />
+                  </Pressable>
+                </View>
               ))
             )}
           </View>

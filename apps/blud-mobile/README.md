@@ -1,8 +1,9 @@
 # @blud/mobile
 
 An Expo client for Blud. Home, Conversation and Settings, wired to the runtime
-through the repo's own `@blud/sdk`. Nothing in the tree is sample data: topics
-come from `listSkills()`, recent activity from `listSessions()`.
+through the repo's own `@blud/sdk`. Recent activity merges the on-device
+conversation index with the server's `listSessions()`; starter prompts and
+topic pills are shortcuts that fill the composer and send nothing.
 
 ## Where the model runs
 
@@ -16,18 +17,27 @@ key: one build serves unlimited users.
   `unsloth/Qwen3-1.7B-GGUF` on Hugging Face. Q6_K is the quality pick, matching
   the Q6 preference for Ash Prime. It is the Qwen3 base model, not an Ash Prime
   quant: Ash Prime is 8B, whose smallest GGUF is 5 GB, too large for a phone.
-- **First launch** — the app downloads the GGUF once, into
-  `<documents>/models/`, showing the percentage from the download's own progress
-  callbacks (`File.createDownloadTask`). A file is only reused when its size
-  matches the expected byte count exactly; a partial file is deleted and fetched
-  again, so a download cut short by a closed app cannot wedge the model in a
-  broken state.
-- **Transcripts** — the chat history is app-private on the phone (AsyncStorage,
-  keyed by session id). A session whose history only exists on the runtime (from
-  before on-device inference) is pulled once through `getSession()` and stored
-  locally from then on.
-- **Context** — 4096 tokens, `n_gpu_layers: 99`, flash attention auto, q8_0
-  K/V cache. Everything lives in `src/lib/localLlama.ts`.
+- **First launch** — the app asks first (size, Wi-Fi, storage), then downloads
+  the GGUF once into `<documents>/models/`, pinned to an immutable Hugging Face
+  revision, showing progress and offering cancel. A file is only reused when
+  its size matches the expected byte count exactly and it carries GGUF magic;
+  a partial file is deleted and fetched again. Settings can delete the model.
+  SHA-256 verification is wired (`file.digest("SHA-256")`, native streaming)
+  but the expected hash is not yet recorded — see the header of
+  `src/lib/localLlama.ts`; revision pin + exact size + magic is the interim.
+- **Transcripts** — local-first and app-private on the phone (AsyncStorage,
+  account-scoped keys plus an index for Home; `src/lib/localSessions.ts`).
+  A new chat gets a local id immediately and works offline; a server session
+  is registered lazily, best-effort, for account association only — transcript
+  content is never sent to the server. A server-only session opened from Home
+  is pulled once through `getSession()` and stored locally from then on.
+  Legacy `blud.local.turns.*` transcripts are discovered into the index on
+  first load. Sign-out revokes the token and deletes transcripts, index, and
+  cache.
+- **Context** — 4096 tokens (2048 CPU fallback on weaker hardware),
+  `n_gpu_layers: 99`, flash attention auto, q8_0 K/V cache. History is fitted
+  to the window client-side (older turns summarized) so prompt + reply budget
+  always fits. Everything lives in `src/lib/localLlama.ts`.
 
 ## Requirements
 
@@ -50,10 +60,10 @@ npm install --prefix apps/blud-mobile
 npm start --prefix apps/blud-mobile
 ```
 
-The runtime URL is built into the build (EXPO_PUBLIC_BLUD_BASE_URL or app.json
-extra.bludBaseUrl): open, sign in, chat. The app has no URL field and no developer
-settings. Home shows the model label the runtime reports on /healthz (Ash Prime
-when it serves ash-prime-Q4_K_M).
+The runtime URL defaults to the build's (EXPO_PUBLIC_BLUD_BASE_URL or app.json
+extra.bludBaseUrl), and Settings → Server can point the app at a self-hosted
+runtime without a rebuild (validated, stored in app storage; changing it signs
+you out first). Plain http needs the explicit Settings switch.
 
 There is no API key to enter. Users sign in with email and password against the
 runtime's /v1/auth endpoints; the app keeps the session token in the iOS Keychain
@@ -199,9 +209,9 @@ phoned home.
 - **The on-device model is Qwen3-1.7B, not Ash Prime.** No phone-sized Ash Prime
   quant exists yet; an Ash Prime Lite would need a distilled 1-2B model and its
   own quant.
-- **The model download is ~1.4 GB on first launch** and needs a working network
-  once. It is not resumable across app restarts: a cut-short download starts
-  over.
+- **The model download is ~1.4 GB** (after consent) and needs a working network
+  once. It is not resumable across app restarts: a cancelled or cut-short
+  download restarts cleanly from zero.
 
 - **Theme tokens are provisional** — see above; re-cut the palette with a designer
   before this is called a brand.

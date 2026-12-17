@@ -1,20 +1,19 @@
 /**
- * Conversation: one session, streamed on the phone's own GPU.
+ * Conversation: local-first, streamed on the phone's own GPU/CPU.
  *
- * The reply comes from llama.rn on the device (see ../lib/localLlama), token by
- * token, so the runtime is never asked to generate anything and costs nothing
- * per message. The runtime still owns accounts and the session id: a new
- * conversation gets its id from client.createSession(), and the transcript is
- * kept app-private on the phone, keyed by that id. A transcript from before the
- * move to on-device inference is pulled from the runtime once and kept locally.
- * Stopping (the Stop control) ends the generation, and what already arrived is
- * kept and marked stopped.
+ * A new chat gets a local id immediately and works offline; a server
+ * session is registered lazily, best-effort, only to associate the
+ * conversation with the account — transcript content is never sent to
+ * the server. Transcripts live on the phone, account-scoped (see
+ * ../lib/localSessions). A server-only session opened from Home has its
+ * transcript pulled once and kept locally from then on.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
 import type { Session } from "@blud/sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AppState,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -33,13 +32,13 @@ import { describeError, formatError, isAbort, type DescribedError } from "../lib
 import {
   cancelLocalReply,
   ensureLocalContext,
-  loadLocalTurns,
+  giveModelConsent,
   LOCAL_MODEL,
   onLocalPhase,
-  saveLocalTurns,
   streamLocalReply,
   type LocalPhase
 } from "../lib/localLlama";
+import { loadLocalIndex, loadLocalTurns, saveLocalTurns, setLocalServerId } from "../lib/localSessions";
 import { useRuntime } from "../lib/runtime";
 import { layout, radii, spacing, typography } from "../theme/tokens";
 import { useTheme } from "../theme/theme";
@@ -70,6 +69,7 @@ function describePhase(phase: LocalPhase): string | null {
     const mb = (bytesWritten / (1024 * 1024)).toFixed(0);
     return "Downloading " + LOCAL_MODEL.name + " for this phone (first launch)… " + mb + " MB";
   }
+  if (phase.phase === "verifying") return "Verifying the downloaded model…";
   if (phase.phase === "loading") return "Loading " + LOCAL_MODEL.name + "…";
   if (phase.phase === "error") return "Model unavailable: " + phase.message;
   return null;
@@ -85,9 +85,10 @@ export interface ConversationScreenProps {
 export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }: ConversationScreenProps) {
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
-  const { client } = useRuntime();
+  const { client, session } = useRuntime();
+  const email = session?.email ?? "";
 
-  const [id, setId] = useState<string | undefined>(sessionId);
+  const [id] = useState<string>(() => sessionId ?? "local_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const [streamText, setStreamText] = useState("");
@@ -110,16 +111,19 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
   // has its history on the runtime (from before on-device inference) is pulled
   // once and stored locally from then on.
   useEffect(() => {
-    if (!sessionId) return;
+    if (!sessionId || !email) return;
     let cancelled = false;
     setLoading(true);
     const load = async (): Promise<Turn[]> => {
-      const stored = await loadLocalTurns(sessionId);
+      const stored = await loadLocalTurns(email, sessionId);
       if (stored.length > 0 || !client) return stored;
       try {
-        const session = await client.getSession(sessionId);
-        const migrated = turnsOf(session);
-        if (migrated.length > 0) await saveLocalTurns(sessionId, migrated);
+        const remote = await client.getSession(sessionId);
+        const migrated = turnsOf(remote);
+        if (migrated.length > 0) {
+          await saveLocalTurns(email, sessionId, migrated);
+          await setLocalServerId(email, sessionId, sessionId);
+        }
         return migrated;
       } catch {
         return stored;
@@ -136,13 +140,26 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
     return () => {
       cancelled = true;
     };
-  }, [client, sessionId]);
+  }, [client, email, sessionId]);
 
   const send = useCallback(
     async (text: string) => {
-      if (!client) return;
-      const history: Turn[] = [...turns, { id: "local-" + turns.length, role: "user", text }];
+      const history: Turn[] = [...turns, { id: "user-" + Date.now().toString(36) + "-" + turns.length, role: "user", text }];
       setTurns(history);
+      // The user's message is saved before generation starts, so it is in
+      // history even if generation fails, is stopped, or the app dies.
+      if (email) void saveLocalTurns(email, id, history);
+      // Register a server session lazily for account association.
+      // Best-effort and never blocking; no transcript content is sent.
+      if (client && email) {
+        void (async () => {
+          const entries = await loadLocalIndex(email);
+          if (!entries.find((entry) => entry.id === id)?.serverId) {
+            const created = await client.createSession({ channel: API_CHANNEL });
+            await setLocalServerId(email, id, created.id);
+          }
+        })().catch(() => undefined);
+      }
       setBusy(true);
       setError(null);
       setStopped(false);
@@ -153,13 +170,8 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
         // The runtime stays the account and session backend only. The answer
         // is generated on the phone by llama.rn and streamed token by token,
         // so it costs the server nothing.
-        let conversationId = id;
-        if (!conversationId) {
-          conversationId = (await client.createSession({ channel: API_CHANNEL })).id;
-          setId(conversationId);
-        }
         buffer = await streamLocalReply(
-          history.map((turn) => ({ role: turn.role, text: turn.text })),
+          history.map((turn) => ({ id: turn.id, role: turn.role, text: turn.text })),
           (textSoFar) => setStreamText(textSoFar)
         );
         if (buffer.length > 0) {
@@ -168,16 +180,15 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
             { id: "assistant-" + history.length, role: "assistant", text: buffer }
           ];
           setTurns(finished);
-          await saveLocalTurns(conversationId, finished);
+          if (email) await saveLocalTurns(email, id, finished);
         }
       } catch (caught) {
         // A stopped reply keeps what already streamed and is not an error.
         if (isAbort(caught)) {
           if (buffer.length > 0) {
-            setTurns((current) => [
-              ...current,
-              { id: "assistant-" + current.length, role: "assistant", text: buffer }
-            ]);
+            const kept: Turn[] = [...history, { id: "assistant-" + history.length, role: "assistant", text: buffer }];
+            setTurns(kept);
+            if (email) void saveLocalTurns(email, id, kept);
           }
           setStopped(true);
         } else {
@@ -188,24 +199,39 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
         setBusy(false);
       }
     },
-    [client, id, turns]
+    [client, email, id, turns]
   );
 
   // A conversation opened from the home composer carries its first message.
   useEffect(() => {
-    if (sessionId || draftSent.current || !client) return;
+    if (sessionId || draftSent.current) return;
     const text = (draft ?? "").trim();
     if (text.length === 0) return;
     draftSent.current = true;
     void send(text);
-  }, [client, draft, sessionId, send]);
+  }, [draft, sessionId, send]);
 
   const submit = useCallback(() => {
     const text = input.trim();
-    if (text.length === 0 || busy || !client) return;
+    if (text.length === 0 || busy) return;
     setInput("");
     void send(text);
-  }, [busy, client, input, send]);
+  }, [busy, input, send]);
+
+  // Backgrounding mid-generation: stop cleanly and keep the partial reply
+  // rather than letting the OS kill the process mid-token.
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active" && busy) cancelLocalReply();
+    });
+    return () => subscription.remove();
+  }, [busy]);
+
+  const downloadModel = useCallback(async () => {
+    await giveModelConsent();
+    setError(null);
+    await ensureLocalContext().catch((caught) => setError(describeError(caught)));
+  }, []);
 
   const renderTurn = ({ item }: { item: Turn }) =>
     item.role === "user" ? (
@@ -235,7 +261,7 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
           <Icon name="back" size={22} color={palette.onSurface} />
         </Pressable>
         <Text style={[typography.title, { color: palette.onSurface }]}>Conversation</Text>
-        {busy ? (
+        {busy || localPhase.phase === "downloading" || localPhase.phase === "loading" || localPhase.phase === "verifying" ? (
             <Pressable
               onPress={() => {
                 cancelLocalReply();
@@ -258,21 +284,26 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
         </Text>
       ) : null}
 
-      {client === null ? (
-        <View style={styles.empty}>
-          <Text style={[typography.body, styles.emptyText, { color: palette.onSurfaceMuted }]}>
-            No runtime connected.
+      {localPhase.phase === "needs-consent" ? (
+        <View style={[styles.errorCard, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}>
+          <Text style={[typography.title, { color: palette.onSurface }]}>Download the on-device model?</Text>
+          <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+            Replies run on this phone. That needs a one-time download of {LOCAL_MODEL.name}, about{" "}
+            {Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10} GB from Hugging Face. Use Wi-Fi, and make
+            sure you have the storage to spare. You can delete it later in Settings. Your messages stay on this
+            phone either way.
           </Text>
-            <Pressable
-              onPress={onOpenSettings}
-              accessibilityRole="button"
-              accessibilityLabel="Settings"
-              style={[styles.headerButton, { borderWidth: 1, borderColor: palette.border }]}
-            >
-              <Icon name="settings" size={22} color={palette.onSurface} />
-            </Pressable>
+          <Pressable
+            onPress={() => void downloadModel()}
+            accessibilityRole="button"
+            accessibilityLabel="Download the on-device model"
+            style={[styles.headerButton, { borderWidth: 1, borderColor: palette.border, width: "auto", paddingHorizontal: spacing.md }]}
+          >
+            <Text style={[typography.body, { color: palette.onSurface }]}>Download</Text>
+          </Pressable>
         </View>
-      ) : (
+      ) : null}
+      {(
         <FlatList
           data={turns}
           keyExtractor={(item) => item.id}
@@ -314,6 +345,9 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
       {error ? (
         <View style={[styles.errorCard, { backgroundColor: palette.surfaceRaised, borderColor: palette.accent }]}>
           <Text style={[typography.caption, { color: palette.onSurface }]}>{formatError(error)}</Text>
+          <Pressable onPress={onOpenSettings} accessibilityRole="button" accessibilityLabel="Open settings">
+            <Text style={[typography.caption, { color: palette.accent }]}>Open Settings</Text>
+          </Pressable>
         </View>
       ) : null}
 
@@ -323,7 +357,7 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
           onChangeText={setInput}
           onSend={submit}
           placeholder="Message Blud"
-          disabled={client === null}
+          disabled={false}
           busy={busy}
         />
       </View>

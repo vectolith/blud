@@ -7,8 +7,8 @@
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import { useCallback, useEffect, useState } from "react";
-import { BackHandler, StatusBar, StyleSheet, View } from "react-native";
+import { Component, useCallback, useEffect, useState, type ReactNode } from "react";
+import { BackHandler, Pressable, StatusBar, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { RuntimeProvider, useRuntime } from "./src/lib/runtime";
@@ -76,18 +76,51 @@ function Gate() {
   return <Shell />;
 }
 
+/** Last-resort boundary: a render crash shows a retry, not a blank app. */
+class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+  override render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <View style={styles.boundary}>
+        <Text style={styles.boundaryTitle}>Something went wrong.</Text>
+        <Text style={styles.boundaryBody}>
+          Your conversations are saved on this phone. Tap retry to continue.
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Retry"
+          onPress={() => this.setState({ failed: false })}
+          style={styles.boundaryButton}
+        >
+          <Text>Retry</Text>
+        </Pressable>
+      </View>
+    );
+  }
+}
+
 export default function App() {
   return (
     <SafeAreaProvider>
-      <RuntimeProvider>
-        <ThemeProvider>
-          <Gate />
-        </ThemeProvider>
-      </RuntimeProvider>
+      <ErrorBoundary>
+        <RuntimeProvider>
+          <ThemeProvider>
+            <Gate />
+          </ThemeProvider>
+        </RuntimeProvider>
+      </ErrorBoundary>
     </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 }
+  root: { flex: 1 },
+  boundary: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 12 },
+  boundaryTitle: { fontSize: 20, fontWeight: "600" },
+  boundaryBody: { textAlign: "center" },
+  boundaryButton: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 20, paddingVertical: 10 }
 });

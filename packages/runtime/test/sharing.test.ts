@@ -12,7 +12,7 @@ import { ChannelRegistry } from "@blud/runtime/channel-registry.js";
 import { createRuntimeServer } from "@blud/runtime/server.js";
 import { Scheduler } from "@blud/core/scheduler.js";
 
-test("chat sharing is on by default for a signed-in account and stops once opted out", async () => {
+test("chat sharing is opt-in: off by default, records once opted in, opt-out deletes shared turns", async () => {
   const root = await mkdtemp(join(tmpdir(), "blud-share-"));
   const store = new FileStore(join(root, "store"));
   await store.init();
@@ -71,10 +71,10 @@ test("chat sharing is on by default for a signed-in account and stops once opted
     const { token } = (await verify.json()) as { token: string };
     const bearer = { authorization: "Bearer " + token };
 
-    // On by default: a new account shares without touching any setting.
+    // Opt-in: a new account does not share until it turns sharing on.
     const initial = await fetch(base + "/v1/account/sharing", { headers: bearer });
     assert.equal(initial.status, 200);
-    assert.deepEqual(await initial.json(), { sharing: true });
+    assert.deepEqual(await initial.json(), { sharing: false, noticeRequired: false });
 
     const created = await fetch(base + "/v1/sessions", {
       method: "POST",
@@ -93,38 +93,42 @@ test("chat sharing is on by default for a signed-in account and stops once opted
     const first = await send("hello there");
     assert.equal(first.status, 200);
     await first.text();
+    // Nothing was shared: the file does not even exist yet.
+    assert.throws(() => shareLines());
+
+    // Opting in records from then on, with the account id stored
+    // server-side for deletion (never the email).
+    await fetch(base + "/v1/account/sharing", {
+      method: "PUT",
+      headers: { ...bearer, "content-type": "application/json" },
+      body: JSON.stringify({ sharing: true })
+    });
+    const second = await send("hello there");
+    assert.equal(second.status, 200);
+    await second.text();
     assert.equal(shareLines().length, 1);
 
-    const record = JSON.parse(shareLines()[0] as string) as { id: string; prompt: string; reply: string };
+    const record = JSON.parse(shareLines()[0] as string) as { id: string; accountId?: string; prompt: string; reply: string };
     assert.equal(record.prompt, "hello there");
     assert.ok(record.reply.length > 0);
     assert.match(record.id, /^share_/);
     assert.ok(!JSON.stringify(record).includes("g@example.com"));
-    assert.equal(Object.hasOwn(record, "accountId"), false);
+    assert.equal(typeof record.accountId, "string");
 
-    // Opting out stops recording immediately.
+    // Opting out stops recording AND deletes previously shared turns.
     const put = await fetch(base + "/v1/account/sharing", {
       method: "PUT",
       headers: { ...bearer, "content-type": "application/json" },
       body: JSON.stringify({ sharing: false })
     });
     assert.equal(put.status, 200);
-    assert.deepEqual(await put.json(), { sharing: false });
+    assert.deepEqual(await put.json(), { sharing: false, noticeRequired: false, deletedShares: 1 });
+    assert.equal(readFileSync(sharesFile, "utf8"), "");
 
-    const second = await send("what is 2 + 2?");
-    assert.equal(second.status, 200);
-    await second.text();
-    assert.equal(shareLines().length, 1);
-
-    // Opting back in records again.
-    await fetch(base + "/v1/account/sharing", {
-      method: "PUT",
-      headers: { ...bearer, "content-type": "application/json" },
-      body: JSON.stringify({ sharing: true })
-    });
     const third = await send("what is 2 + 2?");
+    assert.equal(third.status, 200);
     await third.text();
-    assert.equal(shareLines().length, 2);
+    assert.equal(readFileSync(sharesFile, "utf8"), "");
 
     const bad = await fetch(base + "/v1/account/sharing", {
       method: "PUT",

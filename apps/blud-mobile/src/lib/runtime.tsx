@@ -18,6 +18,7 @@ import {
 
 import appConfig from "../../app.json";
 import { clearCache } from "./cache";
+import { clearLocalData } from "./localSessions";
 import { baseUrlProblem, createClient, type RuntimeConfig } from "./client";
 import { clearSession, readSession, writeSession, type StoredSession } from "./session";
 
@@ -76,9 +77,9 @@ async function readStored(): Promise<{ config: RuntimeConfig; allowInsecureHttp:
   // Users never supply a key, so any key an older build saved is dropped.
   await AsyncStorage.removeItem(LEGACY_API_KEY_NAME).catch(() => undefined);
   const stored = (baseUrl ?? "").trim();
-  // A build with a baked-in runtime URL uses it; the stored field is only for
-  // builds without one.
-  const chosen = defaultBaseUrl.length > 0 ? defaultBaseUrl : stored;
+  // A URL the user set in Settings (self-hosting) wins over the build
+  // default; clearing the field falls back to the default.
+  const chosen = stored.length > 0 ? stored : defaultBaseUrl;
   return { config: { baseUrl: chosen }, allowInsecureHttp: allowHttp === "true" };
 }
 
@@ -124,11 +125,38 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     setSession(next);
   }, []);
 
-      const signOut = useCallback(async () => {
-        setSession(null);
-        await clearSession();
-        await clearCache();
-      }, []);
+  /**
+   * Manual sign-out: revoke the token server-side (best effort), then
+   * delete the SecureStore session, the runtime cache, and this
+   * account's on-device transcripts + index. The next account on this
+   * device inherits nothing.
+   */
+  const signOut = useCallback(async () => {
+    const current = session;
+    setSession(null);
+    if (current && config.baseUrl.length > 0 && baseUrlProblem(config.baseUrl, allowInsecureHttp) === null) {
+      try {
+        const client = createClient(config, { allowInsecureHttp, apiKey: current.token });
+        await client.logout();
+      } catch {
+        // Offline or already revoked: local cleanup still happens.
+      }
+    }
+    await clearSession();
+    await clearCache();
+    if (current) await clearLocalData(current.email);
+  }, [session, config, allowInsecureHttp]);
+
+  /**
+   * A 401 means the token is dead, not that the user asked to leave:
+   * drop the session but keep the account-scoped on-device transcripts
+   * for when the same account signs back in.
+   */
+  const sessionExpired = useCallback(async () => {
+    setSession(null);
+    await clearSession();
+    await clearCache();
+  }, []);
 
   const client = useMemo(() => {
     if (!session) return null;
@@ -141,10 +169,10 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       allowInsecureHttp,
       apiKey: session.token,
       onUnauthorized: () => {
-        void signOut();
+        void sessionExpired();
       }
     });
-  }, [config, allowInsecureHttp, session, signOut]);
+  }, [config, allowInsecureHttp, session, sessionExpired]);
 
   const value = useMemo<RuntimeValue>(
     () => ({ config, client, loading, allowInsecureHttp, save, session, signIn, signOut }),

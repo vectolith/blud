@@ -125,31 +125,3 @@ export function createClient(config: RuntimeConfig, options?: CreateClientOption
   return new BludClient(optionsForSdk);
 }
 
-export interface HealthInfo {
-  ok: boolean;
-  model?: string;
-  version?: string;
-}
-
-/** GET /healthz: what the runtime says it is running, including the model label. */
-export async function fetchHealth(
-  config: RuntimeConfig,
-  options?: { allowInsecureHttp?: boolean }
-): Promise<HealthInfo | null> {
-  if (config.baseUrl.trim().length === 0) return null;
-  if (baseUrlProblem(config.baseUrl, options?.allowInsecureHttp ?? false) !== null) return null;
-  ensureAbortSignalTimeout();
-  try {
-    const response = await expoFetch(config.baseUrl.replace(/\/+$/, "") + "/healthz", {
-      signal: AbortSignal.timeout(5000)
-    });
-    if (!response.ok) return null;
-    const body = (await response.json()) as { ok?: unknown; model?: unknown; version?: unknown };
-    const info: HealthInfo = { ok: body.ok === true };
-    if (typeof body.model === "string") info.model = body.model;
-    if (typeof body.version === "string") info.version = body.version;
-    return info;
-  } catch {
-    return null;
-  }
-}

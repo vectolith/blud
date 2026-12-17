@@ -43,7 +43,7 @@ export function AuthScreen() {
   const { config, signIn } = useRuntime();
 
   const [mode, setMode] = useState<Mode>("login");
-  const [stage, setStage] = useState<"credentials" | "verify">("credentials");
+  const [stage, setStage] = useState<"credentials" | "verify" | "reset-request" | "reset-confirm">("credentials");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
@@ -184,6 +184,69 @@ export function AuthScreen() {
     }
   }, [baseUrl, signIn]);
 
+  const requestReset = useCallback(async () => {
+    const trimmedEmail = email.trim().toLowerCase();
+    if (trimmedEmail.length === 0) {
+      setError("Enter your email first.");
+      return;
+    }
+    setError("");
+    setBusy(true);
+    try {
+      await expoFetch(baseUrl + "/v1/auth/password-reset/request", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: trimmedEmail }),
+        signal: AbortSignal.timeout(15000)
+      });
+      // The server answers the same whether or not the account exists.
+      setCode("");
+      setPassword("");
+      setNotice("If that email has an account, a 6-digit reset code is on its way to " + trimmedEmail + ".");
+      setStage("reset-confirm");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(false);
+    }
+  }, [baseUrl, email]);
+
+  const confirmReset = useCallback(async () => {
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!/^\d{6}$/.test(code.trim())) {
+      setError("Enter the 6-digit code from the email.");
+      return;
+    }
+    if (password.length < 8) {
+      setError("Password must be at least 8 characters.");
+      return;
+    }
+    setError("");
+    setBusy(true);
+    try {
+      const response = await expoFetch(baseUrl + "/v1/auth/password-reset/confirm", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: trimmedEmail, code: code.trim(), password }),
+        signal: AbortSignal.timeout(15000)
+      });
+      const body = (await response.json().catch(() => null)) as AuthResponseBody | null;
+      if (!response.ok) {
+        setError(typeof body?.error === "string" ? body.error : "The runtime refused (" + response.status + ").");
+        return;
+      }
+      setPassword("");
+      setCode("");
+      setMode("login");
+      setStage("credentials");
+      setNotice("Password updated. Sign in with the new password.");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(false);
+    }
+  }, [baseUrl, code, email, password]);
+
   const toggleMode = useCallback(() => {
     setError("");
     setMode((current) => (current === "login" ? "register" : "login"));
@@ -198,10 +261,86 @@ export function AuthScreen() {
         <MascotBlink size={96} />
         <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>Blud</Text>
         <Text style={[typography.body, styles.subtitle, { color: palette.onSurfaceMuted }]}>
-          {stage === "verify" ? "Check your email." : mode === "login" ? "Sign in to continue." : "Create your account."}
+          {stage === "verify" || stage === "reset-confirm"
+            ? "Check your email."
+            : stage === "reset-request"
+              ? "Reset your password."
+              : mode === "login"
+                ? "Sign in to continue."
+                : "Create your account."}
         </Text>
 
-            {stage === "verify" ? (
+            {stage === "reset-request" || stage === "reset-confirm" ? (
+          <>
+            <Text style={[typography.body, styles.subtitle, { color: palette.onSurfaceMuted }]}>
+              {stage === "reset-request"
+                ? "Enter your email and we will send a reset code if it has an account."
+                : notice}
+            </Text>
+            <TextInput
+              value={email}
+              onChangeText={setEmail}
+              placeholder="Email"
+              placeholderTextColor={palette.onSurfaceMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="email-address"
+              editable={!busy && stage === "reset-request"}
+              style={[typography.body, styles.input, { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+              accessibilityLabel="Email"
+            />
+            {stage === "reset-confirm" ? (
+              <>
+                <TextInput
+                  value={code}
+                  onChangeText={setCode}
+                  placeholder="6-digit code"
+                  placeholderTextColor={palette.onSurfaceMuted}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  textContentType="oneTimeCode"
+                  editable={!busy}
+                  style={[typography.body, styles.input, { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+                  accessibilityLabel="Password reset code"
+                />
+                <TextInput
+                  value={password}
+                  onChangeText={setPassword}
+                  placeholder="New password (8+ characters)"
+                  placeholderTextColor={palette.onSurfaceMuted}
+                  secureTextEntry
+                  textContentType="newPassword"
+                  editable={!busy}
+                  style={[typography.body, styles.input, { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+                  accessibilityLabel="New password"
+                />
+              </>
+            ) : null}
+            {error.length > 0 ? (
+              <Text style={[typography.caption, styles.error, { color: palette.accent }]}>{error}</Text>
+            ) : null}
+            <View style={styles.actions}>
+              <Pressable
+                onPress={() => { setError(""); setStage("credentials"); }}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="Back to sign in"
+                style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+              >
+                <Icon name="back" />
+              </Pressable>
+              <Pressable
+                onPress={() => void (stage === "reset-request" ? requestReset() : confirmReset())}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel={stage === "reset-request" ? "Send reset code" : "Set new password"}
+                style={[styles.primaryButton, { backgroundColor: palette.accent, opacity: busy ? 0.6 : 1 }]}
+              >
+                {busy ? <ActivityIndicator color={palette.accentContrast} /> : <Icon name="check" color={palette.accentContrast} />}
+              </Pressable>
+            </View>
+          </>
+        ) : stage === "verify" ? (
           <>
             <Text style={[typography.body, styles.subtitle, { color: palette.onSurfaceMuted }]}>{notice}</Text>
             <TextInput
@@ -298,8 +437,23 @@ export function AuthScreen() {
               ]}
               accessibilityLabel="Password"
             />
+            {notice.length > 0 ? (
+              <Text style={[typography.caption, styles.error, { color: palette.onSurfaceMuted }]}>{notice}</Text>
+            ) : null}
             {error.length > 0 ? (
               <Text style={[typography.caption, styles.error, { color: palette.accent }]}>{error}</Text>
+            ) : null}
+            {mode === "login" ? (
+              <Pressable
+                onPress={() => { setError(""); setNotice(""); setStage("reset-request"); }}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="Forgot password"
+              >
+                <Text style={[typography.caption, styles.error, { color: palette.accent, textAlign: "center" }]}>
+                  Forgot password?
+                </Text>
+              </Pressable>
             ) : null}
             <View style={styles.actions}>
               <Pressable

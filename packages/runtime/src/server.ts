@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
-import { appendFileSync, createReadStream, existsSync, mkdirSync, statSync } from "node:fs";
+import { createReadStream, existsSync, statSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, resolve } from "node:path";
 import type { Agent, AgentEvent, SessionRecord } from "@blud/core/agent.js";
@@ -33,6 +34,7 @@ import { RateLimiter, TurnGate, envLimit } from "./rate-limit.js";
 import { DedupeStore } from "./dedupe.js";
 import { SUPABASE_URL_DEFAULT, verifySupabaseToken } from "./supabase.js";
 import { sendMail } from "./smtp.js";
+import { appendShare, deleteSharesForAccount } from "./sharing.js";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
@@ -66,6 +68,8 @@ export interface ServerDeps {
   log: (message: string) => void;
   /** Sends the sign-up verification code. Defaults to SMTP using config.mail. */
   sendVerificationCode?: (email: string, code: string) => Promise<void>;
+  /** Sends the password-reset code. Defaults to SMTP using config.mail. */
+  sendPasswordResetCode?: (email: string, code: string) => Promise<void>;
   /**
    * Shared connections store. main.ts passes its own instance so cron jobs
    * it schedules/restores resolve the job owner's tokens from the same
@@ -254,7 +258,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     registerPerHour: envLimit(config.env, "BLUD_RATE_REGISTER_PER_HOUR", 5),
     resendPerDay: envLimit(config.env, "BLUD_RATE_RESEND_PER_DAY", 5),
     resendIpPerDay: envLimit(config.env, "BLUD_RATE_RESEND_IP_PER_DAY", 20),
-    googlePer15Minutes: envLimit(config.env, "BLUD_RATE_GOOGLE_PER_15_MINUTES", 20)
+    googlePer15Minutes: envLimit(config.env, "BLUD_RATE_GOOGLE_PER_15_MINUTES", 20),
+    resetPerDay: envLimit(config.env, "BLUD_RATE_RESET_PER_DAY", 5),
+    resetIpPerDay: envLimit(config.env, "BLUD_RATE_RESET_IP_PER_DAY", 20)
   };
   const turnGate =
     deps.turnGate ??
@@ -365,6 +371,25 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       );
     });
 
+  const sendPasswordResetCode =
+    deps.sendPasswordResetCode ??
+    (async (email: string, code: string): Promise<void> => {
+      if (config.mail.host.length === 0 || config.mail.from.length === 0) {
+        throw new Error("email sending is not configured");
+      }
+      await sendMail(
+        { host: config.mail.host, port: config.mail.port, user: config.mail.user, pass: config.mail.pass, from: config.mail.from },
+        {
+          to: email,
+          subject: "Your blud password reset code",
+          text:
+            "Your blud password reset code is " + code + "\n\n" +
+            "Enter it on the reset screen within 15 minutes. Resetting revokes every signed-in session.\n\n" +
+            "If you did not ask to reset your password, you can ignore this email."
+        }
+      );
+    });
+
       const principal = (req: IncomingMessage): Principal => {
         if (config.apiKey.length > 0) {
           const header = req.headers["x-blud-key"];
@@ -375,18 +400,17 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         return account ? { kind: "account", account } : { kind: "anonymous" };
       };
 
-      // A signed-in account that has not turned sharing off gets its prompt/answer
-      // pairs appended to data/training/shares.jsonl. Nothing is written once the
-      // account opts out, and no account id or email is stored with the pair.
+      // A signed-in account that has OPTED IN to sharing gets its prompt/answer
+      // pairs appended to data/training/shares.jsonl. The account id is stored
+      // server-side so opt-out/deletion can remove the turns; the training
+      // export strips it. No email is stored with the pair.
       const shareTurn = (req: IncomingMessage, prompt: string, reply: string): void => {
         const text = reply.trim();
         if (text.length === 0) return;
         const account = accounts.authenticate(bearer(req));
         if (!account || !accounts.sharingEnabled(account.id)) return;
         try {
-          const dir = join(config.dataDir, "training");
-          mkdirSync(dir, { recursive: true });
-          appendFileSync(join(dir, "shares.jsonl"), JSON.stringify({ id: newId("share"), createdAt: nowIso(), prompt, reply: text }) + "\n");
+          appendShare(config.dataDir, { id: newId("share"), createdAt: nowIso(), accountId: account.id, prompt, reply: text });
         } catch (error) {
           deps.log("could not write shared turn: " + (error instanceof Error ? error.message : String(error)));
         }
@@ -630,6 +654,85 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             return;
           }
 
+
+          if (path === "/v1/auth/password-reset/request" && method === "POST") {
+            let body: { email?: unknown };
+            try {
+              body = JSON.parse(await readBody(req)) as { email?: unknown };
+            } catch {
+              json(res, 400, { error: "invalid JSON body" });
+              return;
+            }
+            const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+              json(res, 400, { error: "enter a valid email address" });
+              return;
+            }
+            // Enumeration-safe: the answer is identical whether or not the
+            // account exists, is on cooldown, or hit its daily cap. Only the
+            // per-IP cap answers 429 (it reveals nothing about the email).
+            const generic = { pending: true, message: "if that email has an account, a reset code is on its way" };
+            const resetIp = limiter.hit("reset-ip|" + clientIp(req), limits.resetIpPerDay, 24 * 60 * 60 * 1000);
+            if (!resetIp.allowed) {
+              tooMany(res, resetIp.retryAfterMs, "too many codes requested, try again later");
+              return;
+            }
+            if (!limiter.check("reset|" + email, limits.resetPerDay).allowed) {
+              json(res, 200, generic);
+              return;
+            }
+            const code = accounts.startPasswordReset(email);
+            if (code) {
+              limiter.record("reset|" + email, 24 * 60 * 60 * 1000);
+              try {
+                await sendPasswordResetCode(email, code);
+              } catch (error) {
+                deps.log("password reset email to " + email + " failed: " + (error instanceof Error ? error.message : String(error)));
+              }
+            }
+            json(res, 200, generic);
+            return;
+          }
+
+          if (path === "/v1/auth/password-reset/confirm" && method === "POST") {
+            let body: { email?: unknown; code?: unknown; password?: unknown };
+            try {
+              body = JSON.parse(await readBody(req)) as { email?: unknown; code?: unknown; password?: unknown };
+            } catch {
+              json(res, 400, { error: "invalid JSON body" });
+              return;
+            }
+            const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+            const code = typeof body.code === "string" ? body.code.trim() : "";
+            const password = typeof body.password === "string" ? body.password : "";
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+              json(res, 400, { error: "enter a valid email address" });
+              return;
+            }
+            if (!/^\d{6}$/.test(code)) {
+              json(res, 400, { error: "enter the 6-digit code from the email" });
+              return;
+            }
+            if (password.length < 8) {
+              json(res, 400, { error: "password must be at least 8 characters" });
+              return;
+            }
+            const key = "reset-confirm|" + email + "|" + clientIp(req);
+            const attempt = limiter.check(key, LOGIN_MAX_ATTEMPTS);
+            if (!attempt.allowed) {
+              tooMany(res, attempt.retryAfterMs, "too many attempts, try again later");
+              return;
+            }
+            if (!accounts.resetPassword(email, code, password)) {
+              limiter.record(key, LOGIN_WINDOW_MS);
+              json(res, 400, { error: "the code is wrong or has expired" });
+              return;
+            }
+            limiter.clear(key);
+            json(res, 200, { reset: true, message: "password updated - sign in with the new password" });
+            return;
+          }
+
           if (path === "/v1/auth/login" && method === "POST") {
             let body: { email?: unknown; password?: unknown };
             try {
@@ -707,7 +810,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               json(res, 401, { error: "sign in first" });
               return;
             }
-            json(res, 200, { account });
+            const details = accounts.details(account.id);
+            json(res, 200, { account: details ?? account });
             return;
           }
 
@@ -717,7 +821,21 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               json(res, 401, { error: "sign in first" });
               return;
             }
-            json(res, 200, { sharing: accounts.sharingEnabled(account.id) });
+            json(res, 200, {
+              sharing: accounts.sharingEnabled(account.id),
+              noticeRequired: accounts.sharingNoticeRequired(account.id)
+            });
+            return;
+          }
+
+          if (path === "/v1/account/sharing/notice" && method === "POST") {
+            const account = accounts.authenticate(bearer(req));
+            if (!account) {
+              json(res, 401, { error: "sign in first" });
+              return;
+            }
+            accounts.markSharingNoticeSeen(account.id);
+            json(res, 200, { sharing: accounts.sharingEnabled(account.id), noticeRequired: false });
             return;
           }
 
@@ -739,7 +857,209 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               return;
             }
             accounts.setSharing(account.id, body.sharing);
-            json(res, 200, { sharing: body.sharing });
+            // Turning sharing off deletes this account's previously shared
+            // turns (the attributable ones; see sharing.ts).
+            const deletedShares = body.sharing ? 0 : deleteSharesForAccount(config.dataDir, account.id);
+            json(res, 200, { sharing: body.sharing, noticeRequired: false, deletedShares });
+            return;
+          }
+
+          /* ---- account lifecycle: password, sessions, export, deletion ---- */
+
+          if (path === "/v1/account/password" && method === "POST") {
+            const account = accounts.authenticate(bearer(req));
+            if (!account) {
+              json(res, 401, { error: "sign in first" });
+              return;
+            }
+            let body: { currentPassword?: unknown; newPassword?: unknown };
+            try {
+              body = JSON.parse(await readBody(req)) as { currentPassword?: unknown; newPassword?: unknown };
+            } catch {
+              json(res, 400, { error: "invalid JSON body" });
+              return;
+            }
+            const currentPassword = typeof body.currentPassword === "string" ? body.currentPassword : "";
+            const newPassword = typeof body.newPassword === "string" ? body.newPassword : "";
+            if (newPassword.length < 8) {
+              json(res, 400, { error: "password must be at least 8 characters" });
+              return;
+            }
+            const details = accounts.details(account.id);
+            if (!details?.hasPassword) {
+              json(res, 400, { error: "this account signs in with Google and has no password - use password reset to set one", code: "no_password" });
+              return;
+            }
+            const key = "change-password|" + account.id + "|" + clientIp(req);
+            const attempt = limiter.check(key, LOGIN_MAX_ATTEMPTS);
+            if (!attempt.allowed) {
+              tooMany(res, attempt.retryAfterMs, "too many attempts, try again later");
+              return;
+            }
+            if (!accounts.changePassword(account.id, currentPassword, newPassword, bearer(req))) {
+              limiter.record(key, LOGIN_WINDOW_MS);
+              json(res, 401, { error: "current password is wrong" });
+              return;
+            }
+            limiter.clear(key);
+            json(res, 200, { changed: true, message: "password changed - other sessions were signed out" });
+            return;
+          }
+
+          if (path === "/v1/account/sessions" && method === "GET") {
+            const account = accounts.authenticate(bearer(req));
+            if (!account) {
+              json(res, 401, { error: "sign in first" });
+              return;
+            }
+            json(res, 200, { sessions: accounts.listSessions(account.id, bearer(req)) });
+            return;
+          }
+
+          if (path === "/v1/account/sessions/revoke-all" && method === "POST") {
+            const account = accounts.authenticate(bearer(req));
+            if (!account) {
+              json(res, 401, { error: "sign in first" });
+              return;
+            }
+            let body: { keepCurrent?: unknown } = {};
+            try {
+              const raw = await readBody(req);
+              if (raw.trim()) body = JSON.parse(raw) as { keepCurrent?: unknown };
+            } catch {
+              json(res, 400, { error: "invalid JSON body" });
+              return;
+            }
+            accounts.revokeAllSessions(account.id, body.keepCurrent === true ? bearer(req) : undefined);
+            json(res, 200, { revoked: true, keptCurrent: body.keepCurrent === true });
+            return;
+          }
+
+          const accountSessionMatch = /^\/v1\/account\/sessions\/([A-Za-z0-9_-]+)$/.exec(path);
+          if (accountSessionMatch && method === "DELETE") {
+            const account = accounts.authenticate(bearer(req));
+            if (!account) {
+              json(res, 401, { error: "sign in first" });
+              return;
+            }
+            const removed = accounts.revokeSession(account.id, accountSessionMatch[1] as string);
+            json(res, removed ? 200 : 404, { removed });
+            return;
+          }
+
+          if (path === "/v1/account/export" && method === "GET") {
+            const account = accounts.authenticate(bearer(req));
+            if (!account) {
+              json(res, 401, { error: "sign in first" });
+              return;
+            }
+            const details = accounts.details(account.id);
+            const owned = (rows: { accountId?: string }[]) => rows.filter((row) => row.accountId === account.id);
+            const [allSessions, allMemories, allJobs] = await Promise.all([
+              store.list<SessionRecord & { id: string }>("sessions"),
+              store.list<{ id: string; accountId?: string }>("memories"),
+              store.list<JobRecord>(JOBS)
+            ]);
+            json(res, 200, {
+              schemaVersion: 1,
+              exportedAt: nowIso(),
+              account: details
+                ? { id: details.id, email: details.email, hasPassword: details.hasPassword, googleLinked: details.googleLinked }
+                : { id: account.id, email: account.email },
+              settings: { sharing: accounts.sharingEnabled(account.id) },
+              connections: connections.status(account.id),
+              sessions: owned(allSessions),
+              memories: owned(allMemories),
+              jobs: owned(allJobs),
+              note: "Server-side data only. Phone-app transcripts live on the phone and are exported by the app itself; workspace files and connection tokens are not included."
+            });
+            return;
+          }
+
+          if (path === "/v1/account" && method === "DELETE") {
+            const account = accounts.authenticate(bearer(req));
+            if (!account) {
+              json(res, 401, { error: "sign in first" });
+              return;
+            }
+            let body: { password?: unknown; googleAccessToken?: unknown; confirmation?: unknown };
+            try {
+              body = JSON.parse(await readBody(req)) as { password?: unknown; googleAccessToken?: unknown; confirmation?: unknown };
+            } catch {
+              json(res, 400, { error: "invalid JSON body" });
+              return;
+            }
+            if (body.confirmation !== "DELETE") {
+              json(res, 400, { error: "confirmation must be DELETE" });
+              return;
+            }
+            // Re-authentication: password accounts prove the password;
+            // Google-only accounts prove a fresh Google identity for the
+            // same account. Neither is optional.
+            const details = accounts.details(account.id);
+            let reauthed = false;
+            if (details?.hasPassword) {
+              const key = "delete-account|" + account.id + "|" + clientIp(req);
+              const attempt = limiter.check(key, LOGIN_MAX_ATTEMPTS);
+              if (!attempt.allowed) {
+                tooMany(res, attempt.retryAfterMs, "too many attempts, try again later");
+                return;
+              }
+              reauthed = typeof body.password === "string" && accounts.checkPassword(account.id, body.password);
+              if (!reauthed) limiter.record(key, LOGIN_WINDOW_MS);
+            } else if (typeof body.googleAccessToken === "string" && body.googleAccessToken.length > 0) {
+              const googleLimit = limiter.hit("google|" + clientIp(req), limits.googlePer15Minutes, LOGIN_WINDOW_MS);
+              if (!googleLimit.allowed) {
+                tooMany(res, googleLimit.retryAfterMs, "too many attempts, try again later");
+                return;
+              }
+              const supabaseUrl = (config.env.BLUD_SUPABASE_URL ?? SUPABASE_URL_DEFAULT).trim();
+              const identity = await verifySupabaseToken(body.googleAccessToken, supabaseUrl, config.env.BLUD_SUPABASE_JWT_SECRET);
+              reauthed = Boolean(identity && identity.email.trim().toLowerCase() === account.email.trim().toLowerCase());
+            }
+            if (!reauthed) {
+              json(res, 401, {
+                error: details?.hasPassword ? "enter your password to delete the account" : "confirm with Google to delete the account",
+                code: "reauth_required"
+              });
+              return;
+            }
+            // Cascade: owned sessions + scratch state, memories, jobs
+            // (unscheduled first), connections, workspace, shared turns,
+            // then the account row and its tokens.
+            const ownedSessions = (await store.list<SessionRecord>("sessions")).filter((row) => row.accountId === account.id);
+            for (const session of ownedSessions) {
+              await store.remove("sessions", session.id);
+              const state = await store.list<{ id: string; sessionId?: string }>("session_state");
+              for (const row of state) {
+                if (row.sessionId === session.id || row.id.startsWith(session.id + ":")) {
+                  await store.remove("session_state", row.id);
+                }
+              }
+            }
+            const ownedMemories = (await store.list<{ id: string; accountId?: string }>("memories")).filter(
+              (row) => row.accountId === account.id
+            );
+            for (const memory of ownedMemories) await store.remove("memories", memory.id);
+            const ownedJobs = (await store.list<JobRecord>(JOBS)).filter((row) => row.accountId === account.id);
+            for (const job of ownedJobs) {
+              scheduler.unschedule(job.id);
+              await store.remove(JOBS, job.id);
+            }
+            connections.clear(account.id);
+            const deletedShares = deleteSharesForAccount(config.dataDir, account.id);
+            await rm(agent.workspaceDirFor(account.id), { recursive: true, force: true }).catch((error) =>
+              deps.log("workspace delete for " + account.id + " failed: " + String(error))
+            );
+            accounts.deleteAccount(account.id);
+            await store.vacuum?.().catch((error) => deps.log("vacuum after account delete failed: " + String(error)));
+            json(res, 200, {
+              deleted: true,
+              sessions: ownedSessions.length,
+              memories: ownedMemories.length,
+              jobs: ownedJobs.length,
+              deletedShares
+            });
             return;
           }
 

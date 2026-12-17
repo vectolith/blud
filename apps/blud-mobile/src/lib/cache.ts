@@ -1,11 +1,9 @@
 /**
- * Local cache of what the runtime already sent.
+ * Local cache of what the runtime already sent (server sessions list).
  *
- * The app is a thin client: every reply is streamed from the runtime. This cache
- * only lets the app open and scroll past conversations when the phone has no
- * connection, the way a chat app shows its history offline. Nothing here is
- * trusted as fresh: a conversation opened while online is re-read from the
- * runtime and the cache is overwritten with what it answers.
+ * Keys are account-scoped (`blud.cache.*.<email>…`) so one account never
+ * sees another's cached list, and sign-out deletes them. On-device
+ * transcripts themselves live in localSessions.ts, not here.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
@@ -13,12 +11,13 @@ import type { Session, SessionSummary } from "@blud/sdk";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 const SESSION_PREFIX = "blud.cache.session.";
-const SESSIONS_KEY = "blud.cache.sessions";
+const SESSIONS_PREFIX = "blud.cache.sessions.";
+function scope(email: string): string { return email.trim().toLowerCase(); }
 
 /** A cached session is kept whole so a screen can render it like a live one. */
-export async function readCachedSession(id: string): Promise<Session | null> {
+export async function readCachedSession(email: string, id: string): Promise<Session | null> {
   try {
-    const raw = await AsyncStorage.getItem(SESSION_PREFIX + id);
+    const raw = await AsyncStorage.getItem(SESSION_PREFIX + scope(email) + "." + id);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Session;
     if (!parsed || parsed.id !== id || !Array.isArray(parsed.messages)) return null;
@@ -28,18 +27,18 @@ export async function readCachedSession(id: string): Promise<Session | null> {
   }
 }
 
-export async function writeCachedSession(session: Session): Promise<void> {
+export async function writeCachedSession(email: string, session: Session): Promise<void> {
   try {
-    await AsyncStorage.setItem(SESSION_PREFIX + session.id, JSON.stringify(session));
+    await AsyncStorage.setItem(SESSION_PREFIX + scope(email) + "." + session.id, JSON.stringify(session));
   } catch {
     // A full or unreadable store only costs the offline copy, never the reply.
   }
 }
 
 /** The home screen's recent list, last time the runtime answered it. */
-export async function readCachedSessions(): Promise<SessionSummary[] | null> {
+export async function readCachedSessions(email: string): Promise<SessionSummary[] | null> {
   try {
-    const raw = await AsyncStorage.getItem(SESSIONS_KEY);
+    const raw = await AsyncStorage.getItem(SESSIONS_PREFIX + scope(email));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SessionSummary[];
     return Array.isArray(parsed) ? parsed : null;
@@ -48,19 +47,24 @@ export async function readCachedSessions(): Promise<SessionSummary[] | null> {
   }
 }
 
-export async function writeCachedSessions(sessions: SessionSummary[]): Promise<void> {
+export async function writeCachedSessions(email: string, sessions: SessionSummary[]): Promise<void> {
   try {
-    await AsyncStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions));
+    await AsyncStorage.setItem(SESSIONS_PREFIX + scope(email), JSON.stringify(sessions));
   } catch {
     // Same as above: the cache is a convenience, not a record.
   }
 }
 
-/** Sign-out drops every cached transcript: the next user starts clean. */
+/** Sign-out drops this account's cache (and any pre-scoping legacy keys). */
 export async function clearCache(): Promise<void> {
   try {
     const keys = await AsyncStorage.getAllKeys();
-    const cached = keys.filter((key) => key.startsWith(SESSION_PREFIX) || key === SESSIONS_KEY);
+    const cached = keys.filter(
+      (key) =>
+        key.startsWith(SESSION_PREFIX) ||
+        key.startsWith(SESSIONS_PREFIX) ||
+        key === "blud.cache.sessions"
+    );
     if (cached.length > 0) await Promise.all(cached.map((key) => AsyncStorage.removeItem(key)));
   } catch {
     // Nothing to clear is fine.

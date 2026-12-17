@@ -1,19 +1,31 @@
 /**
- * Settings: appearance, the signed-in account and the app version.
- *
- * The runtime is built into the app, so there is nothing to point at or
- * configure here.
+ * Settings: account lifecycle, sharing, connections, the on-device
+ * model, the runtime URL (self-hosting), and appearance.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Alert, Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as WebBrowser from "expo-web-browser";
 
 import appConfig from "../../app.json";
 import { Icon, type IconName } from "../components/Icon";
-import { useRuntime } from "../lib/runtime";
+import { baseUrlProblem } from "../lib/client";
+import { describeError, formatError } from "../lib/errors";
+import { getSupabaseGoogleToken, GoogleSignInCancelled } from "../lib/google";
+import {
+  cancelLocalReply,
+  deleteLocalModel,
+  ensureLocalContext,
+  giveModelConsent,
+  LOCAL_MODEL,
+  modelDownloaded,
+  onLocalPhase,
+  type LocalPhase
+} from "../lib/localLlama";
+import { exportLocalSessions } from "../lib/localSessions";
+import { defaultBaseUrl, useRuntime } from "../lib/runtime";
 import { layout, radii, spacing, typography } from "../theme/tokens";
 import { useTheme, type ThemeMode } from "../theme/theme";
 
@@ -30,11 +42,12 @@ export interface SettingsScreenProps {
 export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const { palette, mode, setMode } = useTheme();
   const insets = useSafeAreaInsets();
-  const { client, session, signOut } = useRuntime();
+  const { client, session, signOut, config, allowInsecureHttp, save } = useRuntime();
 
   const version = (appConfig.expo as { version?: string }).version ?? "";
 
-  const [sharing, setSharing] = useState(true);
+  const [sharing, setSharing] = useState(false);
+  const [sharingNotice, setSharingNotice] = useState(false);
   const [sharingBusy, setSharingBusy] = useState(false);
 
     // GitHub connection: OAuth device flow (authorize on github.com, no token to paste).
@@ -43,6 +56,16 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
     const [ghError, setGhError] = useState("");
     const [ghDevice, setGhDevice] = useState<{ userCode: string; verificationUri: string; flowId: string } | null>(null);
     const ghPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [account, setAccount] = useState<{ hasPassword: boolean; googleLinked: boolean } | null>(null);
+  const [accountSessions, setAccountSessions] = useState<{ id: string; createdAt: string; current: boolean }[]>([]);
+  const [notice, setNotice] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [modelPhase, setModelPhase] = useState<LocalPhase>({ phase: "idle" });
+  const [runtimeUrl, setRuntimeUrl] = useState(config.baseUrl);
+  const [allowHttp, setAllowHttp] = useState(allowInsecureHttp);
 
   const loadConnection = useCallback(async () => {
     if (!client) return;
@@ -126,9 +149,12 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
     let cancelled = false;
     if (!client) return;
     client
-      .getSharing()
-      .then((on) => {
-        if (!cancelled) setSharing(on);
+      .getSharingState()
+      .then((state) => {
+        if (!cancelled) {
+          setSharing(state.sharing);
+          setSharingNotice(state.noticeRequired);
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -136,20 +162,71 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
     };
   }, [client]);
 
-  const onSharing = useCallback(
+  const applySharing = useCallback(
     async (on: boolean) => {
       if (!client) return;
       setSharingBusy(true);
       try {
-        setSharing(await client.setSharing(on));
-      } catch {
-        // Leave the switch as it was when the runtime refused.
+        const state = await client.setSharingState(on);
+        setSharing(state.sharing);
+        setSharingNotice(false);
+        if (!on && state.deletedShares) {
+          setNotice("Sharing off. " + state.deletedShares + " previously shared turn(s) were deleted.");
+        }
+      } catch (error) {
+        setNotice(formatError(describeError(error)));
       } finally {
         setSharingBusy(false);
       }
     },
     [client]
   );
+
+  const onSharing = useCallback(
+    (on: boolean) => {
+      if (!on) {
+        Alert.alert(
+          "Turn sharing off?",
+          "Your previously shared web chats will be deleted from the training dataset.",
+          [
+            { text: "Cancel", style: "cancel" },
+            { text: "Turn off and delete", style: "destructive", onPress: () => void applySharing(false) }
+          ]
+        );
+        return;
+      }
+      void applySharing(true);
+    },
+    [applySharing]
+  );
+
+  const loadAccount = useCallback(async () => {
+    if (!client) return;
+    try {
+      const [details, sessions] = await Promise.all([client.getAccount(), client.listAccountSessions()]);
+      setAccount({ hasPassword: details.hasPassword, googleLinked: details.googleLinked });
+      setAccountSessions(sessions);
+    } catch {
+      // Offline: lifecycle actions will report their own errors.
+    }
+  }, [client]);
+
+  useEffect(() => {
+    void loadAccount();
+    return onLocalPhase(setModelPhase);
+  }, [loadAccount]);
+
+  const run = useCallback(async (action: () => Promise<string>) => {
+    setBusy(true);
+    setNotice("");
+    try {
+      setNotice(await action());
+    } catch (error) {
+      setNotice(formatError(describeError(error)));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
 
   return (
     <View style={[styles.root, { backgroundColor: palette.surface, paddingTop: insets.top }]}>
@@ -179,14 +256,34 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                 {session.email}
               </Text>
             </View>
+            {sharingNotice ? (
+              <View style={[styles.accountRow, { backgroundColor: palette.surfaceRaised, borderColor: palette.accent, marginTop: spacing.sm }]}>
+                <Text style={[typography.caption, { color: palette.onSurface }]}>
+                  Heads-up: chat sharing was on by default when your account was created, and it is still on
+                  for web chats. New accounts start with it off. You can turn it off below — that also
+                  deletes your previously shared turns.
+                </Text>
+                <Pressable
+                  onPress={() => {
+                    setSharingNotice(false);
+                    void client?.dismissSharingNotice().catch(() => undefined);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Dismiss sharing notice"
+                >
+                  <Text style={[typography.body, { color: palette.accent }]}>Got it</Text>
+                </Pressable>
+              </View>
+            ) : null}
             <View style={[styles.switchRow, { borderColor: palette.border }]}>
               <View style={styles.switchText}>
                 <Text style={[typography.body, { color: palette.onSurface }]}>
-                  Share my chats to help improve blud
+                  Share my web chats to help improve blud
                 </Text>
                 <Text style={[typography.caption, styles.switchHint, { color: palette.onSurfaceMuted }]}>
-                  On by default. Your prompt and blud's answer are added to a training dataset that
-                  makes blud better. Turn it off any time.
+                  Off unless you turn it on. This only affects chats on the web/server — chats in this app
+                  run on your phone and are never shared. When on, your prompt and blud's answer from web
+                  chats are added to a training dataset. Turning it off deletes your previously shared turns.
                 </Text>
               </View>
               <Switch
@@ -219,8 +316,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                   <Text style={[typography.body, { color: palette.onSurface }]}>GitHub</Text>
                   <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
                     {ghLogin
-                      ? "@" + ghLogin + " connected — blud can act on repos, issues and pull requests."
-                      : "Not connected"}
+                      ? "@" + ghLogin + " connected — blud can act on repos, issues and pull requests in web/server chats. Chats in this app run on your phone and cannot use GitHub."
+                      : "Not connected. GitHub is used by web/server chats; chats in this app run on your phone and cannot use it."}
                   </Text>
                 </View>
                 {ghLogin ? (
@@ -265,6 +362,290 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                   )}
               {ghError.length > 0 ? (
                 <Text style={[typography.caption, styles.connError, { color: palette.accent }]}>{ghError}</Text>
+              ) : null}
+            </View>
+
+            <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>
+              ACCOUNT &amp; DATA
+            </Text>
+            <View style={[styles.connBox, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}>
+              {notice.length > 0 ? (
+                <Text style={[typography.caption, { color: palette.onSurface }]}>{notice}</Text>
+              ) : null}
+              {account?.hasPassword ? (
+                <>
+                  <Text style={[typography.body, { color: palette.onSurface }]}>Change password</Text>
+                  <TextInput
+                    value={currentPassword}
+                    onChangeText={setCurrentPassword}
+                    placeholder="Current password"
+                    placeholderTextColor={palette.onSurfaceMuted}
+                    secureTextEntry
+                    autoComplete="current-password"
+                    accessibilityLabel="Current password"
+                    style={[styles.tokenInput, { color: palette.onSurface, borderColor: palette.border }]}
+                  />
+                  <TextInput
+                    value={newPassword}
+                    onChangeText={setNewPassword}
+                    placeholder="New password (8+ characters)"
+                    placeholderTextColor={palette.onSurfaceMuted}
+                    secureTextEntry
+                    autoComplete="new-password"
+                    accessibilityLabel="New password"
+                    style={[styles.tokenInput, { color: palette.onSurface, borderColor: palette.border }]}
+                  />
+                  <Pressable
+                    disabled={busy || !client}
+                    accessibilityRole="button"
+                    accessibilityLabel="Change password"
+                    onPress={() =>
+                      void run(async () => {
+                        await client?.changePassword(currentPassword, newPassword);
+                        setCurrentPassword("");
+                        setNewPassword("");
+                        await loadAccount();
+                        return "Password changed. Other sessions were signed out.";
+                      })
+                    }
+                  >
+                    <Text style={[typography.body, { color: palette.accent }]}>Change password</Text>
+                  </Pressable>
+                </>
+              ) : (
+                <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                  This account signs in with Google and has no password. Use “Forgot password” on the
+                  sign-in screen to set one.
+                </Text>
+              )}
+              <Text style={[typography.body, { color: palette.onSurface }]}>Signed-in sessions</Text>
+              {accountSessions.map((entry) => (
+                <View key={entry.id} style={styles.connectRow}>
+                  <Text style={[typography.caption, styles.deviceHint, { color: palette.onSurfaceMuted }]}>
+                    {new Date(entry.createdAt).toLocaleDateString() + (entry.current ? " · this device" : "")}
+                  </Text>
+                  {entry.current ? null : (
+                    <Pressable
+                      disabled={busy || !client}
+                      accessibilityRole="button"
+                      accessibilityLabel="Revoke session"
+                      onPress={() =>
+                        void run(async () => {
+                          await client?.revokeAccountSession(entry.id);
+                          await loadAccount();
+                          return "Session revoked.";
+                        })
+                      }
+                    >
+                      <Text style={[typography.body, { color: palette.accent }]}>Revoke</Text>
+                    </Pressable>
+                  )}
+                </View>
+              ))}
+              <Pressable
+                disabled={busy || !client}
+                accessibilityRole="button"
+                accessibilityLabel="Sign out all other sessions"
+                onPress={() =>
+                  void run(async () => {
+                    await client?.revokeAllAccountSessions(true);
+                    await loadAccount();
+                    return "All other sessions were signed out.";
+                  })
+                }
+              >
+                <Text style={[typography.body, { color: palette.accent }]}>Sign out all other sessions</Text>
+              </Pressable>
+              <Pressable
+                disabled={busy || !client || !session}
+                accessibilityRole="button"
+                accessibilityLabel="Export my data"
+                onPress={() =>
+                  void run(async () => {
+                    const server = (await client?.exportAccount()) ?? {};
+                    const local = session ? await exportLocalSessions(session.email) : [];
+                    const payload = JSON.stringify({ server, localSessions: local }, null, 2);
+                    await Share.share({ title: "blud data export", message: payload });
+                    return "Export ready — it includes your server data and this phone's transcripts.";
+                  })
+                }
+              >
+                <Text style={[typography.body, { color: palette.accent }]}>Export my data (JSON)</Text>
+              </Pressable>
+              <Text style={[typography.body, { color: palette.onSurface }]}>Delete account</Text>
+              <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                Deletes your account, server chats, memories, jobs, GitHub connection, workspace, shared
+                training turns, and this phone's transcripts. This cannot be undone.
+              </Text>
+              {account?.hasPassword ? (
+                <TextInput
+                  value={deletePassword}
+                  onChangeText={setDeletePassword}
+                  placeholder="Password"
+                  placeholderTextColor={palette.onSurfaceMuted}
+                  secureTextEntry
+                  autoComplete="current-password"
+                  accessibilityLabel="Password to confirm account deletion"
+                  style={[styles.tokenInput, { color: palette.onSurface, borderColor: palette.border }]}
+                />
+              ) : null}
+              <Pressable
+                disabled={busy || !client}
+                accessibilityRole="button"
+                accessibilityLabel="Delete account"
+                onPress={() =>
+                  Alert.alert("Delete your account?", "Everything listed above is deleted permanently.", [
+                    { text: "Cancel", style: "cancel" },
+                    {
+                      text: "Delete account",
+                      style: "destructive",
+                      onPress: () =>
+                        void run(async () => {
+                          if (account?.hasPassword) {
+                            await client?.deleteAccount({ password: deletePassword });
+                          } else {
+                            try {
+                              const token = await getSupabaseGoogleToken();
+                              await client?.deleteAccount({ googleAccessToken: token });
+                            } catch (error) {
+                              if (error instanceof GoogleSignInCancelled) return "Deletion cancelled.";
+                              throw error;
+                            }
+                          }
+                          await signOut();
+                          return "Account deleted.";
+                        })
+                    }
+                  ])
+                }
+              >
+                <Text style={[typography.body, { color: palette.accent }]}>Delete account…</Text>
+              </Pressable>
+            </View>
+
+            <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>
+              ON-DEVICE MODEL
+            </Text>
+            <View style={[styles.connBox, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}>
+              <Text style={[typography.body, { color: palette.onSurface }]}>{LOCAL_MODEL.name}</Text>
+              <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                {modelDownloaded()
+                  ? "Downloaded (" + String(Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10) + " GB). Replies run on this phone."
+                  : modelPhase.phase === "downloading"
+                    ? "Downloading… " +
+                      String(Math.min(100, Math.round((modelPhase.progress.bytesWritten / LOCAL_MODEL.expectedBytes) * 100))) +
+                      "%"
+                    : "Not downloaded. One-time download of about " +
+                      String(Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10) +
+                      " GB from Hugging Face — use Wi-Fi."}
+              </Text>
+              {modelPhase.phase === "downloading" || modelPhase.phase === "loading" ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel model download"
+                  onPress={() => cancelLocalReply()}
+                >
+                  <Text style={[typography.body, { color: palette.accent }]}>Cancel</Text>
+                </Pressable>
+              ) : modelDownloaded() ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete downloaded model"
+                  onPress={() =>
+                    Alert.alert("Delete the model?", "Replies will need the download again.", [
+                      { text: "Cancel", style: "cancel" },
+                      {
+                        text: "Delete",
+                        style: "destructive",
+                        onPress: () => void deleteLocalModel().then(() => setNotice("Model deleted."))
+                      }
+                    ])
+                  }
+                >
+                  <Text style={[typography.body, { color: palette.accent }]}>Delete model</Text>
+                </Pressable>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Download model"
+                  onPress={() =>
+                    void run(async () => {
+                      await giveModelConsent();
+                      await ensureLocalContext();
+                      return "Model downloaded and ready.";
+                    })
+                  }
+                >
+                  <Text style={[typography.body, { color: palette.accent }]}>Download model</Text>
+                </Pressable>
+              )}
+            </View>
+
+            <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>
+              SERVER
+            </Text>
+            <View style={[styles.connBox, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}>
+              <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                Runtime URL for accounts and web chats. Point it at your own self-hosted runtime if you run
+                one. Changing it signs you out first, so your token is never sent to a different server.
+              </Text>
+              <TextInput
+                value={runtimeUrl}
+                onChangeText={setRuntimeUrl}
+                placeholder="https://your-runtime.example"
+                placeholderTextColor={palette.onSurfaceMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                accessibilityLabel="Runtime URL"
+                style={[styles.tokenInput, { color: palette.onSurface, borderColor: palette.border }]}
+              />
+              <View style={styles.connectRow}>
+                <Text style={[typography.caption, styles.deviceHint, { color: palette.onSurfaceMuted }]}>
+                  Allow plain http (local development only)
+                </Text>
+                <Switch
+                  value={allowHttp}
+                  onValueChange={setAllowHttp}
+                  accessibilityLabel="Allow plain http runtime"
+                  trackColor={{ true: palette.accent, false: palette.surfaceInset }}
+                  thumbColor={palette.onSurface}
+                />
+              </View>
+              <Pressable
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="Save runtime URL"
+                onPress={() =>
+                  void run(async () => {
+                    const next = runtimeUrl.trim().replace(/\/+$/, "");
+                    const problem = baseUrlProblem(next, allowHttp);
+                    if (problem) return problem;
+                    if (next !== config.baseUrl) await signOut();
+                    await save({ baseUrl: next }, allowHttp);
+                    return "Runtime URL saved.";
+                  })
+                }
+              >
+                <Text style={[typography.body, { color: palette.accent }]}>Save server</Text>
+              </Pressable>
+              {defaultBaseUrl.length > 0 && config.baseUrl !== defaultBaseUrl ? (
+                <Pressable
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel="Reset to default server"
+                  onPress={() =>
+                    void run(async () => {
+                      await signOut();
+                      await save({ baseUrl: defaultBaseUrl }, false);
+                      setRuntimeUrl(defaultBaseUrl);
+                      setAllowHttp(false);
+                      return "Back on the default server. Sign in again.";
+                    })
+                  }
+                >
+                  <Text style={[typography.body, { color: palette.accent }]}>Reset to default server</Text>
+                </Pressable>
               ) : null}
             </View>
 

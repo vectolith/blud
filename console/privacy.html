@@ -26,26 +26,29 @@ code { background: var(--raised); border: 1px solid var(--border); border-radius
 <main>
 <h1>blud privacy</h1>
 <p class="sub">What the blud app keeps, and where anything goes.</p>
-
-<p>Blud has two halves: the app (phone app and web console) is the client, and the runtime is the server the operator runs. This page is about the client.</p>
-
-<h2>What the client stores on the device</h2>
-<p>Settings in the app's own storage, unencrypted: the appearance choice (system, light or dark). It is not a secret.</p>
-<p>The sign-in session, in the platform's secure store (iOS Keychain, Android Keystore) on the phone, or in the browser's localStorage on the web: the runtime's session token and the account email. It is not written to plain app storage.</p>
-<p>Conversation history is kept on the device as a local copy for offline reading. The client lists your sessions from the runtime and reads a session's messages from the runtime when you open it; the recent sessions list and each conversation you open are also cached on the device (app storage on the phone, localStorage in the browser), so saved conversations open without a connection. This copy is overwritten whenever the runtime answers and is deleted when you sign out. The runtime is where transcripts live, under the operator's own storage and retention.</p>
-
+<p>Blud has two clients — the <strong>phone app</strong> (<code>apps/blud-mobile</code>) and the **web console<strong> — and a </strong>runtime**: the server the operator runs. They handle your conversations differently, so this page is split by client. Nothing here is aspirational; each claim matches the code in this repository.</p>
+<h2>Phone app</h2>
+<p><strong>Replies run on your phone.</strong> The app downloads a model (Qwen3-1.7B Q6_K, about 1.4 GB) from Hugging Face — only after you tap download and agree to the size — pinned to an immutable Hugging Face revision, and generates replies on the device. Hugging Face sees that download request (your IP address and the file requested), the way any file download works. The model can be deleted in Settings.</p>
+<p><strong>Transcripts stay on your phone.</strong> Conversations in the app are stored in the app&#x27;s private storage, keyed to your account. They are never sent to the server: the server is used for your account, and a server session is registered in the background only to associate the conversation with your account (an empty session record — no message content). A conversation that only exists on the server (for example a web chat) is downloaded to the phone once when you open it and kept locally from then on.</p>
+<p><strong>Sign-out deletes local data.</strong> Signing out revokes your session token on the server (best effort, if you&#x27;re online) and deletes the token, the cached session list, and your on-device transcripts and conversation index from the phone. The next account on the device inherits nothing. If your session simply expires, the token is dropped but the account-keyed transcripts stay for when you sign back in.</p>
+<p><strong>What the app stores:</strong> the session token and account email in the iOS Keychain / Android Keystore; transcripts, the conversation index, a cached server session list, appearance and server-URL settings in app storage (unencrypted); the downloaded model in the app&#x27;s documents directory.</p>
+<p><strong>What leaves the phone:</strong> requests to the runtime you signed in to (sign-in, session list, account settings, GitHub connection management, data export, account deletion); the one-time model download from Hugging Face; Google sign-in through Supabase (below); and GitHub&#x27;s device-flow authorization page in your browser (below). The app has no analytics, no crash reporting, no advertising SDK, and does not phone home to the project.</p>
+<h2>Web console</h2>
+<p><strong>Replies run on the server.</strong> Web chats are sent to the runtime, which generates the reply with its configured model provider and stores the transcript on the server under your account. The browser also keeps an account-keyed local copy of the session list and transcripts you open, so they open offline; signing out deletes that copy and revokes the token. The token itself is kept in the browser&#x27;s localStorage.</p>
 <h2>Signing in</h2>
-<p>The account is an email and a password, held by the runtime you signed in to. New accounts confirm a six-digit code mailed to the address before a session is issued. The password is never stored on the device; only the session token is. Signing out revokes the token on the runtime and deletes it from the device.</p>
-
-<h2>What leaves the device</h2>
-<p>Only the requests you make to the runtime you signed in to: signing in, listing sessions, sending a message and reading its streamed reply. The app has no analytics, no crash reporting, no advertising SDK and no third-party network calls of its own. It does not phone home to the project.</p>
-<p>Transport: https is used as it comes, with the platform's normal certificate handling. Plain http is refused on iOS unless "Allow plain http" is switched on in Settings.</p>
-
-<h2>Sharing your chats to help improve blud</h2>
-<p><strong>On by default, and turned off in Settings.</strong> Settings has a "Share my chats to help improve blud" switch. It is on unless you turn it off. While it is on, the runtime adds each prompt and blud's answer from your conversations to a training dataset. Turning it off stops it immediately. Shared turns carry only the prompt, the answer, a random id and a time: no account id, email address or other account details. They are kept by the runtime in <code>data/training/shares.jsonl</code>.</p>
-
-<h2>What the runtime does with the rest</h2>
-<p>That is the runtime operator's policy, not the client's. If you are not the operator, ask them: their server holds the accounts, the conversations, the skills and whatever model provider they configured.</p>
+<p>Email and password accounts live on the runtime. New accounts confirm a six-digit code mailed to the address. Passwords are hashed (scrypt) on the server and never stored on your device. Password reset works by emailed code and signs out every session. You can change your password, list and revoke sessions, export your server data as JSON, and delete your account from Settings in either client.</p>
+<p><strong>Google sign-in</strong> goes through Supabase Auth: you authorize with Google in your browser, Supabase returns an access token to the client, and the client hands it to the runtime, which verifies it and issues its own session token. Google and Supabase see the sign-in; the runtime stores your email and Google subject id to recognize the account.</p>
+<p><strong>GitHub connection</strong> (optional, for web/server chats — phone chats cannot use it) uses GitHub&#x27;s device flow: you approve a code on github.com, and the runtime stores the resulting GitHub token server-side in its connections database. Disconnecting deletes it. The token is never sent to your device and is excluded from data exports.</p>
+<h2>Sharing chats to help improve blud</h2>
+<p><strong>Opt-in, off by default for new accounts.</strong> The Settings switch affects <strong>web/server chats only</strong> — phone chats never leave the phone and are never shared. While it is on, the runtime appends each web prompt and blud&#x27;s answer to a training dataset (<code>data/training/shares.jsonl</code> on the operator&#x27;s server).</p>
+<p>Accounts created before this change had sharing on by default; those accounts keep their existing setting and see a one-time notice in Settings explaining it.</p>
+<p>Each shared turn stores the prompt, the answer, a random id, a time, and your account id — the account id exists only so your shared turns can be found and deleted; it is excluded from the training export (<code>scripts/training-export.mjs</code> emits only the prompt and answer), and your email is never stored with a shared turn. Turning sharing off deletes your previously shared turns. Deleting your account deletes them too. Shared turns recorded before account ids were stored cannot be attributed to an account, so they cannot be deleted by opt-out or account deletion; the operator can remove them from the file manually.</p>
+<h2>Retention and deletion</h2>
+<p>Server transcripts, memories, jobs, workspace files, connections, and shared turns are kept until you delete them or delete your account; there is no automatic expiry. Deleting your account (password or Google confirmation required) removes the account, all session tokens, server chats, memories, jobs, the GitHub connection, your workspace directory, and your attributable shared turns, and the client clears its local copy. Phone transcripts are deleted by signing out, deleting the conversation, or deleting the account from the app.</p>
+<h2>What the runtime operator controls</h2>
+<p>If you are not the operator, their server holds the accounts, web conversations, and whatever model provider they configured; ask them about backups and logs. Self-hosters can point the phone app at their own runtime in Settings → Server.</p>
+<h2>App Store privacy URL</h2>
+<p>The runtime serves this policy at <code>/privacy.html</code> (from <code>console/privacy.html</code>, the same words as this file). Point App Store Connect&#x27;s privacy URL and Google Play&#x27;s privacy policy link at <code>https://&lt;your-runtime&gt;/privacy.html</code> before submitting the app.</p>
 </main>
 </body>
 </html>

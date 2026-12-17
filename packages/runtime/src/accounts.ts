@@ -30,6 +30,22 @@ export type StartVerificationResult =
   | { ok: true; code: string }
   | { ok: false; reason: "unknown" | "verified" | "cooldown" };
 
+export interface AccountDetails extends Account {
+  hasPassword: boolean;
+  googleLinked: boolean;
+  sharing: boolean;
+  /** True when sharing is on from the old default-on era and the user has not seen the notice. */
+  sharingNoticeRequired: boolean;
+}
+
+export interface AccountSessionInfo {
+  /** Short opaque id (prefix of the token hash); never the token itself. */
+  id: string;
+  createdAt: string;
+  expiresAt: string;
+  current: boolean;
+}
+
 interface AccountRow {
   id: string;
   email: string;
@@ -119,7 +135,8 @@ export class Accounts {
         "password_hash TEXT NOT NULL, created_at TEXT NOT NULL, " +
         "email_verified INTEGER NOT NULL DEFAULT 0, verify_code_hash TEXT, " +
         "verify_expires_at TEXT, verify_sent_at TEXT, " +
-        "sharing INTEGER NOT NULL DEFAULT 1, google_sub TEXT);" +
+        "sharing INTEGER NOT NULL DEFAULT 0, sharing_notice_seen INTEGER NOT NULL DEFAULT 1, google_sub TEXT, " +
+        "reset_code_hash TEXT, reset_expires_at TEXT, reset_sent_at TEXT);" +
         "CREATE TABLE IF NOT EXISTS sessions (" +
         "token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL, " +
         "created_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT)"
@@ -133,7 +150,14 @@ export class Accounts {
     if (!columns.has("verify_code_hash")) added.push("verify_code_hash TEXT");
     if (!columns.has("verify_expires_at")) added.push("verify_expires_at TEXT");
     if (!columns.has("verify_sent_at")) added.push("verify_sent_at TEXT");
-    if (!columns.has("sharing")) added.push("sharing INTEGER NOT NULL DEFAULT 1");
+    // Sharing is opt-in: accounts created before the column existed never
+    // chose to share, so they start off. Existing rows that already have a
+    // value keep it exactly — the default change must not flip anyone.
+    if (!columns.has("sharing")) added.push("sharing INTEGER NOT NULL DEFAULT 0");
+    if (!columns.has("sharing_notice_seen")) added.push("sharing_notice_seen INTEGER NOT NULL DEFAULT 0");
+    if (!columns.has("reset_code_hash")) added.push("reset_code_hash TEXT");
+    if (!columns.has("reset_expires_at")) added.push("reset_expires_at TEXT");
+    if (!columns.has("reset_sent_at")) added.push("reset_sent_at TEXT");
     if (!columns.has("google_sub")) added.push("google_sub TEXT");
     for (const definition of added) {
         this.db.exec("ALTER TABLE accounts ADD COLUMN " + definition);
@@ -142,6 +166,11 @@ export class Accounts {
     this.db.exec(
       "CREATE UNIQUE INDEX IF NOT EXISTS accounts_google_sub ON accounts(google_sub) WHERE google_sub IS NOT NULL"
     );
+      // Only accounts whose sharing is actually on need the one-time
+      // "this used to be on by default" notice.
+      if (added.some((definition) => definition.startsWith("sharing_notice_seen"))) {
+        this.db.exec("UPDATE accounts SET sharing_notice_seen = 1 WHERE sharing = 0");
+      }
       // Accounts that existed before email verification was introduced are trusted.
       if (added.some((definition) => definition.startsWith("email_verified"))) {
         this.db.exec("UPDATE accounts SET email_verified = 1");
@@ -156,7 +185,7 @@ export class Accounts {
     try {
       this.db
         .prepare(
-          "INSERT INTO accounts (id, email, password_hash, created_at, email_verified) VALUES (?, ?, ?, ?, 0)"
+          "INSERT INTO accounts (id, email, password_hash, created_at, email_verified, sharing, sharing_notice_seen) VALUES (?, ?, ?, ?, 0, 0, 1)"
         )
         .run(id, email, hashPassword(password), new Date().toISOString());
     } catch {
@@ -260,7 +289,7 @@ export class Accounts {
     const id = randomBytes(16).toString("hex");
     this.db
       .prepare(
-        "INSERT INTO accounts (id, email, password_hash, created_at, email_verified, google_sub) VALUES (?, ?, ?, ?, 1, ?)"
+        "INSERT INTO accounts (id, email, password_hash, created_at, email_verified, google_sub, sharing, sharing_notice_seen) VALUES (?, ?, ?, ?, 1, ?, 0, 1)"
       )
       .run(id, normalised, "!google", new Date().toISOString(), boundSub);
     return this.createSession({ id, email: normalised });
@@ -300,7 +329,7 @@ export class Accounts {
       .run(new Date().toISOString(), sha256(token));
   }
 
-  /** Whether this account shares its chats to help train blud. On unless the account turns it off. */
+  /** Whether this account shares its chats to help train blud. Opt-in: off unless turned on. */
   sharingEnabled(accountId: string): boolean {
     const row = this.db.prepare("SELECT sharing FROM accounts WHERE id = ?").get(accountId) as
       | { sharing: number }
@@ -308,9 +337,164 @@ export class Accounts {
     return row?.sharing === 1;
   }
 
-  /** Turn chat sharing on or off for this account. */
+  /** Turn chat sharing on or off. Either choice counts as having seen the notice. */
   setSharing(accountId: string, on: boolean): void {
-    this.db.prepare("UPDATE accounts SET sharing = ? WHERE id = ?").run(on ? 1 : 0, accountId);
+    this.db
+      .prepare("UPDATE accounts SET sharing = ?, sharing_notice_seen = 1 WHERE id = ?")
+      .run(on ? 1 : 0, accountId);
+  }
+
+  sharingNoticeRequired(accountId: string): boolean {
+    const row = this.db
+      .prepare("SELECT sharing, sharing_notice_seen FROM accounts WHERE id = ?")
+      .get(accountId) as { sharing: number; sharing_notice_seen: number } | undefined;
+    return row?.sharing === 1 && row.sharing_notice_seen === 0;
+  }
+
+  markSharingNoticeSeen(accountId: string): void {
+    this.db.prepare("UPDATE accounts SET sharing_notice_seen = 1 WHERE id = ?").run(accountId);
+  }
+
+  details(accountId: string): AccountDetails | null {
+    const row = this.db
+      .prepare(
+        "SELECT id, email, password_hash, google_sub, sharing, sharing_notice_seen FROM accounts WHERE id = ?"
+      )
+      .get(accountId) as
+      | { id: string; email: string; password_hash: string; google_sub: string | null; sharing: number; sharing_notice_seen: number }
+      | undefined;
+    if (!row) return null;
+    return {
+      id: row.id,
+      email: row.email,
+      hasPassword: row.password_hash.includes(":"),
+      googleLinked: row.google_sub !== null,
+      sharing: row.sharing === 1,
+      sharingNoticeRequired: row.sharing === 1 && row.sharing_notice_seen === 0
+    };
+  }
+
+  /** Password check for re-authentication (change/delete). Google-only accounts have none. */
+  checkPassword(accountId: string, password: string): boolean {
+    const row = this.db.prepare("SELECT password_hash FROM accounts WHERE id = ?").get(accountId) as
+      | { password_hash: string }
+      | undefined;
+    if (!row || !row.password_hash.includes(":")) {
+      verifyPassword(password, DUMMY_PASSWORD_HASH);
+      return false;
+    }
+    return verifyPassword(password, row.password_hash);
+  }
+
+  /**
+   * Start a password reset. Returns the code to mail, or null when no mail
+   * should be sent (unknown email or cooldown) — the HTTP layer answers
+   * identically either way so the endpoint cannot enumerate accounts.
+   * Works for Google-only accounts too: resetting adds a password login.
+   * The code also proves mailbox ownership, so a successful reset marks
+   * the account verified.
+   */
+  startPasswordReset(email: string): string | null {
+    const row = this.db
+      .prepare("SELECT id, reset_sent_at FROM accounts WHERE email = ?")
+      .get(email) as { id: string; reset_sent_at: string | null } | undefined;
+    if (!row) return null;
+    if (row.reset_sent_at && Date.now() - Date.parse(row.reset_sent_at) < CODE_RESEND_COOLDOWN_MS) {
+      return null;
+    }
+    const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+    const now = new Date();
+    this.db
+      .prepare("UPDATE accounts SET reset_code_hash = ?, reset_expires_at = ?, reset_sent_at = ? WHERE id = ?")
+      .run(
+        codeHash(randomBytes(16).toString("hex"), email, code),
+        new Date(now.getTime() + CODE_TTL_MS).toISOString(),
+        now.toISOString(),
+        row.id
+      );
+    return code;
+  }
+
+  /**
+   * Confirm a reset code and set the new password. Every existing session
+   * is revoked — a reset is also the "someone may have my password" lever —
+   * and no new session is issued; the user signs in with the new password.
+   */
+  resetPassword(email: string, code: string, newPassword: string): boolean {
+    const row = this.db
+      .prepare("SELECT id, email, reset_code_hash, reset_expires_at FROM accounts WHERE email = ?")
+      .get(email) as
+      | { id: string; email: string; reset_code_hash: string | null; reset_expires_at: string | null }
+      | undefined;
+    if (!row || !row.reset_code_hash || !row.reset_expires_at) return false;
+    if (Date.parse(row.reset_expires_at) <= Date.now()) return false;
+    if (!codeMatches(row.reset_code_hash, row.email, code)) return false;
+    this.db
+      .prepare(
+        "UPDATE accounts SET password_hash = ?, email_verified = 1, reset_code_hash = NULL, " +
+          "reset_expires_at = NULL, reset_sent_at = NULL, verify_code_hash = NULL, " +
+          "verify_expires_at = NULL, verify_sent_at = NULL WHERE id = ?"
+      )
+      .run(hashPassword(newPassword), row.id);
+    this.revokeAllSessions(row.id);
+    return true;
+  }
+
+  /** Change password with the current one; other sessions are revoked, this one stays. */
+  changePassword(accountId: string, currentPassword: string, newPassword: string, keepToken: string): boolean {
+    if (!this.checkPassword(accountId, currentPassword)) return false;
+    this.db.prepare("UPDATE accounts SET password_hash = ? WHERE id = ?").run(hashPassword(newPassword), accountId);
+    this.revokeAllSessions(accountId, keepToken);
+    return true;
+  }
+
+  listSessions(accountId: string, currentToken: string): AccountSessionInfo[] {
+    const rows = this.db
+      .prepare(
+        "SELECT token_hash, created_at, expires_at FROM sessions WHERE account_id = ? AND revoked_at IS NULL ORDER BY created_at DESC"
+      )
+      .all(accountId) as unknown as { token_hash: string; created_at: string; expires_at: string }[];
+    const currentHash = currentToken ? sha256(currentToken) : "";
+    return rows
+      .filter((row) => Date.parse(row.expires_at) > Date.now())
+      .map((row) => ({
+        id: row.token_hash.slice(0, 12),
+        createdAt: row.created_at,
+        expiresAt: row.expires_at,
+        current: row.token_hash === currentHash
+      }));
+  }
+
+  /** Revoke one session by the short id listSessions returns. Scoped to the account. */
+  revokeSession(accountId: string, sessionId: string): boolean {
+    const rows = this.db
+      .prepare("SELECT token_hash FROM sessions WHERE account_id = ? AND revoked_at IS NULL")
+      .all(accountId) as unknown as { token_hash: string }[];
+    const match = rows.find((row) => row.token_hash.slice(0, 12) === sessionId);
+    if (!match) return false;
+    this.db
+      .prepare("UPDATE sessions SET revoked_at = ? WHERE token_hash = ?")
+      .run(new Date().toISOString(), match.token_hash);
+    return true;
+  }
+
+  revokeAllSessions(accountId: string, exceptToken?: string): void {
+    if (exceptToken) {
+      this.db
+        .prepare("UPDATE sessions SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL AND token_hash != ?")
+        .run(new Date().toISOString(), accountId, sha256(exceptToken));
+    } else {
+      this.db
+        .prepare("UPDATE sessions SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL")
+        .run(new Date().toISOString(), accountId);
+    }
+  }
+
+  /** Delete the account row and all its session tokens. Caller cascades the rest. */
+  deleteAccount(accountId: string): boolean {
+    this.db.prepare("DELETE FROM sessions WHERE account_id = ?").run(accountId);
+    const result = this.db.prepare("DELETE FROM accounts WHERE id = ?").run(accountId);
+    return Number(result.changes) > 0;
   }
 
   private createSession(account: Account): AuthSession {
