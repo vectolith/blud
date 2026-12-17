@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Agent, sanitizeHistory, type SessionRecord } from "@blud/core/agent.js";
 import { assertBootConfig, loadConfig } from "@blud/core/config.js";
 import {
+  ModelHttpError,
   normalizeCompletion,
   OpenAICompatibleModel,
   ScriptedModel,
@@ -481,6 +482,68 @@ test("provider context-overflow retries once at half budget", async () => {
     const secondChars = (requests[1]?.messages ?? []).reduce((s, m) => s + m.content.length, 0);
     assert.ok(secondChars < firstChars, "retry sent a smaller context");
     assert.ok(events.some((e) => e.type === "message" && e.message.content === "shrunk ok"));
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("Groq 413 ITPM rejection retries once compacted, second request smaller", async () => {
+  const groq413 = new ModelHttpError(
+    413,
+    '{"error":{"message":"Request too large for model `qwen/qwen3.8-27b` on input tokens per minute (ITPM): Limit 7000, Requested 7923","type":"tokens","code":"rate_limit_exceeded"}}',
+    null
+  );
+  const { provider, requests } = recordingProvider([groq413, { content: "shrunk ok", toolCalls: [] }]);
+  const h = await harness(provider, { env: { BLUD_MAX_CONTEXT_TOKENS: "3000" } });
+  try {
+    const session = await h.agent.createSession("api");
+    const stored = await h.agent.getSession(session.id);
+    assert.ok(stored);
+    stored.messages = Array.from({ length: 40 }, (_, i) => ({
+      role: "user" as const,
+      content: "m" + i + " " + "y".repeat(1500)
+    }));
+    await h.store.put("sessions", stored);
+    const events = await h.agent.run(session.id, "hi", () => undefined);
+    assert.equal(requests.length, 2);
+    const chars = (r: ModelRequest) => r.messages.reduce((sum, m) => sum + m.content.length, 0);
+    assert.ok(chars(requests[1] as ModelRequest) < chars(requests[0] as ModelRequest));
+    assert.ok(events.some((e) => e.type === "message" && e.message.content === "shrunk ok"));
+    assert.ok(!events.some((e) => e.type === "error"));
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("persistent 413 surfaces friendly error, not raw provider JSON", async () => {
+  const groq413 = () =>
+    new ModelHttpError(413, '{"error":{"code":"rate_limit_exceeded","message":"Request too large"}}', null);
+  const { provider, requests } = recordingProvider([groq413(), groq413()]);
+  const h = await harness(provider);
+  try {
+    const session = await h.agent.createSession("api");
+    const events = await h.agent.run(session.id, "hi", () => undefined);
+    assert.equal(requests.length, 2, "exactly one compacted retry");
+    const error = events.find((e) => e.type === "error");
+    assert.ok(error && error.type === "error");
+    assert.match(error.message, /too large for the free tier/);
+    assert.doesNotMatch(error.message, /rate_limit_exceeded|\{"error"/);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("429 with retry-after 0 retries compacted and succeeds", async () => {
+  const { provider, requests } = recordingProvider([
+    new ModelHttpError(429, '{"error":{"message":"rate limit"}}', "0"),
+    { content: "after wait ok", toolCalls: [] }
+  ]);
+  const h = await harness(provider);
+  try {
+    const session = await h.agent.createSession("api");
+    const events = await h.agent.run(session.id, "hi", () => undefined);
+    assert.equal(requests.length, 2);
+    assert.ok(events.some((e) => e.type === "message" && e.message.content === "after wait ok"));
   } finally {
     await h.cleanup();
   }

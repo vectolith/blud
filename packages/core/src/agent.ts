@@ -3,6 +3,7 @@ import type { Store } from "./store.js";
 import type { ToolContext, ToolRegistry } from "./tools.js";
 import {
   estimateTokens,
+  ModelHttpError,
   normalizeCompletion,
   type ChatMessage,
   type Completion,
@@ -65,9 +66,16 @@ export interface AgentDeps {
   skills: SkillRegistry;
   /** Optional process-wide token and cost totals. */
   meter?: CostMeter;
+  /** Operator log sink for provider error detail kept out of user replies. */
+  log?: (message: string) => void;
 }
 
 const TOOL_RESULT_CAP = 8000;
+/** Per-result cap scaled to the context budget: on a small free-tier
+ * budget one 8k-char result (~2k tokens) can blow the whole turn. */
+function toolResultCap(maxContextTokens: number): number {
+  return Math.max(1500, Math.min(TOOL_RESULT_CAP, maxContextTokens));
+}
 const SUMMARY_CAP_CHARS = 3000;
 
 /**
@@ -295,6 +303,15 @@ export function compactHistory(
   if (window.length > 0 && window[0]?.role === "tool") {
     window = sanitizeHistory(window);
   }
+  // A single newest message bigger than the whole window budget is
+  // still included above (dropping the user's actual message is
+  // worse); cap window contents so the sent context stays bounded.
+  if (historyTokens(window) > windowBudget && window.length > 0) {
+    const capChars = Math.max(500, Math.floor((windowBudget * 4) / window.length));
+    window = window.map((message) =>
+      message.content.length > capChars ? { ...message, content: cap(message.content, capChars) } : message
+    );
+  }
   const older = messages.slice(0, messages.length - window.length);
   if (older.length === 0) return window;
   return [{ role: "system", content: summarize(older) }, ...window];
@@ -302,6 +319,40 @@ export function compactHistory(
 
 const CONTEXT_OVERFLOW =
   /context.{0,30}(length|window|limit)|maximum context|too many tokens|token limit|prompt is too long|input is too long/i;
+
+/** Provider rejected the request as too large (Groq free ITPM 413 etc). */
+function isTooLarge(error: unknown, message: string): boolean {
+  if (error instanceof ModelHttpError && error.status === 413) return true;
+  return (
+    CONTEXT_OVERFLOW.test(message) ||
+    /request too large|rate_limit_exceeded|tokens per minute|input tokens per minute/i.test(message)
+  );
+}
+
+function isRateLimited(error: unknown, message: string): boolean {
+  if (error instanceof ModelHttpError) return error.status === 429;
+  return /\b429\b|rate.?limit/i.test(message) && !isTooLarge(error, message);
+}
+
+/** User-facing text for provider size/rate rejections; detail stays in logs. */
+export function friendlyModelError(error: unknown): string | undefined {
+  const message = error instanceof Error ? error.message : String(error);
+  if (isTooLarge(error, message)) {
+    return "The model provider rejected that request as too large for the free tier — try a shorter message or start a new chat.";
+  }
+  if (isRateLimited(error, message)) {
+    return "The model provider's free-tier rate limit was hit — wait a minute and try again.";
+  }
+  return undefined;
+}
+
+function retryAfterMs(error: unknown): number {
+  if (!(error instanceof ModelHttpError) || !error.retryAfter) return 0;
+  const seconds = Number.parseFloat(error.retryAfter);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1000, 20000);
+  const when = Date.parse(error.retryAfter);
+  return Number.isNaN(when) ? 0 : Math.min(Math.max(when - Date.now(), 0), 20000);
+}
 
 export class Agent {
   private readonly deps: AgentDeps;
@@ -498,7 +549,10 @@ export class Agent {
     const history = compactHistory(sanitizeHistory(session.messages), {
       tokenBudget: tokenBudget ?? this.deps.config.agent.maxContextTokens,
       maxMessages: this.deps.config.agent.maxContextMessages,
-      systemTokens: estimateTokens(system)
+      // Tool schemas ride along with every request and are NOT in the
+      // system text; count them or the budget lies by their full size
+      // (this is what blew Groq's 7k ITPM at a nominal 6k budget).
+      systemTokens: estimateTokens(system) + estimateTokens(JSON.stringify(specs ?? []))
     });
     return [{ role: "system", content: system }, ...history];
   }
@@ -674,10 +728,29 @@ export class Agent {
           return await attempt();
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          // Provider says the prompt is too long: shrink the budget and
-          // retry once, unless text already reached the user.
-          if (!deltaEmitted && CONTEXT_OVERFLOW.test(message)) {
-            return attempt(Math.floor(this.deps.config.agent.maxContextTokens / 2));
+          // Too large (413/context overflow): a single oversized
+          // request will never pass a per-minute input cap, so retry
+          // ONCE at half budget (aggressive compaction), unless text
+          // already reached the user. 429: honour retry-after (cap
+          // 20s; the model client already retried transiently), then
+          // the same compacted retry.
+          if (!deltaEmitted && (isTooLarge(error, message) || isRateLimited(error, message))) {
+            this.deps.log?.("model size/rate rejection, retrying compacted: " + message);
+            const waitMs = isRateLimited(error, message) ? retryAfterMs(error) : 0;
+            if (waitMs > 0) {
+              await new Promise<void>((resolve, reject) => {
+                const timer = setTimeout(resolve, waitMs);
+                signal.addEventListener(
+                  "abort",
+                  () => {
+                    clearTimeout(timer);
+                    reject(new Error("aborted"));
+                  },
+                  { once: true }
+                );
+              });
+            }
+            return attempt(Math.max(1000, Math.floor(this.deps.config.agent.maxContextTokens / 2)));
           }
           throw error;
         }
@@ -806,12 +879,13 @@ export class Agent {
         steps
       );
     } catch (error) {
+      const rawMessage = error instanceof Error ? error.message : String(error);
+      const friendly = friendlyModelError(error);
+      if (friendly) this.deps.log?.("model request failed (user shown friendly error): " + rawMessage);
       const message =
         signal.aborted && deadline.signal.aborted
           ? "turn timed out after " + turnTimeoutMs + "ms"
-          : error instanceof Error
-            ? error.message
-            : String(error);
+          : (friendly ?? rawMessage);
       send({ type: "error", sessionId, message });
       // Best-effort: a failing store must not throw out of run() and
       // mask the error (or a reply already generated).
@@ -841,7 +915,7 @@ export class Agent {
     try {
       const result = await this.deps.tools.call(call.name, args, ctx);
       const text = typeof result === "string" ? result : JSON.stringify(result) ?? "";
-      return { ok: true, text: cap(text, TOOL_RESULT_CAP) };
+      return { ok: true, text: cap(text, toolResultCap(this.deps.config.agent.maxContextTokens)) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return { ok: false, text: "tool failed: " + message };

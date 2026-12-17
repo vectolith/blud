@@ -234,7 +234,7 @@ async function main(): Promise<void> {
         }
       : undefined;
   const meter = new CostMeter(prices);
-  const agent = new Agent({ config, store, tools, provider, skills, meter });
+  const agent = new Agent({ config, store, tools, provider, skills, meter, log });
 
   // Skill front-matter declares the tools its instructions rely on;
   // warn at startup when a declaration names a tool that does not exist.

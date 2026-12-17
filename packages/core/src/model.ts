@@ -349,7 +349,7 @@ function retryDelay(attempt: number, backoffMs: number, header: string | null): 
 /** A well-formed HTTP response whose payload is unusable; retrying won't help. */
 class ModelResponseError extends Error {}
 
-class ModelHttpError extends Error {
+export class ModelHttpError extends Error {
   readonly status: number;
   readonly retryAfter: string | null;
   constructor(status: number, detail: string, retryAfter: string | null) {

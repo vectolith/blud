@@ -108,11 +108,17 @@ sleeping free service mostly costs a slow sign-in, not slow replies.
   bubblewrap jail for exec/run_code may be unavailable under Render's
   container policy, in which case the runtime logs that it fell back
   to the weaker isolation. Exec network is off by default either way.
-- **Groq free quotas:** ~1,000 requests/day and ~8k tokens/minute for
-  the default model. The blueprint caps context at 6,000 tokens and
-  replies at 1,000 so a single turn fits the per-minute budget, but
-  several users chatting at once will hit 429s from Groq, which blud
-  surfaces as a model error. This is a personal/small-group ceiling.
+- **Groq free quotas:** ~1,000 requests/day and, the binding one,
+  **7,000 input tokens/minute (ITPM)** for the default model — a
+  single request over that is rejected outright (413
+  `rate_limit_exceeded`), not queued. System prompt + tool schemas
+  alone are ~2k tokens, so the blueprint caps context at 3,000
+  tokens (tool schemas counted in the budget) and replies at 800.
+  If a request still comes back too large, blud retries once with
+  aggressively compacted history, and shows a plain-language error
+  instead of the provider's JSON if that also fails. Several users
+  chatting at once share the same per-minute pool and will hit
+  limits sooner. This is a personal/small-group ceiling.
 - **Free hours:** 750 instance-hours/month per workspace. One service
   awake 24/7 would be ~730h, but sleep means real usage is far less.
   Running several free services shares the same pool.
