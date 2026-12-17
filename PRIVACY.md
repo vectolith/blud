@@ -1,57 +1,72 @@
 # Privacy
 
-Blud has two halves, and only one of them is this repository. The **mobile app**
-(`apps/blud-mobile`) is a client. The **runtime** is the server the operator runs
-themselves. This page is about the mobile app: what it keeps on the phone, and
-where anything goes.
+Blud has two halves, and only one of them is this repository. The **app**
+(`apps/blud-mobile` and the web console) is a client. The **runtime** is
+the server the operator runs themselves. This page is about the client: what
+it keeps on the device, and where anything goes.
 
-## What the app stores on the device
+## What the client stores on the device
 
 **Settings, in the app's own storage (AsyncStorage), unencrypted:**
 
-- the runtime base URL;
+- the runtime base URL (only on self-hosted builds);
 - the "Allow plain http" switch;
 - the appearance choice (system, light or dark).
 
 None of these is a secret.
 
-**The runtime API key, in the platform's secure store (expo-secure-store): the
-iOS Keychain, or the Android Keystore.** It is not written to AsyncStorage. An
-install that predates this carried the key in AsyncStorage in plaintext; on the
-first launch after upgrading, the app copies that value into the secure store and
-deletes the plaintext copy. If the secure write fails, the app leaves the key
-where it was and tries again next launch rather than silently dropping it.
+**The sign-in session, in the platform's secure store (expo-secure-store):
+the iOS Keychain, or the Android Keystore.** It holds the runtime's session
+token and the account email. It is not written to AsyncStorage. The web
+console keeps the same token in the browser's localStorage.
 
-**Conversation history: not on the device.** The app keeps no transcript of its
-own. It lists sessions from the runtime and reads a session's messages from the
-runtime when you open it, and the only copy in memory is the screen you are
-looking at. Closing a conversation drops it. The runtime is where transcripts
-live, under the operator's own storage and retention.
+**Conversation history: not on the device.** The client keeps no transcript of
+its own. It lists the account's sessions from the runtime and reads a
+session's messages from the runtime when you open it. Closing a conversation
+drops it. The runtime is where transcripts live, under the operator's own
+storage and retention.
+
+## Signing in
+
+The account is an email and a password, held by the runtime you signed in to.
+New accounts confirm a six-digit code mailed to the address before a session
+is issued. The password is never stored on the device; only the session token
+is. "Sign out" revokes the token on the runtime and deletes it from the
+device.
 
 ## What leaves the device
 
-Only the requests you make to the runtime you configured: the base URL in
-Settings, with the API key in an `Authorization: Bearer` header. Session lists,
-skill lists, sending a message, and reading its streamed reply are the whole
-surface.
+Only the requests you make to the runtime you signed in to: signing in,
+listing sessions, sending a message and reading its streamed reply, and the
+chat-sharing switch below. The app has **no analytics, no crash reporting, no
+advertising SDK and no third-party network calls of its own.** It does not
+phone home to the project.
 
-The app has **no analytics, no crash reporting, no advertising SDK and no
-third-party network calls of its own.** It does not phone home to the project.
+Transport: `https://` is used as it comes, with the platform's normal
+certificate chain handling (no pinning, no proxy). Plain `http://` is refused
+on iOS unless "Allow plain http" is switched on in Settings, which exists for
+a runtime on your own LAN. `app.json` carries `NSAppTransportSecurity` with
+`NSAllowsLocalNetworking` only, never `NSAllowsArbitraryLoads`.
 
-Transport: `https://` is used as it comes, with the platform's normal certificate
-chain handling (no pinning, no proxy). Plain `http://` is refused on iOS unless
-"Allow plain http" is switched on in Settings, which exists for a runtime on your
-own LAN. `app.json` carries `NSAppTransportSecurity` with `NSAllowsLocalNetworking`
-only, never `NSAllowsArbitraryLoads`.
+## Sharing your chats to help improve blud
 
-## What the runtime does with it
+**Off by default.** Settings has a "Share my chats to help improve blud"
+switch. Only when you turn it on does the runtime add each prompt and blud's
+answer from your conversations to a training dataset. Turning it off stops it
+again. Shared turns carry only the prompt, the answer, a random id and a
+time — no account id, email address or other account details. The operator's
+runtime keeps them in `data/training/shares.jsonl` and exports them with
+`scripts/training-export.mjs`.
 
-That is the runtime operator's policy, not this app's. If you are not the
-operator, ask them: their server holds the conversations, the skills and whatever
-model provider they configured.
+## What the runtime does with the rest
+
+That is the runtime operator's policy, not the client's. If you are not the
+operator, ask them: their server holds the accounts, the conversations, the
+skills and whatever model provider they configured.
 
 ## App Store privacy URL
 
-`<APP STORE PRIVACY POLICY URL>` — placeholder; replace with the hosted policy
-page before an App Store submission, and point App Store Connect's privacy URL at
-the same page.
+The runtime serves this policy at `/privacy.html` (from
+`console/privacy.html`, the same words as this file). Point App Store
+Connect's privacy URL and Google Play's privacy policy link at
+`https://<your-runtime>/privacy.html` before submitting the app.

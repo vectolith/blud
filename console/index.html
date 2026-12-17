@@ -185,8 +185,12 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
     <div id="view-settings" hidden>
       <div id="settingsScroll">
         <p class="sectionLabel">Account</p>
-        <div class="box" id="acctEmail"></div>
-        <button id="signOutBtn" class="outline" type="button" style="margin-top:8px">Sign out</button>
+            <div class="box" id="acctEmail"></div>
+            <label class="box" for="shareChats" style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-top:8px;cursor:pointer">
+              <span>Share my chats to help improve blud<br><small style="opacity:.7">Off by default. When on, your prompt and blud's answer are added to a training dataset that makes blud better. Turn it off any time.</small></span>
+              <input id="shareChats" type="checkbox" style="margin-top:3px">
+            </label>
+            <button id="signOutBtn" class="outline" type="button" style="margin-top:8px">Sign out</button>
 
         <p class="sectionLabel">Appearance</p>
         <div class="seg" id="themeSeg">
@@ -643,10 +647,33 @@ $("q").addEventListener("keydown", (e) => {
 $("settingsBtn").onclick = () => { closeDrawer(); setView("settings"); };
 $("settingsBack").onclick = () => { setView("chat"); renderTurns(); loadSessions(); };
 
-function enterApp(addr) {
-  email = addr || email || "";
-  $("acctEmail").textContent = email;
-  setView("chat");
+    async function loadSharing() {
+      try {
+        const r = await fetch("/v1/account/sharing", { headers: { authorization: "Bearer " + token } });
+        if (r.ok) $("shareChats").checked = (await r.json()).sharing === true;
+      } catch {}
+    }
+
+    $("shareChats").onchange = async (e) => {
+      const on = e.target.checked;
+      try {
+        const r = await fetch("/v1/account/sharing", {
+          method: "PUT",
+          headers: { "content-type": "application/json", authorization: "Bearer " + token },
+          body: JSON.stringify({ sharing: on })
+        });
+        if (!r.ok) throw new Error("failed");
+        $("shareChats").checked = (await r.json()).sharing === true;
+      } catch {
+        $("shareChats").checked = !on;
+      }
+    };
+
+    function enterApp(addr) {
+      email = addr || email || "";
+      $("acctEmail").textContent = email;
+      loadSharing();
+      setView("chat");
   show("main");
   loadHealth();
   loadSkills();

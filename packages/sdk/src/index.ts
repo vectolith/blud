@@ -9,6 +9,7 @@
  *   sendMessage(sessionId, text) the same call without the stream.
  *   send(input)                  createSession + sendMessage.
  *   listSessions(), getSession(id), listSkills().
+ *   getSharing(), setSharing(on)  the signed-in account's chat-sharing choice.
  *
  * startConversation(input) is the entry point for the FIRST message of a new
  * conversation, so that turn streams exactly like a later one. It creates the
@@ -283,6 +284,21 @@ export class BludClient {
   async listSkills(): Promise<SkillSummary[]> {
     const result = await this.json<{ skills: SkillSummary[] }>("/v1/skills");
     return result.skills;
+  }
+
+  /** Whether the signed-in account shares its chats to help train blud. */
+  async getSharing(): Promise<boolean> {
+    const result = await this.json<{ sharing: boolean }>("/v1/account/sharing");
+    return result.sharing === true;
+  }
+
+  /** Turn chat sharing on or off for the signed-in account. */
+  async setSharing(on: boolean): Promise<boolean> {
+    const result = await this.json<{ sharing: boolean }>("/v1/account/sharing", {
+      method: "PUT",
+      body: JSON.stringify({ sharing: on })
+    });
+    return result.sharing === true;
   }
 
   async *replies(sessionId: string, text: string): AsyncGenerator<ReplyEvent> {

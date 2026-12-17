@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { appendFileSync, createReadStream, existsSync, mkdirSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, resolve } from "node:path";
 import type { Agent, AgentEvent, SessionRecord } from "@blud/core/agent.js";
@@ -118,14 +118,31 @@ export function createRuntimeServer(deps: ServerDeps): Server {
       );
     });
 
-  const authorized = (req: IncomingMessage): boolean => {
-    const token = bearer(req);
-    if (accounts.authenticate(token)) return true;
-    if (config.apiKey.length === 0) return true;
-    const header = req.headers["x-blud-key"];
-    const supplied = typeof header === "string" ? header : token;
-    return supplied === config.apiKey;
-  };
+      const authorized = (req: IncomingMessage): boolean => {
+        const token = bearer(req);
+        if (accounts.authenticate(token)) return true;
+        if (config.apiKey.length === 0) return true;
+        const header = req.headers["x-blud-key"];
+        const supplied = typeof header === "string" ? header : token;
+        return supplied === config.apiKey;
+      };
+
+      // A signed-in account that opted in gets its prompt/answer pairs appended to
+      // data/training/shares.jsonl. Nothing is written for anyone else, and no
+      // account id or email is stored with the pair.
+      const shareTurn = (req: IncomingMessage, prompt: string, reply: string): void => {
+        const text = reply.trim();
+        if (text.length === 0) return;
+        const account = accounts.authenticate(bearer(req));
+        if (!account || !accounts.sharingEnabled(account.id)) return;
+        try {
+          const dir = join(config.dataDir, "training");
+          mkdirSync(dir, { recursive: true });
+          appendFileSync(join(dir, "shares.jsonl"), JSON.stringify({ id: newId("share"), createdAt: nowIso(), prompt, reply: text }) + "\n");
+        } catch (error) {
+          deps.log("could not write shared turn: " + (error instanceof Error ? error.message : String(error)));
+        }
+      };
 
   const serveStatic = (res: ServerResponse, pathname: string): boolean => {
     const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
@@ -333,6 +350,38 @@ export function createRuntimeServer(deps: ServerDeps): Server {
             return;
           }
 
+          if (path === "/v1/account/sharing" && method === "GET") {
+            const account = accounts.authenticate(bearer(req));
+            if (!account) {
+              json(res, 401, { error: "sign in first" });
+              return;
+            }
+            json(res, 200, { sharing: accounts.sharingEnabled(account.id) });
+            return;
+          }
+
+          if (path === "/v1/account/sharing" && method === "PUT") {
+            const account = accounts.authenticate(bearer(req));
+            if (!account) {
+              json(res, 401, { error: "sign in first" });
+              return;
+            }
+            let body: { sharing?: unknown };
+            try {
+              body = JSON.parse(await readBody(req)) as { sharing?: unknown };
+            } catch {
+              json(res, 400, { error: "invalid JSON body" });
+              return;
+            }
+            if (typeof body.sharing !== "boolean") {
+              json(res, 400, { error: "sharing must be a boolean" });
+              return;
+            }
+            accounts.setSharing(account.id, body.sharing);
+            json(res, 200, { sharing: body.sharing });
+            return;
+          }
+
           if (path === "/v1/auth/logout" && method === "POST") {
             accounts.logout(bearer(req));
             res.writeHead(204);
@@ -477,6 +526,10 @@ export function createRuntimeServer(deps: ServerDeps): Server {
         const wantsStream = (req.headers.accept ?? "").includes("text/event-stream");
         if (!wantsStream) {
           const events: AgentEvent[] = await agent.run(sessionId, body.text, () => undefined);
+          const lastReply = [...events].reverse().find(
+            (event): event is Extract<AgentEvent, { type: "message" }> => event.type === "message" && event.message.role === "assistant"
+          );
+          shareTurn(req, body.text, lastReply ? lastReply.message.content : "");
           json(res, 200, { events });
           return;
         }
@@ -489,7 +542,9 @@ export function createRuntimeServer(deps: ServerDeps): Server {
         });
         res.write(":open\n\n");
         const startedAt = Date.now();
+        let reply = "";
         const send = (event: AgentEvent) => {
+          if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
           if (res.writableEnded) return;
           res.write("event: " + event.type + "\n");
           res.write("data: " + JSON.stringify(event) + "\n\n");
@@ -501,6 +556,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
         }, 5000);
         try {
           await agent.run(sessionId, body.text, send);
+          shareTurn(req, body.text, reply);
           res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
         } catch (error) {
           res.write("event: error\ndata: " + JSON.stringify({ error: String(error) }) + "\n\n");
@@ -534,18 +590,21 @@ export function createRuntimeServer(deps: ServerDeps): Server {
             "x-accel-buffering": "no"
           });
           res.write(":open\n\n");
-          const startedAt = Date.now();
-          const heartbeat = setInterval(() => {
-            if (!res.writableEnded) res.write(":ping\n\n");
-          }, 5000);
-          try {
-            await agent.run(session.id, body.text, (event) => {
-              if (res.writableEnded) return;
-              res.write("event: " + event.type + "\n");
-              res.write("data: " + JSON.stringify(event) + "\n\n");
-            });
-            res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
-          } catch (error) {
+              const startedAt = Date.now();
+              const heartbeat = setInterval(() => {
+                if (!res.writableEnded) res.write(":ping\n\n");
+              }, 5000);
+              let reply = "";
+              try {
+                await agent.run(session.id, body.text, (event) => {
+                  if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
+                  if (res.writableEnded) return;
+                  res.write("event: " + event.type + "\n");
+                  res.write("data: " + JSON.stringify(event) + "\n\n");
+                });
+                shareTurn(req, body.text, reply);
+                res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
+              } catch (error) {
             res.write("event: error\ndata: " + JSON.stringify({ error: String(error) }) + "\n\n");
           } finally {
             clearInterval(heartbeat);
@@ -557,6 +616,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
         const events: AgentEvent[] = await agent.run(session.id, body.text, () => undefined);
         const replies = events.filter((event): event is Extract<AgentEvent, { type: "message" }> => event.type === "message");
         const last = [...replies].reverse().find((event) => event.message.role === "assistant");
+        shareTurn(req, body.text, last ? last.message.content : "");
         json(res, 200, {
           sessionId: session.id,
           reply: last ? last.message.content : "",

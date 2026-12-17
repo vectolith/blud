@@ -92,7 +92,8 @@ export class Accounts {
         "id TEXT PRIMARY KEY, email TEXT UNIQUE COLLATE NOCASE NOT NULL, " +
         "password_hash TEXT NOT NULL, created_at TEXT NOT NULL, " +
         "email_verified INTEGER NOT NULL DEFAULT 0, verify_code_hash TEXT, " +
-        "verify_expires_at TEXT, verify_sent_at TEXT);" +
+        "verify_expires_at TEXT, verify_sent_at TEXT, " +
+        "sharing INTEGER NOT NULL DEFAULT 0);" +
         "CREATE TABLE IF NOT EXISTS sessions (" +
         "token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL, " +
         "created_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT)"
@@ -106,6 +107,7 @@ export class Accounts {
     if (!columns.has("verify_code_hash")) added.push("verify_code_hash TEXT");
     if (!columns.has("verify_expires_at")) added.push("verify_expires_at TEXT");
     if (!columns.has("verify_sent_at")) added.push("verify_sent_at TEXT");
+    if (!columns.has("sharing")) added.push("sharing INTEGER NOT NULL DEFAULT 0");
     for (const definition of added) {
         this.db.exec("ALTER TABLE accounts ADD COLUMN " + definition);
       }
@@ -209,6 +211,19 @@ export class Accounts {
     this.db
       .prepare("UPDATE sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL")
       .run(new Date().toISOString(), sha256(token));
+  }
+
+  /** Whether this account chose to share its chats to help train blud. Off by default. */
+  sharingEnabled(accountId: string): boolean {
+    const row = this.db.prepare("SELECT sharing FROM accounts WHERE id = ?").get(accountId) as
+      | { sharing: number }
+      | undefined;
+    return row?.sharing === 1;
+  }
+
+  /** Turn chat sharing on or off for this account. */
+  setSharing(accountId: string, on: boolean): void {
+    this.db.prepare("UPDATE accounts SET sharing = ? WHERE id = ?").run(on ? 1 : 0, accountId);
   }
 
   private createSession(account: Account): AuthSession {

@@ -50,7 +50,10 @@ starter topics on the home screen. Your recent chats are one tap away.
 - Your conversations are kept on the blud server you signed in to.
 - On the phone app, your sign-in is kept in the iOS Keychain or the
   Android Keystore.
-- The full policy is in [PRIVACY.md](./PRIVACY.md).
+- You can choose to share your chats to help improve blud — off by default,
+  in Settings.
+- The full policy is in [PRIVACY.md](./PRIVACY.md) and at `/privacy.html` on your
+  blud server.
 
 ## For developers
 

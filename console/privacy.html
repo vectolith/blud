@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>blud privacy</title>
+<meta name="theme-color" content="#0b0b0c">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<style>
+:root { --surface: #050F18; --raised: #151F29; --on: #FFFFFF; --muted: #949A9F; --border: #3B3E3F; --accent: #2599F8; color-scheme: dark; }
+@media (prefers-color-scheme: light) {
+  :root { --surface: #F1F4F7; --raised: #FBFCFD; --on: #0B141C; --muted: #59636D; --border: #CBD3DB; --accent: #0B6FD0; color-scheme: light; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--surface); color: var(--on); font-family: -apple-system, system-ui, sans-serif; font-size: 15px; line-height: 1.5; }
+main { max-width: 640px; margin: 0 auto; padding: 24px 18px 48px; }
+h1 { font-size: 26px; margin: 0 0 6px; }
+h2 { font-size: 17px; margin: 26px 0 6px; }
+p, li { color: var(--on); }
+p.sub { color: var(--muted); margin-top: 0; }
+a { color: var(--accent); }
+code { background: var(--raised); border: 1px solid var(--border); border-radius: 6px; padding: 1px 5px; }
+</style>
+</head>
+<body>
+<main>
+<h1>blud privacy</h1>
+<p class="sub">What the blud app keeps, and where anything goes.</p>
+
+<p>Blud has two halves: the app (phone app and web console) is the client, and the runtime is the server the operator runs. This page is about the client.</p>
+
+<h2>What the client stores on the device</h2>
+<p>Settings in the app's own storage, unencrypted: the runtime base URL (self-hosted builds only), the "Allow plain http" switch, and the appearance choice (system, light or dark). None of these is a secret.</p>
+<p>The sign-in session, in the platform's secure store (iOS Keychain, Android Keystore) on the phone, or in the browser's localStorage on the web: the runtime's session token and the account email. It is not written to plain app storage.</p>
+<p>Conversation history is not kept on the device. The client lists your sessions from the runtime and reads a session's messages from the runtime when you open it. The runtime is where transcripts live, under the operator's own storage and retention.</p>
+
+<h2>Signing in</h2>
+<p>The account is an email and a password, held by the runtime you signed in to. New accounts confirm a six-digit code mailed to the address before a session is issued. The password is never stored on the device; only the session token is. Signing out revokes the token on the runtime and deletes it from the device.</p>
+
+<h2>What leaves the device</h2>
+<p>Only the requests you make to the runtime you signed in to: signing in, listing sessions, sending a message and reading its streamed reply. The app has no analytics, no crash reporting, no advertising SDK and no third-party network calls of its own. It does not phone home to the project.</p>
+<p>Transport: https is used as it comes, with the platform's normal certificate handling. Plain http is refused on iOS unless "Allow plain http" is switched on in Settings.</p>
+
+<h2>Sharing your chats to help improve blud</h2>
+<p><strong>Off by default.</strong> Settings has a "Share my chats to help improve blud" switch. Only when you turn it on does the runtime add each prompt and blud's answer from your conversations to a training dataset. Turning it off stops it again. Shared turns carry only the prompt, the answer, a random id and a time: no account id, email address or other account details. They are kept by the runtime in <code>data/training/shares.jsonl</code>.</p>
+
+<h2>What the runtime does with the rest</h2>
+<p>That is the runtime operator's policy, not the client's. If you are not the operator, ask them: their server holds the accounts, the conversations, the skills and whatever model provider they configured.</p>
+</main>
+</body>
+</html>

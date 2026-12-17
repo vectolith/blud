@@ -56,8 +56,40 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [refused, setRefused] = useState("");
-  const [check, setCheck] = useState<CheckState>({ state: "idle", detail: "" });
-  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+      const [check, setCheck] = useState<CheckState>({ state: "idle", detail: "" });
+      const [sharing, setSharing] = useState(false);
+      const [sharingBusy, setSharingBusy] = useState(false);
+      const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+      // The runtime holds the account's chat-sharing choice; read it on open.
+      useEffect(() => {
+        let cancelled = false;
+        if (!client) return;
+        client
+          .getSharing()
+          .then((on) => {
+            if (!cancelled) setSharing(on);
+          })
+          .catch(() => undefined);
+        return () => {
+          cancelled = true;
+        };
+      }, [client]);
+
+      const onSharing = useCallback(
+        async (on: boolean) => {
+          if (!client) return;
+          setSharingBusy(true);
+          try {
+            setSharing(await client.setSharing(on));
+          } catch {
+            // Leave the switch as it was when the runtime refused.
+          } finally {
+            setSharingBusy(false);
+          }
+        },
+        [client]
+      );
 
   // The stored values arrive after the first paint; adopt them once they land.
   useEffect(() => {
@@ -157,13 +189,32 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                 {session.email}
               </Text>
             </View>
-            <Pressable
-              onPress={() => void signOut()}
-              accessibilityRole="button"
-              style={[styles.button, styles.secondary, { borderColor: palette.border }]}
-            >
-              <Text style={[typography.title, { color: palette.onSurface }]}>Sign out</Text>
-            </Pressable>
+                <View style={[styles.switchRow, { borderColor: palette.border }]}>
+                  <View style={styles.switchText}>
+                    <Text style={[typography.body, { color: palette.onSurface }]}>
+                      Share my chats to help improve blud
+                    </Text>
+                    <Text style={[typography.caption, styles.switchHint, { color: palette.onSurfaceMuted }]}>
+                      Off by default. When on, your prompt and blud's answer are added to a training dataset
+                      that makes blud better. Turn it off any time.
+                    </Text>
+                  </View>
+                  <Switch
+                    value={sharing}
+                    onValueChange={(on) => void onSharing(on)}
+                    disabled={sharingBusy}
+                    trackColor={{ true: palette.accent, false: palette.surfaceInset }}
+                    thumbColor={palette.onSurface}
+                    accessibilityLabel="Share my chats to help improve blud"
+                  />
+                </View>
+                <Pressable
+                  onPress={() => void signOut()}
+                  accessibilityRole="button"
+                  style={[styles.button, styles.secondary, { borderColor: palette.border }]}
+                >
+                  <Text style={[typography.title, { color: palette.onSurface }]}>Sign out</Text>
+                </Pressable>
           </>
         ) : null}
 
