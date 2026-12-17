@@ -31,7 +31,7 @@ import urllib.request
 import modal
 
 REPO = "https://github.com/vectolith/blud.git"
-REPO_SHA = "38260c08788f3c1c555fbf0ec7f683c51ea9cd5b"
+REPO_SHA = "3d9f3e70e66b8f3dbe0791a8fadb488edf4c81e0"
 
 LLAMA_URL = (
     "https://github.com/ggml-org/llama.cpp/releases/download/"
