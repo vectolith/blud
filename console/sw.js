@@ -3,7 +3,7 @@
    network-first (fresh shell when online, cached shell offline);
    static assets are stale-while-revalidate. API traffic (/v1/, /healthz)
    is never cached. */
-const SHELL_VERSION = "blud-shell-v2";
+const SHELL_VERSION = "blud-shell-v3";
 const SHELL = [
   "/",
   "/index.html",

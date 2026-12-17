@@ -2,7 +2,8 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>blud</title>
-<meta name="theme-color" content="#0b0b0c">
+<meta name="theme-color" content="#050F18">
+<meta name="description" content="blud — your personal AI assistant. Chat, search the web, set reminders, connect GitHub and more.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="blud">
@@ -10,13 +11,13 @@
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta property="og:title" content="blud">
-<meta property="og:image" content="https://ganiyusail101--blud-ash-prime-serve.us-east.modal.run/icon-512.png">
+<meta property="og:image" content="/icon-512.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="512">
 <meta property="og:image:height" content="512">
 <meta property="og:image:alt" content="blud mascot peeking from the app icon">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="https://ganiyusail101--blud-ash-prime-serve.us-east.modal.run/icon-512.png">
+<meta name="twitter:image" content="/icon-512.png">
 <script>
 (function () {
   var mode = localStorage.getItem("blud.theme") || "system";
@@ -220,6 +221,140 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .fieldLabel { display: block; font-size: 13px; opacity: .75; margin: 10px 0 4px; }
 .textBtn { background: none; border: none; color: var(--accent); cursor: pointer; font: inherit; padding: 4px 0; }
 .box input[type="password"] { width: 100%; box-sizing: border-box; margin: 4px 0; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--r-md, 10px); background: var(--inset); color: inherit; font: inherit; }
+
+/* ===== redesign layer (2026-12) ===== */
+:root{--accent2:#7C5CFF;--grad:linear-gradient(135deg,var(--accent),var(--accent2));--ok:#34c759;--warn:#ff9f0a;--code-bg:#0A1622;--ease:cubic-bezier(.32,.72,0,1)}
+:root[data-theme="light"]{--code-bg:#0E2233}
+body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),transparent 60%),radial-gradient(700px 420px at -10% 110%,rgba(124,92,255,.12),transparent 60%),var(--surface)}
+#main{height:100vh;height:100dvh}
+#topbar{position:relative;z-index:15;background:color-mix(in srgb,var(--surface) 82%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.brandName{letter-spacing:-.02em}
+.statusDot{width:8px;height:8px;border-radius:99px;background:var(--muted);flex:none;transition:background .3s}
+.statusDot.on{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 22%,transparent)}
+.statusDot.off{background:var(--danger)}
+.brandModel{font-size:12px;color:var(--muted);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* auth card */
+#signin,#verify,#reset{justify-content:center}
+#signin form,#verify form,#reset form{background:color-mix(in srgb,var(--raised) 88%,transparent);border:1px solid var(--hairline);border-radius:24px;padding:18px;box-shadow:var(--shadow);backdrop-filter:blur(10px)}
+#signin .mascot{filter:drop-shadow(0 10px 24px rgba(37,153,248,.35))}
+.btnPrimary,.btnOutline{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:48px;border-radius:14px;font-weight:600;font-size:15px;border:0;transition:filter .15s,transform .12s,opacity .15s}
+.btnPrimary{background:var(--grad);color:#fff}
+.btnPrimary:active,.btnOutline:active{transform:scale(.985)}
+.btnPrimary:disabled,.btnOutline:disabled{opacity:.65}
+.btnPrimary:disabled span::after,.btnOutline:disabled span::after{content:"";display:inline-block;width:14px;height:14px;margin-left:8px;vertical-align:-2px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:99px;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.btnOutline{background:var(--surface);color:var(--on);border:1px solid var(--border)}
+.btnPrimary.small,.btnOutline.small{min-height:44px;width:auto;padding:0 18px}
+.dangerBtn{background:var(--danger);color:#fff}
+.divider{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:12px;margin:2px 0}
+.divider::before,.divider::after{content:"";flex:1;height:1px;background:var(--hairline)}
+.authSwitch{text-align:center;font-size:14px;color:var(--muted);margin:2px 0 0}
+.textBtn.strong{font-weight:700}
+.authRow{display:flex;justify-content:flex-end}
+.authRow.between{justify-content:space-between}
+.pwWrap{position:relative}
+.pwWrap input{padding-right:48px}
+.pwToggle{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:40px;height:40px;border:0;background:none;color:var(--muted);border-radius:99px;display:flex;align-items:center;justify-content:center}
+.pwToggle .ic{width:18px;height:18px}
+/* drawer */
+.drawerSearch{display:flex;align-items:center;gap:8px;margin:8px 10px 8px;padding:0 12px;min-height:40px;border-radius:12px;background:var(--inset);border:1px solid var(--hairline);color:var(--muted)}
+.drawerSearch .ic{width:16px;height:16px;flex:none}
+.drawerSearch input{flex:1;min-width:0;border:0;background:none;color:var(--on);font:inherit;font-size:16px;padding:8px 0}
+.drawerSearch input:focus{outline:none;box-shadow:none;border:0}
+.newChatBtn{display:flex;align-items:center;gap:9px;margin:0 10px 6px;min-height:44px;padding:0 14px;border-radius:12px;border:0;background:var(--grad);color:#fff;font-weight:600;font-size:14px}
+.newChatBtn .ic{width:17px;height:17px}
+.skel{height:52px;border-radius:12px;margin:2px 0;background:linear-gradient(100deg,var(--inset) 40%,var(--hover) 50%,var(--inset) 60%);background-size:200% 100%;animation:shimmer 1.3s infinite}
+@keyframes shimmer{to{background-position:-200% 0}}
+/* messages */
+#log{gap:18px;padding-top:18px;scroll-behavior:smooth}
+.m{animation:rise .25s var(--ease)}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}}
+.u{background:var(--grad);color:#fff;border:0;border-radius:20px 20px 6px 20px;box-shadow:0 6px 18px rgba(37,153,248,.25)}
+.bRow{display:flex;gap:10px;align-self:stretch;max-width:100%}
+.bAvatar{width:28px;height:28px;border-radius:9px;flex:none;margin-top:2px}
+.bMain{flex:1;min-width:0}
+.msgMeta{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted);margin-top:5px}
+.msgActions{display:flex;gap:2px;margin:2px 0 0 -8px}
+.msgActions .iconbtn{width:36px;height:36px;color:var(--muted)}
+.msgActions .ic{width:16px;height:16px}
+@media(hover:hover){.msgActions{opacity:0;transition:opacity .15s}.bRow:hover .msgActions,.uWrap:hover .msgActions{opacity:1}}
+.uWrap{display:flex;flex-direction:column;align-items:flex-end;align-self:flex-end;max-width:88%}
+.uWrap .u{max-width:100%}
+.errCard{display:flex;gap:10px;align-items:flex-start;background:color-mix(in srgb,var(--danger) 10%,var(--raised));border:1px solid color-mix(in srgb,var(--danger) 45%,transparent);border-radius:16px;padding:12px 14px;color:var(--on);font-size:14px}
+.errCard .ic{color:var(--danger);flex:none;margin-top:1px}
+.errCard button{margin-top:8px}
+/* markdown */
+.md{white-space:normal;overflow-wrap:anywhere}
+.md>*:first-child{margin-top:0}.md>*:last-child{margin-bottom:0}
+.md p{margin:0 0 10px}
+.md h1,.md h2,.md h3,.md h4{margin:16px 0 8px;line-height:1.25;letter-spacing:-.01em}
+.md h1{font-size:20px}.md h2{font-size:17px}.md h3{font-size:15.5px}.md h4{font-size:15px}
+.md ul,.md ol{margin:0 0 10px;padding-left:22px}
+.md li{margin:3px 0}
+.md a{color:var(--accent);text-decoration:none}
+.md a:hover{text-decoration:underline}
+.md blockquote{margin:0 0 10px;padding:2px 0 2px 12px;border-left:3px solid var(--accent);color:var(--muted)}
+.md hr{border:0;border-top:1px solid var(--hairline);margin:14px 0}
+.md code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.86em;background:var(--inset);border:1px solid var(--hairline);padding:1px 5px;border-radius:6px}
+.codeBlock{margin:0 0 10px;border-radius:14px;overflow:hidden;border:1px solid var(--hairline);background:var(--code-bg)}
+.codeHead{display:flex;align-items:center;justify-content:space-between;padding:6px 8px 6px 14px;background:rgba(255,255,255,.06);color:#9fb3c8;font-size:11.5px;font-family:ui-monospace,Menlo,monospace}
+.codeCopy{display:inline-flex;align-items:center;gap:5px;border:0;background:none;color:#cfe3f5;font:inherit;font-size:12px;min-height:32px;padding:0 8px;border-radius:8px;cursor:pointer}
+.codeCopy .ic{width:14px;height:14px}
+.codeBlock pre{margin:0;padding:12px 14px;overflow-x:auto;color:#E6F0F8;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;line-height:1.55;white-space:pre}
+.tableWrap{overflow-x:auto;margin:0 0 10px;border:1px solid var(--hairline);border-radius:12px}
+.md table{border-collapse:collapse;width:100%;font-size:13.5px}
+.md th,.md td{padding:8px 11px;text-align:left;border-bottom:1px solid var(--hairline);white-space:nowrap}
+.md th{background:var(--inset);font-weight:600}
+.md tr:last-child td{border-bottom:0}
+.cursor{display:inline-block;width:8px;height:1em;background:var(--accent);border-radius:2px;vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+/* tool chips */
+.toolChips{display:flex;flex-direction:column;gap:6px;margin:0 0 10px}
+.toolChip{border:1px solid var(--hairline);background:var(--raised);border-radius:12px;font-size:13px;overflow:hidden}
+.toolChip summary{display:flex;align-items:center;gap:8px;min-height:40px;padding:6px 12px;cursor:pointer;list-style:none;color:var(--muted);font-weight:500}
+.toolChip summary::-webkit-details-marker{display:none}
+.toolChip .ic{width:15px;height:15px;flex:none}
+.toolChip .tName{color:var(--on);font-family:ui-monospace,Menlo,monospace;font-size:12.5px}
+.toolChip .tState{margin-left:auto;font-size:11.5px;display:inline-flex;align-items:center;gap:5px}
+.toolChip .spin{width:13px;height:13px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:99px;animation:spin .7s linear infinite}
+.toolChip.ok .tState{color:var(--ok)}.toolChip.fail .tState{color:var(--danger)}
+.toolChip pre{margin:0;padding:10px 12px;border-top:1px solid var(--hairline);white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:var(--muted);max-height:220px;overflow-y:auto;font-family:ui-monospace,Menlo,monospace}
+/* empty / starters */
+#empty .mascot{filter:drop-shadow(0 12px 28px rgba(37,153,248,.35))}
+.starter{border-radius:18px}
+.icwrap{color:#fff;background:var(--grad)}
+.starter:nth-child(2) .icwrap{background:linear-gradient(135deg,#0ea5a4,#2599F8)}
+.starter:nth-child(3) .icwrap{background:linear-gradient(135deg,#f59e0b,#ef4444)}
+.starter:nth-child(4) .icwrap{background:linear-gradient(135deg,#7C5CFF,#ec4899)}
+.starter:nth-child(5) .icwrap{background:linear-gradient(135deg,#22c55e,#0ea5a4)}
+.starter:nth-child(6) .icwrap{background:linear-gradient(135deg,#2599F8,#22d3ee)}
+/* composer */
+#composerWrap{width:100%;max-width:var(--content);margin:0 auto;padding:0 10px}
+#composer{width:100%;margin:4px 0 0;border-radius:26px;padding:5px 5px 5px 16px}
+#composerHint{text-align:center;font-size:11px;color:var(--muted);margin:6px 0 max(8px,env(safe-area-inset-bottom))}
+#send{transition:opacity .15s,background .15s,transform .12s}
+#send:disabled{background:var(--inset);color:var(--muted);opacity:1}
+#send:not(:disabled){background:var(--grad)}
+#scrollBottom{position:absolute;right:16px;bottom:118px;z-index:12;box-shadow:var(--shadow);background:var(--raised)}
+#view{position:relative}
+/* toasts + confirm */
+#toasts{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom));z-index:90;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;width:min(92vw,420px)}
+.toast{background:var(--raised);color:var(--on);border:1px solid var(--border);box-shadow:var(--shadow);border-radius:14px;padding:11px 16px;font-size:14px;font-weight:500;animation:rise .25s var(--ease);text-align:center}
+#confirmWrap{position:fixed;inset:0;z-index:95;background:rgba(0,0,0,.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:20px}
+#confirmCard{background:var(--raised);border:1px solid var(--hairline);border-radius:22px;padding:20px;max-width:380px;width:100%;box-shadow:var(--shadow);animation:rise .25s var(--ease)}
+#confirmText{margin:0 0 16px;font-size:15px;line-height:1.5}
+.confirmBtns{display:flex;gap:10px;justify-content:flex-end}
+/* settings sheet on mobile */
+@media(max-width:660px){
+ #view-settings{align-items:flex-end;padding:0}
+ #settingsScroll{max-width:none;max-height:92dvh;border-radius:24px 24px 0 0;padding-bottom:calc(18px + env(safe-area-inset-bottom));animation:sheet .3s var(--ease)}
+ @keyframes sheet{from{transform:translateY(40px);opacity:.6}}
+ #log{padding:14px 14px 6px}
+ .bAvatar{width:24px;height:24px;border-radius:8px}
+ #scrollBottom{bottom:112px}
+}
+@media(min-width:900px){#drawer{background:color-mix(in srgb,var(--inset) 72%,transparent)}}
+
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -252,24 +387,33 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="8" y1="20" x2="16" y2="20"/><line x1="12" y1="16" x2="12" y2="20"/></symbol>
 <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></symbol>
 <symbol id="i-speaker" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9.4 9.4 0 0 1 0 13"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-eyeOff" viewBox="0 0 24 24"><path d="M17.94 17.94A10.6 10.6 0 0 1 12 20c-7 0-11-8-11-8a18.5 18.5 0 0 1 5.06-5.94M9.9 4.24A9.5 9.5 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></symbol>
+<symbol id="i-chevD" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></symbol>
+<symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18l3 3 5.7-5.7a4.5 4.5 0 0 0 6-6L14 13l-3-3 3.7-3.7z"/></symbol>
+<symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
+<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></symbol>
+<symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></symbol>
 <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></symbol>
 </defs></svg>
 
 <section id="signin" hidden>
   <img class="mascot" src="/mascot-blob.png" alt="" width="96" height="96">
   <h1>blud</h1>
-  <p>Sign in to chat with blud.</p>
+  <p id="authLede">Your personal AI assistant — sign in to continue.</p>
   <form id="sf">
     <label class="fieldLabel" for="email">Email</label>
     <input id="email" type="email" placeholder="email" autocomplete="email" autocapitalize="none" required>
     <label class="fieldLabel" for="pw">Password</label>
-    <input id="pw" type="password" placeholder="password (8+ characters)" autocomplete="current-password" required>
-    <button id="forgot" type="button" class="textBtn">Forgot password?</button>
-    <div class="authActions">
-      <button id="mode" type="button" class="iconbtn outlineBtn round" aria-label="Create an account" title="Create an account"><svg class="ic"><use href="#i-swap"/></svg></button>
-      <button id="google" type="button" class="iconbtn outlineBtn round" aria-label="Continue with Google" title="Continue with Google"><svg class="ic g"><use href="#i-google"/></svg></button>
-      <button id="go" type="submit" class="iconbtn primary round" aria-label="Sign in" title="Sign in"><svg class="ic"><use href="#i-login"/></svg></button>
-    </div>
+    <div class="pwWrap"><input id="pw" type="password" placeholder="password (8+ characters)" autocomplete="current-password" required><button type="button" class="pwToggle" data-pw="pw" aria-label="Show password" title="Show password"><svg class="ic"><use href="#i-eye"/></svg></button></div>
+    <div class="authRow"><span></span><button id="forgot" type="button" class="textBtn">Forgot password?</button></div>
+    <button id="go" type="submit" class="btnPrimary" aria-label="Sign in"><span id="goLabel">Sign in</span></button>
+    <div class="divider" aria-hidden="true"><span>or</span></div>
+    <button id="google" type="button" class="btnOutline" aria-label="Continue with Google"><svg class="ic g"><use href="#i-google"/></svg><span>Continue with Google</span></button>
+    <p class="authSwitch"><span id="modeHint">New to blud?</span> <button id="mode" type="button" class="textBtn strong" aria-label="Create an account">Create an account</button></p>
   </form>
   <p id="msg" role="status" aria-live="polite"></p>
   <p class="legal"><a href="/privacy.html">Privacy policy</a></p>
@@ -280,11 +424,8 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
   <form id="vf">
     <label class="fieldLabel" for="code">Verification code</label>
     <input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" autocapitalize="none" required>
-    <div class="authActions">
-      <button id="back" type="button" class="iconbtn outlineBtn round" aria-label="Use a different email" title="Use a different email"><svg class="ic"><use href="#i-back"/></svg></button>
-      <button id="resend" type="button" class="iconbtn outlineBtn round" aria-label="Send a new code" title="Send a new code"><svg class="ic"><use href="#i-refresh"/></svg></button>
-      <button id="vgo" type="submit" class="iconbtn primary round" aria-label="Verify" title="Verify"><svg class="ic"><use href="#i-check"/></svg></button>
-    </div>
+    <button id="vgo" type="submit" class="btnPrimary" aria-label="Verify"><span>Verify</span></button>
+    <div class="authRow between"><button id="back" type="button" class="textBtn">Use a different email</button><button id="resend" type="button" class="textBtn">Send a new code</button></div>
   </form>
   <p id="vmsg" role="status" aria-live="polite"></p>
 </section>
@@ -299,12 +440,10 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
       <label class="fieldLabel" for="rcode">Reset code</label>
       <input id="rcode" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" autocapitalize="none">
       <label class="fieldLabel" for="rpw">New password</label>
-      <input id="rpw" type="password" placeholder="new password (8+ characters)" autocomplete="new-password">
+      <div class="pwWrap"><input id="rpw" type="password" placeholder="new password (8+ characters)" autocomplete="new-password"><button type="button" class="pwToggle" data-pw="rpw" aria-label="Show password" title="Show password"><svg class="ic"><use href="#i-eye"/></svg></button></div>
     </div>
-    <div class="authActions">
-      <button id="rback" type="button" class="iconbtn outlineBtn round" aria-label="Back to sign in" title="Back to sign in"><svg class="ic"><use href="#i-back"/></svg></button>
-      <button id="rgo" type="submit" class="iconbtn primary round" aria-label="Send reset code" title="Send reset code"><svg class="ic"><use href="#i-check"/></svg></button>
-    </div>
+    <button id="rgo" type="submit" class="btnPrimary" aria-label="Send reset code"><span id="rgoLabel">Send reset code</span></button>
+    <div class="authRow"><button id="rback" type="button" class="textBtn">Back to sign in</button></div>
   </form>
   <p id="rmsg" role="status" aria-live="polite"></p>
 </section>
@@ -313,13 +452,15 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
   <header id="topbar">
     <button id="menuBtn" class="iconbtn" type="button" aria-label="Conversations" title="Conversations"><svg class="ic"><use href="#i-menu"/></svg></button>
     <button id="settingsBack" class="iconbtn" type="button" hidden aria-label="Back" title="Back"><svg class="ic"><use href="#i-back"/></svg></button>
-    <div id="brand"><img src="/mascot-blob.png" alt=""><span>blud</span></div>
+    <div id="brand"><img src="/mascot-blob.png" alt=""><span class="brandName">blud</span><span id="statusDot" class="statusDot" title="Checking connection" aria-label="Connection status"></span><span id="brandModel" class="brandModel"></span></div>
     <button id="newChatTop" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-compose"/></svg></button>
     <button id="settingsBtn" class="iconbtn" type="button" aria-label="Settings" title="Settings"><svg class="ic"><use href="#i-settings"/></svg></button>
   </header>
   <div id="body">
     <aside id="drawer" aria-label="Sidebar">
       <div id="drawerHead"><span>blud</span><div class="headActions"><button id="drawerNew" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-compose"/></svg></button><button id="drawerClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic"><use href="#i-close"/></svg></button></div></div>
+          <div class="drawerSearch"><svg class="ic"><use href="#i-search"/></svg><input id="chatSearch" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off"></div>
+          <button id="drawerNewChat" class="newChatBtn" type="button"><svg class="ic"><use href="#i-compose"/></svg><span>New chat</span></button>
           <div id="drawerBody">
             <p class="sectionLabel">Connections</p>
             <div id="dConnections"></div>
@@ -344,8 +485,8 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
     <div id="view">
           <div id="empty">
             <img class="mascot" src="/mascot-blob.png" alt="" width="84" height="84">
-            <h2>How can I help you?</h2>
-            <p class="lede">Ask anything — blud is here to help.</p>
+            <h2 id="greeting">How can I help you?</h2>
+            <p class="lede">I can search the web, check weather &amp; news, set reminders, write and code, connect GitHub, and remember what matters.</p>
             <div class="model" id="modelLabel" hidden></div>
             <div class="starters" id="starters"></div>
             <div id="topicsWrap" hidden>
@@ -355,13 +496,17 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
           </div>
       <div id="log" role="log" aria-label="Conversation"></div>
       <div id="streamStatus" class="srOnly" aria-live="polite"></div>
+      <button id="scrollBottom" class="iconbtn outlineBtn" type="button" hidden aria-label="Scroll to latest" title="Scroll to latest"><svg class="ic"><use href="#i-chevD"/></svg></button>
+      <div id="composerWrap">
       <form id="composer">
         <label class="srOnly" for="q">Message blud</label>
         <textarea id="q" rows="1" placeholder="Ask anything" autocomplete="off" autocapitalize="sentences"></textarea>
         <button id="mic" class="iconbtn outlineBtn" type="button" hidden aria-label="Dictate" title="Dictate" aria-pressed="false"><svg class="ic"><use href="#i-mic"/></svg></button>
         <button id="stop" class="iconbtn outlineBtn" type="button" hidden aria-label="Stop" title="Stop"><svg class="ic"><use href="#i-stop"/></svg></button>
-        <button id="send" class="iconbtn primary" type="submit" aria-label="Send" title="Send"><svg class="ic"><use href="#i-send"/></svg></button>
+        <button id="send" class="iconbtn primary" type="submit" aria-label="Send" title="Send" disabled><svg class="ic"><use href="#i-send"/></svg></button>
       </form>
+      <p id="composerHint">blud can make mistakes — check important info.</p>
+      </div>
     </div>
 
     <div id="view-settings" hidden role="dialog" aria-modal="false" aria-label="Settings">
@@ -446,6 +591,12 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
     </div>
   </div>
 </section>
+<div id="toasts" aria-live="polite"></div>
+<div id="confirmWrap" hidden role="alertdialog" aria-modal="true" aria-labelledby="confirmText">
+  <div id="confirmCard"><p id="confirmText"></p>
+    <div class="confirmBtns"><button id="confirmNo" type="button" class="btnOutline small">Cancel</button><button id="confirmYes" type="button" class="btnPrimary small dangerBtn">Confirm</button></div>
+  </div>
+</div>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -614,12 +765,12 @@ function setMode(next) {
   const login = mode === "login";
   const goLabel = login ? "Sign in" : "Create account";
   $("go").setAttribute("aria-label", goLabel);
-  $("go").title = goLabel;
-  $("go").innerHTML = '<svg class="ic"><use href="#i-' + (login ? "login" : "userPlus") + '"/></svg>';
+  $("goLabel").textContent = goLabel;
+  $("authLede").textContent = login ? "Your personal AI assistant — sign in to continue." : "Create your account — a 6-digit code will confirm your email.";
+  $("modeHint").textContent = login ? "New to blud?" : "Already have an account?";
+  $("mode").textContent = login ? "Create an account" : "Sign in";
   $("pw").autocomplete = login ? "current-password" : "new-password";
-  const toggleLabel = login ? "Create an account" : "Sign in instead";
-  $("mode").setAttribute("aria-label", toggleLabel);
-  $("mode").title = toggleLabel;
+  $("mode").setAttribute("aria-label", login ? "Create an account" : "Sign in instead");
   $("msg").textContent = "";
 }
     $("mode").onclick = () => setMode(mode === "login" ? "register" : "login");
@@ -737,7 +888,7 @@ function setMode(next) {
       $("resetSecond").hidden = true;
       $("resetNote").textContent = "Enter your email and we will send a reset code if it has an account.";
       $("rmsg").textContent = "";
-      $("rgo").setAttribute("aria-label", "Send reset code");
+      $("rgo").setAttribute("aria-label", "Send reset code"); $("rgoLabel").textContent = "Send reset code";
       show("reset");
     };
     $("rback").onclick = () => { setMode("login"); show("signin"); };
@@ -758,7 +909,7 @@ function setMode(next) {
           $("remail").disabled = true;
           $("resetSecond").hidden = false;
           $("resetNote").textContent = "If that email has an account, a 6-digit reset code is on its way to " + addr + ".";
-          $("rgo").setAttribute("aria-label", "Set new password");
+          $("rgo").setAttribute("aria-label", "Set new password"); $("rgoLabel").textContent = "Set new password";
           return;
         }
         const r = await fetch("/v1/auth/password-reset/confirm", {
@@ -822,6 +973,46 @@ function relativeTime(iso) {
     }
 function esc(text) { const d = document.createElement("div"); d.textContent = text; return d.textContent; }
 
+/* ---------- toast / confirm / clipboard / password toggles ---------- */
+function toast(text) {
+  const t = document.createElement("div"); t.className = "toast"; t.textContent = text;
+  $("toasts").appendChild(t);
+  setTimeout(() => { t.style.opacity = "0"; t.style.transition = "opacity .3s"; setTimeout(() => t.remove(), 320); }, 2600);
+}
+function confirmDialog(text, yesLabel) {
+  return new Promise((resolve) => {
+    $("confirmText").textContent = text;
+    $("confirmYes").textContent = yesLabel || "Confirm";
+    $("confirmWrap").hidden = false;
+    $("confirmNo").focus();
+    const done = (v) => { $("confirmWrap").hidden = true; $("confirmYes").onclick = $("confirmNo").onclick = $("confirmWrap").onclick = null; resolve(v); };
+    $("confirmYes").onclick = () => done(true);
+    $("confirmNo").onclick = () => done(false);
+    $("confirmWrap").onclick = (e) => { if (e.target === $("confirmWrap")) done(false); };
+  });
+}
+async function copyText(text, btn) {
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta);
+    ta.select(); try { document.execCommand("copy"); } catch {} ta.remove();
+  }
+  toast("Copied");
+  if (btn) { const old = btn.innerHTML; btn.innerHTML = '<svg class="ic"><use href="#i-check"/></svg>'; setTimeout(() => { btn.innerHTML = old; }, 1400); }
+}
+for (const btn of document.querySelectorAll(".pwToggle")) {
+  btn.onclick = () => {
+    const input = $(btn.dataset.pw);
+    const showPw = input.type === "password";
+    input.type = showPw ? "text" : "password";
+    btn.innerHTML = '<svg class="ic"><use href="#i-' + (showPw ? "eyeOff" : "eye") + '"/></svg>';
+    btn.setAttribute("aria-label", showPw ? "Hide password" : "Show password");
+    input.focus();
+  };
+}
+function fmtTime(ts) { return ts ? new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : ""; }
+
+
 /* ---------- health / skills ---------- */
 let health = null;
 async function loadHealth() {
@@ -829,11 +1020,13 @@ async function loadHealth() {
     const r = await fetch("/healthz");
     if (!r.ok) return;
     health = await r.json();
+    $("statusDot").className = "statusDot on"; $("statusDot").title = "Connected";
+    $("brandModel").textContent = health.model || "";
     $("modelLabel").textContent = modelLabel(health.model);
     $("sModel").textContent = modelLabel(health.model) || "-";
     $("sVersion").textContent = health.version || "-";
     $("sOrigin").textContent = location.host;
-  } catch { /* ignore */ }
+  } catch { $("statusDot").className = "statusDot off"; $("statusDot").title = "Offline"; }
 }
     const TOPICS = ["Tech", "Science", "History", "Health", "Money", "Travel"];
     function loadTopics() {
@@ -845,16 +1038,18 @@ async function loadHealth() {
         b.className = "topic";
         b.textContent = topic;
         b.setAttribute("aria-label", "Ask about " + topic);
-        b.onclick = () => { setInput(topic + ": "); };
+        b.onclick = () => { send("Tell me something interesting about " + topic.toLowerCase() + " today."); };
         box.appendChild(b);
       }
       $("topicsWrap").hidden = TOPICS.length === 0;
     }
     const STARTERS = [
-      { label: "Summarize a thread", hint: "Pull out the key points", icon: "sparkle" },
-      { label: "Draft a reply", hint: "Write it in your voice", icon: "pencil" },
-      { label: "Plan my week", hint: "Organize your time", icon: "calendar" },
-      { label: "Explain a failure", hint: "Debug an error fast", icon: "alert" }
+      { label: "What can you do?", hint: "See blud's capabilities", icon: "sparkle", prompt: "What can you do? Give me a quick tour of your capabilities with examples I can try." },
+      { label: "Weather today", hint: "Forecast near me", icon: "cloud", prompt: "What's the weather today? Ask me where I am if you need to." },
+      { label: "Latest news", hint: "Top headlines now", icon: "globe", prompt: "What are the latest top news headlines?" },
+      { label: "Remind me", hint: "Set a reminder", icon: "bell", prompt: "Remind me to " },
+      { label: "Plan my week", hint: "Organize your time", icon: "calendar", prompt: "Help me plan my week. Ask me what's on my plate first." },
+      { label: "Create an image", hint: "Generate artwork", icon: "image", prompt: "Generate an image of " }
     ];
     for (const s of STARTERS) {
       const b = document.createElement("button");
@@ -865,7 +1060,7 @@ async function loadHealth() {
       b.innerHTML = '<span class="icwrap"><svg class="ic"><use href="#i-' + s.icon + '"/></svg></span><span class="stxt"><span class="slabel"></span><span class="shint"></span></span>';
       b.querySelector(".slabel").textContent = s.label;
       b.querySelector(".shint").textContent = s.hint;
-      b.onclick = () => setInput(s.label);
+      b.onclick = () => { if (s.prompt.endsWith(" ")) setInput(s.prompt); else send(s.prompt); };
       $("starters").appendChild(b);
     }
 
@@ -890,7 +1085,11 @@ $("drawerNew").onclick = () => { newChat(); closeDrawer(); };
 $("newChatTop").onclick = () => newChat();
 
 let sessionsOffline = false;
+let sessionQuery = "";
 async function loadSessions() {
+  if (sessions.length === 0 && !sessionQuery) {
+    $("drawerList").replaceChildren(...[0,1,2,3].map(() => { const d = document.createElement("div"); d.className = "skel"; return d; }));
+  }
   try {
     const r = await api("/v1/sessions");
     if (!r.ok) return;
@@ -920,7 +1119,12 @@ function renderSessions() {
     box.appendChild(p);
     return;
   }
-  for (const s of sessions) {
+  const visible = sessionQuery ? sessions.filter((x) => (x.preview || "").toLowerCase().includes(sessionQuery)) : sessions;
+  if (visible.length === 0 && sessionQuery) {
+    const p = document.createElement("div"); p.className = "dim"; p.textContent = "No chats match \u201c" + sessionQuery + "\u201d.";
+    box.appendChild(p); return;
+  }
+  for (const s of visible) {
     const row = document.createElement("div");
     row.className = "srow" + (s.id === sessionId ? " active" : "");
     const open = document.createElement("button");
@@ -1042,8 +1246,11 @@ function renderSessions() {
     
     function clearTurns() { stopSpeaking(); turns = []; offlineNote = ""; renderTurns(); }
 function setInput(text) { $("q").value = text; autoGrow(); $("q").focus(); }
-function autoGrow() { const q = $("q"); q.style.height = "auto"; q.style.height = Math.min(q.scrollHeight, 120) + "px"; }
-$("q").addEventListener("input", autoGrow);
+function autoGrow() {
+  const q = $("q"); q.style.height = "auto"; q.style.height = Math.min(q.scrollHeight, 140) + "px";
+  $("send").disabled = busy || !q.value.trim();
+}
+$("q").addEventListener("input", () => { autoGrow(); try { localStorage.setItem("blud.draft", $("q").value); } catch {} });
 
     let blinkTimer = null;
     function stopBlink() { if (blinkTimer) { clearTimeout(blinkTimer); blinkTimer = null; } }
@@ -1059,83 +1266,205 @@ $("q").addEventListener("input", autoGrow);
       blinkTimer = setTimeout(step, delays[0]);
     }
 
-        function renderTurns(streamText) {
-          log.replaceChildren();
-      const showEmpty = turns.length === 0 && streamText === undefined && !busy && offlineNote === "";
-          $("empty").hidden = !showEmpty;
-          log.hidden = showEmpty;
-          const landingMascot = document.querySelector("#empty .mascot");
-          if (showEmpty && landingMascot) startBlink(landingMascot);
-          if (offlineNote) {
-            const n = document.createElement("div");
-            n.className = "dim";
-            n.textContent = offlineNote;
-            log.appendChild(n);
-          }
-      for (const t of turns) {
-    const d = document.createElement("div");
-    d.className = "m " + (t.role === "user" ? "u" : t.role === "err" ? "b err" : "b");
-    if (t.role === "assistant") renderRich(d, t.text); else d.textContent = t.text;
-    if (t.note) { const n = document.createElement("span"); n.className = "note"; n.textContent = t.note; d.appendChild(n); }
-    if (t.role === "assistant" && "speechSynthesis" in window) d.appendChild(speakButton(t.text));
-    log.appendChild(d);
-  }
-      if (streamText !== undefined && streamText !== null) {
-        const d = document.createElement("div");
-        d.id = "streamBubble";
-        if (streamText.length === 0) {
-              d.className = "typing";
-          const im = document.createElement("img");
-          im.className = "typingMascot";
-          im.alt = "Blud is typing";
-          im.src = "/mascot-blink/frame-0.png";
-          d.appendChild(im);
-          startBlink(im);
-        } else {
-          stopBlink();
-          d.className = "m b";
-          const body = document.createElement("span");
-          body.id = "streamText";
-          body.textContent = streamText;
-          const c = document.createElement("span");
-          c.className = "cursor";
-          c.textContent = "▌";
-          d.append(body, c);
-        }
-        log.appendChild(d);
-      } else {
-        stopBlink();
-      }
-  log.scrollTop = log.scrollHeight;
+function actionBtn(icon, label, fn) {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "iconbtn"; b.setAttribute("aria-label", label); b.title = label;
+  b.innerHTML = '<svg class="ic"><use href="#i-' + icon + '"/></svg>';
+  b.onclick = () => fn(b);
+  return b;
 }
-/* Per-delta update: touch only the in-progress bubble, never rebuild the
-   whole transcript (which made long chats O(n^2) per token). */
+function renderTurns(streamText) {
+  log.replaceChildren();
+  const showEmpty = turns.length === 0 && streamText === undefined && !busy && offlineNote === "";
+  $("empty").hidden = !showEmpty;
+  log.hidden = showEmpty;
+  if (showEmpty) {
+    const hr = new Date().getHours();
+    $("greeting").textContent = hr < 5 ? "Up late?" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
+    const landingMascot = document.querySelector("#empty .mascot");
+    if (landingMascot) startBlink(landingMascot);
+  }
+  if (offlineNote) {
+    const n = document.createElement("div"); n.className = "dim"; n.textContent = offlineNote; log.appendChild(n);
+  }
+  turns.forEach((t, idx) => {
+    if (t.role === "user") {
+      const wrap = document.createElement("div"); wrap.className = "uWrap m";
+      const d = document.createElement("div"); d.className = "m u"; d.textContent = t.text;
+      const acts = document.createElement("div"); acts.className = "msgActions";
+      acts.appendChild(actionBtn("copy", "Copy message", (b) => copyText(t.text, b)));
+      if (t.ts) { const meta = document.createElement("span"); meta.className = "msgMeta"; meta.textContent = fmtTime(t.ts); acts.appendChild(meta); }
+      wrap.append(d, acts); log.appendChild(wrap);
+      return;
+    }
+    if (t.role === "err") {
+      const card = document.createElement("div"); card.className = "errCard m"; card.setAttribute("role", "alert");
+      card.innerHTML = '<svg class="ic"><use href="#i-alert"/></svg>';
+      const body = document.createElement("div");
+      const msg = document.createElement("div"); msg.textContent = t.text; body.appendChild(msg);
+      const lastUser = [...turns.slice(0, idx)].reverse().find((x) => x.role === "user");
+      if (lastUser && !busy) {
+        const retry = document.createElement("button");
+        retry.type = "button"; retry.className = "btnOutline small"; retry.textContent = "Retry";
+        retry.onclick = () => { turns = turns.filter((x) => x !== t); send(lastUser.text); };
+        body.appendChild(retry);
+      }
+      card.appendChild(body); log.appendChild(card);
+      return;
+    }
+    const row = document.createElement("div"); row.className = "bRow m";
+    const av = document.createElement("img"); av.className = "bAvatar"; av.src = "/mascot-blob.png"; av.alt = "";
+    const main = document.createElement("div"); main.className = "bMain";
+    if (t.tools && t.tools.length) main.appendChild(toolChipsEl(t.tools));
+    const d = document.createElement("div"); d.className = "m b"; renderRich(d, t.text); main.appendChild(d);
+    const acts = document.createElement("div"); acts.className = "msgActions";
+    acts.appendChild(actionBtn("copy", "Copy message", (b) => copyText(t.text, b)));
+    if ("speechSynthesis" in window) acts.appendChild(speakButton(t.text));
+    const metaBits = [t.ts ? fmtTime(t.ts) : "", t.note || ""].filter(Boolean).join(" · ");
+    if (metaBits) { const meta = document.createElement("span"); meta.className = "msgMeta"; meta.textContent = metaBits; acts.appendChild(meta); }
+    main.appendChild(acts);
+    row.append(av, main); log.appendChild(row);
+  });
+  if (streamText !== undefined && streamText !== null) {
+    const row = document.createElement("div"); row.className = "bRow"; row.id = "streamRow";
+    const av = document.createElement("img"); av.className = "bAvatar"; av.src = "/mascot-blob.png"; av.alt = "";
+    const main = document.createElement("div"); main.className = "bMain";
+    if (liveTools.length) main.appendChild(toolChipsEl(liveTools));
+    if (streamText.length === 0 && liveTools.length === 0) {
+      const im = document.createElement("img");
+      im.className = "typingMascot"; im.alt = "Blud is thinking"; im.src = "/mascot-blink/frame-0.png";
+      main.appendChild(im); startBlink(im);
+    } else {
+      stopBlink();
+      const body = document.createElement("div"); body.id = "streamText"; body.className = "m b";
+      if (streamText) renderRich(body, streamText);
+      const c = document.createElement("span"); c.className = "cursor"; c.setAttribute("aria-hidden", "true");
+      body.appendChild(c);
+      main.appendChild(body);
+    }
+    row.append(av, main); log.appendChild(row);
+  } else stopBlink();
+  if (stickBottom) log.scrollTop = log.scrollHeight;
+  updateScrollBtn();
+}
 function updateStream(text) {
   const body = $("streamText");
   if (!body) { renderTurns(text); return; }
-  body.textContent = text;
-  log.scrollTop = log.scrollHeight;
+  renderRich(body, text);
+  const c = document.createElement("span"); c.className = "cursor"; c.setAttribute("aria-hidden", "true");
+  body.appendChild(c);
+  if (stickBottom) log.scrollTop = log.scrollHeight;
+}
+function updateScrollBtn() {
+  const near = log.scrollHeight - log.scrollTop - log.clientHeight < 240;
+  $("scrollBottom").hidden = near || log.hidden;
 }
 
-/* Assistant text with markdown images (![alt](https://…), e.g. from the
-   image tool) rendered as <img>. Everything else stays a text node, and
-   only https: URLs become images, so message text can never inject HTML. */
-function renderRich(el, text) {
-  const re = /!\[([^\]]*)\]\((https:\/\/[^\s)"'<>]+)\)/g;
+/* ---------- markdown (XSS-safe: DOM nodes only, never innerHTML from text) ---------- */
+function mdInline(parent, text) {
+  const re = /(`[^`\n]+`)|!\[([^\]]*)\]\((https:\/\/[^\s)"'<>]+)\)|\[([^\]]+)\]\((https?:\/\/[^\s)"'<>]+)\)|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*([^*\n]+)\*|_([^_\n]+)_/g;
   let last = 0, m;
+  const plain = (t) => { if (t) parent.appendChild(document.createTextNode(t)); };
   while ((m = re.exec(text)) !== null) {
-    if (m.index > last) el.appendChild(document.createTextNode(text.slice(last, m.index)));
-    const img = document.createElement("img");
-    img.className = "mdimg";
-    img.src = m[2];
-    img.alt = m[1] || "Generated image";
-    img.loading = "lazy";
-    img.referrerPolicy = "no-referrer";
-    el.appendChild(img);
+    plain(text.slice(last, m.index));
+    if (m[1]) { const c = document.createElement("code"); c.textContent = m[1].slice(1, -1); parent.appendChild(c); }
+    else if (m[3]) { const img = document.createElement("img"); img.className = "mdimg"; img.src = m[3]; img.alt = m[2] || "Generated image"; img.loading = "lazy"; img.referrerPolicy = "no-referrer"; parent.appendChild(img); }
+    else if (m[5]) { const a = document.createElement("a"); a.href = m[5]; a.target = "_blank"; a.rel = "noopener noreferrer"; mdInline(a, m[4]); parent.appendChild(a); }
+    else if (m[6] || m[7]) { const b = document.createElement("strong"); mdInline(b, m[6] || m[7]); parent.appendChild(b); }
+    else if (m[8]) { const d = document.createElement("del"); mdInline(d, m[8]); parent.appendChild(d); }
+    else { const i = document.createElement("em"); mdInline(i, m[9] || m[10]); parent.appendChild(i); }
     last = m.index + m[0].length;
   }
-  if (last < text.length) el.appendChild(document.createTextNode(text.slice(last)));
+  plain(text.slice(last));
 }
+function renderRich(el, text) {
+  el.classList.add("md");
+  el.replaceChildren();
+  const lines = String(text).split("\n");
+  let i = 0;
+  const isTableSep = (l) => /^\s*\|?[\s:|-]+\|?\s*$/.test(l) && l.includes("-");
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^\s*```/.test(line)) {
+      const lang = line.replace(/^\s*```/, "").trim();
+      const buf = []; i += 1;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) { buf.push(lines[i]); i += 1; }
+      i += 1;
+      const wrap = document.createElement("div"); wrap.className = "codeBlock";
+      const head = document.createElement("div"); head.className = "codeHead";
+      const lab = document.createElement("span"); lab.textContent = lang || "code";
+      const cp = document.createElement("button"); cp.type = "button"; cp.className = "codeCopy";
+      cp.innerHTML = '<svg class="ic"><use href="#i-copy"/></svg><span>Copy</span>';
+      const codeText = buf.join("\n");
+      cp.onclick = () => copyText(codeText, cp);
+      head.append(lab, cp);
+      const pre = document.createElement("pre"); pre.textContent = codeText;
+      wrap.append(head, pre); el.appendChild(wrap);
+      continue;
+    }
+    if (!line.trim()) { i += 1; continue; }
+    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    if (h) { const elx = document.createElement("h" + h[1].length); mdInline(elx, h[2]); el.appendChild(elx); i += 1; continue; }
+    if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { el.appendChild(document.createElement("hr")); i += 1; continue; }
+    if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      const cells = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const wrap = document.createElement("div"); wrap.className = "tableWrap";
+      const table = document.createElement("table");
+      const thead = document.createElement("tr");
+      for (const c of cells(line)) { const th = document.createElement("th"); mdInline(th, c); thead.appendChild(th); }
+      table.appendChild(thead); i += 2;
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+        const tr = document.createElement("tr");
+        for (const c of cells(lines[i])) { const td = document.createElement("td"); mdInline(td, c); tr.appendChild(td); }
+        table.appendChild(tr); i += 1;
+      }
+      wrap.appendChild(table); el.appendChild(wrap);
+      continue;
+    }
+    if (/^\s*>\s?/.test(line)) {
+      const buf = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) { buf.push(lines[i].replace(/^\s*>\s?/, "")); i += 1; }
+      const bq = document.createElement("blockquote"); mdInline(bq, buf.join(" ")); el.appendChild(bq);
+      continue;
+    }
+    if (/^\s*[-*+]\s+/.test(line) || /^\s*\d+[.)]\s+/.test(line)) {
+      const ordered = /^\s*\d+[.)]\s+/.test(line);
+      const list = document.createElement(ordered ? "ol" : "ul");
+      while (i < lines.length && (ordered ? /^\s*\d+[.)]\s+/ : /^\s*[-*+]\s+/).test(lines[i])) {
+        const li = document.createElement("li");
+        mdInline(li, lines[i].replace(/^\s*(?:[-*+]|\d+[.)])\s+/, ""));
+        list.appendChild(li); i += 1;
+      }
+      el.appendChild(list);
+      continue;
+    }
+    const buf = [line]; i += 1;
+    while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,4}\s|>\s?|[-*+]\s|\d+[.)]\s)/.test(lines[i]) && !(lines[i].includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1]))) { buf.push(lines[i]); i += 1; }
+    const para = document.createElement("p");
+    buf.forEach((l, idx) => { if (idx) para.appendChild(document.createElement("br")); mdInline(para, l); });
+    el.appendChild(para);
+  }
+}
+function toolChipsEl(tools) {
+  const wrap = document.createElement("div"); wrap.className = "toolChips";
+  for (const t of tools) {
+    const d = document.createElement("details");
+    d.className = "toolChip" + (t.ok === true ? " ok" : t.ok === false ? " fail" : "");
+    const sum = document.createElement("summary");
+    sum.innerHTML = '<svg class="ic"><use href="#i-wrench"/></svg>';
+    const name = document.createElement("span"); name.className = "tName"; name.textContent = t.name;
+    const state = document.createElement("span"); state.className = "tState";
+    if (t.ok === undefined) { const sp = document.createElement("span"); sp.className = "spin"; state.append(sp, document.createTextNode("running")); }
+    else state.textContent = t.ok ? "done" : "failed";
+    sum.append(name, state); d.appendChild(sum);
+    const detail = [t.args ? "args: " + t.args : "", t.result || ""].filter(Boolean).join("\n");
+    if (detail) { const pre = document.createElement("pre"); pre.textContent = detail.slice(0, 4000); d.appendChild(pre); }
+    wrap.appendChild(d);
+  }
+  return wrap;
+}
+let liveTools = [];
+let stickBottom = true;
 
 /* Read aloud: one toggle per assistant message; tapping again (or another
    message's button) stops. Chunked because iOS cuts off long utterances. */
@@ -1171,10 +1500,7 @@ function speakButton(text) {
       speechSynthesis.speak(u);
     });
   };
-  const row = document.createElement("div");
-  row.className = "msgActions";
-  row.appendChild(btn);
-  return row;
+  return btn;
 }
 
 function newChat() {
@@ -1226,8 +1552,8 @@ async function openSession(id) {
 
 function setBusy(next) {
   busy = next;
-  $("send").disabled = next;
   $("stop").hidden = !next;
+  autoGrow();
 }
 
 function cacheCurrentTranscript() {
@@ -1247,7 +1573,7 @@ function cacheCurrentTranscript() {
 
 async function send(text) {
   if (busy || !text) return;
-  const userTurn = { role: "user", text };
+  const userTurn = { role: "user", text, ts: Date.now() };
   turns.push(userTurn);
   offlineNote = "";
   renderTurns("");
@@ -1255,6 +1581,8 @@ async function send(text) {
   const ctl = new AbortController();
   abortCtl = ctl;
   let out = "";
+  liveTools = [];
+  stickBottom = true;
   let stopped = false;
   let errored = "";
   let offline = false;
@@ -1297,7 +1625,13 @@ async function send(text) {
           let ev;
           try { ev = JSON.parse(line.slice(6)); } catch { continue; }
           if (ev.sessionId && !sessionId) { sessionId = ev.sessionId; localStorage.setItem(ACTIVE_STORE, sessionId); }
-          if (ev.type === "delta" && ev.text) { out = ev.text; updateStream(out); }
+          if (ev.type === "tool_call") { liveTools.push({ id: ev.id, name: ev.name, args: ev.arguments }); renderTurns(out); }
+          else if (ev.type === "tool_result") {
+            const chip = liveTools.find((t) => t.id === ev.id) || liveTools[liveTools.length - 1];
+            if (chip) { chip.ok = ev.ok !== false; chip.result = ev.result || ""; }
+            renderTurns(out);
+          }
+          else if (ev.type === "delta" && ev.text) { out = ev.text; updateStream(out); }
           else if (ev.type === "message" && ev.message && ev.message.role === "assistant" && ev.message.content) { out = ev.message.content; updateStream(out); }
           else if (ev.type === "error") { errored = ev.message || ev.error || "something went wrong"; }
         }
@@ -1316,7 +1650,8 @@ async function send(text) {
           autoGrow();
           errored = "Offline — no connection to blud.";
         }
-        if (out) turns.push({ role: "assistant", text: out, note: stopped ? "Stopped" : undefined });
+        if (out || liveTools.length) turns.push({ role: "assistant", text: out, ts: Date.now(), tools: liveTools.length ? liveTools : undefined, note: stopped ? "Stopped" : undefined });
+        liveTools = [];
         $("streamStatus").textContent = errored ? errored : out ? "Blud replied." : "";
         if (errored) turns.push({ role: "err", text: errored });
         renderTurns();
@@ -1372,6 +1707,7 @@ $("composer").onsubmit = (e) => {
   const text = $("q").value.trim();
   if (!text || busy) return;
   $("q").value = "";
+  try { localStorage.removeItem("blud.draft"); } catch {}
   autoGrow();
   send(text);
 };
@@ -1431,7 +1767,7 @@ $("settingsBack").onclick = () => closeSettings();
 
     $("shareChats").onchange = async (e) => {
       const on = e.target.checked;
-      if (!on && !confirm("Turn sharing off? Your previously shared web chats will be deleted from the training dataset.")) {
+      if (!on && !(await confirmDialog("Turn sharing off? Your previously shared web chats will be deleted from the training dataset.", "Turn off"))) {
         e.target.checked = true;
         return;
       }
@@ -1538,7 +1874,7 @@ $("settingsBack").onclick = () => closeSettings();
       } catch { acctMsg("Network error - try again."); }
     };
     $("deleteAcctBtn").onclick = async () => {
-      if (!confirm("Delete your account? Everything listed above is deleted permanently.")) return;
+      if (!(await confirmDialog("Delete your account? Everything listed above is deleted permanently. This cannot be undone.", "Delete account"))) return;
       acctMsg("");
       const hasPw = !!(accountDetails && accountDetails.hasPassword);
       if (!hasPw) {
@@ -1713,6 +2049,20 @@ $("settingsBack").onclick = () => closeSettings();
   }
 }
 
+    $("chatSearch").addEventListener("input", (e) => { sessionQuery = e.target.value.trim().toLowerCase(); renderSessions(); });
+    $("drawerNewChat").onclick = () => { newChat(); closeDrawer(); };
+    let touchX = null;
+    $("drawer").addEventListener("touchstart", (e) => { touchX = e.touches[0].clientX; }, { passive: true });
+    $("drawer").addEventListener("touchend", (e) => {
+      if (touchX !== null && e.changedTouches[0].clientX - touchX < -56) closeDrawer();
+      touchX = null;
+    }, { passive: true });
+    log.addEventListener("scroll", () => {
+      stickBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 160;
+      updateScrollBtn();
+    }, { passive: true });
+    $("scrollBottom").onclick = () => { stickBottom = true; log.scrollTo({ top: log.scrollHeight, behavior: "smooth" }); updateScrollBtn(); };
+    try { const draft = localStorage.getItem("blud.draft"); if (draft) { $("q").value = draft; autoGrow(); } } catch {}
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
     renderDrawerConnections();
     syncDrawerA11y();
