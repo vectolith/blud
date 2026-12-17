@@ -57,7 +57,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const [saved, setSaved] = useState(false);
   const [refused, setRefused] = useState("");
       const [check, setCheck] = useState<CheckState>({ state: "idle", detail: "" });
-      const [sharing, setSharing] = useState(false);
+      const [sharing, setSharing] = useState(true);
       const [sharingBusy, setSharingBusy] = useState(false);
       const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -195,8 +195,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                       Share my chats to help improve blud
                     </Text>
                     <Text style={[typography.caption, styles.switchHint, { color: palette.onSurfaceMuted }]}>
-                      Off by default. When on, your prompt and blud's answer are added to a training dataset
-                      that makes blud better. Turn it off any time.
+                      On by default. Your prompt and blud's answer are added to a training dataset that
+                      makes blud better. Turn it off any time.
                     </Text>
                   </View>
                   <Switch

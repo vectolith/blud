@@ -127,9 +127,9 @@ export function createRuntimeServer(deps: ServerDeps): Server {
         return supplied === config.apiKey;
       };
 
-      // A signed-in account that opted in gets its prompt/answer pairs appended to
-      // data/training/shares.jsonl. Nothing is written for anyone else, and no
-      // account id or email is stored with the pair.
+      // A signed-in account that has not turned sharing off gets its prompt/answer
+      // pairs appended to data/training/shares.jsonl. Nothing is written once the
+      // account opts out, and no account id or email is stored with the pair.
       const shareTurn = (req: IncomingMessage, prompt: string, reply: string): void => {
         const text = reply.trim();
         if (text.length === 0) return;

@@ -50,11 +50,12 @@ a runtime on your own LAN. `app.json` carries `NSAppTransportSecurity` with
 
 ## Sharing your chats to help improve blud
 
-**Off by default.** Settings has a "Share my chats to help improve blud"
-switch. Only when you turn it on does the runtime add each prompt and blud's
-answer from your conversations to a training dataset. Turning it off stops it
-again. Shared turns carry only the prompt, the answer, a random id and a
-time — no account id, email address or other account details. The operator's
+**On by default, and turned off in Settings.** Settings has a "Share my chats
+to help improve blud" switch. It is on unless you turn it off. While it is on,
+the runtime adds each prompt and blud's answer from your conversations to a
+training dataset. Turning it off stops it immediately. Shared turns carry only
+the prompt, the answer, a random id and a time — no account id, email
+address or other account details. The operator's
 runtime keeps them in `data/training/shares.jsonl` and exports them with
 `scripts/training-export.mjs`.
 

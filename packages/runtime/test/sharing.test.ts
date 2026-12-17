@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,7 +12,7 @@ import { ChannelRegistry } from "@blud/runtime/channel-registry.js";
 import { createRuntimeServer } from "@blud/runtime/server.js";
 import { Scheduler } from "@blud/core/scheduler.js";
 
-test("chat sharing: off by default, signed in only, records a turn only while opted in", async () => {
+test("chat sharing is on by default for a signed-in account and stops once opted out", async () => {
   const root = await mkdtemp(join(tmpdir(), "blud-share-"));
   const store = new FileStore(join(root, "store"));
   await store.init();
@@ -50,6 +50,7 @@ test("chat sharing: off by default, signed in only, records a turn only while op
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
   const sharesFile = join(root, "training", "shares.jsonl");
+  const shareLines = () => readFileSync(sharesFile, "utf8").trim().split("\n");
 
   try {
     const anonymous = await fetch(base + "/v1/account/sharing");
@@ -70,9 +71,10 @@ test("chat sharing: off by default, signed in only, records a turn only while op
     const { token } = (await verify.json()) as { token: string };
     const bearer = { authorization: "Bearer " + token };
 
+    // On by default: a new account shares without touching any setting.
     const initial = await fetch(base + "/v1/account/sharing", { headers: bearer });
     assert.equal(initial.status, 200);
-    assert.deepEqual(await initial.json(), { sharing: false });
+    assert.deepEqual(await initial.json(), { sharing: true });
 
     const created = await fetch(base + "/v1/sessions", {
       method: "POST",
@@ -88,41 +90,41 @@ test("chat sharing: off by default, signed in only, records a turn only while op
         body: JSON.stringify({ text })
       });
 
-    // Off by default: a signed-in turn is not recorded.
     const first = await send("hello there");
     assert.equal(first.status, 200);
     await first.text();
-    assert.equal(existsSync(sharesFile), false);
+    assert.equal(shareLines().length, 1);
 
-    const put = await fetch(base + "/v1/account/sharing", {
-      method: "PUT",
-      headers: { ...bearer, "content-type": "application/json" },
-      body: JSON.stringify({ sharing: true })
-    });
-    assert.equal(put.status, 200);
-    assert.deepEqual(await put.json(), { sharing: true });
-
-    const second = await send("what is 2 + 2?");
-    assert.equal(second.status, 200);
-    await second.text();
-    const lines = readFileSync(sharesFile, "utf8").trim().split("\n");
-    assert.equal(lines.length, 1);
-    const record = JSON.parse(lines[0] as string) as { id: string; prompt: string; reply: string };
-    assert.equal(record.prompt, "what is 2 + 2?");
+    const record = JSON.parse(shareLines()[0] as string) as { id: string; prompt: string; reply: string };
+    assert.equal(record.prompt, "hello there");
     assert.ok(record.reply.length > 0);
     assert.match(record.id, /^share_/);
     assert.ok(!JSON.stringify(record).includes("g@example.com"));
     assert.equal(Object.hasOwn(record, "accountId"), false);
 
-    // Opting out stops recording again.
-    await fetch(base + "/v1/account/sharing", {
+    // Opting out stops recording immediately.
+    const put = await fetch(base + "/v1/account/sharing", {
       method: "PUT",
       headers: { ...bearer, "content-type": "application/json" },
       body: JSON.stringify({ sharing: false })
     });
-    const third = await send("one more question");
+    assert.equal(put.status, 200);
+    assert.deepEqual(await put.json(), { sharing: false });
+
+    const second = await send("what is 2 + 2?");
+    assert.equal(second.status, 200);
+    await second.text();
+    assert.equal(shareLines().length, 1);
+
+    // Opting back in records again.
+    await fetch(base + "/v1/account/sharing", {
+      method: "PUT",
+      headers: { ...bearer, "content-type": "application/json" },
+      body: JSON.stringify({ sharing: true })
+    });
+    const third = await send("what is 2 + 2?");
     await third.text();
-    assert.equal(readFileSync(sharesFile, "utf8").trim().split("\n").length, 1);
+    assert.equal(shareLines().length, 2);
 
     const bad = await fetch(base + "/v1/account/sharing", {
       method: "PUT",
