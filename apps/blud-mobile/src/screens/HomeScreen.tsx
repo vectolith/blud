@@ -25,7 +25,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Composer } from "../components/Composer";
 import { Icon, type IconName } from "../components/Icon";
 import { readCachedSessions, writeCachedSessions } from "../lib/cache";
-import { fetchHealth } from "../lib/client";
 import { describeError, formatError, isOffline, type DescribedError } from "../lib/errors";
 import { useRuntime } from "../lib/runtime";
 import { relativeTime } from "../lib/time";
@@ -33,11 +32,11 @@ import { layout, radii, spacing, typography } from "../theme/tokens";
 import { useTheme } from "../theme/theme";
 
 /** Prompt starters, not results: each one fills the composer and sends nothing. */
-const STARTERS: { label: string; icon: IconName }[] = [
-  { label: "Summarize a thread", icon: "sparkle" },
-  { label: "Draft a reply", icon: "pencil" },
-  { label: "Plan my week", icon: "calendar" },
-  { label: "Explain a failure", icon: "alert" }
+const STARTERS: { label: string; hint: string; icon: IconName }[] = [
+  { label: "Summarize a thread", hint: "Pull out the key points", icon: "sparkle" },
+  { label: "Draft a reply", hint: "Write it in your voice", icon: "pencil" },
+  { label: "Plan my week", hint: "Organize your time", icon: "calendar" },
+  { label: "Explain a failure", hint: "Debug an error fast", icon: "alert" }
 ];
 
 /** Topics the runtime lists get a glyph of their own; anything else falls back to a book. */
@@ -48,11 +47,6 @@ const SKILL_ICONS: Record<string, IconName> = {
   scheduling: "calendar"
 };
 
-/** The runtime reports its model label; blud's label reads a little friendlier. */
-    function modelLabel(_model: string): string {
-      return "blud";
-    }
-
 export interface HomeScreenProps {
   onOpenSettings: () => void;
   onOpenSession: (sessionId: string) => void;
@@ -62,10 +56,9 @@ export interface HomeScreenProps {
 export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation }: HomeScreenProps) {
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
-  const { client, config, allowInsecureHttp } = useRuntime();
+  const { client } = useRuntime();
 
   const [skills, setSkills] = useState<SkillSummary[] | null>(null);
-  const [model, setModel] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
       const [error, setError] = useState<DescribedError | null>(null);
       const [refreshing, setRefreshing] = useState(false);
@@ -102,21 +95,6 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
       useEffect(() => {
         void load();
       }, [load]);
-
-      // The model the runtime is serving comes from /healthz (Ash Prime via llama-server).
-      useEffect(() => {
-        if (!client) {
-          setModel(null);
-          return;
-        }
-        let cancelled = false;
-        void fetchHealth(config, { allowInsecureHttp }).then((health) => {
-          if (!cancelled) setModel(health?.model ?? null);
-        });
-        return () => {
-          cancelled = true;
-        };
-      }, [client, config, allowInsecureHttp]);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -158,30 +136,32 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
           <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.onSurfaceMuted} />
         }
       >
-        <Image source={require("../../assets/mascot.png")} style={styles.mascot} resizeMode="contain" />
-            <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>How can I help you?</Text>
-            {model ? (
-              <Text style={[typography.caption, styles.model, { color: palette.onSurfaceMuted }]}>
-                {modelLabel(model)}
-              </Text>
-            ) : null}
-
-
-        {connected ? (
-          <View style={styles.sections}>
-            <View style={styles.chips}>
-              {STARTERS.map((starter) => (
-                <Pressable
-                  key={starter.label}
-                  onPress={() => setDraft(starter.label)}
-                  accessibilityRole="button"
-                  accessibilityLabel={starter.label}
-                  style={[styles.chip, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}
-                >
-                  <Icon name={starter.icon} size={20} />
-                </Pressable>
-              ))}
-            </View>
+            <Image source={require("../../assets/mascot.png")} style={styles.mascot} resizeMode="contain" />
+                <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>How can I help you?</Text>
+                <Text style={[typography.body, styles.model, { color: palette.onSurfaceMuted }]}>Ask anything — blud is here to help.</Text>
+    
+    
+            {connected ? (
+              <View style={styles.sections}>
+                <View style={styles.starters}>
+                  {STARTERS.map((starter) => (
+                    <Pressable
+                      key={starter.label}
+                      onPress={() => setDraft(starter.label)}
+                      accessibilityRole="button"
+                      accessibilityLabel={starter.label + ": " + starter.hint}
+                      style={[styles.starter, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}
+                    >
+                      <View style={[styles.starterIcon, { backgroundColor: palette.surfaceInset }]}>
+                        <Icon name={starter.icon} size={20} />
+                      </View>
+                      <View style={styles.starterText}>
+                        <Text numberOfLines={1} style={[typography.body, styles.starterLabel, { color: palette.onSurface }]}>{starter.label}</Text>
+                        <Text numberOfLines={1} style={[typography.caption, { color: palette.onSurfaceMuted }]}>{starter.hint}</Text>
+                      </View>
+                    </Pressable>
+                  ))}
+                </View>
 
             <Text style={[typography.caption, styles.section, { color: palette.onSurfaceMuted }]}>POPULAR TOPICS</Text>
             {skills === null ? (
@@ -190,21 +170,22 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
                   <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>
                     {offline ? "Topics need a connection." : "This runtime lists no skills yet."}
                   </Text>
-            ) : (
-              <View style={styles.grid}>
-                {skills.slice(0, 4).map((skill) => (
-                  <Pressable
-                    key={skill.name}
-                    onPress={() => setDraft(skill.name + ": ")}
-                    accessibilityRole="button"
-                    accessibilityLabel={skill.name + ": " + skill.description}
-                    style={[styles.card, styles.topic, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}
-                  >
-                    <Icon name={SKILL_ICONS[skill.name] ?? "book"} size={24} />
-                  </Pressable>
-                ))}
-              </View>
-            )}
+                ) : (
+                  <View style={styles.topics}>
+                    {skills.slice(0, 4).map((skill) => (
+                      <Pressable
+                        key={skill.name}
+                        onPress={() => setDraft(skill.name + ": ")}
+                        accessibilityRole="button"
+                        accessibilityLabel={skill.name + ": " + skill.description}
+                        style={[styles.card, styles.topic, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}
+                      >
+                        <Icon name={SKILL_ICONS[skill.name] ?? "book"} size={20} />
+                        <Text numberOfLines={1} style={[typography.body, styles.topicName, { color: palette.onSurface }]}>{skill.name}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
 
                 <Text style={[typography.caption, styles.section, { color: palette.onSurfaceMuted }]}>
                   {offline ? "RECENT ACTIVITY · OFFLINE" : "RECENT ACTIVITY"}
@@ -281,9 +262,9 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md
   },
   content: { paddingHorizontal: layout.gutter, paddingTop: spacing.lg, paddingBottom: spacing.xl },
-      mascot: { width: 150, height: 150, alignSelf: "center" },
-      title: { marginTop: spacing.lg, textAlign: "center" },
-      model: { marginTop: spacing.xs, textAlign: "center" },
+      mascot: { width: 116, height: 116, alignSelf: "center" },
+          title: { marginTop: spacing.md, textAlign: "center" },
+          model: { marginTop: spacing.xs, textAlign: "center" },
   sections: { marginTop: spacing.xl },
   headerButton: {
     width: 44,
@@ -293,19 +274,34 @@ const styles = StyleSheet.create({
     justifyContent: "center"
   },
   retry: { borderWidth: 1, alignSelf: "flex-start" },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, justifyContent: "center" },
-  chip: {
-    width: 44,
-    height: 44,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  section: { letterSpacing: 1, marginTop: spacing.xl, marginBottom: spacing.sm },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md, justifyContent: "center" },
-  card: { borderWidth: 1, borderRadius: radii.md },
-  topic: { width: 56, height: 56, alignItems: "center", justifyContent: "center" },
+      starters: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.xl },
+      starter: {
+        flexBasis: "47%",
+        flexGrow: 1,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: spacing.sm,
+        borderWidth: 1,
+        borderRadius: radii.md,
+        paddingVertical: spacing.md,
+        paddingHorizontal: spacing.md
+      },
+      starterIcon: { width: 34, height: 34, borderRadius: radii.sm, alignItems: "center", justifyContent: "center" },
+      starterText: { flex: 1, minWidth: 0 },
+      starterLabel: { fontWeight: "600" },
+      section: { letterSpacing: 1, marginTop: spacing.xl, marginBottom: spacing.sm },
+      topics: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+      card: { borderWidth: 1, borderRadius: radii.md },
+      topic: {
+        flexBasis: "47%",
+        flexGrow: 1,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: spacing.sm,
+        paddingVertical: spacing.md,
+        paddingHorizontal: spacing.md
+      },
+      topicName: { flex: 1, textTransform: "capitalize" },
   row: {
     flexDirection: "row",
     alignItems: "center",

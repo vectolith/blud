@@ -98,13 +98,30 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 
 /* chat view */
 #log { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 8px; overscroll-behavior: contain; }
-#empty { flex: 1; overflow-y: auto; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; padding: 28px 18px 12px; }
-#empty .mascot { width: 110px; height: 110px; }
-#empty h2 { margin: 0; font-size: 24px; }
-#empty .model { color: var(--muted); font-size: 12px; margin-top: -6px; }
-.chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: 520px; }
-.chip { width: 44px; height: 44px; padding: 0; border-radius: 999px; border: 1px solid var(--border); background: var(--raised); color: var(--on); display: inline-flex; align-items: center; justify-content: center; }
-.sectionLabel { font-size: 11px; letter-spacing: .06em; color: var(--muted); margin: 10px 0 0; text-transform: uppercase; }
+    /* landing: vertically centered greeting, labelled suggestion cards */
+    #empty { flex: 1; overflow-y: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 40px 24px 24px; gap: 0; }
+    #empty .mascot { width: 84px; height: 84px; }
+    #empty h2 { margin: 18px 0 6px; font-size: 30px; font-weight: 600; letter-spacing: -.02em; }
+    #empty .lede { margin: 0 0 28px; color: var(--muted); font-size: 15px; line-height: 1.45; }
+    #empty .model { display: none; }
+    .starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; max-width: 620px; }
+    .starter, .topic { display: flex; align-items: center; gap: 12px; text-align: left; color: var(--on); background: var(--raised); border: 1px solid var(--border); font: inherit; transition: border-color .15s ease, background .15s ease, transform .15s ease; }
+    .starter { padding: 14px 16px; border-radius: 16px; }
+    .starter:hover, .topic:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .icwrap { width: 34px; height: 34px; border-radius: 10px; background: var(--inset); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+    .stxt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .slabel { font-size: 14px; font-weight: 600; }
+    .shint { font-size: 12px; color: var(--muted); }
+    #topicsWrap { margin-top: 28px; width: 100%; max-width: 620px; }
+    #topicsWrap .sectionLabel { margin: 0 0 10px; letter-spacing: .08em; }
+    .topics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .topic { padding: 12px 14px; border-radius: 14px; background: transparent; }
+    .tmeta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+    .tname { font-size: 14px; font-weight: 500; text-transform: capitalize; }
+    .tdesc { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    @media (max-width: 660px) { #empty { justify-content: flex-start; padding-top: 24px; } #empty .mascot { width: 72px; height: 72px; } }
+    @media (max-width: 560px) { .starters, .topics { grid-template-columns: minmax(0, 1fr); } #empty h2 { font-size: 26px; } }
+    .sectionLabel { font-size: 11px; letter-spacing: .06em; color: var(--muted); margin: 10px 0 0; text-transform: uppercase; }
 .m { max-width: 82%; padding: 9px 12px; border-radius: 16px; white-space: pre-wrap; line-height: 1.4; font-size: 15px; word-break: break-word; }
 .u { align-self: flex-end; background: var(--raised); border: 1px solid var(--border); border-bottom-right-radius: 6px; }
 .b { align-self: flex-start; background: var(--raised); border-bottom-left-radius: 6px; }
@@ -136,8 +153,7 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 /* ChatGPT-style shell: centered chat column, sidebar on wide screens, modal settings */
 #view { align-items: center; }
 #view > * { width: 100%; max-width: 768px; margin-left: auto; margin-right: auto; }
-#empty { max-width: 768px; }
-#empty h2 { font-size: 28px; }
+    #empty { max-width: 768px; }
 #log { padding: 24px 16px 8px; gap: 14px; }
 .m { max-width: 100%; }
     .u { align-self: flex-end; background: var(--raised); border: 1px solid var(--border); border-radius: 20px; padding: 10px 14px; max-width: 78%; }
@@ -156,8 +172,15 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
     /* Apple-thin reading column: one centered 680px column for the conversation */
     #log { width: 100%; max-width: 680px; margin: 0 auto; padding: 28px 24px 12px; gap: 16px; }
     #composer { max-width: 680px; width: calc(100% - 48px); box-shadow: 0 6px 24px rgba(0,0,0,.18); }
-    #empty { max-width: 680px; margin: 0 auto; }
-    @media (min-width: 900px) {
+        #empty { max-width: 680px; margin: 0 auto; }
+        .iconbtn { transition: background .12s ease, color .12s ease; }
+        @media (hover: hover) { .iconbtn:hover { background: var(--raised); } .iconbtn.primary:hover, .iconbtn.active:hover { background: var(--accent); filter: brightness(1.08); } }
+        .srow { transition: background .12s ease; }
+        button { -webkit-tap-highlight-color: transparent; }
+        #composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,153,248,.16), 0 6px 24px rgba(0,0,0,.18); }
+        #log::-webkit-scrollbar, #drawerList::-webkit-scrollbar, #empty::-webkit-scrollbar, #settingsScroll::-webkit-scrollbar { width: 8px; }
+        #log::-webkit-scrollbar-thumb, #drawerList::-webkit-scrollbar-thumb, #empty::-webkit-scrollbar-thumb, #settingsScroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+        @media (min-width: 900px) {
       #topbar { display: none; }
   #drawer { position: relative; transform: none; width: 268px; flex: none; border-right: 1px solid var(--border); box-shadow: none; background: var(--inset); transition: none; }
   #drawer.open { box-shadow: none; }
@@ -247,16 +270,17 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
     <div id="scrim" hidden></div>
 
     <div id="view">
-      <div id="empty">
-        <img class="mascot" src="/mascot.png" alt="" width="110" height="110">
-        <h2>How can I help you?</h2>
-        <div class="model" id="modelLabel"></div>
-        <div class="chips" id="starters"></div>
-        <div id="topicsWrap" hidden>
-          <p class="sectionLabel">Popular topics</p>
-          <div class="chips" id="topics" style="margin-top:8px"></div>
-        </div>
-      </div>
+          <div id="empty">
+            <img class="mascot" src="/mascot.png" alt="" width="84" height="84">
+            <h2>How can I help you?</h2>
+            <p class="lede">Ask anything — blud is here to help.</p>
+            <div class="model" id="modelLabel" hidden></div>
+            <div class="starters" id="starters"></div>
+            <div id="topicsWrap" hidden>
+              <p class="sectionLabel">Popular topics</p>
+              <div class="topics" id="topics"></div>
+            </div>
+          </div>
       <div id="log"></div>
       <form id="composer">
         <textarea id="q" rows="1" placeholder="Ask anything" autocomplete="off" autocapitalize="sentences"></textarea>
@@ -615,36 +639,40 @@ async function loadSkills() {
     const box = $("topics");
     box.replaceChildren();
     $("topicsWrap").hidden = list.length === 0;
-    for (const skill of list) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "chip";
-      const icon = SKILL_ICONS[skill.name] || "book";
-      b.setAttribute("aria-label", skill.name + (skill.description ? ": " + skill.description : ""));
-      b.title = skill.name + (skill.description ? " — " + skill.description : "");
-      b.innerHTML = '<svg class="ic"><use href="#i-' + icon + '"/></svg>';
-      b.onclick = () => { setInput(skill.name + ": "); };
-      box.appendChild(b);
-    }
+        for (const skill of list) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "topic";
+          const icon = SKILL_ICONS[skill.name] || "book";
+          b.setAttribute("aria-label", skill.name + (skill.description ? ": " + skill.description : ""));
+          b.title = skill.name + (skill.description ? " — " + skill.description : "");
+          b.innerHTML = '<span class="icwrap"><svg class="ic"><use href="#i-' + icon + '"/></svg></span><span class="tmeta"><span class="tname"></span><span class="tdesc"></span></span>';
+          b.querySelector(".tname").textContent = skill.name;
+          b.querySelector(".tdesc").textContent = skill.description || "Open";
+          b.onclick = () => { setInput(skill.name + ": "); };
+          box.appendChild(b);
+        }
   } catch { /* ignore */ }
 }
 const SKILL_ICONS = { computer: "monitor", files: "folder", memory: "bookmark", scheduling: "calendar" };
-const STARTERS = [
-  { label: "Summarize a thread", icon: "sparkle" },
-  { label: "Draft a reply", icon: "pencil" },
-  { label: "Plan my week", icon: "calendar" },
-  { label: "Explain a failure", icon: "alert" }
-];
-for (const s of STARTERS) {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "chip";
-  b.setAttribute("aria-label", s.label);
-  b.title = s.label;
-  b.innerHTML = '<svg class="ic"><use href="#i-' + s.icon + '"/></svg>';
-  b.onclick = () => setInput(s.label);
-  $("starters").appendChild(b);
-}
+    const STARTERS = [
+      { label: "Summarize a thread", hint: "Pull out the key points", icon: "sparkle" },
+      { label: "Draft a reply", hint: "Write it in your voice", icon: "pencil" },
+      { label: "Plan my week", hint: "Organize your time", icon: "calendar" },
+      { label: "Explain a failure", hint: "Debug an error fast", icon: "alert" }
+    ];
+    for (const s of STARTERS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "starter";
+      b.setAttribute("aria-label", s.label + ": " + s.hint);
+      b.title = s.hint;
+      b.innerHTML = '<span class="icwrap"><svg class="ic"><use href="#i-' + s.icon + '"/></svg></span><span class="stxt"><span class="slabel"></span><span class="shint"></span></span>';
+      b.querySelector(".slabel").textContent = s.label;
+      b.querySelector(".shint").textContent = s.hint;
+      b.onclick = () => setInput(s.label);
+      $("starters").appendChild(b);
+    }
 
 /* ---------- drawer / sessions ---------- */
 function openDrawer() { $("drawer").classList.add("open"); $("scrim").hidden = false; }
