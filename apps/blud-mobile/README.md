@@ -89,7 +89,7 @@ teaches Metro to follow the `file:` links into `../../packages` and to find
 That is a trade-off, not a law: adding `apps/*` to the root `workspaces` and
 regenerating `package-lock.json` is the alternative, and it is one edit away.
 The nested install resolves `@blud/sdk` and `@blud/transport` through those
-`file:` links; if `@blud/transport` 0.3.0 being unpublished makes the nested
+`file:` links; if `@blud/transport` being unpublished makes the nested
 install fail with a 404, that workspace change is the fix to make — not a blind
 one to make now, because it cannot be tested offline.
 

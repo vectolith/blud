@@ -1,6 +1,6 @@
 {
   "name": "@blud/mobile",
-  "version": "0.3.0",
+  "version": "0.0.0",
   "private": true,
   "description": "Blud mobile: an Expo client for the Blud runtime that streams through @blud/sdk.",
   "license": "MIT",

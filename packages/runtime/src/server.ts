@@ -177,7 +177,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
       if (path === "/healthz") {
         json(res, 200, {
           ok: true,
-              version: "0.3.0",
+              version: "0.0.0",
               store: config.store.kind,
               model: config.model.model,
               uptimeSeconds: Math.round(process.uptime())

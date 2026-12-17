@@ -12,7 +12,6 @@
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2563eb?style=for-the-badge"></a>
   <img alt="Platforms: iOS, Android, Web" src="https://img.shields.io/badge/platform-iOS%20%7C%20Android%20%7C%20Web-0b0b0c?style=for-the-badge">
-  <img alt="Version 0.3.0" src="https://img.shields.io/badge/version-0.3.0-2563eb?style=for-the-badge">
   <a href="https://github.com/vectolith/blud/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/vectolith/blud?style=for-the-badge&logo=github&color=0b0b0c"></a>
 </p>
 
