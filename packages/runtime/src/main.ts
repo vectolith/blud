@@ -17,6 +17,7 @@ import { SlackSocketTransport } from "@blud/transports/slack-socket.js";
 import { registerComputerTools } from "@blud/core/tools/builtin.js";
 import { registerMemoryTools } from "@blud/core/tools/memory.js";
 import { registerSkillTools } from "@blud/core/tools/skills-tools.js";
+import { registerGitHubTools } from "@blud/core/tools/github.js";
 import { createRuntimeServer, JOBS, type JobRecord } from "./server.js";
 
 /** Minimal .env loader: KEY=value lines, # comments, optional quotes. */
@@ -94,6 +95,7 @@ async function main(): Promise<void> {
   registerComputerTools(tools);
   registerMemoryTools(tools);
   registerSkillTools(tools, skills);
+  registerGitHubTools(tools);
 
   const scheduler = new Scheduler({ onError: (id, error) => log("scheduler " + id + " failed: " + String(error)) });
 

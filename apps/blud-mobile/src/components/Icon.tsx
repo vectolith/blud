@@ -34,7 +34,8 @@ export type IconName =
   | "folder"
   | "bookmark"
   | "monitor"
-  | "book";
+  | "book"
+  | "plug";
 
 export interface IconProps {
   name: IconName;
@@ -61,8 +62,17 @@ export function Icon({ name, size = 22, color }: IconProps) {
   const s = { stroke: c, strokeWidth: 2, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, fill: "none" };
 
   switch (name) {
-    case "back":
-      return (
+        case "plug":
+          return (
+            <Svg width={size} height={size} viewBox="0 0 24 24">
+              <Line x1={9} y1={2} x2={9} y2={6} {...s} />
+              <Line x1={15} y1={2} x2={15} y2={6} {...s} />
+              <Path d="M6 6h12v4a6 6 0 0 1-12 0V6z" {...s} />
+              <Line x1={12} y1={16} x2={12} y2={22} {...s} />
+            </Svg>
+          );
+        case "back":
+          return (
         <Svg width={size} height={size} viewBox="0 0 24 24">
           <Line x1={19} y1={12} x2={5} y2={12} {...s} />
           <Polyline points="12 19 5 12 12 5" {...s} />

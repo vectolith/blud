@@ -7,7 +7,7 @@
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import appConfig from "../../app.json";
@@ -35,6 +35,56 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
 
   const [sharing, setSharing] = useState(true);
   const [sharingBusy, setSharingBusy] = useState(false);
+
+  // GitHub connection: which login is connected, the token being entered, and status.
+  const [ghLogin, setGhLogin] = useState<string | null>(null);
+  const [ghToken, setGhToken] = useState("");
+  const [ghBusy, setGhBusy] = useState(false);
+  const [ghError, setGhError] = useState("");
+
+  const loadConnection = useCallback(async () => {
+    if (!client) return;
+    try {
+      const result = await client.listConnections();
+      const github = result.providers.find((provider) => provider.provider === "github");
+      setGhLogin(github && github.connected ? github.login : null);
+    } catch {
+      // Leave the current state when the runtime is unreachable.
+    }
+  }, [client]);
+
+  useEffect(() => {
+    void loadConnection();
+  }, [loadConnection]);
+
+  const connectGithub = useCallback(async () => {
+    if (!client || ghBusy) return;
+    const token = ghToken.trim();
+    if (!token) return;
+    setGhBusy(true);
+    setGhError("");
+    try {
+      setGhLogin(await client.connectGitHubToken(token));
+      setGhToken("");
+    } catch (error) {
+      setGhError(error instanceof Error ? error.message : "Could not connect GitHub");
+    } finally {
+      setGhBusy(false);
+    }
+  }, [client, ghToken, ghBusy]);
+
+  const disconnectGithub = useCallback(async () => {
+    if (!client) return;
+    setGhBusy(true);
+    try {
+      await client.disconnectGitHub();
+      setGhLogin(null);
+    } catch {
+      // Keep the shown state when the runtime refused to disconnect.
+    } finally {
+      setGhBusy(false);
+    }
+  }, [client]);
 
   // The runtime holds the account's chat-sharing choice; read it on open.
   useEffect(() => {
@@ -119,14 +169,74 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
               accessibilityLabel="Sign out"
               style={[styles.iconButton, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}
             >
-              <Icon name="logout" size={22} />
-            </Pressable>
-          </>
-        ) : null}
+                  <Icon name="logout" size={22} />
+                </Pressable>
+              </>
+            ) : null}
 
-        <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>
-          APPEARANCE
-        </Text>
+            <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>
+              CONNECTIONS
+            </Text>
+            <View style={[styles.connBox, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}>
+              <View style={styles.connectRow}>
+                <Icon name="plug" size={20} />
+                <View style={styles.connectText}>
+                  <Text style={[typography.body, { color: palette.onSurface }]}>GitHub</Text>
+                  <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                    {ghLogin
+                      ? "@" + ghLogin + " connected — blud can act on repos, issues and pull requests."
+                      : "Not connected"}
+                  </Text>
+                </View>
+                {ghLogin ? (
+                  <Pressable
+                    onPress={() => void disconnectGithub()}
+                    disabled={ghBusy}
+                    accessibilityRole="button"
+                    accessibilityLabel="Disconnect GitHub"
+                    style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+                  >
+                    <Icon name="trash" size={20} />
+                  </Pressable>
+                ) : null}
+              </View>
+              {ghLogin ? null : (
+                <View style={styles.tokenRow}>
+                  <TextInput
+                    value={ghToken}
+                    onChangeText={setGhToken}
+                    placeholder="Personal access token"
+                    placeholderTextColor={palette.onSurfaceMuted}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    secureTextEntry
+                    editable={!ghBusy}
+                    style={[
+                      typography.body,
+                      styles.tokenInput,
+                      { color: palette.onSurface, borderColor: palette.border, backgroundColor: palette.surfaceInset }
+                    ]}
+                    accessibilityLabel="GitHub personal access token"
+                  />
+                  <Pressable
+                    onPress={() => void connectGithub()}
+                    disabled={ghBusy}
+                    accessibilityRole="button"
+                    accessibilityLabel="Connect GitHub"
+                    style={[styles.iconButton, { backgroundColor: palette.accent, borderColor: palette.accent }]}
+                  >
+                    <Icon name="plug" size={20} color={palette.accentContrast} />
+                  </Pressable>
+                </View>
+              )}
+              {ghError.length > 0 ? (
+                <Text style={[typography.caption, styles.connError, { color: palette.accent }]}>{ghError}</Text>
+              ) : null}
+            </View>
+
+            <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>
+              APPEARANCE
+            </Text>
         <View style={[styles.group, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}>
           {MODES.map((option) => {
             const selected = option.id === mode;
@@ -218,8 +328,25 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
     marginBottom: spacing.sm
   },
-  switchText: { flex: 1, gap: spacing.xs },
-  switchHint: { lineHeight: 18 },
+      switchText: { flex: 1, gap: spacing.xs },
+      switchHint: { lineHeight: 18 },
+      connBox: {
+        borderWidth: StyleSheet.hairlineWidth,
+        borderRadius: radii.md,
+        padding: spacing.md,
+        gap: spacing.sm
+      },
+      connectRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
+      connectText: { flex: 1, gap: 2 },
+      tokenRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+      tokenInput: {
+        flex: 1,
+        borderWidth: 1,
+        borderRadius: radii.md,
+        paddingHorizontal: spacing.md,
+        paddingVertical: spacing.sm
+      },
+      connError: { marginTop: 2 },
   iconButton: {
     width: 44,
     height: 44,

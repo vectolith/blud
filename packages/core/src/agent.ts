@@ -138,7 +138,7 @@ export class Agent {
     sessionId: string,
     text: string,
     emit: (event: AgentEvent) => void,
-    options: { signal?: AbortSignal } = {}
+    options: { signal?: AbortSignal; connectionToken?: (provider: string) => Promise<string | undefined> } = {}
   ): Promise<AgentEvent[]> {
     const session = await this.getSession(sessionId);
     if (!session) throw new Error("unknown session: " + sessionId);
@@ -158,9 +158,10 @@ export class Agent {
       workspaceDir: this.deps.config.workspaceDir,
       store: this.deps.store,
       config: this.deps.config,
-      sessionId,
-      signal: options.signal
-    };
+          sessionId,
+          signal: options.signal,
+          ...(options.connectionToken ? { connectionToken: options.connectionToken } : {})
+        };
 
     let steps = 0;
     try {

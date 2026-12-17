@@ -40,6 +40,25 @@ import type { ChannelId } from "@blud/transport";
 
 export type MessageId = string;
 
+export interface ProviderConnection {
+  provider: string;
+  connected: boolean;
+  login: string | null;
+}
+
+export interface ConnectionsResult {
+  providers: ProviderConnection[];
+  githubClientId: string | null;
+}
+
+export interface GitHubDeviceStart {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
+}
+
 export interface BludClientOptions {
   baseUrl: string;
   /** Sent as "Authorization: Bearer <key>" when present; omitted for an unauthenticated runtime. */
@@ -301,6 +320,42 @@ export class BludClient {
   async listSkills(): Promise<SkillSummary[]> {
     const result = await this.json<{ skills: SkillSummary[] }>("/v1/skills");
     return result.skills;
+  }
+
+  /**
+   * Platform connections (GitHub, ...) for the signed-in account: which providers
+   * are connected, their login, and the GitHub OAuth client id when the runtime
+   * has one configured for device-flow sign-in.
+   */
+  async listConnections(): Promise<ConnectionsResult> {
+    return this.json<ConnectionsResult>("/v1/connections");
+  }
+
+  /** Connect GitHub with a personal access token; returns the GitHub login. */
+  async connectGitHubToken(token: string): Promise<string> {
+    const result = await this.json<{ connected: boolean; login: string }>("/v1/connections/github/token", {
+      method: "POST",
+      body: JSON.stringify({ token })
+    });
+    return result.login;
+  }
+
+  /** Forget the account's GitHub connection. */
+  async disconnectGitHub(): Promise<void> {
+    await this.response("/v1/connections/github", { method: "DELETE" });
+  }
+
+  /** Start GitHub device-flow sign-in (OAuth app with device flow enabled). */
+  async startGitHubDevice(): Promise<GitHubDeviceStart> {
+    return this.json<GitHubDeviceStart>("/v1/connections/github/device/start", { method: "POST", body: "{}" });
+  }
+
+  /** Poll the device flow; state is "connected" (with login) or pending/slow_down/expired/denied. */
+  async pollGitHubDevice(deviceCode: string): Promise<{ state: string; login?: string }> {
+    return this.json<{ state: string; login?: string }>("/v1/connections/github/device/poll", {
+      method: "POST",
+      body: JSON.stringify({ deviceCode })
+    });
   }
 
   /** Whether the signed-in account shares its chats to help train blud. */

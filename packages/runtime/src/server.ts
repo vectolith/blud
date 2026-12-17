@@ -12,6 +12,7 @@ import type { ChannelRegistry } from "./channel-registry.js";
 import { verifyLinearSignature } from "@blud/transports/adapters.js";
 import { newId, nowIso } from "@blud/core/ids.js";
 import { Accounts, accountInputProblem } from "./accounts.js";
+import { Connections, pollGitHubDeviceFlow, startGitHubDeviceFlow, verifyGitHubToken } from "./connections.js";
 import { SUPABASE_URL_DEFAULT, verifySupabaseToken } from "./supabase.js";
 import { sendMail } from "./smtp.js";
 
@@ -90,6 +91,10 @@ export function createRuntimeServer(deps: ServerDeps): Server {
   // Sign-in accounts live beside the runtime data; a session token is a valid
   // bearer for the /v1 API, so an app never needs the runtime's own API key.
   const accounts = new Accounts(join(config.dataDir, "accounts.db"));
+  // Platform connections (GitHub, ...) per signed-in account: tokens are only
+  // looked up here when a tool runs for a turn that account owns.
+  const connections = new Connections(join(config.dataDir, "connections.db"));
+  const githubClientId = (process.env.GITHUB_CLIENT_ID ?? "").trim();
   const loginAttempts = new Map<string, { count: number; resetAt: number }>();
   const LOGIN_WINDOW_MS = 15 * 60 * 1000;
   const LOGIN_MAX_ATTEMPTS = 10;
@@ -144,6 +149,13 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           deps.log("could not write shared turn: " + (error instanceof Error ? error.message : String(error)));
         }
       };
+
+  // Per-request token resolver handed to the agent: a turn may only use the
+  // connections of the account that owns the request.
+  const connectionTokenFor = (req: IncomingMessage): ((provider: string) => Promise<string | undefined>) => {
+    const account = accounts.authenticate(bearer(req));
+    return async (provider: string) => (account ? connections.token(account.id, provider) : undefined);
+  };
 
   const serveStatic = (res: ServerResponse, pathname: string): boolean => {
     const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
@@ -406,6 +418,116 @@ export function createRuntimeServer(deps: ServerDeps): Server {
             return;
           }
 
+          /* ---- platform connections: GitHub and friends */
+
+          if (path === "/v1/connections" && method === "GET") {
+            const account = accounts.authenticate(bearer(req));
+            if (!account) {
+              json(res, 401, { error: "sign in first" });
+              return;
+            }
+            json(res, 200, { providers: connections.status(account.id), githubClientId: githubClientId || null });
+            return;
+          }
+
+          if (path === "/v1/connections/github/token" && method === "POST") {
+            const account = accounts.authenticate(bearer(req));
+            if (!account) {
+              json(res, 401, { error: "sign in first" });
+              return;
+            }
+            let body: { token?: unknown };
+            try {
+              body = JSON.parse(await readBody(req)) as { token?: unknown };
+            } catch {
+              json(res, 400, { error: "invalid JSON body" });
+              return;
+            }
+            const token = typeof body.token === "string" ? body.token.trim() : "";
+            if (token.length === 0) {
+              json(res, 400, { error: "token is required" });
+              return;
+            }
+            const user = await verifyGitHubToken(token);
+            if (!user) {
+              json(res, 400, { error: "GitHub rejected that token" });
+              return;
+            }
+            const connection = connections.set(account.id, "github", token, user.login);
+            json(res, 200, { provider: "github", connected: true, login: connection.login });
+            return;
+          }
+
+          if (path === "/v1/connections/github/device/start" && method === "POST") {
+            const account = accounts.authenticate(bearer(req));
+            if (!account) {
+              json(res, 401, { error: "sign in first" });
+              return;
+            }
+            if (!githubClientId) {
+              json(res, 400, { error: "GitHub sign-in is not configured on this server; connect with a personal access token instead." });
+              return;
+            }
+            try {
+              const started = await startGitHubDeviceFlow(githubClientId);
+              json(res, 200, started);
+            } catch (error) {
+              json(res, 502, { error: error instanceof Error ? error.message : String(error) });
+            }
+            return;
+          }
+
+          if (path === "/v1/connections/github/device/poll" && method === "POST") {
+            const account = accounts.authenticate(bearer(req));
+            if (!account) {
+              json(res, 401, { error: "sign in first" });
+              return;
+            }
+            if (!githubClientId) {
+              json(res, 400, { error: "GitHub sign-in is not configured on this server" });
+              return;
+            }
+            let body: { deviceCode?: unknown };
+            try {
+              body = JSON.parse(await readBody(req)) as { deviceCode?: unknown };
+            } catch {
+              json(res, 400, { error: "invalid JSON body" });
+              return;
+            }
+            const deviceCode = typeof body.deviceCode === "string" ? body.deviceCode : "";
+            if (!deviceCode) {
+              json(res, 400, { error: "deviceCode is required" });
+              return;
+            }
+            try {
+              const polled = await pollGitHubDeviceFlow(githubClientId, deviceCode);
+              if (polled.state !== "connected") {
+                json(res, 200, { state: polled.state });
+                return;
+              }
+              const user = await verifyGitHubToken(polled.token);
+              if (!user) {
+                json(res, 502, { error: "GitHub returned a token that could not be verified" });
+                return;
+              }
+              const connection = connections.set(account.id, "github", polled.token, user.login);
+              json(res, 200, { state: "connected", provider: "github", connected: true, login: connection.login });
+            } catch (error) {
+              json(res, 502, { error: error instanceof Error ? error.message : String(error) });
+            }
+            return;
+          }
+
+          if (path === "/v1/connections/github" && method === "DELETE") {
+            const account = accounts.authenticate(bearer(req));
+            if (!account) {
+              json(res, 401, { error: "sign in first" });
+              return;
+            }
+            json(res, 200, { removed: connections.remove(account.id, "github") });
+            return;
+          }
+
           if (path === "/v1/auth/logout" && method === "POST") {
             accounts.logout(bearer(req));
             res.writeHead(204);
@@ -549,7 +671,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
         }
         const wantsStream = (req.headers.accept ?? "").includes("text/event-stream");
         if (!wantsStream) {
-          const events: AgentEvent[] = await agent.run(sessionId, body.text, () => undefined);
+          const events: AgentEvent[] = await agent.run(sessionId, body.text, () => undefined, { connectionToken: connectionTokenFor(req) });
           const lastReply = [...events].reverse().find(
             (event): event is Extract<AgentEvent, { type: "message" }> => event.type === "message" && event.message.role === "assistant"
           );
@@ -579,7 +701,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           if (!res.writableEnded) res.write(":ping\n\n");
         }, 5000);
         try {
-          await agent.run(sessionId, body.text, send);
+          await agent.run(sessionId, body.text, send, { connectionToken: connectionTokenFor(req) });
           shareTurn(req, body.text, reply);
           res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
         } catch (error) {
@@ -625,7 +747,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
                   if (res.writableEnded) return;
                   res.write("event: " + event.type + "\n");
                   res.write("data: " + JSON.stringify(event) + "\n\n");
-                });
+                }, { connectionToken: connectionTokenFor(req) });
                 shareTurn(req, body.text, reply);
                 res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
               } catch (error) {
@@ -637,7 +759,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           return;
         }
 
-        const events: AgentEvent[] = await agent.run(session.id, body.text, () => undefined);
+        const events: AgentEvent[] = await agent.run(session.id, body.text, () => undefined, { connectionToken: connectionTokenFor(req) });
         const replies = events.filter((event): event is Extract<AgentEvent, { type: "message" }> => event.type === "message");
         const last = [...replies].reverse().find((event) => event.message.role === "assistant");
         shareTurn(req, body.text, last ? last.message.content : "");

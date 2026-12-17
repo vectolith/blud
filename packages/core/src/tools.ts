@@ -8,6 +8,11 @@ export interface ToolContext {
   config: Config;
   sessionId?: string;
   signal?: AbortSignal;
+  /**
+   * Token for a platform the account running this turn has connected
+   * (see the runtime's Connections store). Undefined when not connected.
+   */
+  connectionToken?(provider: string): Promise<string | undefined>;
 }
 
 export interface Tool {
