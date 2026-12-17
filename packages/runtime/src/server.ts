@@ -12,6 +12,7 @@ import type { ChannelRegistry } from "./channel-registry.js";
 import { verifyLinearSignature } from "@blud/transports/adapters.js";
 import { newId, nowIso } from "@blud/core/ids.js";
 import { Accounts, accountInputProblem } from "./accounts.js";
+import { SUPABASE_URL_DEFAULT, verifySupabaseToken } from "./supabase.js";
 import { sendMail } from "./smtp.js";
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -337,6 +338,29 @@ export function createRuntimeServer(deps: ServerDeps): Server {
             }
             loginAttempts.delete(key);
             json(res, 200, result.session);
+            return;
+          }
+
+          if (path === "/v1/auth/google" && method === "POST") {
+            let body: { accessToken?: unknown };
+            try {
+              body = JSON.parse(await readBody(req)) as { accessToken?: unknown };
+            } catch {
+              json(res, 400, { error: "invalid JSON body" });
+              return;
+            }
+            const accessToken = typeof body.accessToken === "string" ? body.accessToken : "";
+            if (!accessToken) {
+              json(res, 400, { error: "missing access token" });
+              return;
+            }
+            const supabaseUrl = (process.env.BLUD_SUPABASE_URL ?? SUPABASE_URL_DEFAULT).trim();
+            const identity = await verifySupabaseToken(accessToken, supabaseUrl, process.env.BLUD_SUPABASE_JWT_SECRET);
+            if (!identity) {
+              json(res, 401, { error: "could not verify the google sign-in" });
+              return;
+            }
+            json(res, 200, accounts.signInWithGoogle(identity.email));
             return;
           }
 

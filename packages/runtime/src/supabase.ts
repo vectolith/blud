@@ -1,0 +1,118 @@
+/**
+ * Verifies Supabase access tokens so the app can offer "Sign in with Google".
+ * Tokens are checked against the project's published JWKS (ES256) using
+ * node:crypto only. Nothing secret lives in this file.
+ *
+ * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
+ */
+import { createHmac, createPublicKey, timingSafeEqual, verify as verifySignature } from "node:crypto";
+
+export interface SupabaseIdentity {
+  sub: string;
+  email: string;
+}
+
+/** The Blud Supabase project (public URL; override with BLUD_SUPABASE_URL). */
+export const SUPABASE_URL_DEFAULT = "https://ayckgdgzmpdxeyygirzc.supabase.co";
+
+interface JwtHeader {
+  alg?: unknown;
+  kid?: unknown;
+}
+
+interface JwtPayload {
+  iss?: unknown;
+  aud?: unknown;
+  exp?: unknown;
+  sub?: unknown;
+  email?: unknown;
+  app_metadata?: { provider?: unknown };
+}
+
+interface Jwk {
+  kty?: string;
+  alg?: string;
+  use?: string;
+  kid?: string;
+  crv?: string;
+  x?: string;
+  y?: string;
+  n?: string;
+  e?: string;
+  ext?: boolean;
+  key_ops?: string[];
+  [key: string]: unknown;
+}
+
+const JWKS_TTL_MS = 60 * 60 * 1000;
+
+let jwksCache: { url: string; fetchedAt: number; keys: Jwk[] } | null = null;
+
+function decodeJsonPart<T>(part: string): T | null {
+  try {
+    return JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchJwks(jwksUrl: string): Promise<Jwk[] | null> {
+  if (jwksCache && jwksCache.url === jwksUrl && Date.now() - jwksCache.fetchedAt < JWKS_TTL_MS) {
+    return jwksCache.keys;
+  }
+  try {
+    const res = await fetch(jwksUrl, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { keys?: unknown };
+    if (!Array.isArray(body.keys)) return null;
+    const keys = body.keys as Jwk[];
+    jwksCache = { url: jwksUrl, fetchedAt: Date.now(), keys };
+    return keys;
+  } catch {
+    return null;
+  }
+}
+
+/** Returns the verified Google identity for a Supabase access token, or null. */
+export async function verifySupabaseToken(
+  token: string,
+  supabaseUrl: string,
+  jwtSecret?: string
+): Promise<SupabaseIdentity | null> {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const headerPart = parts[0] ?? "";
+  const payloadPart = parts[1] ?? "";
+  const signaturePart = parts[2] ?? "";
+  const header = decodeJsonPart<JwtHeader>(headerPart);
+  const payload = decodeJsonPart<JwtPayload>(payloadPart);
+  if (!header || !payload) return null;
+  const signedData = headerPart + "." + payloadPart;
+  const signature = Buffer.from(signaturePart, "base64url");
+  const base = supabaseUrl.trim().replace(/\/+$/, "");
+  const alg = typeof header.alg === "string" ? header.alg : "";
+  let valid = false;
+  if (alg === "HS256" && jwtSecret) {
+    const expected = createHmac("sha256", jwtSecret).update(signedData).digest();
+    valid = expected.length === signature.length && timingSafeEqual(expected, signature);
+  } else if (alg === "ES256") {
+    const keys = await fetchJwks(base + "/auth/v1/.well-known/jwks.json");
+    const key = keys?.find((candidate) => typeof header.kid === "string" && candidate.kid === header.kid);
+    if (!key) return null;
+    try {
+      const publicKey = createPublicKey({ key, format: "jwk" });
+      valid = verifySignature("sha256", Buffer.from(signedData), { key: publicKey, dsaEncoding: "ieee-p1363" }, signature);
+    } catch {
+      valid = false;
+    }
+  }
+  if (!valid) return null;
+  if (payload.iss !== base + "/auth/v1") return null;
+  if (payload.aud !== "authenticated") return null;
+  if (typeof payload.exp !== "number" || payload.exp * 1000 <= Date.now()) return null;
+  const provider = payload.app_metadata && typeof payload.app_metadata.provider === "string" ? payload.app_metadata.provider : "";
+  if (provider !== "google") return null;
+  const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
+  if (!email || typeof payload.sub !== "string") return null;
+  return { sub: payload.sub, email };
+}

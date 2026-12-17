@@ -20,6 +20,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { getSupabaseGoogleToken, GoogleSignInCancelled } from "../lib/google";
 import { useRuntime } from "../lib/runtime";
 import { layout, radii, spacing, typography } from "../theme/tokens";
 import { useTheme } from "../theme/theme";
@@ -154,6 +155,37 @@ export function AuthScreen({ onOpenRuntimeSettings }: AuthScreenProps) {
       setBusy(false);
     }
   }, [baseUrl, email, mode, password, resend, signIn]);
+
+  const google = useCallback(async () => {
+    setError("");
+    setBusy(true);
+    try {
+      const accessToken = await getSupabaseGoogleToken();
+      const response = await expoFetch(baseUrl + "/v1/auth/google", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ accessToken }),
+        signal: AbortSignal.timeout(15000)
+      });
+      const body = (await response.json().catch(() => null)) as AuthResponseBody | null;
+      if (!response.ok) {
+        setError(typeof body?.error === "string" ? body.error : "The runtime refused the Google sign-in (" + response.status + ").");
+        return;
+      }
+      const token = typeof body?.token === "string" ? body.token : "";
+      if (token.length === 0) {
+        setError("The runtime did not return a session.");
+        return;
+      }
+      const accountEmail = typeof body?.account?.email === "string" ? body.account.email : "";
+      await signIn({ token, email: accountEmail });
+    } catch (caught) {
+      if (caught instanceof GoogleSignInCancelled) return;
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(false);
+    }
+  }, [baseUrl, signIn]);
 
   const toggleMode = useCallback(() => {
     setError("");
@@ -290,6 +322,18 @@ export function AuthScreen({ onOpenRuntimeSettings }: AuthScreenProps) {
               </Text>
             </Pressable>
             <Pressable
+              onPress={() => void google()}
+              disabled={busy}
+              accessibilityRole="button"
+              style={[
+                styles.button,
+                styles.googleButton,
+                { backgroundColor: palette.surfaceInset, borderColor: palette.border, opacity: busy ? 0.6 : 1 }
+              ]}
+            >
+              <Text style={[typography.title, { color: palette.onSurface }]}>Continue with Google</Text>
+            </Pressable>
+            <Pressable
               onPress={toggleMode}
               accessibilityRole="button"
               style={styles.toggle}
@@ -332,6 +376,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     marginTop: spacing.lg
   },
+  googleButton: { borderWidth: 1, marginTop: spacing.md },
   toggle: { alignItems: "center", marginTop: spacing.lg, paddingVertical: spacing.sm },
   notice: { padding: spacing.lg, marginTop: spacing.xl, gap: spacing.sm, borderWidth: 1, borderRadius: radii.md },
   noticeBody: { marginBottom: spacing.xs }

@@ -184,6 +184,21 @@ export class Accounts {
     return { ok: true, session: this.createSession({ id: row.id, email: row.email }) };
   }
 
+  /** A verified account for an email Google has confirmed (via Supabase); no password needed. */
+  signInWithGoogle(email: string): AuthSession {
+    const normalised = email.trim().toLowerCase();
+    const row = this.db.prepare("SELECT id, email FROM accounts WHERE email = ?").get(normalised) as unknown as Account | undefined;
+    if (row) {
+      this.db.prepare("UPDATE accounts SET email_verified = 1 WHERE id = ?").run(row.id);
+      return this.createSession({ id: row.id, email: row.email });
+    }
+    const id = randomBytes(16).toString("hex");
+    this.db
+      .prepare("INSERT INTO accounts (id, email, password_hash, created_at, email_verified) VALUES (?, ?, ?, ?, 1)")
+      .run(id, normalised, "!google", new Date().toISOString());
+    return this.createSession({ id, email: normalised });
+  }
+
   login(email: string, password: string): LoginResult {
     const row = this.db
       .prepare("SELECT id, email, password_hash, email_verified FROM accounts WHERE email = ?")
