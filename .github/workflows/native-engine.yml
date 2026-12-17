@@ -24,6 +24,10 @@ on:
       - "tools/native/**"
   workflow_dispatch:
 
+concurrency:
+  group: native-engine-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
 env:
   BLUD_CPP_SHA: c3f31bbcd5ff12121349052bac415622c338770f
   NDK_VERSION: "27.2.12479018"
