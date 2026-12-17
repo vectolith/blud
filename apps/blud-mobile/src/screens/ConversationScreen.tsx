@@ -207,17 +207,16 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
     void send(text);
   }, [busy, client, input, send]);
 
-  const renderTurn = ({ item }: { item: Turn }) => (
-    <View
-      style={[
-        styles.bubble,
-        item.role === "user" ? styles.userBubble : styles.assistantBubble,
-        item.role === "user" ? { backgroundColor: palette.surfaceRaised } : null
-      ]}
-    >
-      <Text style={[typography.body, { color: palette.onSurface }]}>{item.text}</Text>
-    </View>
-  );
+  const renderTurn = ({ item }: { item: Turn }) =>
+    item.role === "user" ? (
+      <View style={[styles.bubble, styles.userBubble, { backgroundColor: palette.surfaceRaised }]}>
+        <Text style={[typography.body, { color: palette.onSurface }]}>{item.text}</Text>
+      </View>
+    ) : (
+      <View style={styles.assistantTurn}>
+        <Text style={[typography.body, { color: palette.onSurface }]}>{item.text}</Text>
+      </View>
+    );
 
   const phaseNote = describePhase(localPhase);
 
@@ -350,6 +349,7 @@ const styles = StyleSheet.create({
   },
   list: { paddingHorizontal: layout.gutter, paddingVertical: spacing.md, gap: spacing.md },
   bubble: { maxWidth: "88%", padding: spacing.md, borderRadius: radii.md },
+  assistantTurn: { alignSelf: "stretch", paddingVertical: 2 },
   userBubble: { alignSelf: "flex-end" },
   assistantBubble: { alignSelf: "flex-start" },
   waiting: { flexDirection: "row", alignItems: "center", gap: spacing.sm },

@@ -133,6 +133,33 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 .seg button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accentContrast); }
 .rowkv { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; font-size: 13px; }
 .rowkv span:first-child { color: var(--muted); }
+/* ChatGPT-style shell: centered chat column, sidebar on wide screens, modal settings */
+#view { align-items: center; }
+#view > * { width: 100%; max-width: 768px; margin-left: auto; margin-right: auto; }
+#empty { max-width: 768px; }
+#empty h2 { font-size: 28px; }
+#log { padding: 24px 16px 8px; gap: 14px; }
+.m { max-width: 100%; }
+.u { align-self: flex-end; background: var(--raised); border: 1px solid var(--border); border-radius: 20px; padding: 10px 14px; max-width: 82%; }
+.b { align-self: flex-start; background: transparent; padding: 0; }
+#composer { align-items: flex-end; gap: 8px; padding: 8px 8px 8px 16px; margin: 6px auto 14px; width: calc(100% - 24px); max-width: 768px; border: 1px solid var(--border); border-radius: 24px; background: var(--raised); }
+#q { border: 0; background: transparent; padding: 8px 0; border-radius: 0; }
+#q:focus { outline: none; }
+#composer .iconbtn { width: 36px; height: 36px; border-radius: 999px; }
+#composer .iconbtn.outlineBtn { border: 0; background: transparent; color: var(--on); }
+#drawerFoot { display: flex; align-items: center; gap: 4px; padding: 8px 6px 10px 14px; border-top: 1px solid var(--border); }
+#sbEmail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+#view-settings { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; padding: 16px; }
+#settingsScroll { flex: 0 1 auto; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; max-height: 85vh; }
+.settingsHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.settingsHead h2 { margin: 0; font-size: 18px; }
+@media (min-width: 900px) {
+  #topbar { display: none; }
+  #drawer { position: relative; transform: none; width: 268px; flex: none; border-right: 1px solid var(--border); box-shadow: none; background: var(--inset); transition: none; }
+  #drawer.open { box-shadow: none; }
+  #drawerClose { display: none; }
+  #scrim { display: none !important; }
+}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -206,8 +233,13 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
   <div id="body">
     <aside id="drawer" aria-label="Conversations">
       <div id="drawerHead"><span>Conversations</span><div class="headActions"><button id="drawerNew" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-compose"/></svg></button><button id="drawerClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic"><use href="#i-close"/></svg></button></div></div>
-      <div id="drawerList"></div>
-    </aside>
+          <div id="drawerList"></div>
+          <div id="drawerFoot">
+            <span id="sbEmail"></span>
+            <button id="sideSettings" class="iconbtn" type="button" aria-label="Settings" title="Settings"><svg class="ic"><use href="#i-settings"/></svg></button>
+            <button id="sideSignOut" class="iconbtn" type="button" aria-label="Sign out" title="Sign out"><svg class="ic"><use href="#i-logout"/></svg></button>
+          </div>
+        </aside>
     <div id="scrim" hidden></div>
 
     <div id="view">
@@ -230,8 +262,9 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
     </div>
 
     <div id="view-settings" hidden>
-      <div id="settingsScroll">
-        <p class="sectionLabel">Account</p>
+          <div id="settingsScroll">
+            <div class="settingsHead"><h2>Settings</h2><button id="settingsClose" class="iconbtn" type="button" aria-label="Close settings" title="Close settings"><svg class="ic"><use href="#i-close"/></svg></button></div>
+            <p class="sectionLabel">Account</p>
             <div class="box" id="acctEmail"></div>
             <label class="box" for="shareChats" style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-top:8px;cursor:pointer">
               <span>Share my chats to help improve blud<br><small style="opacity:.7">On by default. Your prompt and blud's answer are added to a training dataset that makes blud better. Turn it off any time.</small></span>
@@ -913,7 +946,10 @@ $("q").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("composer").requestSubmit(); }
 });
 
-$("settingsBtn").onclick = () => { closeDrawer(); setView("settings"); };
+    $("settingsBtn").onclick = () => { closeDrawer(); setView("settings"); };
+    $("sideSettings").onclick = () => $("settingsBtn").click();
+    $("settingsClose").onclick = () => $("settingsBack").click();
+    $("sideSignOut").onclick = () => $("signOutBtn").click();
 $("settingsBack").onclick = () => { setView("chat"); renderTurns(); loadSessions(); };
 
     async function loadSharing() {
@@ -982,7 +1018,8 @@ $("settingsBack").onclick = () => { setView("chat"); renderTurns(); loadSessions
 
     function enterApp(addr) {
       email = addr || email || "";
-      $("acctEmail").textContent = email;
+          $("acctEmail").textContent = email;
+          $("sbEmail").textContent = email;
       loadSharing();
       loadConnections();
       setView("chat");
