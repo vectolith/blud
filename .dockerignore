@@ -1,0 +1,17 @@
+# Keep the build context to what the Dockerfile copies. Secrets and
+# local state must never enter an image layer.
+.git
+.github
+.env
+.env.*
+!.env.example
+node_modules
+**/node_modules
+**/dist
+apps
+docs
+tools
+assets
+data
+workspace
+*.log

@@ -6,7 +6,7 @@ Typed, dependency-light HTTP and SSE client for a running Blud runtime.
 npm install @blud/sdk
 ```
 
-Requires Node.js 22 or newer. The only Blud package dependency is
+Requires Node.js 26 or newer. The only Blud package dependency is
 `@blud/transport`; the SDK has no third-party runtime dependencies.
 
 ```ts

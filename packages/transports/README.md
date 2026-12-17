@@ -31,4 +31,4 @@ await sendblue.send(messages[0].replyTo, "Hello!");
 Inbound payloads are preserved in `InboundMessage.raw`; attachments are ignored.
 
 Slack and Telegram adapters are also exported. See `TRANSPORTS.md` for their
-configuration and transport details. Requires Node.js 22 or newer.
+configuration and transport details. Requires Node.js 26 or newer.

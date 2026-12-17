@@ -48,9 +48,11 @@ pm2 start packages/runtime/dist/src/main.js --name blud --restart-delay 5000
 ```
 
 ```
-docker build -t blud . && docker run -d --restart=always --env-file .env -p 8080:8080 blud
+docker build -t blud . && docker run -d --restart=unless-stopped --env-file .env -p 127.0.0.1:8080:8080 blud
 ```
 
-`Restart=always` plus `StartLimitIntervalSec=0` matters: the default start limit
-gives up after five fast failures, which looks exactly like a bot that stopped
-answering.
+`Restart=on-failure` plus the `[Unit]` start limit (10 starts in 5 minutes)
+matters: the default start limit gives up after five fast failures, which
+looks exactly like a bot that stopped answering, while an unlimited restart
+loop hides a crash loop forever. The unit runs as the unprivileged `blud`
+user; see docs/GO-LIVE.md for provisioning.

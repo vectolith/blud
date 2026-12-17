@@ -56,6 +56,14 @@ Both are the same assistant in two shapes:
 - **Share my web chats to help improve blud** is opt-in (off by default for new accounts; older accounts keep their setting and see a one-time notice). It affects web chats only — phone chats are never shared. Turning it off deletes your previously shared turns. Shared turns store the prompt, the answer, a random id, a time, and your account id (for deletion; excluded from training exports, and your email is never stored).
 - The full policy is in [PRIVACY.md](./PRIVACY.md) and at `/privacy.html` on your blud server.
 
+## Support and releases
+
+blud is pre-release (version 0.0.0, no tagged releases yet); the web
+deployment above is the current build. Questions and bug reports go
+through the [GitHub repository](https://github.com/vectolith/blud) —
+check `CHANGELOG.md` for what changed and `docs/RELEASING.md` for how
+releases will be cut. Self-hosters: `docs/GO-LIVE.md` is the runbook.
+
 ## License
 
 [MIT](./LICENSE) © 2026 vectolith

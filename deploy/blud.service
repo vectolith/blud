@@ -1,25 +1,42 @@
 [Unit]
-Description=blud agent runtime (Slack socket mode)
+Description=blud agent runtime
 After=network-online.target
 Wants=network-online.target
+# Restart limiting belongs in [Unit]. A worker that dies silently is
+# the failure mode this file exists for, so allow generous restarts —
+# but not an infinite crash loop: 10 starts in 5 minutes, then systemd
+# gives up and the failure is visible in `systemctl status`.
+StartLimitIntervalSec=300
+StartLimitBurst=10
 
 [Service]
 Type=simple
+# Dedicated unprivileged user (see docs/GO-LIVE.md for provisioning).
+# Never root: the agent runs shell commands in its workspace.
+User=blud
+Group=blud
 WorkingDirectory=/opt/blud
 EnvironmentFile=/opt/blud/.env
 ExecStart=/usr/bin/node packages/runtime/dist/src/main.js
-Restart=always
+Restart=on-failure
 RestartSec=5
+TimeoutStopSec=15
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
+PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+# Only the data and workspace trees are writable; source, the unit
+# file and .env are read-only to the process.
 ReadWritePaths=/opt/blud/data /opt/blud/workspace
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=
-# A socket-mode worker that dies silently is the whole failure mode this file exists for.
-StartLimitIntervalSec=0
 StandardOutput=journal
 StandardError=journal
 

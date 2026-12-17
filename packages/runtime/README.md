@@ -6,6 +6,6 @@ Composition root, HTTP/SSE server, channel registry, cron runner, and Slack Sock
 npm install @blud/runtime
 ```
 
-Requires Node.js 22 or newer.
+Requires Node.js 26 or newer.
 
 See `LICENSE` for MIT license terms.

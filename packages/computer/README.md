@@ -6,6 +6,6 @@ Workspace-confined execution tools and isolated child-process code sandbox for t
 npm install @blud/computer
 ```
 
-Exports `execCommand`, `readTextFile`, `writeTextFile`, `listDir`, `fetchLimited`, and `runInSandbox`. Requires Node.js 22 or newer and has no third-party runtime dependencies.
+Exports `execCommand`, `readTextFile`, `writeTextFile`, `listDir`, `fetchLimited`, and `runInSandbox`. Requires Node.js 26 or newer and has no third-party runtime dependencies.
 
 See `LICENSE` for MIT license terms.

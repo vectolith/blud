@@ -7,16 +7,19 @@ deployment is production-ready by default.
 
 ## Release verification
 
-Use Node.js 22 or newer and install from the lockfile:
+Use Node.js 26 or newer (package.json `engines`; CI and the Docker image pin 26) and install from the lockfile:
 
 ```sh
 npm ci --no-audit --no-fund
 npm run check
 ```
 
-`npm run check` runs typecheck, build, all tests, and dependency-cruiser. The
-repository CI also runs the SQLite restart smoke test on Ubuntu. Record the
-release commit and the CI run URL before deploying.
+`npm run check` runs typecheck, build, all tests, dependency-cruiser, and
+console/shell syntax checks. CI additionally runs the SQLite restart smoke,
+a Docker image smoke (deep health + console + unauthenticated refusal),
+root `npm audit` (high+ fails), and a coverage report. Record the release
+commit and the CI run URL before deploying. Releases follow
+docs/RELEASING.md; until the first tagged release, deploy an exact commit.
 
 ## Deployment
 
@@ -33,11 +36,13 @@ docker compose ps
 curl -fsS http://127.0.0.1:8080/healthz
 ```
 
-The Compose service requires `BLUD_API_KEY`; it does not accept the old
-placeholder value. The container runs read-only with a dropped capability set;
-only `/app/data`, `/app/workspace`, and `/tmp` are writable. Set
-`BLUD_MODEL_PROVIDER`, `BLUD_MODEL_API_KEY`, and `BLUD_MODEL` in `.env` for a
-real provider. Do not publish port 8080 directly to the public internet.
+The Compose service requires `BLUD_API_KEY` and an explicit
+`BLUD_MODEL_PROVIDER` (there is no silent echo default; set `echo` only for
+a local smoke test). The image includes the web console and skills, runs
+as a non-root user, read-only with a dropped capability set; only
+`/app/data`, `/app/workspace`, and `/tmp` are writable. The port binds
+loopback by default (`BLUD_BIND` overrides) — put a TLS reverse proxy in
+front for public use rather than publishing 8080 directly.
 
 ### Node and systemd
 
@@ -46,6 +51,7 @@ For a host installation, build from the release commit and install the unit:
 ```sh
 npm ci --no-audit --no-fund
 npm run build
+sudo useradd --system --home-dir /opt/blud --shell /usr/sbin/nologin blud
 sudo install -d -o blud -g blud -m 700 /opt/blud/data /opt/blud/workspace
 sudo install -o blud -g blud -m 600 .env /opt/blud/.env
 sudo install -m 644 deploy/blud.service /etc/systemd/system/blud.service
@@ -54,10 +60,14 @@ sudo systemctl enable --now blud.service
 curl -fsS http://127.0.0.1:8080/healthz
 ```
 
-The systemd unit uses a private temporary directory, protects the host
-filesystem, and grants write access only to the data and workspace directories.
-Place `.env` outside source control and use a reverse proxy for TLS, request
-size/rate limits, and any public hostname.
+The systemd unit runs as the unprivileged `blud` user/group (never root —
+the agent runs shell commands), with a private temporary directory, a
+protected host filesystem, and write access only to the data and workspace
+directories. Its start limit (10 starts in 5 minutes, in `[Unit]`) surfaces
+crash loops instead of restarting forever. Place `.env` outside source
+control (mode 600, owned by root or blud) and use a reverse proxy for TLS,
+request size/rate limits, and any public hostname. Verify the installed
+Node is 26+ (`node --version`); the unit calls `/usr/bin/node`.
 
 ## Security and network boundary
 
@@ -70,9 +80,10 @@ size/rate limits, and any public hostname.
   accounts. Sessions, memories, jobs and workspaces are scoped per account;
   operator/legacy/channel sessions are operator-only. Data export/deletion
   and channel toggles are operator-only, and an empty `BLUD_API_KEY` disables
-  operator endpoints rather than opening the API. Channel senders are not
-  yet mapped to accounts (no sender allowlist), so a connected channel still
-  acts in the operator scope — do not connect channels you do not control.
+  operator endpoints rather than opening the API. Channel senders run in
+  isolated per-sender scopes (never an account's, never the operator's);
+  set `BLUD_CHANNEL_ALLOWLIST` per channel to restrict who may talk to it
+  at all — startup warns for every enabled channel without one.
 - Shell commands run with a scrubbed environment in the account's workspace,
   and `run_code` runs under Node's permission model in a vm context. That is
   capability limitation, not a kernel jail. Use a separate host or stronger
@@ -90,8 +101,32 @@ The authenticated operator endpoints are:
 - `DELETE /v1/data` removes all exported tables and unschedules all jobs. It
   requires `{ "confirmation": "DELETE ALL DATA" }`.
 
-For a consistent file backup, stop the runtime first. Back up both the data
-directory and workspace directory, and keep the export beside the backup:
+Automated backups are the default: `scripts/backup.sh` is safe to run
+while the runtime is up (SQLite databases are snapshotted with
+`VACUUM INTO`, never copied live), writes a SHA-256-manifested archive of
+data + workspace, prunes to `BLUD_BACKUP_KEEP` archives, and can encrypt
+through `BLUD_BACKUP_ENCRYPT_CMD` (e.g. gpg/age). Schedule it and copy
+archives off the box:
+
+```sh
+# /etc/cron.d/blud-backup (or a systemd timer)
+17 3 * * * blud BLUD_DATA_DIR=/opt/blud/data BLUD_WORKSPACE_DIR=/opt/blud/workspace BLUD_BACKUP_DIR=/var/backups/blud /opt/blud/scripts/backup.sh
+```
+
+Verify every archive before trusting it, and drill the restore:
+
+```sh
+scripts/restore-verify.sh /var/backups/blud/blud-backup-<stamp>.tar.gz
+scripts/restore-verify.sh /var/backups/blud/blud-backup-<stamp>.tar.gz /srv/blud-restore
+```
+
+The verifier checks the manifest and runs SQLite `integrity_check`; it
+never writes into a live data dir. To restore: stop the runtime, move the
+staged `data/` and `workspace/` into place (or point the env at them),
+start, then check `/healthz?deep=1` and a known session/memory.
+
+Manual fallback (stop-the-world): back up both directories and keep the
+export beside the backup:
 
 ```sh
 curl -fsS -H "x-blud-key: $BLUD_API_KEY" \
@@ -113,10 +148,13 @@ export no longer contains the deleted records.
 
 ## Retention, privacy, and terms
 
-Blud does not currently apply automatic retention or deletion policies. The
-operator owns retention for sessions, memories, jobs, channel state, logs,
-workspace files, exports, and backups. Choose and document periods before
-public use, and apply the same periods to backup copies.
+Blud does not apply automatic retention to sessions, memories or workspace
+files: they live until the account deletes them (account deletion cascades
+sessions, memories, jobs, connections, workspace and shared turns) or the
+operator deletes all data. Chat sharing is opt-in; turning it off deletes
+previously shared turns. The operator still owns retention for logs,
+exports, and backups — choose and document periods before public use, set
+`BLUD_BACKUP_KEEP` to match, and apply the same periods to off-box copies.
 
 The runtime may persist user messages, model replies, tool results, memories,
 session metadata, and channel configuration. Publish a deployment-specific
@@ -127,9 +165,15 @@ not a hosted service and does not supply legal terms.
 
 ## Observability and failure drills
 
-At minimum, monitor `/healthz`, process restarts, disk/inode usage, data and
+At minimum, monitor `/healthz?deep=1` (readiness: store + model; shallow
+`/healthz` is liveness only), process restarts, disk/inode usage, data and
 workspace growth, model latency/errors, failed tool calls, delivery retries,
-rate limits, and backup age. Useful checks are:
+rate limits, and backup age. `GET /v1/metrics` with the operator key gives
+counts (accounts/sessions/jobs, request/turn/tool counters, model usage,
+socket state); `BLUD_LOG_FORMAT=json` makes logs pipeline-ready, and every
+response carries an `x-request-id` that appears in the request log line.
+Alert on deep-health 503s, 5xx rate, tool-error rate, and backup age —
+there is no built-in alerting, so wire these to your own monitor. Useful checks are:
 
 ```sh
 systemctl status blud.service
@@ -143,6 +187,27 @@ In staging, exercise restart recovery, scheduler recovery, provider failures,
 delivery retries, rate limits, disk-full handling, export, restore, and
 deletion. Record expected alerts and the operator responsible for each drill.
 
+## Email deliverability
+
+Verification and password-reset codes are the gate to account creation, so
+mail must actually arrive. The runtime speaks plain SMTP
+(`BLUD_SMTP_HOST/PORT/USER/PASS/FROM`); deliverability is DNS + provider
+reputation, not code:
+
+- Send from a domain you control, through a provider (Brevo, SES, Postmark,
+  …) or a correctly configured host — not a bare VPS IP.
+- Publish SPF authorizing the provider, DKIM signing with the provider's
+  selector, and a DMARC record (start `p=none` with reporting, tighten to
+  `quarantine`/`reject` once aligned). Align the `From:` domain with all
+  three.
+- Keep the From name/address stable (`blud <you@example.com>`); monitor
+  bounces/complaints at the provider; a sudden volume spike from
+  registration abuse will burn the domain — the built-in rate limits help,
+  but watch the provider dashboard after launch.
+- Test the full loop (register → code → verify, password reset) from
+  Gmail/Outlook/iCloud addresses before public use, and re-test after any
+  DNS or provider change.
+
 ## Costs and supported surface
 
 The minimum local smoke configuration uses the `echo` provider and has no model
@@ -151,10 +216,11 @@ container compute, persistent disk/backups, TLS/proxy service costs, and any
 channel-provider fees. Measure one representative workload before setting a
 budget.
 
-The supported operator surface is the HTTP/SSE runtime plus explicitly enabled
-channel adapters. Optional transports have provider-specific delivery limits and
-secrets. The runtime has no end-user UI; accessibility requirements therefore
-apply to the operator's proxy, dashboards, and any channel experience.
+The supported surface is the HTTP/SSE runtime, the bundled web console, the
+mobile app, and explicitly enabled channel adapters. Optional transports
+have provider-specific delivery limits and secrets. Accessibility applies to
+the console and mobile app as shipped; there is no automated accessibility
+gate in CI yet, so check keyboard/screen-reader flows manually per release.
 
 ## Required sign-off
 

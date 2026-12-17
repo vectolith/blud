@@ -6,6 +6,6 @@ Core agent loop, OpenAI-compatible SSE model client, SQLite and JSONL session st
 npm install @blud/core
 ```
 
-Requires Node.js 22 or newer and depends only on `@blud/skills` and `@blud/computer`.
+Requires Node.js 26 or newer and depends only on `@blud/skills` and `@blud/computer`.
 
 See `LICENSE` for MIT license terms.

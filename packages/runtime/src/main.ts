@@ -100,7 +100,20 @@ async function main(): Promise<void> {
 
   const config = loadConfig();
   assertBootConfig(config);
-  const log = (message: string) => console.log("[" + new Date().toISOString() + "] " + message);
+  // BLUD_LOG_FORMAT=json: one JSON object per line for log pipelines.
+  // Messages that are already JSON (the server's request lines) pass
+  // through untouched; everything else is wrapped. Default is the
+  // human-readable timestamped form.
+  const jsonLogs = (process.env.BLUD_LOG_FORMAT ?? "").trim().toLowerCase() === "json";
+  const log = (message: string) => {
+    if (!jsonLogs) {
+      console.log("[" + new Date().toISOString() + "] " + message);
+    } else if (message.startsWith("{")) {
+      console.log(message);
+    } else {
+      console.log(JSON.stringify({ ts: new Date().toISOString(), level: "info", msg: message }));
+    }
+  };
 
   await mkdir(config.workspaceDir, { recursive: true });
   await mkdir(config.dataDir, { recursive: true });

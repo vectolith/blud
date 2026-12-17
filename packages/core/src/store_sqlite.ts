@@ -185,6 +185,10 @@ export class SqliteStore implements Store {
     db.exec("pragma wal_checkpoint(truncate)");
   }
 
+  async ping(): Promise<void> {
+    this.handle().prepare("select 1").get();
+  }
+
   async drop(table: string): Promise<void> {
     this.handle().prepare("delete from entities where table_name = ?").run(table);
   }

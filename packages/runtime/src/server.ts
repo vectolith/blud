@@ -464,6 +464,62 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     return { release, signal: controller.signal };
   };
 
+  // In-memory operator counters for GET /v1/metrics. Per-process and
+  // reset on restart by design: they answer "what is this process
+  // doing", not billing questions. No bodies, emails or ids are kept.
+  const counters = {
+    startedAt: new Date().toISOString(),
+    requests: 0,
+    responses2xx: 0,
+    responses4xx: 0,
+    responses5xx: 0,
+    turns: 0,
+    turnErrors: 0,
+    toolCalls: 0,
+    toolErrors: 0
+  };
+  const jsonLogs = (config.env.BLUD_LOG_FORMAT ?? "").trim().toLowerCase() === "json";
+
+  /** agent.run with metrics interception; every server turn goes through here. */
+  const runTurn: typeof agent.run = async (sessionId, text, emit, options) => {
+    counters.turns += 1;
+    try {
+      return await agent.run(sessionId, text, (event) => {
+        if (event.type === "tool_result") {
+          counters.toolCalls += 1;
+          if (!event.ok) counters.toolErrors += 1;
+        }
+        if (event.type === "error") counters.turnErrors += 1;
+        emit(event);
+      }, options);
+    } catch (error) {
+      counters.turnErrors += 1;
+      throw error;
+    }
+  };
+
+  // Deep-health model probe, cached so a monitoring loop cannot hammer
+  // the model endpoint. Shallow /healthz never probes anything.
+  let deepCache: { at: number; ok: boolean; detail: string } | undefined;
+  const probeModel = async (): Promise<{ ok: boolean; detail: string }> => {
+    if (config.model.provider === "echo") return { ok: true, detail: "echo provider" };
+    if (deepCache && Date.now() - deepCache.at < 5000) return deepCache;
+    let result: { ok: boolean; detail: string };
+    try {
+      const response = await fetch(config.model.baseUrl.replace(/\/+$/, "") + "/models", {
+        headers: config.model.apiKey ? { authorization: "Bearer " + config.model.apiKey } : {},
+        signal: AbortSignal.timeout(2000)
+      });
+      result = response.ok
+        ? { ok: true, detail: "model endpoint answered " + response.status }
+        : { ok: false, detail: "model endpoint answered " + response.status };
+    } catch (error) {
+      result = { ok: false, detail: "model endpoint unreachable: " + (error instanceof Error ? error.message : String(error)) };
+    }
+    deepCache = { at: Date.now(), ...result };
+    return result;
+  };
+
   const serveStatic = (res: ServerResponse, pathname: string): boolean => {
     const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
     if (relative.includes("..")) return false;
@@ -479,6 +535,34 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     const url = new URL(req.url ?? "/", "http://" + (req.headers.host ?? "localhost"));
       const path = url.pathname.replace(/\/+$/, "") || "/";
     const method = req.method ?? "GET";
+    // Request id: propagate a sane caller-supplied x-request-id, else
+    // mint one. Echoed on every response and carried in the request
+    // log line so a client report can be matched to server logs.
+    const suppliedId = req.headers["x-request-id"];
+    const requestId =
+      typeof suppliedId === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(suppliedId)
+        ? suppliedId
+        : newId("req");
+    res.setHeader("x-request-id", requestId);
+    counters.requests += 1;
+    const requestStartedAt = Date.now();
+    res.on("finish", () => {
+      if (res.statusCode >= 500) counters.responses5xx += 1;
+      else if (res.statusCode >= 400) counters.responses4xx += 1;
+      else if (res.statusCode >= 200) counters.responses2xx += 1;
+      const ms = Date.now() - requestStartedAt;
+      // Method/path/status/duration only: never bodies, query strings,
+      // emails or credentials. Path is the matched pathname, so session
+      // ids in it are the one identifier logged (needed to debug).
+      if (jsonLogs) {
+        deps.log(JSON.stringify({
+          ts: new Date().toISOString(), level: "info", msg: "request",
+          requestId, method, path, status: res.statusCode, ms
+        }));
+      } else {
+        deps.log(method + " " + path + " " + res.statusCode + " " + ms + "ms req=" + requestId);
+      }
+    });
 
     try {
       if (path === "/healthz") {
@@ -488,14 +572,39 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         } catch {
           extra = {};
         }
-        json(res, 200, {
-          ok: true,
+        const base = {
           version: "0.0.0",
           store: config.store.kind,
           model: config.model.model,
           uptimeSeconds: Math.round(process.uptime()),
           ...extra
-        });
+        };
+        // ?deep=1 additionally probes the store and the model endpoint
+        // (2s timeout, 5s cache) and answers 503 when either is down,
+        // for readiness checks that must not route to a broken box.
+        // The shallow form stays dependency-free for liveness.
+        if (url.searchParams.get("deep") === "1") {
+          let storeOk = true;
+          let storeDetail = "ok";
+          try {
+            await store.ping?.();
+          } catch (error) {
+            storeOk = false;
+            storeDetail = error instanceof Error ? error.message : String(error);
+          }
+          const model = await probeModel();
+          const ok = storeOk && model.ok;
+          json(res, ok ? 200 : 503, {
+            ok,
+            ...base,
+            checks: {
+              store: { ok: storeOk, detail: storeDetail },
+              model
+            }
+          });
+          return;
+        }
+        json(res, 200, { ok: true, ...base });
         return;
       }
 
@@ -555,7 +664,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             try {
               await sendVerificationCode(account.email, started.code);
             } catch (error) {
-              deps.log("verification email to " + account.email + " failed: " + (error instanceof Error ? error.message : String(error)));
+              deps.log("verification email failed: " + (error instanceof Error ? error.message : String(error)));
               json(res, 502, { error: "could not send the verification email, try again" });
               return;
             }
@@ -646,7 +755,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             try {
               await sendVerificationCode(email, started.code);
             } catch (error) {
-              deps.log("verification email to " + email + " failed: " + (error instanceof Error ? error.message : String(error)));
+              deps.log("verification email failed: " + (error instanceof Error ? error.message : String(error)));
               json(res, 502, { error: "could not send the verification email, try again" });
               return;
             }
@@ -1220,7 +1329,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           const operatorOnly =
             (channelMatch !== null && (method === "POST" || method === "PATCH")) ||
             (path === "/v1/data/export" && method === "GET") ||
-            (path === "/v1/data" && method === "DELETE");
+            (path === "/v1/data" && method === "DELETE") ||
+            (path === "/v1/metrics" && method === "GET");
           if (operatorOnly && who.kind !== "operator") {
             json(res, 403, { error: "operator api key required" });
             return;
@@ -1253,6 +1363,49 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
 
       if (path === "/v1/tools" && method === "GET") {
         json(res, 200, { tools: tools.specs() });
+        return;
+      }
+
+      // Operator-only process metrics: counts only, no content. Turn
+      // and tool counters cover HTTP/webhook turns through this server
+      // (cron and Slack-socket turns run outside it); model usage and
+      // socket state ride along from deps.health when wired.
+      if (path === "/v1/metrics" && method === "GET") {
+        const [sessions, memories, jobs] = await Promise.all([
+          store.list("sessions"),
+          store.list("memories"),
+          store.list(JOBS)
+        ]);
+        let extra: Record<string, unknown> = {};
+        try {
+          extra = deps.health?.() ?? {};
+        } catch {
+          extra = {};
+        }
+        json(res, 200, {
+          uptimeSeconds: Math.round(process.uptime()),
+          startedAt: counters.startedAt,
+          store: config.store.kind,
+          model: config.model.model,
+          accounts: accounts.count(),
+          sessions: sessions.length,
+          memories: memories.length,
+          jobs: jobs.length,
+          jobsScheduled: scheduler.list().length,
+          channelsRegistered: [...adapters.keys()],
+          pendingWebhooks: pendingWebhooks.size,
+          requests: counters.requests,
+          responses: {
+            "2xx": counters.responses2xx,
+            "4xx": counters.responses4xx,
+            "5xx": counters.responses5xx
+          },
+          turns: counters.turns,
+          turnErrors: counters.turnErrors,
+          toolCalls: counters.toolCalls,
+          toolErrors: counters.toolErrors,
+          ...extra
+        });
         return;
       }
 
@@ -1441,7 +1594,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
         if (!wantsStream) {
           try {
-            const events: AgentEvent[] = await agent.run(sessionId, body.text, () => undefined, {
+            const events: AgentEvent[] = await runTurn(sessionId, body.text, () => undefined, {
               ...runOptionsFor(req, session),
               signal: turn.signal
             });
@@ -1484,7 +1637,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           if (!res.writableEnded) res.write(":ping\n\n");
         }, 5000);
         try {
-          await agent.run(sessionId, body.text, send, {
+          await runTurn(sessionId, body.text, send, {
             ...runOptionsFor(req, session),
             signal: turn.signal
           });
@@ -1543,7 +1696,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               }, 5000);
               let reply = "";
               try {
-                await agent.run(session.id, body.text, (event) => {
+                await runTurn(session.id, body.text, (event) => {
                   if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
                   if (res.writableEnded) return;
                   res.write("event: " + event.type + "\n");
@@ -1564,7 +1717,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
 
         try {
-          const events: AgentEvent[] = await agent.run(session.id, body.text, () => undefined, {
+          const events: AgentEvent[] = await runTurn(session.id, body.text, () => undefined, {
             ...runOptionsFor(req, session),
             signal: turn.signal
           });
@@ -1803,7 +1956,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             const session = await agent.sessionFor(channelId, message.externalId, ["computer"], scope);
             let reply = "";
             let turnError: string | undefined;
-            await agent.run(
+            await runTurn(
               session.id,
               message.text,
               (event) => {

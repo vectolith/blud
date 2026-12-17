@@ -47,6 +47,8 @@ export interface Store {
    * SQLite, compaction for files) so deleted bytes actually leave disk.
    */
   vacuum?(): Promise<void>;
+  /** Cheap liveness probe for /healthz?deep=1. Throws when unhealthy. */
+  ping?(): Promise<void>;
 }
 
 /** Canonical index key for a session lookup; shared by both backends. */
@@ -321,6 +323,10 @@ export class FileStore implements Store {
       await unlink(this.logPath(table)).catch(() => undefined);
       await fsyncDir(this.tableDir(table));
     });
+  }
+
+  async ping(): Promise<void> {
+    await readdir(this.root);
   }
 
   async vacuum(): Promise<void> {

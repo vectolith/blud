@@ -1,7 +1,11 @@
 # Local and production-shaped stack: Blud runtime with its SQLite store.
 #
-#   docker compose up -d
+#   cp .env.example .env   # set BLUD_API_KEY and the model settings
+#   docker compose --env-file .env up -d --build
 #   curl -s localhost:8080/healthz
+#
+# The port binds loopback by default: put a TLS reverse proxy in front
+# for public use, or set BLUD_BIND=0.0.0.0 explicitly if you mean it.
 
 services:
   blud:
@@ -16,19 +20,23 @@ services:
     security_opt:
       - no-new-privileges:true
     environment:
-      BLUD_HOST: ${BLUD_HOST:-0.0.0.0}
+      BLUD_HOST: 0.0.0.0
       BLUD_PORT: 8080
       BLUD_API_KEY: ${BLUD_API_KEY:?set BLUD_API_KEY in .env}
       BLUD_STORE: sqlite
       BLUD_DB_PATH: /app/data/blud.db
       BLUD_DATA_DIR: /app/data
       BLUD_WORKSPACE_DIR: /app/workspace
-      BLUD_MODEL_PROVIDER: ${BLUD_MODEL_PROVIDER:-echo}
+      # No silent echo default: a deployment that forgot the model
+      # settings must fail here, not serve a parrot. For a local smoke
+      # test set BLUD_MODEL_PROVIDER=echo explicitly in .env.
+      BLUD_MODEL_PROVIDER: ${BLUD_MODEL_PROVIDER:?set BLUD_MODEL_PROVIDER in .env (openai, or echo for a local smoke test)}
       BLUD_MODEL_BASE_URL: ${BLUD_MODEL_BASE_URL:-https://api.openai.com/v1}
       BLUD_MODEL_API_KEY: ${BLUD_MODEL_API_KEY:-}
       BLUD_MODEL: ${BLUD_MODEL:-gpt-4o-mini}
+      BLUD_LOG_FORMAT: ${BLUD_LOG_FORMAT:-}
     ports:
-      - "${BLUD_PORT:-8080}:8080"
+      - "${BLUD_BIND:-127.0.0.1}:${BLUD_PORT:-8080}:8080"
     volumes:
       - blud-data:/app/data
       - blud-workspace:/app/workspace
@@ -37,6 +45,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
+      start_period: 20s
 
 volumes:
   blud-data:

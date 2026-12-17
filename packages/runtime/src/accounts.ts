@@ -490,6 +490,12 @@ export class Accounts {
     }
   }
 
+  /** Total registered accounts, for operator metrics. */
+  count(): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM accounts").get() as { n: number };
+    return Number(row.n);
+  }
+
   /** Delete the account row and all its session tokens. Caller cascades the rest. */
   deleteAccount(accountId: string): boolean {
     this.db.prepare("DELETE FROM sessions WHERE account_id = ?").run(accountId);

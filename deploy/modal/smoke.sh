@@ -1,36 +1,90 @@
 #!/usr/bin/env bash
+# Asserting smoke test against the live Modal deployment. Every check
+# must pass or the script exits non-zero; nothing here is print-only.
+#
+# Default run creates NO account and sends NO chat (registration now
+# requires an emailed verification code, so a throwaway sign-up can
+# neither complete nor be cleaned up). It checks deep health, the
+# console, and that unauthenticated API access is refused.
+#
+# Optional, with a pre-verified throwaway account:
+#   BLUD_SMOKE_EMAIL=... BLUD_SMOKE_PASSWORD=... bash deploy/modal/smoke.sh
+# adds login + me + one chat turn + logout. Add BLUD_SMOKE_DELETE=1 to
+# also delete that account afterwards (destructive; throwaway only).
+#
+#   BLUD_SMOKE_BASE=https://... bash deploy/modal/smoke.sh   # other deployment
 set -euo pipefail
-BASE=https://ganiyusail101--blud-ash-prime-serve.us-east.modal.run
-EMAIL="smoke-$(date +%s)@blud.test"
-PW="smoke-test-pw-123456"
 
-echo "== register"
-REG=$(curl -s -m 400 -w '\n%{http_code}' -X POST "$BASE/v1/auth/register" -H 'content-type: application/json' -d "{\"email\":\"$EMAIL\",\"password\":\"$PW\"}")
-echo "$REG" | tail -1
-BODY=$(echo "$REG" | sed '$d')
-echo "$BODY" | head -c 300; echo
-TOKEN=$(echo "$BODY" | jq -r '.token // empty')
-echo "token length: ${#TOKEN}"
+BASE="${BLUD_SMOKE_BASE:-https://ganiyusail101--blud-ash-prime-serve.us-east.modal.run}"
+BASE="${BASE%/}"
 
-echo "== me"
-curl -s -m 60 -w '\n%{http_code}\n' "$BASE/v1/auth/me" -H "authorization: Bearer $TOKEN" | head -c 400; echo
+fail() { echo "FAIL: $*" >&2; exit 1; }
+pass() { echo "ok: $*"; }
 
-echo "== login"
-curl -s -m 60 -o /dev/null -w '%{http_code}\n' -X POST "$BASE/v1/auth/login" -H 'content-type: application/json' -d "{\"email\":\"$EMAIL\",\"password\":\"$PW\"}"
+# status <method> <path> [curl args...] -> prints "code<TAB>body-file"
+BODY_FILE="$(mktemp)"
+trap 'rm -f "$BODY_FILE"' EXIT
+request() {
+  local method="$1" path="$2"; shift 2
+  curl -sS -m 120 -o "$BODY_FILE" -w '%{http_code}' -X "$method" "$BASE$path" "$@"
+}
 
-echo "== chat (cpu, may be slow)"
+echo "== deep health (store + model)"
+code="$(request GET '/healthz?deep=1')"
+[ "$code" = "200" ] || fail "GET /healthz?deep=1 -> $code: $(cat "$BODY_FILE")"
+grep -q '"ok":true' "$BODY_FILE" || fail "deep health not ok: $(cat "$BODY_FILE")"
+pass "deep health"
+
+echo "== console"
+code="$(request GET /)"
+[ "$code" = "200" ] || fail "GET / -> $code"
+grep -qi '<title>blud' "$BODY_FILE" || fail "console HTML missing blud title"
+pass "console"
+
+echo "== unauthenticated API is refused"
+code="$(request POST /v1/chat -H 'content-type: application/json' -d '{"text":"hi"}')"
+[ "$code" = "401" ] || fail "POST /v1/chat without token -> $code (want 401)"
+code="$(request GET /v1/metrics)"
+[ "$code" = "401" ] || fail "GET /v1/metrics without token -> $code (want 401)"
+pass "unauthenticated refusal"
+
+if [ -z "${BLUD_SMOKE_EMAIL:-}" ] || [ -z "${BLUD_SMOKE_PASSWORD:-}" ]; then
+  echo "smoke passed (no account checks: set BLUD_SMOKE_EMAIL/BLUD_SMOKE_PASSWORD to include them)"
+  exit 0
+fi
+
+echo "== login + me + chat (pre-verified throwaway account)"
+code="$(request POST /v1/auth/login -H 'content-type: application/json' \
+  -d "{\"email\":\"$BLUD_SMOKE_EMAIL\",\"password\":\"$BLUD_SMOKE_PASSWORD\"}")"
+[ "$code" = "200" ] || fail "login -> $code: $(cat "$BODY_FILE")"
+TOKEN="$(node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).token||""))' < "$BODY_FILE")"
+[ -n "$TOKEN" ] || fail "login returned no token"
+
+code="$(request GET /v1/auth/me -H "authorization: Bearer $TOKEN")"
+[ "$code" = "200" ] || fail "me -> $code"
+
 T0=$(date +%s)
-curl -s -m 400 -w '\n%{http_code}' -X POST "$BASE/v1/chat" -H 'content-type: application/json' -H "authorization: Bearer $TOKEN" -d '{"text":"Say hello in five words."}' > /tmp/chat.out || true
+code="$(curl -sS -m 400 -o "$BODY_FILE" -w '%{http_code}' -X POST "$BASE/v1/chat" \
+  -H 'content-type: application/json' -H "authorization: Bearer $TOKEN" \
+  -d '{"text":"Say hello in five words."}')"
 T1=$(date +%s)
-echo "took $((T1-T0))s"
-tail -1 /tmp/chat.out
-sed '$d' /tmp/chat.out | head -c 1200; echo
+[ "$code" = "200" ] || fail "chat -> $code: $(cat "$BODY_FILE")"
+grep -q '"reply":"[^"]' "$BODY_FILE" || fail "chat reply empty: $(cat "$BODY_FILE")"
+pass "login/me/chat ($((T1-T0))s)"
 
-echo "== chat without token (should be 401)"
-curl -s -m 60 -o /dev/null -w '%{http_code}\n' -X POST "$BASE/v1/chat" -H 'content-type: application/json' -d '{"text":"hi"}'
+if [ "${BLUD_SMOKE_DELETE:-0}" = "1" ]; then
+  echo "== delete throwaway account"
+  code="$(request DELETE /v1/account -H 'content-type: application/json' \
+    -H "authorization: Bearer $TOKEN" \
+    -d "{\"password\":\"$BLUD_SMOKE_PASSWORD\",\"confirmation\":\"DELETE\"}")"
+  [ "$code" = "200" ] || fail "account delete -> $code: $(cat "$BODY_FILE")"
+  pass "account deleted"
+else
+  code="$(request POST /v1/auth/logout -H "authorization: Bearer $TOKEN")"
+  [ "$code" = "204" ] || fail "logout -> $code"
+  code="$(request GET /v1/auth/me -H "authorization: Bearer $TOKEN")"
+  [ "$code" = "401" ] || fail "me after logout -> $code (want 401)"
+  pass "logout revokes token"
+fi
 
-echo "== logout"
-curl -s -m 60 -o /dev/null -w '%{http_code}\n' -X POST "$BASE/v1/auth/logout" -H "authorization: Bearer $TOKEN"
-echo "== me after logout (should be 401)"
-curl -s -m 60 -o /dev/null -w '%{http_code}\n' "$BASE/v1/auth/me" -H "authorization: Bearer $TOKEN"
-echo EMAIL=$EMAIL
+echo "smoke passed"

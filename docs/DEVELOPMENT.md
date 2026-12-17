@@ -57,7 +57,10 @@ memories, jobs and workspaces are scoped to the owning account;
 operator/legacy/channel sessions are operator-only, and another account's
 session answers 404, not 403.
 
-- `GET /healthz` — health and store status (public)
+- `GET /healthz` — liveness (public); `?deep=1` also probes store + model
+  and answers 503 when either is down (readiness)
+- `GET /v1/metrics` — operator-only process metrics: accounts/sessions/jobs
+  counts, request/turn/tool counters, model usage, socket state
 - `POST /v1/chat` — one-shot API chat turn (account or operator)
 - `GET/POST /v1/sessions` and `POST /v1/sessions/:id/messages` (supports `Accept: text/event-stream` SSE)
 - `GET/POST/DELETE /v1/jobs` — recurring cron jobs, scoped to the owner
@@ -298,3 +301,24 @@ not stall another), and waits out a rate-limit instead of dropping the message.
 
 Sandbox. A child process with no inherited env, a 256 MB heap ceiling, a byte cap on
 output and a wall-clock timeout. Process isolation, not a jail: same kernel, same files.
+
+## Observability and backups
+
+- Every response carries `x-request-id` (caller-supplied when sane, else
+  minted). Request log lines carry method/path/status/duration and that id —
+  never bodies, query strings, emails or credentials.
+- `BLUD_LOG_FORMAT=json` switches all runtime logging to one JSON object per
+  line for log pipelines; the default is timestamped text.
+- `GET /v1/metrics` (operator key) returns counts only: accounts, sessions,
+  memories, jobs, request/turn/tool counters, model usage, socket state.
+  Counters are per-process and reset on restart.
+- `scripts/backup.sh` takes a consistent backup while the runtime runs
+  (SQLite via `VACUUM INTO`, SHA-256 manifest, retention pruning, optional
+  encryption hook); `scripts/restore-verify.sh` verifies an archive
+  (manifest + `integrity_check`) without touching live data. See
+  docs/GO-LIVE.md for scheduling, off-box copies and restore drills.
+- CI gates beyond typecheck/build/test/depcruise: console inline-JS and
+  shell syntax (`npm run check:scripts`), root `npm audit` (high+ fails;
+  mobile audit is report-only), a coverage report in the run summary
+  (`npm run test:coverage`, no threshold gate yet), and a Docker image
+  smoke job (deep health + console + unauthenticated refusal).

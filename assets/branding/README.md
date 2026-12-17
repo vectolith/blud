@@ -21,6 +21,7 @@ the peek's grade; the peek file is the original. Textures are not touched.
     assets/branding/mascot.png               the full mascot master, 1500
     assets/branding/mascot-blink.gif         README blink, light, 256
     assets/branding/mascot-blink-dark.gif    README blink, dark, 256
+    assets/branding/social-preview.png       repository social preview card
 
 Derived from the peek master (app icon and link preview):
 
@@ -34,7 +35,11 @@ Derived from the peek master (app icon and link preview):
 Derived from the full mascot:
 
     console/mascot.png           512   sign-in screen on the web console
+    console/mascot-blob.png      blob only, no tile (typing indicator)
+    console/mascot-blink/        blink frames for the console mascot
     apps/blud-mobile/assets/mascot.png  512  sign-in and home screens
+    apps/blud-mobile/assets/mascot-blob.png  blob only, no tile
+    apps/blud-mobile/assets/mascot-blink/     blink frames for the app mascot
     apps/blud-mobile/assets/splash.png  1024  on #0b0b0c
 
 ## The blink

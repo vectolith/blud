@@ -8,7 +8,7 @@ npm install @blud/transport
 
 The package exports `ChannelId`, `TransportKind`, `ChannelDefinition`,
 `InboundMessage`, `Transport`, `ChannelAdapter`, and `TransportError`. It has no
-runtime dependencies and requires Node.js 22 or newer.
+runtime dependencies and requires Node.js 26 or newer.
 
 The package includes compiled ESM and declaration files. Its licensing terms
 are in `LICENSE`.
