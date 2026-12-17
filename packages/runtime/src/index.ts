@@ -15,3 +15,12 @@ export {
   type BackupFile,
   type BackupStatus
 } from "./backup.js";
+export {
+  ensureVapidKeys,
+  generateVapidKeys,
+  notifyAccount,
+  pushSubject,
+  type PushPayload,
+  type PushSubscriptionRecord
+} from "./push.js";
+export { heartbeatMinutes, runHeartbeat } from "./heartbeat.js";

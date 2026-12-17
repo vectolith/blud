@@ -3,7 +3,7 @@
    network-first (fresh shell when online, cached shell offline);
    static assets are stale-while-revalidate. API traffic (/v1/, /healthz)
    is never cached. */
-const SHELL_VERSION = "blud-shell-v5";
+const SHELL_VERSION = "blud-shell-v6";
 const SHELL = [
   "/",
   "/index.html",
@@ -64,6 +64,44 @@ self.addEventListener("fetch", (event) => {
         })
         .catch(() => cached);
       return cached || network;
+    })
+  );
+});
+
+/* Web push: payloads are JSON {title, body, url, tag} sent by the
+   runtime (cron/reminder results, heartbeat check-ins). */
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    payload = { body: event.data ? event.data.text() : "" };
+  }
+  const title = payload.title || "blud";
+  const url = typeof payload.url === "string" && payload.url.startsWith("/") ? payload.url : "/";
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body: payload.body || "",
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      tag: payload.tag || "blud",
+      data: { url }
+    })
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || "/";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if (new URL(client.url).origin === self.location.origin && "focus" in client) {
+          client.navigate(url).catch(() => undefined);
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow(url);
     })
   );
 });

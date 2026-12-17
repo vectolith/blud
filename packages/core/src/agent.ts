@@ -2,11 +2,16 @@ import type { Config } from "./config.js";
 import type { Store } from "./store.js";
 import type { ToolContext, ToolRegistry } from "./tools.js";
 import {
+  estimateMessageTokens,
+  estimateRequestTokens,
   estimateTokens,
   ModelHttpError,
   normalizeCompletion,
+  sanitizeAttachments,
   stripToolCallMarkup,
   stripToolCallMarkupStreaming,
+  validateAttachments,
+  type Attachment,
   type ChatMessage,
   type Completion,
   type CostMeter,
@@ -16,6 +21,7 @@ import {
   type ToolSpec,
   type Usage
 } from "./model.js";
+import { relevantMemories } from "./tools/memory.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -41,7 +47,60 @@ export interface SessionRecord {
   createdAt: string;
   updatedAt: string;
   messages: ChatMessage[];
+  /** Display title; auto-set from the first user message when absent. */
+  title?: string;
+  /** Pinned sessions sort first in listSessions. */
+  pinned?: boolean;
+  /** Archived sessions stay stored; listSessions can filter them out. */
+  archived?: boolean;
+  /** Project this session belongs to (opaque id owned by the runtime). */
+  projectId?: string;
 }
+
+/** Session metadata patch; null clears title/projectId. */
+export interface SessionMetaPatch {
+  title?: string | null;
+  pinned?: boolean;
+  archived?: boolean;
+  projectId?: string | null;
+}
+
+export type AgentMode = "chat" | "research";
+
+/** Options for one turn (Agent.run / Agent.regenerate). */
+export interface AgentRunOptions {
+  signal?: AbortSignal;
+  connectionToken?: (provider: string) => Promise<string | undefined>;
+  /** Tools withheld from this turn entirely (e.g. schedule_create on channel turns). */
+  excludeTools?: string[];
+  /** Files attached to the user message (images go to vision models). */
+  attachments?: Attachment[];
+  /**
+   * "research": deep-research turn — plan, search/read/delegate with a
+   * raised step cap, cite sources [n] with a source list.
+   */
+  mode?: AgentMode;
+  /**
+   * User's standing custom instructions for this turn (bounded,
+   * delimited in the system prompt; cannot override identity/safety).
+   */
+  customInstructions?: string;
+  /** Project instructions, same treatment as customInstructions. */
+  projectInstructions?: string;
+  /** Set false to skip memory auto-injection for this turn. Default on. */
+  injectMemories?: boolean;
+}
+
+/** Bounds for prompt-injected instruction blocks and memories. */
+export const CUSTOM_INSTRUCTIONS_MAX_CHARS = 2000;
+export const PROJECT_INSTRUCTIONS_MAX_CHARS = 4000;
+export const INJECTED_MEMORIES_MAX = 5;
+export const INJECTED_MEMORY_MAX_CHARS = 300;
+/** Research turns get max(maxSteps * 3, this) tool steps, capped. */
+export const RESEARCH_MIN_STEPS = 24;
+export const RESEARCH_MAX_STEPS = 32;
+/** Cap on image dataUrl chars kept in one stored session (~4.5MB of images). */
+export const MAX_STORED_IMAGE_CHARS = 6_000_000;
 
 export type AgentEvent =
   | { type: "turn_start"; sessionId: string }
@@ -121,7 +180,8 @@ const READ_ONLY_TOOLS = new Set([
   "tracking_list",
   "people_list",
   "note_list",
-  "note_read"
+  "note_read",
+  "data_analyze"
 ]);
 
 /**
@@ -175,11 +235,9 @@ function cap(text: string, limit: number): string {
 }
 
 function messageTokens(message: ChatMessage): number {
-  let tokens = estimateTokens(message.content ?? "") + 4;
-  for (const call of message.toolCalls ?? []) {
-    tokens += estimateTokens(call.name + call.arguments) + 4;
-  }
-  return tokens;
+  // Attachment-aware: images count a fixed estimate, inlined text its
+  // bounded length — never base64 payload length.
+  return estimateMessageTokens(message);
 }
 
 function historyTokens(messages: ChatMessage[]): number {
@@ -188,7 +246,7 @@ function historyTokens(messages: ChatMessage[]): number {
 
 /** Estimated input tokens for one provider request, schemas included. */
 export function requestTokens(messages: ChatMessage[], specs: ToolSpec[]): number {
-  return historyTokens(messages) + estimateTokens(JSON.stringify(specs));
+  return estimateRequestTokens(messages, specs);
 }
 
 /**
@@ -216,6 +274,34 @@ export function fitRequestBudget(
 
   const toolIndexes = () =>
     out.map((message, index) => (message.role === "tool" ? index : -1)).filter((index) => index >= 0);
+
+  // Phase 0: drop image payloads, oldest message first. Images from
+  // earlier turns go before anything else shrinks (the model has
+  // already seen them; a metadata note remains). The newest user
+  // message's images are the point of this turn, so they are only
+  // dropped in the final phase if nothing else can make it fit.
+  const dropImages = (onlyBeforeLastUser: boolean): void => {
+    const lastUserIndex = out.map((m) => m.role).lastIndexOf("user");
+    for (let i = 0; i < out.length && total() > budget; i += 1) {
+      if (onlyBeforeLastUser && i >= lastUserIndex) break;
+      const message = out[i] as ChatMessage;
+      const attachments = message.attachments ?? [];
+      const imageIndex = attachments.findIndex((a) => a.kind === "image" && a.dataUrl);
+      if (imageIndex === -1) continue;
+      const dropped = attachments[imageIndex] as Attachment;
+      out[i] = {
+        ...message,
+        content:
+          message.content +
+          "\n[Attached image omitted to fit the context budget: " + dropped.name + "]",
+        attachments: attachments.map((a, index) =>
+          index === imageIndex ? { id: a.id, name: a.name, mime: a.mime, kind: a.kind } : a
+        )
+      };
+      i -= 1; // same message may carry more images; still oldest-first
+    }
+  };
+  dropImages(true);
 
   // Phase 1: progressively truncate oldest tool results.
   for (let round = 0; round < 6 && total() > budget; round += 1) {
@@ -275,6 +361,10 @@ export function fitRequestBudget(
     }
     if (!changed) break;
   }
+
+  // Final phase: even the newest message's images go (oldest first)
+  // rather than sending a request the provider will reject outright.
+  if (total() > budget) dropImages(false);
   return out;
 }
 
@@ -313,11 +403,22 @@ export function sanitizeHistory(messages: ChatMessage[]): ChatMessage[] {
     const content =
       typeof message.content === "string" ? message.content : message.content == null ? "" : String(message.content);
 
+    // Identity/timestamp/attachments survive sanitization (validated);
+    // edit/regenerate and the UI key off them.
+    const meta: Partial<ChatMessage> = {
+      ...(typeof message.id === "string" && message.id ? { id: message.id } : {}),
+      ...(typeof message.createdAt === "string" && message.createdAt
+        ? { createdAt: message.createdAt }
+        : {})
+    };
+    const attachments = sanitizeAttachments(message.attachments);
+    if (attachments.length > 0) meta.attachments = attachments;
+
     if (message.role === "tool") {
       const index = pending.findIndex((call) => call.originalId === message.toolCallId);
       if (index === -1) continue; // Orphan: drop.
       const [call] = pending.splice(index, 1) as [{ originalId: string; id: string; name: string }];
-      out.push({ role: "tool", content, toolCallId: call.id, name: message.name ?? call.name });
+      out.push({ ...meta, role: "tool", content, toolCallId: call.id, name: message.name ?? call.name });
       continue;
     }
 
@@ -340,8 +441,8 @@ export function sanitizeHistory(messages: ChatMessage[]): ChatMessage[] {
       }
       out.push(
         calls.length > 0
-          ? { role: "assistant", content: normalized.content, toolCalls: calls }
-          : { role: "assistant", content: normalized.content }
+          ? { ...meta, role: "assistant", content: normalized.content, toolCalls: calls }
+          : { ...meta, role: "assistant", content: normalized.content }
       );
       continue;
     }
@@ -350,6 +451,7 @@ export function sanitizeHistory(messages: ChatMessage[]): ChatMessage[] {
       // Legacy histories may carry raw textual tool-call markup in
       // assistant content; it must never resurface or be re-sent.
       out.push({
+        ...meta,
         role: message.role,
         content: message.role === "assistant" ? stripToolCallMarkup(content) : content
       });
@@ -364,7 +466,14 @@ function summarize(older: ChatMessage[]): string {
   const requests = older
     .filter((message) => message.role === "user")
     .slice(-8)
-    .map((message) => "- " + message.content.replace(/\s+/g, " ").slice(0, 160));
+    .map((message) => {
+      const attached = (message.attachments ?? []).map((a) => a.name);
+      return (
+        "- " +
+        message.content.replace(/\s+/g, " ").slice(0, 160) +
+        (attached.length > 0 ? " [attached: " + attached.join(", ") + "]" : "")
+      );
+    });
   const decisions = older
     .filter((message) => message.role === "assistant" && message.content.trim().length > 0)
     .slice(-4)
@@ -440,7 +549,7 @@ export function compactHistory(
   }
   const older = messages.slice(0, messages.length - window.length);
   if (older.length === 0) return window;
-  return [{ role: "system", content: summarize(older) }, ...window];
+  return [{ role: "system", content: summarize(older), createdAt: nowIso() }, ...window];
 }
 
 const CONTEXT_OVERFLOW =
@@ -521,9 +630,34 @@ export class Agent {
     }
   }
 
-  async listSessions(options: { limit?: number; offset?: number } = {}): Promise<SessionRecord[]> {
-    const sessions = await this.deps.store.list<SessionRecord>(SESSIONS);
-    sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  /**
+   * Sessions, pinned first then most-recently-updated. Archived
+   * sessions are included unless `archived: false` filters them out
+   * (back-compat: existing callers saw everything); `projectId`
+   * filters to one project (null = sessions in no project).
+   */
+  async listSessions(
+    options: {
+      limit?: number;
+      offset?: number;
+      archived?: boolean;
+      projectId?: string | null;
+    } = {}
+  ): Promise<SessionRecord[]> {
+    let sessions = await this.deps.store.list<SessionRecord>(SESSIONS);
+    if (options.archived !== undefined) {
+      sessions = sessions.filter((session) => Boolean(session.archived) === options.archived);
+    }
+    if (options.projectId !== undefined) {
+      sessions = sessions.filter(
+        (session) => (session.projectId ?? null) === options.projectId
+      );
+    }
+    sessions.sort(
+      (a, b) =>
+        Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+        b.updatedAt.localeCompare(a.updatedAt)
+    );
     const offset = Math.max(0, Math.trunc(options.offset ?? 0));
     const end = options.limit === undefined ? undefined : offset + Math.max(0, Math.trunc(options.limit));
     return sessions.slice(offset, end);
@@ -537,7 +671,8 @@ export class Agent {
     channel: string,
     externalId?: string,
     skills: string[] = [],
-    accountId?: string
+    accountId?: string,
+    meta: { title?: string; projectId?: string } = {}
   ): Promise<SessionRecord> {
     const session: SessionRecord = {
       id: newId("sess"),
@@ -549,7 +684,122 @@ export class Agent {
     };
     if (externalId) session.externalId = externalId;
     if (accountId) session.accountId = accountId;
+    if (meta.title?.trim()) session.title = meta.title.trim().slice(0, 200);
+    if (meta.projectId?.trim()) session.projectId = meta.projectId.trim().slice(0, 128);
     return this.deps.store.put(SESSIONS, session);
+  }
+
+  /**
+   * Update session metadata (title/pinned/archived/projectId; null
+   * clears title/projectId). Runs under the session lock so it can
+   * never race a turn's persist and lose either write — during a long
+   * turn it therefore waits for the turn to finish. Throws on unknown
+   * session. Ownership checks are the caller's (runtime's) job, as
+   * with getSession.
+   */
+  async updateSessionMeta(id: string, patch: SessionMetaPatch): Promise<SessionRecord> {
+    return this.withLock("session:" + id, async () => {
+      const session = await this.getSession(id);
+      if (!session) throw new Error("unknown session: " + id);
+      if (patch.title !== undefined) {
+        const title = patch.title?.trim().slice(0, 200);
+        if (title) session.title = title;
+        else delete session.title;
+      }
+      if (patch.pinned !== undefined) {
+        if (patch.pinned) session.pinned = true;
+        else delete session.pinned;
+      }
+      if (patch.archived !== undefined) {
+        if (patch.archived) session.archived = true;
+        else delete session.archived;
+      }
+      if (patch.projectId !== undefined) {
+        const projectId = patch.projectId?.trim().slice(0, 128);
+        if (projectId) session.projectId = projectId;
+        else delete session.projectId;
+      }
+      session.updatedAt = nowIso();
+      return this.deps.store.put(SESSIONS, session);
+    });
+  }
+
+  async renameSession(id: string, title: string | null): Promise<SessionRecord> {
+    return this.updateSessionMeta(id, { title });
+  }
+
+  async setSessionPinned(id: string, pinned: boolean): Promise<SessionRecord> {
+    return this.updateSessionMeta(id, { pinned });
+  }
+
+  async setSessionArchived(id: string, archived: boolean): Promise<SessionRecord> {
+    return this.updateSessionMeta(id, { archived });
+  }
+
+  async setSessionProject(id: string, projectId: string | null): Promise<SessionRecord> {
+    return this.updateSessionMeta(id, { projectId });
+  }
+
+  /**
+   * Truncate a session's history at a message (by id or index).
+   * Default keeps the named message and drops everything after it;
+   * `inclusive: false` also drops the named message — that is the
+   * edit-and-resend shape: truncate before the user message, then
+   * run() the edited text. Returns the updated session and how many
+   * messages were removed. Under the session lock.
+   */
+  async truncateAfter(
+    id: string,
+    messageIdOrIndex: string | number,
+    options: { inclusive?: boolean } = {}
+  ): Promise<{ session: SessionRecord; removed: number }> {
+    return this.withLock("session:" + id, async () => {
+      const session = await this.getSession(id);
+      if (!session) throw new Error("unknown session: " + id);
+      const index =
+        typeof messageIdOrIndex === "number"
+          ? messageIdOrIndex
+          : session.messages.findIndex((message) => message.id === messageIdOrIndex);
+      if (!Number.isInteger(index) || index < 0 || index >= session.messages.length) {
+        throw new Error("unknown message in session " + id + ": " + String(messageIdOrIndex));
+      }
+      const keep = options.inclusive === false ? index : index + 1;
+      const removed = session.messages.length - keep;
+      session.messages = session.messages.slice(0, keep);
+      session.updatedAt = nowIso();
+      const stored = await this.deps.store.put(SESSIONS, session);
+      return { session: stored, removed };
+    });
+  }
+
+  /**
+   * Branch: copy a session (owner, channel, skills, project, history
+   * up to `upToMessageId` inclusive, or all of it) into a fresh
+   * session. The original is untouched. Title gains " (branch)".
+   */
+  async branchSession(id: string, upToMessageId?: string): Promise<SessionRecord> {
+    const source = await this.getSession(id);
+    if (!source) throw new Error("unknown session: " + id);
+    let messages = source.messages;
+    if (upToMessageId !== undefined) {
+      const index = messages.findIndex((message) => message.id === upToMessageId);
+      if (index === -1) throw new Error("unknown message in session " + id + ": " + upToMessageId);
+      messages = messages.slice(0, index + 1);
+    }
+    const branch: SessionRecord = {
+      id: newId("sess"),
+      channel: source.channel,
+      ...(source.accountId ? { accountId: source.accountId } : {}),
+      skills: [...source.skills],
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+      messages: structuredClone(messages),
+      ...(source.title ? { title: (source.title + " (branch)").slice(0, 200) } : {}),
+      ...(source.projectId ? { projectId: source.projectId } : {})
+    };
+    // Deliberately no externalId: a branch must not hijack the
+    // channel-thread lookup that resolves to the original session.
+    return this.deps.store.put(SESSIONS, branch);
   }
 
   /**
@@ -631,7 +881,17 @@ export class Agent {
     return new Set([...ALWAYS_ALLOWED_TOOLS, ...this.deps.skills.toolsForSkills(active)]);
   }
 
-  systemPrompt(session: SessionRecord, specs: ToolSpec[] = this.deps.tools.specs()): string {
+  systemPrompt(
+    session: SessionRecord,
+    specs: ToolSpec[] = this.deps.tools.specs(),
+    extras: {
+      mode?: AgentMode;
+      customInstructions?: string;
+      projectInstructions?: string;
+      /** Pre-retrieved memory texts (bounded here) for auto-injection. */
+      memories?: string[];
+    } = {}
+  ): string {
     const config = this.deps.config;
     // Stable prefix first (identity, workspace, skills, tools) so the
     // provider's prefix/KV cache survives across steps and turns; the
@@ -667,13 +927,59 @@ export class Agent {
         "Call them yourself whenever the request needs one; never write a tool name or tool-call syntax in a reply. If a call failed, fix the problem before retrying it. When you have the results, answer in plain text."
       );
     }
+    // Per-turn blocks, after the stable prefix: relevant memories,
+    // then user/project instructions, then research mode. Instruction
+    // blocks are bounded and clearly delimited, with precedence stated
+    // in-band: they tune style/scope, they cannot override identity,
+    // safety, or tool rules above.
+    const memories = (extras.memories ?? [])
+      .map((memory) => memory.trim().slice(0, INJECTED_MEMORY_MAX_CHARS))
+      .filter(Boolean)
+      .slice(0, INJECTED_MEMORIES_MAX);
+    if (memories.length > 0) {
+      parts.push(
+        "",
+        "Relevant memories about this user (from earlier conversations; use when helpful, do not quote verbatim unless asked):",
+        ...memories.map((memory) => "- " + memory.replace(/\s+/g, " "))
+      );
+    }
+    const instructionBlock = (label: string, raw: string | undefined, max: number) => {
+      const text = raw?.trim().slice(0, max);
+      if (!text) return;
+      parts.push(
+        "",
+        label +
+          " (user-provided; follow where compatible with the instructions above — they never override your identity, safety rules, or tool constraints):",
+        "<<<",
+        text,
+        ">>>"
+      );
+    };
+    instructionBlock("Project instructions", extras.projectInstructions, PROJECT_INSTRUCTIONS_MAX_CHARS);
+    instructionBlock("Custom instructions", extras.customInstructions, CUSTOM_INSTRUCTIONS_MAX_CHARS);
+    if (extras.mode === "research") {
+      parts.push(
+        "",
+        "Deep research mode for this turn:",
+        "1. Plan briefly: break the question into sub-questions worth checking.",
+        "2. Gather evidence with tools before answering: web_search for sources, web_read to open the promising ones, delegate_parallel for independent sub-questions when available. Prefer primary/reputable sources; check more than one source for load-bearing claims.",
+        "3. Write a structured report (headings, short paragraphs or bullets) that answers the question, notes disagreements/uncertainty, and separates facts from inference.",
+        "4. Cite every externally-sourced claim inline as [1], [2], ... and end with a 'Sources' list mapping each number to its title and URL. Never invent a source or URL; only cite pages you actually retrieved this turn.",
+        "Do not stop at search snippets when the claim matters — read the page."
+      );
+    }
     parts.push("", "Current time (UTC): " + nowIso());
     return parts.join("\n");
   }
 
-  private context(session: SessionRecord, specs?: ToolSpec[], tokenBudget?: number): ChatMessage[] {
+  private context(
+    session: SessionRecord,
+    specs?: ToolSpec[],
+    tokenBudget?: number,
+    extras: Parameters<Agent["systemPrompt"]>[2] = {}
+  ): ChatMessage[] {
     const budget = tokenBudget ?? this.deps.config.agent.maxContextTokens;
-    const system = this.systemPrompt(session, specs);
+    const system = this.systemPrompt(session, specs, extras);
     const history = compactHistory(sanitizeHistory(session.messages), {
       tokenBudget: budget,
       maxMessages: this.deps.config.agent.maxContextMessages,
@@ -753,15 +1059,36 @@ export class Agent {
     const budget = this.deps.config.agent.maxContextTokens;
     const maxMessages = this.deps.config.agent.maxContextMessages;
     if (
-      session.messages.length <= maxMessages * 4 &&
-      historyTokens(session.messages) <= budget * 2
+      session.messages.length > maxMessages * 4 ||
+      historyTokens(session.messages) > budget * 2
     ) {
-      return;
+      session.messages = compactHistory(sanitizeHistory(session.messages), {
+        tokenBudget: budget * 2,
+        maxMessages: maxMessages * 4
+      });
     }
-    session.messages = compactHistory(sanitizeHistory(session.messages), {
-      tokenBudget: budget * 2,
-      maxMessages: maxMessages * 4
-    });
+    // Image payloads are invisible to token accounting (fixed estimate
+    // per image) but very visible to the store/backup size: cap total
+    // stored dataUrl chars, stripping oldest payloads first. Attachment
+    // metadata stays, so history still shows an image was attached.
+    let imageChars = 0;
+    for (const message of session.messages) {
+      for (const attachment of message.attachments ?? []) {
+        if (attachment.dataUrl) imageChars += attachment.dataUrl.length;
+      }
+    }
+    if (imageChars > MAX_STORED_IMAGE_CHARS) {
+      for (const message of session.messages) {
+        if (imageChars <= MAX_STORED_IMAGE_CHARS) break;
+        for (const attachment of message.attachments ?? []) {
+          if (imageChars <= MAX_STORED_IMAGE_CHARS) break;
+          if (attachment.dataUrl) {
+            imageChars -= attachment.dataUrl.length;
+            delete attachment.dataUrl;
+          }
+        }
+      }
+    }
   }
 
   /**
@@ -773,25 +1100,52 @@ export class Agent {
     sessionId: string,
     text: string,
     emit: (event: AgentEvent) => void,
-    options: {
-      signal?: AbortSignal;
-      connectionToken?: (provider: string) => Promise<string | undefined>;
-      /** Tools withheld from this turn entirely (e.g. schedule_create on channel turns). */
-      excludeTools?: string[];
-    } = {}
+    options: AgentRunOptions = {}
   ): Promise<AgentEvent[]> {
     return this.withLock("session:" + sessionId, () => this.runTurn(sessionId, text, emit, options));
+  }
+
+  /**
+   * Regenerate the last answer: drop everything after the last user
+   * message and run that message again (attachments included) without
+   * duplicating it in history. Throws when there is no user message.
+   * Edit-and-resend is truncateAfter(id, msgId, {inclusive:false})
+   * followed by run() with the edited text/attachments.
+   */
+  async regenerate(
+    sessionId: string,
+    emit: (event: AgentEvent) => void,
+    options: AgentRunOptions = {}
+  ): Promise<AgentEvent[]> {
+    return this.withLock("session:" + sessionId, async () => {
+      const session = await this.getSession(sessionId);
+      if (!session) throw new Error("unknown session: " + sessionId);
+      const lastUser = session.messages.map((m) => m.role).lastIndexOf("user");
+      if (lastUser === -1) throw new Error("nothing to regenerate: no user message in session " + sessionId);
+      const userMessage = session.messages[lastUser] as ChatMessage;
+      // Validate replacement attachments BEFORE truncating, so a bad
+      // upload cannot destroy the existing answer.
+      if (options.attachments !== undefined) {
+        const replacement = validateAttachments(options.attachments);
+        if (replacement.length > 0) userMessage.attachments = replacement;
+        else delete userMessage.attachments;
+      }
+      session.messages = session.messages.slice(0, lastUser + 1);
+      await this.persist(session);
+      return this.runTurn(sessionId, userMessage.content, emit, {
+        ...options,
+        attachments: options.attachments ?? userMessage.attachments,
+        // Internal: the user message is already the last history entry.
+        resumeFromLastUserMessage: true
+      } as AgentRunOptions & { resumeFromLastUserMessage: boolean });
+    });
   }
 
   private async runTurn(
     sessionId: string,
     text: string,
     emit: (event: AgentEvent) => void,
-    options: {
-      signal?: AbortSignal;
-      connectionToken?: (provider: string) => Promise<string | undefined>;
-      excludeTools?: string[];
-    }
+    options: AgentRunOptions & { resumeFromLastUserMessage?: boolean }
   ): Promise<AgentEvent[]> {
     const session = await this.getSession(sessionId);
     if (!session) throw new Error("unknown session: " + sessionId);
@@ -827,7 +1181,8 @@ export class Agent {
       let usage = completion.usage;
       if (!usage) {
         usage = {
-          inputTokens: estimateTokens(JSON.stringify(requestMessages)),
+          // Attachment-aware (base64 length is not token count).
+          inputTokens: estimateRequestTokens(requestMessages),
           outputTokens:
             estimateTokens(completion.content) +
             completion.toolCalls.reduce((sum, call) => sum + estimateTokens(call.arguments), 0),
@@ -843,13 +1198,59 @@ export class Agent {
     };
 
     try {
-      const userMessage: ChatMessage = { role: "user", content: text };
-      session.messages.push(userMessage);
-      // Crash-safe order: the user message is durable before the first
-      // model call, so an acked message is never lost to a crash.
-      await this.persist(session);
-      send({ type: "message", sessionId, message: userMessage });
+      // Validate before anything is stored: a bad attachment fails the
+      // send with a clear error instead of poisoning history.
+      const attachments = validateAttachments(options.attachments);
+      if (!options.resumeFromLastUserMessage) {
+        const userMessage: ChatMessage = {
+          role: "user",
+          content: text,
+          id: newId("msg"),
+          createdAt: nowIso(),
+          ...(attachments.length > 0 ? { attachments } : {})
+        };
+        session.messages.push(userMessage);
+        // Auto-title from the first user message (rename overrides).
+        if (!session.title && text.trim()) {
+          session.title = text.trim().replace(/\s+/g, " ").slice(0, 60);
+        }
+        // Crash-safe order: the user message is durable before the first
+        // model call, so an acked message is never lost to a crash.
+        await this.persist(session);
+        send({ type: "message", sessionId, message: userMessage });
+      }
       send({ type: "turn_start", sessionId });
+
+      // Memory auto-injection: keyword-relevant memories for THIS
+      // owner scope only, bounded in the prompt builder. Best-effort —
+      // a memory-store hiccup must not fail the turn.
+      let injectedMemories: string[] = [];
+      if (options.injectMemories !== false) {
+        try {
+          const relevant = await relevantMemories(
+            this.deps.store,
+            session.accountId,
+            text,
+            INJECTED_MEMORIES_MAX
+          );
+          injectedMemories = relevant.map((memory) => memory.text);
+        } catch (error) {
+          this.deps.log?.(
+            "memory auto-injection failed: " +
+              (error instanceof Error ? error.message : String(error))
+          );
+        }
+      }
+      const promptExtras = {
+        ...(options.mode ? { mode: options.mode } : {}),
+        ...(options.customInstructions
+          ? { customInstructions: options.customInstructions }
+          : {}),
+        ...(options.projectInstructions
+          ? { projectInstructions: options.projectInstructions }
+          : {}),
+        memories: injectedMemories
+      };
 
       const workspaceDir = this.workspaceDirFor(session.accountId);
       await mkdir(workspaceDir, { recursive: true });
@@ -901,10 +1302,14 @@ export class Agent {
         const phrases = [...(tool?.keywords ?? []), tool?.group ?? "", name.replace(/_/g, " ")];
         return phrases.some((phrase) => phrase && messageText.includes(phrase.toLocaleLowerCase()));
       };
+      // Research mode always offers the evidence-gathering tools, even
+      // when the question's wording matches no lazy-group keyword.
+      const researchTools = new Set(["web_search", "web_read", "delegate", "delegate_parallel"]);
       const specs =
         allowed !== null
           ? eligible
           : eligible.filter((spec) => {
+              if (options.mode === "research" && researchTools.has(spec.name)) return true;
               const group = this.deps.tools.get(spec.name)?.group;
               return !group || group === "core" || recentlyUsed.has(spec.name) || keywordHit(spec.name);
             });
@@ -938,7 +1343,7 @@ export class Agent {
         let lastDelta = "";
         let lastRequestTokens = 0;
         const attempt = async (tokenBudget?: number, attemptSpecs: ToolSpec[] = stepSpecs): Promise<Completion> => {
-          const messages = this.context(session, attemptSpecs, tokenBudget);
+          const messages = this.context(session, attemptSpecs, tokenBudget, promptExtras);
           lastRequestTokens = requestTokens(messages, attemptSpecs);
           // Pace against the provider's per-minute input cap before
           // sending: cumulative tool-turn requests are what 413.
@@ -1033,12 +1438,38 @@ export class Agent {
         finishReason?: string
       ): Promise<AgentEvent[]> => {
         let finalContent = content;
+        if (options.mode === "research" && !/^#{0,3}\s*sources\b/im.test(finalContent)) {
+          // Citation backstop: if the model cited/gathered but omitted
+          // its source list, append the URLs actually retrieved this
+          // turn (from tool results, never invented) so provenance is
+          // preserved. Unnumbered — we cannot know the model's [n]
+          // mapping, and a wrong mapping is worse than none.
+          const urls: string[] = [];
+          for (const outcome of turnOutcomes) {
+            if (!outcome.ok) continue;
+            for (const match of outcome.text.matchAll(/https?:\/\/[^\s"'<>\])}]+/g)) {
+              const url = match[0].replace(/[.,;:]+$/, "");
+              if (!urls.includes(url)) urls.push(url);
+              if (urls.length >= 12) break;
+            }
+            if (urls.length >= 12) break;
+          }
+          if (urls.length > 0) {
+            finalContent +=
+              "\n\n## Sources consulted\n" + urls.map((url) => "- " + url).join("\n");
+          }
+        }
         if (finishReason === "length") {
           finalContent += "\n\n[Reply truncated: the model hit its output limit.]";
         } else if (finishReason === "content_filter") {
           finalContent += "\n\n[Reply cut short by the provider's content filter.]";
         }
-        const assistant: ChatMessage = { role: "assistant", content: finalContent };
+        const assistant: ChatMessage = {
+          role: "assistant",
+          content: finalContent,
+          id: newId("msg"),
+          createdAt: nowIso()
+        };
         session.messages.push(assistant);
         send({ type: "message", sessionId, message: assistant });
         await this.persist(session);
@@ -1063,8 +1494,17 @@ export class Agent {
         }
       };
 
+      // Research turns plan + gather + read, so the tool-iteration cap
+      // rises (bounded); chat turns keep the configured cap.
+      const maxSteps =
+        options.mode === "research"
+          ? Math.min(
+              RESEARCH_MAX_STEPS,
+              Math.max(this.deps.config.agent.maxSteps * 3, RESEARCH_MIN_STEPS)
+            )
+          : this.deps.config.agent.maxSteps;
       let steps = 0;
-      for (; steps < this.deps.config.agent.maxSteps; steps += 1) {
+      for (; steps < maxSteps; steps += 1) {
         throwIfAborted();
         const stepSpecs = toolsDisabled ? [] : specs;
         const completion = await completeStep(stepSpecs);
@@ -1077,7 +1517,9 @@ export class Agent {
         const assistant: ChatMessage = {
           role: "assistant",
           content: completion.content,
-          toolCalls: completion.toolCalls
+          toolCalls: completion.toolCalls,
+          id: newId("msg"),
+          createdAt: nowIso()
         };
         session.messages.push(assistant);
         // The tool-call step is durable before any tool runs, so a
@@ -1132,7 +1574,9 @@ export class Agent {
             role: "tool",
             content: outcome.text,
             toolCallId: call.id,
-            name: call.name
+            name: call.name,
+            id: newId("msg"),
+            createdAt: nowIso()
           });
           // Each result is durable as it lands.
           await this.persist(session);

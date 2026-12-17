@@ -55,6 +55,11 @@ services:
         value: "1000"
       - key: BLUD_LOG_FORMAT
         value: json
+      # Proactive heartbeat: checks due todos/goals, push+email only
+      # when worthwhile. In-process timer — no runs while the free
+      # host sleeps; first pass shortly after wake.
+      - key: BLUD_HEARTBEAT_MINUTES
+        value: "360"
       # Ephemeral on the free plan: wiped on redeploy/restart. Paths
       # are the image's writable dirs, stated explicitly so nobody
       # mistakes them for a persistent disk.

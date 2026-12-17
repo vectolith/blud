@@ -9,3 +9,4 @@ export * from "./tools/builtin.js";
 export * from "./tools/memory.js";
 export * from "./tools/skills-tools.js";
 export * from "./tools/github.js";
+export * from "./tools/data.js";

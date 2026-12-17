@@ -69,7 +69,7 @@ The two are the same assistant in two shapes:
 
 ## What blud can do
 
-63 tools, loaded lazily by group so tool schemas don't eat the
+64 tools, loaded lazily by group so tool schemas don't eat the
 context budget (`tool_search` activates more mid-turn). The full
 ledger — including what blud *cannot* do and why — is
 [docs/CAPABILITY-PARITY.md](./docs/CAPABILITY-PARITY.md).
@@ -77,8 +77,27 @@ ledger — including what blud *cannot* do and why — is
 - **Chat** — streamed replies with markdown (code blocks with copy,
   tables, images), a subtle working indicator (tool activity is
   hidden unless you turn it on in Settings), stop mid-reply, retry on
-  error, dictation and read-aloud where the browser supports them,
-  conversation list with search, light/dark themes.
+  error, dictation, read-aloud and a full-screen voice mode where the
+  browser supports Web Speech, light/dark themes. Chats can be
+  renamed, pinned, archived, exported (md/json), regenerated, and
+  your own messages edited + resent; full-text search across chats
+  (⌘K), keyboard shortcuts, slash commands, follow-up suggestions.
+- **Attachments & vision** — attach, drag-drop or paste images and
+  files (text/csv/code/pdf); images go to the vision-capable model in
+  the chain, text is extracted into context, files stay in your
+  per-account workspace.
+- **Artifacts** — documents, code, HTML previews (sandboxed), charts
+  and spreadsheets open in a side panel (bottom sheet on mobile) with
+  copy/download/fullscreen.
+- **Projects & custom instructions** — group chats under projects
+  with their own instructions; per-user custom instructions/persona;
+  relevant memories are auto-injected; memory/todos/goals/people have
+  management panels.
+- **Deep research** — a composer toggle: blud plans, searches and
+  reads multiple sources (delegating in parallel), and returns a
+  cited report.
+- **Data analysis** — upload a CSV and blud computes stats, group-by
+  aggregations and chart specs (`data_analyze`).
 - **Web & world** — web search and page reading, weather, places,
   news, translation, currency conversion, a safe calculator,
   date/time, and reading a calendar from an ICS URL/file.
@@ -86,8 +105,11 @@ ledger — including what blud *cannot* do and why — is
   notes, todos, goals, tracking (commitments, bookings, plans),
   people notes, and searching your past conversations. All
   per-account isolated.
-- **Scheduling** — one-shot reminders and recurring cron schedules;
-  results are emailed to you when they run.
+- **Scheduling & notifications** — one-shot reminders and recurring
+  cron schedules; results arrive by email and web push (VAPID,
+  opt-in in Settings). A proactive heartbeat
+  (`BLUD_HEARTBEAT_MINUTES`) checks due todos/goals and only notifies
+  when something is actually due.
 - **Delegation** — blud can spawn child agents (`delegate`, up to 4
   in parallel) for sub-tasks.
 - **Documents & media** — create documents (md/html/txt/csv/json),
@@ -111,8 +133,9 @@ ledger — including what blud *cannot* do and why — is
 What it cannot do on the current free route, honestly: hosted
 browser automation with your logins/checkout, wallet payments or
 booking, phone calls, proprietary connectors (Gmail/Calendar/Drive
-need a Google OAuth app), vision/file upload (next code gap), and
-always-on proactivity while the free host sleeps. Details and the
+need a Google OAuth app), video generation/understanding, and
+always-on proactivity while the free host sleeps (heartbeat and
+reminders fire on wake). Details and the
 exact next step for each: the parity doc.
 
 ## How the live deployment runs (free, no card)

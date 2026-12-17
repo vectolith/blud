@@ -9,6 +9,11 @@ export interface ModelChainConfigEntry {
   apiKey: string;
   /** Input tokens/minute budget for routing; 0 = no local cap. */
   tokensPerMinute: number;
+  /**
+   * Accepts image attachments (optional 5th chain field: vision|text).
+   * Undefined = ModelChain infers from the model id (qwen/gemini/...).
+   */
+  vision?: boolean;
 }
 
 export interface ModelConfig {
@@ -162,13 +167,15 @@ const DEFAULT_IDENTITY = [
 
 /**
  * BLUD_MODEL_CHAIN: comma-separated entries of
- *   baseUrl|model|apiKeyEnv|tokensPerMinute
+ *   baseUrl|model|apiKeyEnv|tokensPerMinute[|vision|text]
  * e.g. https://api.groq.com/openai/v1|qwen/qwen3.8-27b|BLUD_MODEL_API_KEY|7000
  * Free quotas are per model, so several entries sharing one key still
  * multiply capacity. apiKeyEnv names the env var holding the key
  * (keys never sit in the chain string itself); entries whose key is
  * unset are skipped, which is how optional providers are expressed.
- * tokensPerMinute may be empty/0 for no local cap.
+ * tokensPerMinute may be empty/0 for no local cap. The optional 5th
+ * field pins image-attachment capability; absent, it is inferred
+ * from the model id (qwen/gemini/... are vision, gpt-oss is text).
  */
 export function parseModelChain(
   raw: string | undefined,
@@ -180,13 +187,29 @@ export function parseModelChain(
     const entry = part.trim();
     if (!entry) continue;
     const fields = entry.split("|").map((field) => field.trim());
-    if (fields.length < 3 || fields.length > 4 || !fields[0] || !fields[1] || !fields[2]) {
+    if (fields.length < 3 || fields.length > 5 || !fields[0] || !fields[1] || !fields[2]) {
       throw new Error(
-        "BLUD_MODEL_CHAIN entry must be baseUrl|model|apiKeyEnv|tokensPerMinute, got: " +
+        "BLUD_MODEL_CHAIN entry must be baseUrl|model|apiKeyEnv|tokensPerMinute[|vision|text], got: " +
           JSON.stringify(entry)
       );
     }
-    const [baseUrlRaw, model, apiKeyEnv, tpmRaw] = fields as [string, string, string, string?];
+    const [baseUrlRaw, model, apiKeyEnv, tpmRaw, visionRaw] = fields as [
+      string,
+      string,
+      string,
+      string?,
+      string?
+    ];
+    let vision: boolean | undefined;
+    if (visionRaw !== undefined && visionRaw !== "") {
+      if (visionRaw === "vision" || visionRaw === "1" || visionRaw === "true") vision = true;
+      else if (visionRaw === "text" || visionRaw === "0" || visionRaw === "false") vision = false;
+      else {
+        throw new Error(
+          "BLUD_MODEL_CHAIN vision field must be vision or text, got: " + JSON.stringify(visionRaw)
+        );
+      }
+    }
     let parsed: URL;
     try {
       parsed = new URL(baseUrlRaw);
@@ -213,7 +236,8 @@ export function parseModelChain(
       model,
       apiKeyEnv,
       apiKey,
-      tokensPerMinute
+      tokensPerMinute,
+      ...(vision !== undefined ? { vision } : {})
     });
   }
   if (entries.length === 0) {

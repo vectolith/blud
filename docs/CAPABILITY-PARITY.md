@@ -19,7 +19,7 @@ what needs accounts/keys/infrastructure the user does not yet have.
 
 ## Tool budget note (why lazy tool groups)
 
-Groq free tier caps input at 7,000 tokens/minute. All 63 tool schemas
+Groq free tier caps input at 7,000 tokens/minute. All 64 tool schemas
 together are ~5,400 tokens — offering everything every turn would leave
 almost no room for conversation (this is exactly what caused the live
 413 error). Tools therefore carry a `group` + `keywords`: core tools
@@ -36,16 +36,16 @@ offered cannot run.
 
 | Capability | Muse | blud before | blud now | Gap / feasibility |
 |---|---|---|---|---|
-| Chat (web) | streaming, multi-chat | streaming console, sessions | + compact mobile UI, markdown images, dictation, read-aloud | Rename/pin/search UI still missing (session_search tool exists) |
+| Chat (web) | streaming, multi-chat | streaming console, sessions | compact UI, rename/pin/archive/export/regenerate/edit+resend, full-text search (⌘K), shortcuts, slash commands, follow-ups, onboarding, offline queue | Parity-ish |
 | Mobile app | native, full agent | Expo app, on-device Qwen3-1.7B only, no tools | unchanged | Server-model chat + tools in app = code gap, next |
 | Model | large proprietary | Groq Qwen3.8-27B free / on-device 1.7B | failover chain: 3 Groq free models rotating (~21k in-tok/min, 300 req/day) + optional Gemini entry | Quality gap is platform/paid; free route caps context+rate, chain multiplies rate only |
-| Memory | curated long-term, people/groups, search, forget | memory_save/search only | + memory_list, memory_forget, people_*, note_* | No embeddings/auto-injection; token search only |
-| Todos / goals / tracking | yes | none | todo_*, goal_*, tracking_* tools | No UI tab; chat/tool only |
+| Memory | curated long-term, people/groups, search, forget | memory_save/search only | memory_list/forget, people_*, note_*, relevant-memory auto-injection, memory management UI | Keyword retrieval, no embeddings |
+| Todos / goals / tracking | yes | none | todo_*, goal_*, tracking_* tools + read panels in console | Panel edits via chat |
 | Subagents / parallelism | spawn child agents | none | delegate, delegate_parallel (≤4, no recursion) | Children share the chain's per-model quotas — rotation absorbs most parallel bursts |
-| Scheduling / reminders | crons, one-shot, hooks | cron only, results undelivered | + reminder_create (one-shot, boot-safe), schedule_list/delete, results emailed to owner via SMTP | No event hooks; delivery is email only (no push yet) |
-| Proactive / heartbeat / feed | heartbeat, feed, nudges | none | cron+email is the approximation | True proactivity needs push + a heartbeat loop; code gap, next |
+| Scheduling / reminders | crons, one-shot, hooks | cron only, results undelivered | reminder_create, schedule_list/delete, results by email + web push | No event hooks |
+| Proactive / heartbeat / feed | heartbeat, feed, nudges | none | heartbeat loop (due todos/goals, deduped, push+email, silent otherwise) | No feed; nothing runs while host sleeps |
 | Web search | yes | none (http_fetch only) | web_search (DuckDuckGo HTML, free, no key) | DDG can rate-limit/block datacenter IPs; no keyed fallback yet |
-| Read URL / research | browser + fetch | http_fetch raw | web_read (readability-style extraction) | No JS rendering; JS-heavy pages read poorly |
+| Read URL / research | browser + fetch | http_fetch raw | web_read + deep-research mode (plan, multi-search/read, parallel delegation, cited report) | No JS rendering; JS-heavy pages read poorly |
 | Browser automation / logged-in sites / checkout | hosted Chromium, sign-in, forms, purchases | none | none | **Platform gap.** Headless Chromium on Render free 512 MB is not viable; needs a paid host or a user-run browser bridge |
 | Code execution | shell, files | jailed exec (bubblewrap, no network), fs_*, run_code sandbox | unchanged | Parity (arguably stricter) |
 | GitHub | connector | 11 tools, device flow + PAT | unchanged (now lazy-loaded) | Parity |
@@ -55,20 +55,20 @@ offered cannot run.
 | Maps / places | places search, maps, directions | none | places_search (Nominatim/OSM) | No directions/traffic/reviews; Nominatim usage policy = light use only |
 | News | search/news verticals | none | news (Google News RSS) | Parity-ish |
 | Translation / currency / math / time | yes | model-only | translate (MyMemory), currency_convert (Frankfurter + CoinGecko), calculate (safe evaluator), datetime (IANA tz) | Free-tier caps (MyMemory 500 chars/call) |
-| Documents / spreadsheets / charts | artifacts, docs, sheets, decks | fs_write only | document_create (md/html/txt/csv/json), spreadsheet_create (CSV), chart_create (SVG), authenticated download endpoint | No PDF/deck generation, no live editable artifacts/spaces |
+| Documents / spreadsheets / charts | artifacts, docs, sheets, decks | fs_write only | document/spreadsheet/chart creation + artifacts panel (md/code/html-sandboxed/csv/svg, copy/download/fullscreen) | No PDF/deck generation; artifacts are files, not live apps |
 | Image generation | yes | none | image_generate (Pollinations free URL, renders in console) | Free public service: variable quality/reliability, no editing |
-| Image/video understanding | vision, media library | none (text-only messages) | none | Needs multimodal message plumbing + a vision model (Groq vision models exist — code gap, next) |
+| Image/video understanding | vision, media library | none (text-only messages) | image attachments routed to vision-capable chain entry; budget-aware image dropping | No video understanding; vision quality = free model |
 | Video generation | yes | none | none | Paid/platform |
-| Voice in | dictation, voice notes, calls | none | console dictation (Web Speech, where browser supports) | iOS Safari support varies; no voice notes/calls (paid/telephony) |
+| Voice in | dictation, voice notes, calls | none | dictation + full-screen voice mode (Web Speech loop, interrupt) | iOS Safari support varies; no voice notes/calls (paid/telephony) |
 | Voice out | TTS, calls | none | console read-aloud (speechSynthesis) | Browser voices only |
-| File upload / attachments | yes | none | download side done | Upload + attachment plumbing = code gap, next |
+| File upload / attachments | yes | none | attach/drag-drop/paste, per-account uploads, text+PDF extraction, vision routing, list/delete/download | Upload files not in SQLite backup (metadata is) |
 | Shopping / flights / hotels / restaurants / tickets | search, compare, book, pay | none (web_search only) | web_search/web_read research only | Booking+payment = platform/paid (wallet, merchant integrations) |
 | Payments / wallet | Shop Pay, Stripe Link, PayPal | none | none | **Platform/paid.** Never add without explicit user setup |
 | Connectors | Gmail, Calendar, Drive, Spotify, Notion, Slack, social, … | GitHub only (+ channel adapters) | unchanged | Each is an OAuth app + review; service gap per connector |
 | Channels / messaging | WhatsApp/Messenger/Slack/etc. as user | Slack, Telegram, WhatsApp, Twilio, Discord, Google Chat, Teams, Linear, iMessage (bot-style, allowlisted) | unchanged; scheduling/delegation withheld on channel turns | Acting *as the user* on personal accounts = platform/ToS gap |
-| Notifications | push | none | email delivery for scheduled work | Web push (VAPID) is a code gap, next; mobile push needs Expo/APNs setup |
-| Identity / persona | SOUL/IDENTITY/USER files, evolving | env identity string | parity-aware default identity (tool_search, memory/tracking habits, honest limits) | No per-user persona files/UI yet |
-| Sharing / collaboration | share links, side chats | training-data opt-in only | unchanged | Share links = code gap |
+| Notifications | push | none | web push (hand-rolled VAPID/RFC8291) + email for reminders/cron/heartbeat | Mobile push needs Expo/APNs; iOS web push needs installed PWA |
+| Identity / persona | SOUL/IDENTITY/USER files, evolving | env identity string | per-user custom instructions + persona settings, project instructions, bounded/delimited injection | No evolving persona files |
+| Sharing / collaboration | share links, side chats | training-data opt-in only | chat export md/json + native share sheet | Public share links still a code gap |
 | Export / import | yes | account JSON export, delete | unchanged (+ file downloads) | Import = code gap |
 | Secure vault / credentials | vault, 1Password | env secrets, connection tokens in DB | unchanged | Per-user credential vault = code gap (encryption at rest) |
 | Devices / home | paired phone, home control | none | none | Needs device pairing + home integrations; platform |
@@ -106,6 +106,23 @@ change; tools fail honestly instead of inventing results.
 Tests: 223 → 273, `npm run check` green (typecheck, build, tests,
 depcruise, console parse).
 
+## Elevation pass (2026-12-17, vs ChatGPT/Claude/Grok/Muse apps)
+
+Implemented: file+image upload & vision routing; artifacts panel;
+chat rename/pin/archive/search/export/regenerate/edit+resend +
+timestamps; projects + custom instructions/persona + memory
+auto-injection + memory/todos/goals/people panels; deep-research
+mode with citations; full-screen voice mode; web push (VAPID) +
+heartbeat; CSV data analysis (`data_analyze`, 64 tools); polish
+(shortcuts, slash commands, follow-ups, usage meter, onboarding,
+offline queue, drag-drop/paste). Tool calls stay hidden by default;
+no model name in the UI. Tests 298 → 320, `npm run check` green.
+
+Partial/honest: artifacts list is whole-workspace (no per-session
+index); PDF extraction is naive (unextracted PDFs say so); voice/push
+depend on browser support (iOS: installed PWA for push); heartbeat
+cannot run while Render sleeps; regenerate/edit assume idle chat.
+
 ## Truly impossible / paid on the current route
 
 - **Hosted browser with logins + checkout** — needs a real Chromium
@@ -142,9 +159,7 @@ depcruise, console parse).
 
 ## Next code gaps (no accounts needed, in value order)
 
-Vision + file upload; web push notifications; heartbeat/proactive
-loop with email/push delivery; mobile server-chat with tools;
-console search/rename/pin + jobs/todos/goals UI; share links;
-import; per-user persona/memory files + auto-injection; local
+Mobile server-chat with tools; public share links; import; local
 TF-IDF/embeddings for semantic memory; PDF export; email-send tool
-(to self / allowlisted recipients via Brevo); generic webhooks.
+(to self / allowlisted recipients via Brevo); generic webhooks;
+per-session artifact index; editable artifacts.

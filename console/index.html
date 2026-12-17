@@ -142,7 +142,6 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 #empty .mascot { width: 64px; height: 64px; margin-bottom: 2px; }
 #empty h2 { margin: 10px 0 4px; font-size: 26px; font-weight: 700; letter-spacing: -.03em; line-height: 1.15; }
 #empty .lede { margin: 0 0 20px; color: var(--muted); font-size: 14px; line-height: 1.45; }
-#empty .model { display: none; }
 .starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: 100%; max-width: 600px; }
     .starter { display: flex; align-items: center; gap: 10px; min-height: 52px; text-align: left; color: var(--on); background: var(--raised); border: 1px solid var(--border); font: inherit; transition: border-color .15s ease, background .15s ease, transform .15s ease, box-shadow .15s ease; padding: 11px 14px; border-radius: var(--r-md); }
     .topic { color: var(--on); background: var(--raised); border: 1px solid var(--border); font: inherit; font-size: 13px; font-weight: 500; min-height: var(--tap); padding: 8px 14px; border-radius: var(--r-full); transition: border-color .15s ease, background .15s ease, transform .15s ease; }
@@ -377,6 +376,164 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
 }
 @media(min-width:900px){#drawer{background:color-mix(in srgb,var(--inset) 72%,transparent)}}
 
+
+/* ===== feature layer: attachments, artifacts, projects, voice, polish ===== */
+#toasts{z-index:130}
+#offlineBanner{display:flex;align-items:center;justify-content:center;gap:8px;padding:7px 12px;font-size:13px;font-weight:500;background:color-mix(in srgb,var(--warn) 18%,var(--surface));color:var(--on);border-bottom:1px solid var(--hairline);text-align:center}
+#offlineBanner .ic{width:15px;height:15px;color:var(--warn)}
+/* composer v2 */
+#composer{flex-direction:column;align-items:stretch;gap:2px;padding:6px 6px 6px 8px}
+.composerRow{display:flex;align-items:flex-end;gap:2px}
+#composer.dragOver{border-color:var(--accent);box-shadow:0 0 0 4px rgba(37,153,248,.25)}
+#composerBar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:2px 4px 0}
+#composerBar:empty{display:none}
+.modeChip{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:4px 11px;border-radius:var(--r-full);border:1px solid var(--border);background:transparent;color:var(--muted);font-size:13px;font-weight:600;transition:background .15s,color .15s,border-color .15s}
+.modeChip .ic{width:15px;height:15px}
+.modeChip[aria-pressed="true"]{background:var(--grad);color:#fff;border-color:transparent}
+.modeChip .chipX{display:inline-flex;opacity:.8}
+.modeChip .chipX .ic{width:13px;height:13px}
+#attachChips{display:flex;flex-wrap:wrap;gap:8px;padding:4px 4px 2px}
+#attachChips:empty{display:none}
+.attachChip{position:relative;display:flex;align-items:center;gap:8px;max-width:220px;padding:6px 28px 6px 6px;border:1px solid var(--border);border-radius:14px;background:var(--inset);font-size:12.5px}
+.attachChip img{width:38px;height:38px;border-radius:9px;object-fit:cover;flex:none}
+.attachChip .aFile{width:38px;height:38px;border-radius:9px;background:var(--raised);display:flex;align-items:center;justify-content:center;flex:none;color:var(--muted)}
+.attachChip .aFile .ic{width:18px;height:18px}
+.attachChip .aMeta{min-width:0;display:flex;flex-direction:column}
+.attachChip .aName{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:130px}
+.attachChip .aSub{color:var(--muted);font-size:11.5px;white-space:nowrap}
+.attachChip .aRemove{position:absolute;top:2px;right:2px;width:24px;height:24px;border:0;background:none;color:var(--muted);border-radius:99px;display:flex;align-items:center;justify-content:center}
+.attachChip .aRemove .ic{width:13px;height:13px}
+.attachChip.error{border-color:var(--danger)}
+.attachChip .aBar{position:absolute;left:8px;right:8px;bottom:4px;height:3px;border-radius:99px;background:var(--border);overflow:hidden}
+.attachChip .aBar i{display:block;height:100%;width:40%;border-radius:99px;background:var(--accent);animation:slideBar 1s ease-in-out infinite}
+@keyframes slideBar{0%{transform:translateX(-100%)}100%{transform:translateX(280%)}}
+/* slash menu */
+#slashMenu{margin:0 2px 4px;border:1px solid var(--border);border-radius:14px;background:var(--surface);box-shadow:var(--shadow);overflow:hidden}
+.slashItem{display:flex;align-items:center;gap:10px;width:100%;min-height:42px;padding:7px 12px;border:0;background:none;color:var(--on);text-align:left;font-size:14px}
+.slashItem .ic{width:16px;height:16px;color:var(--muted);flex:none}
+.slashItem .sCmd{font-weight:700;font-family:ui-monospace,Menlo,monospace;font-size:13.5px}
+.slashItem .sHint{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slashItem.sel{background:var(--hover)}
+/* message attachments + follow-ups + artifact buttons */
+.msgAttach{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.msgAttach img{max-width:200px;max-height:200px;border-radius:12px;display:block}
+.fileChip{display:inline-flex;align-items:center;gap:7px;padding:7px 11px;border-radius:12px;background:rgba(255,255,255,.16);color:inherit;font-size:13px;font-weight:500;border:1px solid rgba(255,255,255,.25);text-decoration:none;max-width:100%}
+.fileChip .ic{width:15px;height:15px;flex:none}
+.fileChip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.followUps{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+.followUp{min-height:34px;padding:6px 13px;border-radius:var(--r-full);border:1px solid var(--border);background:var(--raised);color:var(--on);font-size:13px;font-weight:500;transition:border-color .15s,transform .12s}
+.followUp:active{transform:scale(.97)}
+@media(hover:hover){.followUp:hover{border-color:var(--accent)}}
+.artifactBtns{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+.artifactBtn{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:7px 14px;border-radius:13px;border:1px solid var(--border);background:var(--raised);color:var(--on);font-size:13.5px;font-weight:600;max-width:100%}
+.artifactBtn .ic{width:16px;height:16px;color:var(--accent);flex:none}
+.artifactBtn span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.editBox{display:flex;flex-direction:column;gap:8px;width:min(88vw,520px)}
+.editBox textarea{width:100%;min-height:76px;resize:vertical;border:1px solid var(--border);border-radius:14px;background:var(--raised);color:var(--on);font:inherit;font-size:16px;padding:10px 12px}
+.editBtns{display:flex;gap:8px;justify-content:flex-end}
+/* drawer additions */
+.drawerLabelRow{display:flex;align-items:center;justify-content:space-between;padding:0 8px;margin:14px 0 4px}
+.drawerLabelRow .sectionLabel{margin:0;padding:0}
+.miniBtn{display:inline-flex;align-items:center;gap:4px;border:0;background:none;color:var(--accent);font-size:12.5px;font-weight:600;min-height:32px;padding:2px 6px;border-radius:8px}
+.miniBtn .ic{width:14px;height:14px}
+.srow .smenu{width:34px;height:40px;border-radius:var(--r-full);color:var(--muted);opacity:.75;flex:none}
+.srow .smenu .ic{width:17px;height:17px}
+.srow .pinMark{color:var(--accent);display:inline-flex;flex:none}
+.srow .pinMark .ic{width:13px;height:13px}
+.renameInput{flex:1;min-width:0;min-height:38px;border:1px solid var(--accent);border-radius:10px;background:var(--raised);color:var(--on);font:inherit;font-size:16px;padding:6px 10px;margin:3px 4px}
+.projRow .dName{font-weight:600}
+.projRow.activeProj{background:var(--raised)}
+.projRow .pNew{width:32px;height:36px;color:var(--muted);flex:none}
+.projRow .pNew .ic{width:15px;height:15px}
+/* context menu */
+#ctxMenu{position:fixed;z-index:120;min-width:212px;max-width:min(86vw,280px);background:var(--raised);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);padding:6px;animation:rise .18s var(--ease)}
+.ctxItem{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:7px 10px;border:0;border-radius:10px;background:none;color:var(--on);font-size:14px;text-align:left}
+.ctxItem .ic{width:16px;height:16px;color:var(--muted);flex:none}
+.ctxItem.danger{color:var(--danger)}.ctxItem.danger .ic{color:var(--danger)}
+@media(hover:hover){.ctxItem:hover{background:var(--hover)}}
+.ctxHead{padding:7px 10px 3px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.ctxSep{height:1px;background:var(--hairline);margin:5px 8px}
+/* generic panel (memory / personal / project editor / help) */
+.overlayWrap{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.5);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:14px}
+.panelCard{background:var(--surface);border:1px solid var(--hairline);border-radius:22px;box-shadow:var(--shadow);width:100%;max-width:520px;max-height:88dvh;display:flex;flex-direction:column;animation:rise .25s var(--ease)}
+.panelHead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 16px 8px}
+.panelHead h2{margin:0;font-size:17px;font-weight:700;letter-spacing:-.02em}
+.panelBody{overflow-y:auto;padding:4px 16px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px}
+.panelBody textarea,.panelBody input[type=text]{width:100%;border:1px solid var(--border);border-radius:14px;background:var(--raised);color:var(--on);font:inherit;font-size:16px;padding:10px 12px;resize:vertical}
+.listRow{display:flex;align-items:flex-start;gap:10px;padding:11px 12px;border:1px solid var(--hairline);border-radius:14px;background:var(--raised)}
+.listRow .lrMain{flex:1;min-width:0}
+.listRow .lrTitle{font-weight:600;font-size:14.5px;overflow-wrap:anywhere}
+.listRow .lrSub{color:var(--muted);font-size:12.5px;margin-top:2px;overflow-wrap:anywhere}
+.listRow .iconbtn{width:36px;height:36px;color:var(--muted);flex:none}
+.listRow .iconbtn .ic{width:16px;height:16px}
+.emptyState{text-align:center;color:var(--muted);padding:26px 16px;font-size:14px;line-height:1.5}
+.emptyState .mascot{width:52px;height:52px;margin:0 auto 8px;opacity:.9}
+.emptyState .btnOutline{width:auto;margin:12px auto 0;padding:0 18px}
+/* artifacts panel */
+#artifactPanel{position:fixed;z-index:70;background:var(--surface);display:flex;flex-direction:column;box-shadow:var(--shadow);animation:rise .25s var(--ease)}
+@media(min-width:900px){#artifactPanel{top:0;right:0;bottom:0;width:min(560px,46vw);border-left:1px solid var(--hairline)}}
+@media(max-width:899px){#artifactPanel{left:0;right:0;bottom:0;max-height:86dvh;height:86dvh;border-radius:24px 24px 0 0;border-top:1px solid var(--hairline)}}
+#artifactPanel.fs{inset:0;width:auto;max-height:none;height:auto;border-radius:0}
+.artHead{display:flex;align-items:center;gap:2px;padding:calc(8px + env(safe-area-inset-top)) 8px 8px 16px;border-bottom:1px solid var(--hairline)}
+.artHead .aTitle{flex:1;min-width:0;font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.artHead .aKind{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;font-weight:700}
+#artifactBody{flex:1;overflow:auto;padding:14px 16px calc(16px + env(safe-area-inset-bottom));min-height:0}
+#artifactBody iframe{width:100%;height:100%;min-height:52dvh;border:1px solid var(--hairline);border-radius:14px;background:#fff}
+#artifactBody pre{margin:0;padding:12px 14px;border-radius:14px;background:var(--code-bg);color:#E6F0F8;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;line-height:1.55;overflow:auto;white-space:pre}
+#artifactBody img.artImg{max-width:100%;height:auto;display:block;margin:0 auto}
+.artNote{font-size:12.5px;color:var(--muted);padding:8px 16px 0}
+.artListRow{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:8px 12px;border:1px solid var(--hairline);border-radius:14px;background:var(--raised);color:var(--on);text-align:left;margin-bottom:8px}
+.artListRow .ic{width:18px;height:18px;color:var(--accent);flex:none}
+.artListRow .alMain{flex:1;min-width:0}
+.artListRow .alName{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.artListRow .alSub{font-size:12px;color:var(--muted)}
+/* search overlay */
+#searchWrap{align-items:flex-start;padding-top:max(10dvh,48px)}
+.searchCard{max-width:560px}
+.searchInputRow{display:flex;align-items:center;gap:9px;padding:12px 14px;border-bottom:1px solid var(--hairline)}
+.searchInputRow .ic{width:18px;height:18px;color:var(--muted);flex:none}
+.searchInputRow input{flex:1;min-width:0;border:0;background:none;color:var(--on);font:inherit;font-size:17px}
+.searchInputRow input:focus{outline:none;box-shadow:none}
+.kbd{font-family:ui-monospace,Menlo,monospace;font-size:11px;border:1px solid var(--border);border-bottom-width:2px;border-radius:6px;padding:1px 6px;color:var(--muted);background:var(--inset)}
+.searchResults{overflow-y:auto;max-height:56dvh;padding:8px}
+.searchRow{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;border:0;background:none;color:var(--on);padding:10px 12px;border-radius:12px;min-height:48px}
+.searchRow.sel{background:var(--hover)}
+.searchRow .srT{font-weight:600;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.searchRow .srM{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* voice overlay */
+#voiceWrap{position:fixed;inset:0;z-index:110;background:radial-gradient(700px 500px at 50% 20%,rgba(37,153,248,.22),transparent 65%),var(--surface);display:flex;flex-direction:column;align-items:center;padding:calc(16px + env(safe-area-inset-top)) 22px calc(22px + env(safe-area-inset-bottom));text-align:center}
+#voiceClose{align-self:flex-end}
+.voiceOrb{width:148px;height:148px;border-radius:99px;border:0;background:var(--grad);display:flex;align-items:center;justify-content:center;margin-top:8dvh;box-shadow:0 18px 50px rgba(37,153,248,.4);transition:transform .25s var(--ease)}
+.voiceOrb img{width:104px;height:104px;pointer-events:none}
+.voiceOrb.listening{animation:orbPulse 1.6s ease-in-out infinite}
+.voiceOrb.speaking{animation:orbSpeak .7s ease-in-out infinite}
+@keyframes orbPulse{50%{transform:scale(1.07)}}
+@keyframes orbSpeak{50%{transform:scale(1.04)}}
+#voiceStatus{margin:26px 0 6px;font-size:19px;font-weight:700;letter-spacing:-.02em}
+#voiceText{color:var(--muted);font-size:15px;line-height:1.55;max-width:520px;overflow-y:auto;min-height:48px}
+#voiceHint{margin-top:auto;color:var(--muted);font-size:13px}
+/* onboarding */
+.onboardCard{max-width:420px;text-align:center;padding:8px 6px 4px}
+.onboardCard .mascot{width:76px;height:76px;margin:10px auto 4px}
+.onboardCard h2{margin:8px 0 6px;font-size:21px;letter-spacing:-.02em}
+.onboardCard p{color:var(--muted);font-size:14.5px;line-height:1.55;margin:0 8px 14px}
+.onboardDots{display:flex;gap:7px;justify-content:center;margin:6px 0 16px}
+.onboardDots i{width:8px;height:8px;border-radius:99px;background:var(--border)}
+.onboardDots i.on{background:var(--accent);width:22px}
+.onboardBtns{display:flex;gap:10px;padding:0 16px 16px}
+.onboardBtns .btnPrimary,.onboardBtns .btnOutline{flex:1}
+/* settings additions */
+.setTextarea{width:100%;border:1px solid var(--border);border-radius:14px;background:var(--inset);color:var(--on);font:inherit;font-size:16px;padding:10px 12px;resize:vertical;margin:4px 0 8px}
+.usageBar{height:8px;border-radius:99px;background:var(--inset);overflow:hidden;margin:8px 0 4px}
+.usageBar i{display:block;height:100%;background:var(--grad);border-radius:99px;transition:width .4s var(--ease)}
+@media(max-width:660px){
+ .overlayWrap{align-items:flex-end;padding:0}
+ .panelCard{max-width:none;max-height:92dvh;border-radius:24px 24px 0 0;animation:sheet .3s var(--ease)}
+ #searchWrap{align-items:flex-start;padding:12px}
+ #searchWrap .panelCard{border-radius:20px}
+ .msgAttach img{max-width:160px;max-height:160px}
+}
+
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -420,6 +577,24 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
 <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></symbol>
 <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></symbol>
 <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></symbol>
+<symbol id="i-attach" viewBox="0 0 24 24"><path d="M21.4 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></symbol>
+<symbol id="i-dots" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 3h6l1 7 3 3H5l3-3z"/></symbol>
+<symbol id="i-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><line x1="10" y1="13" x2="14" y2="13"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></symbol>
+<symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3v13"/><polyline points="7 8 12 3 17 8"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></symbol>
+<symbol id="i-expand" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>
+<symbol id="i-wave" viewBox="0 0 24 24"><line x1="4" y1="10" x2="4" y2="14"/><line x1="8" y1="7" x2="8" y2="17"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="16" y1="7" x2="16" y2="17"/><line x1="20" y1="10" x2="20" y2="14"/></symbol>
+<symbol id="i-telescope" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/><path d="M11 8v3l2 2"/></symbol>
+<symbol id="i-todo" viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></symbol>
+<symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
+<symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a6.5 6.5 0 0 1 13 0v1"/><path d="M16 5.2a3.5 3.5 0 0 1 0 5.9M17.5 13.6a6.5 6.5 0 0 1 4 5.4v1"/></symbol>
+<symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><line x1="6" y1="10" x2="6" y2="10.01"/><line x1="10" y1="10" x2="10" y2="10.01"/><line x1="14" y1="10" x2="14" y2="10.01"/><line x1="18" y1="10" x2="18" y2="10.01"/><line x1="7" y1="14" x2="17" y2="14"/></symbol>
+<symbol id="i-chart" viewBox="0 0 24 24"><line x1="4" y1="20" x2="20" y2="20"/><rect x="6" y="12" width="3" height="8"/><rect x="11" y="8" width="3" height="12"/><rect x="16" y="4" width="3" height="16"/></symbol>
+<symbol id="i-code" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></symbol>
 </defs></svg>
 
 <section id="signin" hidden>
@@ -475,6 +650,8 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
     <button id="menuBtn" class="iconbtn" type="button" aria-label="Conversations" title="Conversations"><svg class="ic"><use href="#i-menu"/></svg></button>
     <button id="settingsBack" class="iconbtn" type="button" hidden aria-label="Back" title="Back"><svg class="ic"><use href="#i-back"/></svg></button>
     <div id="brand"><img src="/mascot-blob.png" alt=""><span class="brandName">blud</span><span id="statusDot" class="statusDot" title="Checking connection" aria-label="Connection status"></span></div>
+    <button id="searchBtn" class="iconbtn" type="button" aria-label="Search chats" title="Search chats (⌘K)"><svg class="ic"><use href="#i-search"/></svg></button>
+    <button id="artifactsBtn" class="iconbtn" type="button" aria-label="Artifacts" title="Artifacts"><svg class="ic"><use href="#i-layers"/></svg></button>
     <button id="newChatTop" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-compose"/></svg></button>
     <button id="settingsBtn" class="iconbtn" type="button" aria-label="Settings" title="Settings"><svg class="ic"><use href="#i-settings"/></svg></button>
   </header>
@@ -484,6 +661,18 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
           <div class="drawerSearch"><svg class="ic"><use href="#i-search"/></svg><input id="chatSearch" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off"></div>
           <button id="drawerNewChat" class="newChatBtn" type="button"><svg class="ic"><use href="#i-compose"/></svg><span>New chat</span></button>
           <div id="drawerBody">
+            <div class="drawerLabelRow"><p class="sectionLabel">Projects</p><button id="newProjectBtn" class="miniBtn" type="button"><svg class="ic"><use href="#i-plus"/></svg>New</button></div>
+            <div id="dProjects"></div>
+            <div class="drawerLabelRow"><p class="sectionLabel" id="drawerListLabel">Conversations</p><button id="archivedToggle" class="miniBtn" type="button">Archived</button></div>
+            <div id="drawerList"></div>
+            <p class="sectionLabel">Library</p>
+            <div id="dLibrary">
+              <button id="libArtifacts" class="drow" type="button"><svg class="ic"><use href="#i-layers"/></svg><span class="dName">Artifacts</span></button>
+              <button id="libMemory" class="drow" type="button"><svg class="ic"><use href="#i-book"/></svg><span class="dName">Memory</span></button>
+              <button id="libTodos" class="drow" type="button"><svg class="ic"><use href="#i-todo"/></svg><span class="dName">Todos</span></button>
+              <button id="libGoals" class="drow" type="button"><svg class="ic"><use href="#i-target"/></svg><span class="dName">Goals</span></button>
+              <button id="libPeople" class="drow" type="button"><svg class="ic"><use href="#i-people"/></svg><span class="dName">People</span></button>
+            </div>
             <p class="sectionLabel">Connections</p>
             <div id="dConnections"></div>
             <div class="dDevice" id="dGhDevice" hidden>
@@ -493,8 +682,6 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
             <p class="sectionLabel">Tools</p>
             <p class="dim" style="padding:0 8px">Tools blud can use in web chats.</p>
             <div id="dPlugins"></div>
-            <p class="sectionLabel" id="drawerListLabel">Conversations</p>
-            <div id="drawerList"></div>
           </div>
           <div id="drawerFoot">
             <span id="sbEmail"></span>
@@ -505,6 +692,7 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
     <div id="scrim" hidden></div>
 
     <div id="view">
+          <div id="offlineBanner" hidden role="status"><svg class="ic"><use href="#i-alert"/></svg><span>You're offline — messages will queue and send when you reconnect.</span></div>
           <div id="empty">
             <img class="mascot" src="/mascot-blob.png" alt="" width="84" height="84">
             <h2 id="greeting">How can I help you?</h2>
@@ -520,11 +708,18 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
       <button id="scrollBottom" class="iconbtn outlineBtn" type="button" hidden aria-label="Scroll to latest" title="Scroll to latest"><svg class="ic"><use href="#i-chevD"/></svg></button>
       <div id="composerWrap">
       <form id="composer">
+        <div id="slashMenu" hidden role="listbox" aria-label="Slash commands"></div>
+        <div id="attachChips"></div>
+        <div id="composerBar"></div>
+        <div class="composerRow">
+        <button id="attachBtn" class="iconbtn outlineBtn" type="button" aria-label="Attach files" title="Attach files"><svg class="ic"><use href="#i-attach"/></svg></button>
         <label class="srOnly" for="q">Message blud</label>
         <textarea id="q" rows="1" placeholder="Ask anything" autocomplete="off" autocapitalize="sentences"></textarea>
+        <button id="voiceBtn" class="iconbtn outlineBtn" type="button" aria-label="Voice mode" title="Voice mode"><svg class="ic"><use href="#i-wave"/></svg></button>
         <button id="mic" class="iconbtn outlineBtn" type="button" hidden aria-label="Dictate" title="Dictate" aria-pressed="false"><svg class="ic"><use href="#i-mic"/></svg></button>
         <button id="stop" class="iconbtn outlineBtn" type="button" hidden aria-label="Stop" title="Stop"><svg class="ic"><use href="#i-stop"/></svg></button>
         <button id="send" class="iconbtn primary" type="submit" aria-label="Send" title="Send" disabled><svg class="ic"><use href="#i-send"/></svg></button>
+        </div>
       </form>
       <p id="composerHint">blud can make mistakes — check important info.</p>
       </div>
@@ -571,6 +766,29 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
               <p id="acctMsg" role="status" aria-live="polite"></p>
             </div>
 
+        <p class="sectionLabel">Personalization</p>
+        <div class="box">
+          <label class="fieldLabel" for="customInstructions">Custom instructions</label>
+          <textarea id="customInstructions" class="setTextarea" rows="3" placeholder="e.g. Keep answers short. I prefer metric units."></textarea>
+          <label class="fieldLabel" for="persona">Persona</label>
+          <input id="persona" type="text" placeholder="e.g. Warm, direct, a bit playful" autocomplete="off">
+          <button id="savePersonalBtn" type="button" class="textBtn">Save personalization</button>
+          <p id="personalMsg" role="status" aria-live="polite"></p>
+          <div class="toggleRow" style="padding:6px 0">
+            <span class="tLabel">Memory<span class="tHint">What blud remembers about you.</span></span>
+            <button id="settingsMemoryBtn" type="button" class="btnOutline small">View</button>
+          </div>
+        </div>
+
+        <p class="sectionLabel">Notifications</p>
+        <div class="box">
+          <p id="pushStatus" style="margin:0 0 10px">Checking…</p>
+          <button id="pushBtn" type="button" class="btnOutline">Turn on notifications</button>
+        </div>
+
+        <p class="sectionLabel">Usage</p>
+        <div class="box" id="usageBox"><div class="dim">Loading…</div></div>
+
         <p class="sectionLabel">Appearance</p>
         <div class="seg" id="themeSeg">
           <button type="button" data-mode="system" aria-label="System theme" title="System theme"><svg class="ic"><use href="#i-auto"/></svg></button>
@@ -584,9 +802,10 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
             <span class="tLabel">Show tool activity<span class="tHint">Tool names and results in chat, for debugging. Off by default.</span></span>
             <button type="button" class="switch" id="showToolsToggle" role="switch" aria-checked="false" aria-label="Show tool activity"></button>
           </div>
+          <div class="toggleRow"><span class="tLabel">Keyboard shortcuts<span class="tHint">Search, new chat, slash commands and more.</span></span><button id="shortcutsBtn" type="button" class="btnOutline small">View</button></div>
         </div>
 
-        <p class="sectionLabel">Model</p>
+        <p class="sectionLabel">About</p>
         <div class="box">
           <div class="rowkv"><span>Version</span><span id="sVersion">-</span></div>
               <div class="rowkv"><span>Server</span><span id="sOrigin">-</span></div>
@@ -619,6 +838,64 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
     </div>
   </div>
 </section>
+<div id="ctxMenu" hidden role="menu" aria-label="Chat options"></div>
+
+<aside id="artifactPanel" hidden aria-label="Artifacts">
+  <div class="artHead">
+    <button id="artBack" class="iconbtn" type="button" hidden aria-label="All artifacts" title="All artifacts"><svg class="ic"><use href="#i-back"/></svg></button>
+    <div style="flex:1;min-width:0">
+      <div class="aTitle" id="artTitle">Artifacts</div>
+      <div class="aKind" id="artKind"></div>
+    </div>
+    <button id="artCopy" class="iconbtn" type="button" hidden aria-label="Copy" title="Copy"><svg class="ic"><use href="#i-copy"/></svg></button>
+    <button id="artDownload" class="iconbtn" type="button" hidden aria-label="Download" title="Download"><svg class="ic"><use href="#i-download"/></svg></button>
+    <button id="artFull" class="iconbtn" type="button" aria-label="Fullscreen" title="Fullscreen"><svg class="ic"><use href="#i-expand"/></svg></button>
+    <button id="artClose" class="iconbtn" type="button" aria-label="Close artifacts" title="Close"><svg class="ic"><use href="#i-close"/></svg></button>
+  </div>
+  <div class="artNote" id="artNote" hidden></div>
+  <div id="artifactBody"></div>
+</aside>
+
+<div id="panelWrap" class="overlayWrap" hidden role="dialog" aria-modal="true" aria-labelledby="panelTitle">
+  <div class="panelCard">
+    <div class="panelHead"><h2 id="panelTitle"></h2><button id="panelClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <div class="panelBody" id="panelBody"></div>
+  </div>
+</div>
+
+<div id="searchWrap" class="overlayWrap" hidden role="dialog" aria-modal="true" aria-label="Search chats">
+  <div class="panelCard searchCard">
+    <div class="searchInputRow">
+      <svg class="ic"><use href="#i-search"/></svg>
+      <input id="globalSearch" type="search" placeholder="Search all chats…" aria-label="Search all chats" autocomplete="off">
+      <span class="kbd">esc</span>
+    </div>
+    <div class="searchResults" id="searchResults"></div>
+  </div>
+</div>
+
+<div id="voiceWrap" hidden role="dialog" aria-modal="true" aria-label="Voice mode">
+  <button id="voiceClose" class="iconbtn outlineBtn" type="button" aria-label="End voice mode" title="End voice mode"><svg class="ic"><use href="#i-close"/></svg></button>
+  <button id="voiceOrb" class="voiceOrb" type="button" aria-label="Tap to talk or interrupt"><img src="/mascot-blob.png" alt=""></button>
+  <p id="voiceStatus">Voice mode</p>
+  <div id="voiceText" aria-live="polite"></div>
+  <p id="voiceHint">Tap the orb to interrupt · close to end</p>
+</div>
+
+<div id="onboardWrap" class="overlayWrap" hidden role="dialog" aria-modal="true" aria-labelledby="onboardTitle">
+  <div class="panelCard onboardCard">
+    <img class="mascot" src="/mascot-blob.png" alt="">
+    <h2 id="onboardTitle"></h2>
+    <p id="onboardText"></p>
+    <div class="onboardDots" id="onboardDots"><i></i><i></i><i></i></div>
+    <div class="onboardBtns">
+      <button id="onboardSkip" type="button" class="btnOutline">Skip</button>
+      <button id="onboardNext" type="button" class="btnPrimary"><span>Next</span></button>
+    </div>
+  </div>
+</div>
+
+<input id="fileInput" type="file" multiple hidden aria-hidden="true" tabindex="-1">
 <div id="toasts" aria-live="polite"></div>
 <div id="confirmWrap" hidden role="alertdialog" aria-modal="true" aria-labelledby="confirmText">
   <div id="confirmCard"><p id="confirmText"></p>
@@ -705,7 +982,12 @@ function removeCachedSession(id) {
 function turnsOfSession(session) {
   return ((session && session.messages) || [])
     .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.length > 0)
-    .map((m) => ({ role: m.role, text: m.content }));
+    .map((m) => ({
+      role: m.role,
+      text: m.content,
+      ts: m.createdAt || m.ts || m.timestamp ? Date.parse(m.createdAt || m.ts || m.timestamp) || undefined : undefined,
+      attachments: Array.isArray(m.attachments) ? m.attachments : undefined
+    }));
 }
 let mode = "login";
 let pendingEmail = "";
@@ -716,6 +998,12 @@ let abortCtl = null;
 let sessions = [];
 let confirmDeleteId = null;
 let settingsOpen = false;
+let attachments = []; // pending composer attachments
+let researchMode = false;
+let projects = [];
+let activeProjectId = null;
+let archivedView = false;
+let sendQueue = []; // offline-queued sends {text, opts, turn}
 
 /* ---------- theme ---------- */
 const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -1123,86 +1411,112 @@ $("newChatTop").onclick = () => newChat();
 
 let sessionsOffline = false;
 let sessionQuery = "";
+let sessionSearchTimer = null;
 async function loadSessions() {
-  if (sessions.length === 0 && !sessionQuery) {
+  if (sessions.length === 0 && !sessionQuery && !archivedView) {
     $("drawerList").replaceChildren(...[0,1,2,3].map(() => { const d = document.createElement("div"); d.className = "skel"; return d; }));
   }
   try {
-    const r = await api("/v1/sessions");
+    const params = new URLSearchParams();
+    if (sessionQuery) params.set("q", sessionQuery);
+    if (archivedView) params.set("archived", "1");
+    const qs = params.toString();
+    let r = await api("/v1/sessions" + (qs ? "?" + qs : ""));
+    if (!r.ok && qs) r = await api("/v1/sessions"); // older runtime: filter locally below
     if (!r.ok) return;
     const body = await r.json();
-    sessions = body.sessions || [];
+    let list = body.sessions || body.items || [];
+    if (archivedView) list = list.filter((s) => s.archived);
+    else if (!sessionQuery) list = list.filter((s) => !s.archived);
+    sessions = list;
     sessionsOffline = false;
-    writeCachedSessions(sessions);
+    if (!sessionQuery && !archivedView) writeCachedSessions(sessions);
+    if (sessionId && !activeProjectId) {
+      const meta = sessions.find((s) => s.id === sessionId);
+      if (meta && meta.projectId) { activeProjectId = meta.projectId; renderComposerBar(); }
+    }
     renderSessions();
+    renderProjects();
   } catch (e) {
     if (String(e.message) === "unauthorized") return;
-    // No connection: show the conversations last seen in this browser.
     const cached = readCachedSessions();
     if (cached) sessions = cached;
     sessionsOffline = true;
     renderSessions();
   }
 }
+function sessionRow(s) {
+  const row = document.createElement("div");
+  row.className = "srow" + (s.id === sessionId ? " active" : "");
+  if (s.pinned) {
+    const pin = el("span", "pinMark");
+    pin.title = "Pinned";
+    pin.appendChild(iconEl("pin"));
+    row.appendChild(pin);
+  }
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "sopen";
+  const t = document.createElement("span");
+  t.className = "t";
+  t.textContent = s.title || s.preview || (s.channel === "api" || !s.channel ? "Chat" : s.channel);
+  const m = document.createElement("span");
+  m.className = "m";
+  const proj = projects.find((p) => p.id === s.projectId);
+  m.textContent = [
+    (s.messages || 0) + (s.messages === 1 ? " message" : " messages"),
+    relativeTime(s.updatedAt),
+    proj ? proj.name : ""
+  ].filter(Boolean).join(" · ");
+  open.append(t, m);
+  open.onclick = () => { openSession(s.id); closeDrawer(); };
+  const menu = document.createElement("button");
+  menu.type = "button";
+  menu.className = "iconbtn smenu";
+  menu.setAttribute("aria-label", "Chat options");
+  menu.title = "Chat options";
+  menu.innerHTML = '<svg class="ic"><use href="#i-dots"/></svg>';
+  menu.onclick = (e) => { e.stopPropagation(); sessionMenu(s, menu, row); };
+  row.append(open, menu);
+  return row;
+}
 function renderSessions() {
   const box = $("drawerList");
   box.replaceChildren();
-      const head = $("drawerListLabel");
-      if (head) head.textContent = sessionsOffline ? "Conversations · offline" : "Conversations";
+  const head = $("drawerListLabel");
+  if (head && !archivedView) head.textContent = sessionsOffline ? "Conversations · offline" : "Conversations";
   if (sessions.length === 0) {
     const p = document.createElement("div");
     p.className = "dim";
-    p.textContent = sessionsOffline ? "No saved conversations on this device yet." : "No conversations yet.";
+    p.textContent = archivedView ? "No archived chats."
+      : sessionsOffline ? "No saved conversations on this device yet."
+      : sessionQuery ? "No chats match \u201c" + sessionQuery + "\u201d."
+      : "No conversations yet.";
     box.appendChild(p);
     return;
   }
-  const visible = sessionQuery ? sessions.filter((x) => (x.preview || "").toLowerCase().includes(sessionQuery)) : sessions;
-  if (visible.length === 0 && sessionQuery) {
-    const p = document.createElement("div"); p.className = "dim"; p.textContent = "No chats match \u201c" + sessionQuery + "\u201d.";
-    box.appendChild(p); return;
+  let visible = sessions;
+  if (sessionQuery && sessionsOffline) {
+    visible = sessions.filter((x) => ((x.title || "") + " " + (x.preview || "")).toLowerCase().includes(sessionQuery));
   }
-  for (const s of visible) {
-    const row = document.createElement("div");
-    row.className = "srow" + (s.id === sessionId ? " active" : "");
-    const open = document.createElement("button");
-    open.type = "button";
-    open.className = "sopen";
-    const t = document.createElement("span");
-    t.className = "t";
-    t.textContent = s.preview || (s.channel === "api" ? "Chat" : s.channel);
-    const m = document.createElement("span");
-    m.className = "m";
-    m.textContent = (s.messages || 0) + (s.messages === 1 ? " message" : " messages") + " · " + relativeTime(s.updatedAt);
-    open.append(t, m);
-    open.onclick = () => { openSession(s.id); closeDrawer(); };
-    const del = document.createElement("button");
-    del.type = "button";
-    del.className = "sdel" + (confirmDeleteId === s.id ? " confirm" : "");
-    const delLabel = confirmDeleteId === s.id ? "Confirm delete" : "Delete conversation";
-    del.setAttribute("aria-label", delLabel);
-    del.title = delLabel;
-    del.innerHTML = '<svg class="ic"><use href="#i-trash"/></svg>';
-    del.onclick = async (e) => {
-      e.stopPropagation();
-      if (confirmDeleteId !== s.id) { confirmDeleteId = s.id; renderSessions(); return; }
-      confirmDeleteId = null;
-      try {
-        const r = await api("/v1/sessions/" + encodeURIComponent(s.id), { method: "DELETE" });
-        if (r.ok || r.status === 404) {
-          removeCachedSession(s.id);
-          sessions = sessions.filter((entry) => entry.id !== s.id);
-          if (s.id === sessionId) newChat();
-          renderSessions();
-          await loadSessions();
-        }
-      } catch { /* ignore */ }
-    };
-        row.append(open, del);
-        box.appendChild(row);
-      }
-    }
+  const pinned = visible.filter((s) => s.pinned);
+  const rest = visible.filter((s) => !s.pinned);
+  const section = (label, list) => {
+    if (!list.length) return;
+    const lab = el("p", "sectionLabel", label);
+    lab.style.padding = "0 8px";
+    box.appendChild(lab);
+    for (const s of list) box.appendChild(sessionRow(s));
+  };
+  if (pinned.length && !archivedView) {
+    section("Pinned", pinned);
+    section("Recent", rest);
+  } else {
+    for (const s of visible) box.appendChild(sessionRow(s));
+  }
+}
 
-    /* ---------- drawer: connections & plugins ---------- */
+        /* ---------- drawer: connections & plugins ---------- */
     let drawerGh = { connected: false, login: null };
     let drawerPlugins = null;
     const PLUGIN_GROUPS = [
@@ -1285,7 +1599,7 @@ function renderSessions() {
 function setInput(text) { $("q").value = text; autoGrow(); $("q").focus(); }
 function autoGrow() {
   const q = $("q"); q.style.height = "auto"; q.style.height = Math.min(q.scrollHeight, 140) + "px";
-  $("send").disabled = busy || !q.value.trim();
+  $("send").disabled = busy || (!q.value.trim() && !readyAttachments().length);
 }
 $("q").addEventListener("input", () => { autoGrow(); try { localStorage.setItem("blud.draft", $("q").value); } catch {} });
 
@@ -1324,13 +1638,20 @@ function renderTurns(streamText) {
   if (offlineNote) {
     const n = document.createElement("div"); n.className = "dim"; n.textContent = offlineNote; log.appendChild(n);
   }
+  const lastAssistantIdx = turns.map((t) => t.role).lastIndexOf("assistant");
   turns.forEach((t, idx) => {
     if (t.role === "user") {
       const wrap = document.createElement("div"); wrap.className = "uWrap m";
-      const d = document.createElement("div"); d.className = "m u"; d.textContent = t.text;
+      const d = document.createElement("div"); d.className = "m u";
+      if (t.attachments && t.attachments.length) d.appendChild(attachmentEls(t.attachments));
+      if (t.text) d.appendChild(document.createTextNode(t.text));
       const acts = document.createElement("div"); acts.className = "msgActions";
       acts.appendChild(actionBtn("copy", "Copy message", (b) => copyText(t.text, b)));
+      if (sessionId && !busy && !t.queued) {
+        acts.appendChild(actionBtn("pencil", "Edit message", () => editTurn(idx)));
+      }
       if (t.ts) { const meta = document.createElement("span"); meta.className = "msgMeta"; meta.textContent = fmtTime(t.ts); acts.appendChild(meta); }
+      if (t.queued) { const meta = document.createElement("span"); meta.className = "msgMeta"; meta.textContent = "Queued — will send when you're back online"; acts.appendChild(meta); }
       wrap.append(d, acts); log.appendChild(wrap);
       return;
     }
@@ -1343,7 +1664,7 @@ function renderTurns(streamText) {
       if (lastUser && !busy) {
         const retry = document.createElement("button");
         retry.type = "button"; retry.className = "btnOutline small"; retry.textContent = "Retry";
-        retry.onclick = () => { turns = turns.filter((x) => x !== t); send(lastUser.text); };
+        retry.onclick = () => { turns = turns.filter((x) => x !== t); send(lastUser.text, { existingTurn: lastUser }); };
         body.appendChild(retry);
       }
       card.appendChild(body); log.appendChild(card);
@@ -1354,12 +1675,37 @@ function renderTurns(streamText) {
     const main = document.createElement("div"); main.className = "bMain";
     if (showTools && t.tools && t.tools.length) main.appendChild(toolChipsEl(t.tools));
     const d = document.createElement("div"); d.className = "m b"; renderRich(d, t.text); main.appendChild(d);
+    const arts = detectArtifacts(t.text);
+    if (arts.length) {
+      const btns = el("div", "artifactBtns");
+      for (const art of arts.slice(0, 4)) {
+        const b = el("button", "artifactBtn");
+        b.type = "button";
+        b.append(iconEl(artifactIcon(art.kind)), el("span", "", "Open " + art.name));
+        b.onclick = () => openArtifact(art);
+        btns.appendChild(b);
+      }
+      main.appendChild(btns);
+    }
     const acts = document.createElement("div"); acts.className = "msgActions";
     acts.appendChild(actionBtn("copy", "Copy message", (b) => copyText(t.text, b)));
     if ("speechSynthesis" in window) acts.appendChild(speakButton(t.text));
+    if (idx === lastAssistantIdx && sessionId && !busy) {
+      acts.appendChild(actionBtn("refresh", "Regenerate reply", () => regenerate()));
+    }
     const metaBits = [t.ts ? fmtTime(t.ts) : "", t.note || ""].filter(Boolean).join(" · ");
     if (metaBits) { const meta = document.createElement("span"); meta.className = "msgMeta"; meta.textContent = metaBits; acts.appendChild(meta); }
     main.appendChild(acts);
+    if (idx === lastAssistantIdx && !busy && t.followUps && t.followUps.length) {
+      const chips = el("div", "followUps");
+      for (const f of t.followUps) {
+        const b = el("button", "followUp", f);
+        b.type = "button";
+        b.onclick = () => send(f);
+        chips.appendChild(b);
+      }
+      main.appendChild(chips);
+    }
     row.append(av, main); log.appendChild(row);
   });
   if (streamText !== undefined && streamText !== null) {
@@ -1537,6 +1883,10 @@ let workTimer = null;
 /* Generic activity verb for the working indicator — deliberately no
    tool names. Derived from the running tool's family only. */
 function workingVerb() {
+  if (researchMode) {
+    const verbs = ["Searching sources", "Reading", "Comparing", "Synthesizing"];
+    return verbs[Math.floor((Date.now() - workStartedAt) / 4000) % verbs.length];
+  }
   const running = liveTools.find((t) => t.ok === undefined);
   if (!running) return "Thinking";
   const n = running.name;
@@ -1612,11 +1962,16 @@ function newChat() {
   stopSpeaking();
   if (busy) abortCtl && abortCtl.abort();
   sessionId = null;
+  activeProjectId = null;
+  attachments = [];
+  renderAttachChips();
+  renderComposerBar();
   localStorage.removeItem(ACTIVE_STORE);
   turns = [];
   offlineNote = "";
   renderTurns();
   renderSessions();
+  renderProjects();
   $("q").focus();
 }
 
@@ -1624,6 +1979,9 @@ async function openSession(id) {
   if (busy) abortCtl && abortCtl.abort();
   sessionId = id;
   localStorage.setItem(ACTIVE_STORE, id);
+  const meta = sessions.find((s) => s.id === id);
+  activeProjectId = meta && meta.projectId ? meta.projectId : null;
+  renderComposerBar();
   renderSessions();
   log.replaceChildren();
   $("empty").hidden = true;
@@ -1676,47 +2034,22 @@ function cacheCurrentTranscript() {
   });
 }
 
-async function send(text) {
-  if (busy || !text) return;
-  const userTurn = { role: "user", text, ts: Date.now() };
-  turns.push(userTurn);
-  offlineNote = "";
-  renderTurns("");
-  setBusy(true);
-  const ctl = new AbortController();
-  abortCtl = ctl;
+/* Stream one SSE chat response. Returns {out, errored, stopped,
+   offline, status}. Handles the existing event shapes plus artifact
+   notifications. */
+async function streamChat(url, payload, ctl) {
   let out = "";
-  streamOut = "";
-  liveTools = [];
-  workStartedAt = Date.now();
-  stickBottom = true;
-  let stopped = false;
-  let errored = "";
-  let offline = false;
+  const result = { out: "", errored: "", stopped: false, offline: false, status: 0 };
   try {
-    if (!sessionId) {
-      // Same path as the phone app: create the session, then stream its messages.
-      const cr = await fetch("/v1/sessions", {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: "Bearer " + token },
-        body: JSON.stringify({ channel: "api" }),
-        signal: ctl.signal
-      });
-      if (cr.status === 401) { signedOut("Session expired - sign in again.", true); return; }
-      if (!cr.ok) { errored = "error: http " + cr.status; return; }
-      const cb = await cr.json().catch(() => ({}));
-      sessionId = (cb.session && cb.session.id) || null;
-      if (!sessionId) { errored = "could not start a conversation"; return; }
-      localStorage.setItem(ACTIVE_STORE, sessionId);
-    }
-    const r = await fetch("/v1/sessions/" + encodeURIComponent(sessionId) + "/messages", {
+    const r = await fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: "Bearer " + token, accept: "text/event-stream" },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify(payload),
       signal: ctl.signal
     });
-    if (r.status === 401) { signedOut("Session expired - sign in again.", true); return; }
-    if (!r.ok || !r.body) { errored = "error: http " + r.status; return; }
+    result.status = r.status;
+    if (r.status === 401) { signedOut("Session expired - sign in again.", true); result.errored = "unauthorized"; return result; }
+    if (!r.ok || !r.body) { result.errored = "error: http " + r.status; return result; }
     const reader = r.body.getReader();
     const dec = new TextDecoder();
     let buf = "";
@@ -1740,33 +2073,189 @@ async function send(text) {
           }
           else if (ev.type === "delta" && ev.text) { out = ev.text; streamOut = out; updateStream(out); }
           else if (ev.type === "message" && ev.message && ev.message.role === "assistant" && ev.message.content) { out = ev.message.content; streamOut = out; updateStream(out); }
-          else if (ev.type === "error") { errored = ev.message || ev.error || "something went wrong"; }
+          else if (ev.type === "artifact" && (ev.path || ev.artifact)) {
+            const art = ev.artifact || ev;
+            setTimeout(() => openArtifact({ path: art.path, name: art.name, kind: art.kind }), 400);
+          }
+          else if (ev.type === "error") { result.errored = ev.message || ev.error || "something went wrong"; }
         }
       }
     }
-      } catch (e) {
-        if (e && e.name === "AbortError") stopped = true;
-        else if (String(e.message) !== "unauthorized") offline = true;
-      } finally {
-        abortCtl = null;
-        if (offline) {
-          // The message never left this browser: take the bubble back and put the
-          // text in the composer so it can be sent once the connection is back.
-          turns = turns.filter((t) => t !== userTurn);
-          $("q").value = text;
-          autoGrow();
-          errored = "Offline — no connection to blud.";
+  } catch (e) {
+    if (e && e.name === "AbortError") result.stopped = true;
+    else if (String(e.message) !== "unauthorized") result.offline = true;
+  }
+  result.out = out;
+  return result;
+}
+
+async function send(text, opts) {
+  opts = opts || {};
+  if (busy || (!text && !(opts.attachmentIds && opts.attachmentIds.length))) return;
+  const userTurn = opts.existingTurn || {
+    role: "user", text, ts: Date.now(),
+    attachments: opts.attachmentsMeta && opts.attachmentsMeta.length ? opts.attachmentsMeta : undefined
+  };
+  if (!opts.existingTurn) turns.push(userTurn);
+  userTurn.queued = false;
+  offlineNote = "";
+  if (!navigator.onLine && !opts.fromQueue) {
+    userTurn.queued = true;
+    sendQueue.push({ text, opts, turn: userTurn });
+    renderTurns();
+    syncOnline();
+    toast("You're offline — message queued");
+    return;
+  }
+  renderTurns("");
+  setBusy(true);
+  const ctl = new AbortController();
+  abortCtl = ctl;
+  streamOut = "";
+  liveTools = [];
+  workStartedAt = Date.now();
+  stickBottom = true;
+  const payload = {
+    text: text || (opts.attachmentIds && opts.attachmentIds.length ? "Please look at the attached file(s)." : text),
+    sessionId: sessionId || undefined,
+    attachmentIds: opts.attachmentIds && opts.attachmentIds.length ? opts.attachmentIds : undefined,
+    mode: opts.mode || (researchMode ? "research" : "chat"),
+    projectId: opts.projectId !== undefined ? opts.projectId : (activeProjectId || undefined)
+  };
+  let res = await streamChat("/v1/chat", payload, ctl);
+  if ((res.status === 404 || res.status === 405) && !res.out) {
+    // Older runtime without /v1/chat: legacy create + messages path.
+    if (payload.attachmentIds) toast("Attachments aren't available yet — sent text only");
+    if (payload.mode === "research") toast("Research mode isn't available yet");
+    try {
+      if (!sessionId) {
+        const cr = await fetch("/v1/sessions", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: "Bearer " + token },
+          body: JSON.stringify({ channel: "api" }),
+          signal: ctl.signal
+        });
+        if (cr.status === 401) { signedOut("Session expired - sign in again.", true); res = { ...res, errored: "unauthorized" }; }
+        else if (!cr.ok) res = { ...res, errored: "error: http " + cr.status };
+        else {
+          const cb = await cr.json().catch(() => ({}));
+          sessionId = (cb.session && cb.session.id) || null;
+          if (sessionId) localStorage.setItem(ACTIVE_STORE, sessionId);
+          else res = { ...res, errored: "could not start a conversation" };
         }
-        if (out || liveTools.length) turns.push({ role: "assistant", text: out, ts: Date.now(), tools: liveTools.length ? liveTools : undefined, note: stopped ? "Stopped" : undefined });
-        liveTools = [];
-        $("streamStatus").textContent = errored ? errored : out ? "Blud replied." : "";
-        if (errored) turns.push({ role: "err", text: errored });
-        renderTurns();
-        setBusy(false);
-        if (out) cacheCurrentTranscript();
-        loadSessions();
       }
+      if (sessionId && res.errored !== "unauthorized") {
+        res = await streamChat("/v1/sessions/" + encodeURIComponent(sessionId) + "/messages", { text }, ctl);
+      }
+    } catch (e) {
+      res = { ...res, stopped: e && e.name === "AbortError", offline: !(e && e.name === "AbortError") };
     }
+  }
+  finishTurn(res, userTurn, opts);
+}
+
+function finishTurn(res, userTurn, opts) {
+  abortCtl = null;
+  let errored = res.errored === "unauthorized" ? "" : res.errored;
+  if (res.offline && !res.out) {
+    // Never reached the server: queue for retry when back online.
+    userTurn.queued = true;
+    sendQueue.push({ text: userTurn.text, opts: opts || {}, turn: userTurn });
+    errored = "";
+    toast("Connection lost — message queued");
+    syncOnline();
+  }
+  if (res.out || liveTools.length) {
+    const turn = {
+      role: "assistant", text: res.out, ts: Date.now(),
+      tools: liveTools.length ? liveTools : undefined,
+      note: res.stopped ? "Stopped" : undefined,
+      followUps: res.out && !res.stopped ? followUpsFor(res.out, userTurn && userTurn.text) : undefined
+    };
+    turns.push(turn);
+  }
+  liveTools = [];
+  $("streamStatus").textContent = errored ? errored : res.out ? "Blud replied." : "";
+  if (errored) turns.push({ role: "err", text: errored });
+  renderTurns();
+  setBusy(false);
+  if (res.out) {
+    cacheCurrentTranscript();
+    maybeAutoOpenArtifacts(res.out);
+    if (opts && opts.voice) speakReply(res.out);
+  } else if (opts && opts.voice && voiceActive) {
+    voiceStatus(errored ? "Something went wrong" : "Tap the orb to talk", errored || "");
+  }
+  loadSessions();
+  if (navigator.onLine && sendQueue.length) syncOnline();
+}
+
+async function regenerate() {
+  if (busy || !sessionId) return;
+  const lastAssistant = [...turns].reverse().find((t) => t.role === "assistant");
+  const lastUser = [...turns].reverse().find((t) => t.role === "user");
+  if (!lastAssistant) return;
+  turns = turns.filter((t) => t !== lastAssistant);
+  renderTurns("");
+  setBusy(true);
+  const ctl = new AbortController();
+  abortCtl = ctl;
+  streamOut = ""; liveTools = []; workStartedAt = Date.now(); stickBottom = true;
+  const res = await streamChat("/v1/sessions/" + encodeURIComponent(sessionId) + "/regenerate", {}, ctl);
+  if ((res.status === 404 || res.status === 405) && !res.out) {
+    setBusy(false);
+    turns.push(lastAssistant);
+    renderTurns();
+    unavailable("Regenerate");
+    return;
+  }
+  finishTurn(res, lastUser || { text: "" }, {});
+}
+
+function editTurn(idx) {
+  const t = turns[idx];
+  if (!t || busy) return;
+  renderTurns();
+  const wraps = [...log.querySelectorAll(".uWrap")];
+  const userIdx = turns.slice(0, idx + 1).filter((x) => x.role === "user").length - 1;
+  const target = wraps[userIdx];
+  if (!target) return;
+  const box = el("div", "editBox");
+  const ta = document.createElement("textarea");
+  ta.value = t.text;
+  ta.setAttribute("aria-label", "Edit message");
+  const btns = el("div", "editBtns");
+  const cancel = el("button", "btnOutline small", "Cancel"); cancel.type = "button";
+  cancel.onclick = () => renderTurns();
+  const save = el("button", "btnPrimary small", "Save & resend"); save.type = "button";
+  save.onclick = async () => {
+    const text = ta.value.trim();
+    if (!text) return;
+    const messageIndex = turns.slice(0, idx).filter((x) => x.role === "user" || x.role === "assistant").length;
+    turns = turns.slice(0, idx + 1);
+    t.text = text; t.ts = Date.now();
+    renderTurns("");
+    setBusy(true);
+    const ctl = new AbortController();
+    abortCtl = ctl;
+    streamOut = ""; liveTools = []; workStartedAt = Date.now(); stickBottom = true;
+    const res = await streamChat(
+      "/v1/sessions/" + encodeURIComponent(sessionId) + "/edit",
+      { messageIndex, text }, ctl);
+    if ((res.status === 404 || res.status === 405) && !res.out) {
+      setBusy(false);
+      toast("Editing isn't available yet — sent as a new message");
+      send(text);
+      return;
+    }
+    finishTurn(res, t, {});
+  };
+  btns.append(cancel, save);
+  box.append(ta, btns);
+  target.replaceChildren(box);
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+}
 
 $("stop").onclick = () => { if (abortCtl) abortCtl.abort(); };
 
@@ -1812,11 +2301,20 @@ $("stop").onclick = () => { if (abortCtl) abortCtl.abort(); };
 $("composer").onsubmit = (e) => {
   e.preventDefault();
   const text = $("q").value.trim();
-  if (!text || busy) return;
+  const slash = SLASH.find((s) => s.cmd === text.toLowerCase());
+  if (slash) { runSlash(slash); return; }
+  const ready = readyAttachments();
+  if ((!text && !ready.length) || busy) return;
+  if (attachments.some((a) => a.status === "uploading")) { toast("Still uploading…"); return; }
   $("q").value = "";
   try { localStorage.removeItem("blud.draft"); } catch {}
+  $("slashMenu").hidden = true;
+  const attachmentIds = ready.map((a) => a.id);
+  const attachmentsMeta = ready.map((a) => ({ id: a.id, name: a.name, mime: a.mime, size: a.size, kind: a.kind, path: a.path, thumbUrl: a.thumbUrl }));
+  attachments = attachments.filter((a) => a.status === "error");
+  renderAttachChips();
   autoGrow();
-  send(text);
+  send(text, { attachmentIds, attachmentsMeta });
 };
 $("q").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("composer").requestSubmit(); }
@@ -1828,6 +2326,7 @@ $("q").addEventListener("keydown", (e) => {
       closeDrawer();
       setView("settings");
       loadAccountSettings();
+      loadPersonalSettings();
       $("settingsClose").focus();
     }
     function closeSettings() {
@@ -1845,7 +2344,7 @@ $("q").addEventListener("keydown", (e) => {
       }
       // Focus trap while Settings is open.
       if (e.key !== "Tab" || !settingsOpen) return;
-      const focusables = [...$("view-settings").querySelectorAll("button, input, [tabindex]")]
+      const focusables = [...$("view-settings").querySelectorAll("button, input, textarea, [tabindex]")]
         .filter((el) => !el.disabled && el.offsetParent !== null);
       if (focusables.length === 0) return;
       const first = focusables[0];
@@ -2115,6 +2614,13 @@ $("settingsBack").onclick = () => closeSettings();
       loadHealth();
       loadTopics();
       loadSessions();
+      loadProjects();
+      renderComposerBar();
+      syncOnline();
+      maybeOnboard();
+      const launch = new URLSearchParams(location.search);
+      if (launch.has("new")) { history.replaceState(null, "", location.pathname); newChat(); }
+      if (launch.has("search")) { history.replaceState(null, "", location.pathname); openSearch(); }
       turns = [];
       offlineNote = "";
       // Restore the conversation that was open before the reload.
@@ -2156,7 +2662,1243 @@ $("settingsBack").onclick = () => closeSettings();
   }
 }
 
-    $("chatSearch").addEventListener("input", (e) => { sessionQuery = e.target.value.trim().toLowerCase(); renderSessions(); });
+
+/* =====================================================================
+   Feature layer: attachments, artifacts, projects, chat management,
+   personal panels, voice, push, polish. Builds against the /v1
+   contract and degrades gracefully (404 = "not available yet" states,
+   legacy chat path) while backend pieces land.
+   XSS rule kept throughout: DOM nodes + textContent only; the one
+   exception is sandboxed-iframe srcdoc for HTML artifacts (opaque
+   origin, no allow-same-origin) and static icon markup.
+   ===================================================================== */
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function iconEl(name) {
+  const s = document.createElement("span");
+  s.style.display = "inline-flex";
+  s.innerHTML = '<svg class="ic"><use href="#i-' + name + '"/></svg>';
+  return s;
+}
+async function apiJson(path, opts) {
+  try {
+    const r = await api(path, opts || {});
+    const body = await r.json().catch(() => ({}));
+    return { ok: r.ok, status: r.status, body };
+  } catch (e) {
+    return { ok: false, status: 0, body: {}, error: e };
+  }
+}
+function jsonOpts(method, data) {
+  return { method, headers: { "content-type": "application/json" }, body: JSON.stringify(data || {}) };
+}
+function fmtSize(n) {
+  if (!n && n !== 0) return "";
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB";
+  return (n / 1048576).toFixed(1) + " MB";
+}
+function extOf(name) {
+  const m = /\.([A-Za-z0-9]{1,8})(?:\?|#|$)/.exec(String(name || ""));
+  return m ? m[1].toLowerCase() : "";
+}
+function baseName(path) {
+  return String(path || "").split(/[\\/]/).pop() || "file";
+}
+function unavailable(what) { toast(what + " isn't available yet"); }
+
+/* ---------- attachments ---------- */
+function readyAttachments() { return attachments.filter((a) => a.status === "ready" && a.id); }
+function renderAttachChips() {
+  const box = $("attachChips");
+  box.replaceChildren();
+  for (const a of attachments) {
+    const chip = el("div", "attachChip" + (a.status === "error" ? " error" : ""));
+    if (a.thumbUrl) {
+      const img = document.createElement("img");
+      img.src = a.thumbUrl; img.alt = "";
+      chip.appendChild(img);
+    } else {
+      const f = el("span", "aFile"); f.appendChild(iconEl(a.kind === "image" ? "image" : "file"));
+      chip.appendChild(f);
+    }
+    const meta = el("span", "aMeta");
+    meta.appendChild(el("span", "aName", a.name));
+    meta.appendChild(el("span", "aSub",
+      a.status === "uploading" ? "Uploading…" :
+      a.status === "error" ? (a.error || "Upload failed") :
+      fmtSize(a.size)));
+    chip.appendChild(meta);
+    if (a.status === "uploading") {
+      const bar = el("span", "aBar"); bar.appendChild(document.createElement("i"));
+      chip.appendChild(bar);
+    }
+    const rm = el("button", "aRemove");
+    rm.type = "button";
+    rm.setAttribute("aria-label", "Remove " + a.name);
+    rm.title = "Remove";
+    rm.appendChild(iconEl("close"));
+    rm.onclick = () => removeAttachment(a);
+    chip.appendChild(rm);
+    box.appendChild(chip);
+  }
+  autoGrow();
+}
+async function removeAttachment(a) {
+  attachments = attachments.filter((x) => x !== a);
+  if (a.thumbUrl) URL.revokeObjectURL(a.thumbUrl);
+  renderAttachChips();
+  if (a.id) apiJson("/v1/uploads/" + encodeURIComponent(a.id), { method: "DELETE" });
+}
+function readAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",")[1] || "");
+    r.onerror = () => reject(new Error("read failed"));
+    r.readAsDataURL(file);
+  });
+}
+async function addFiles(fileList) {
+  const files = [...(fileList || [])].filter(Boolean);
+  if (!files.length) return;
+  for (const file of files.slice(0, 8)) {
+    if (file.size > 20 * 1048576) { toast(file.name + " is over 20 MB"); continue; }
+    const a = {
+      localId: Math.random().toString(36).slice(2),
+      name: file.name || "pasted-image.png",
+      mime: file.type || "application/octet-stream",
+      size: file.size,
+      kind: (file.type || "").startsWith("image/") ? "image" : "file",
+      status: "uploading",
+      thumbUrl: (file.type || "").startsWith("image/") ? URL.createObjectURL(file) : ""
+    };
+    attachments.push(a);
+    renderAttachChips();
+    try {
+      const dataBase64 = await readAsBase64(file);
+      const res = await apiJson("/v1/uploads", jsonOpts("POST", { name: a.name, mime: a.mime, dataBase64 }));
+      if (res.ok && res.body.upload) {
+        Object.assign(a, res.body.upload, { status: "ready" });
+      } else {
+        a.status = "error";
+        a.error = res.status === 404 ? "Not available yet" : (res.body.error || "Upload failed");
+        if (res.status === 404) unavailable("Attachments");
+      }
+    } catch {
+      a.status = "error"; a.error = "Upload failed";
+    }
+    renderAttachChips();
+  }
+  $("q").focus();
+}
+$("attachBtn").onclick = () => $("fileInput").click();
+$("fileInput").addEventListener("change", (e) => { addFiles(e.target.files); e.target.value = ""; });
+$("q").addEventListener("paste", (e) => {
+  const files = [...((e.clipboardData && e.clipboardData.files) || [])];
+  if (files.length) { e.preventDefault(); addFiles(files); }
+});
+for (const evt of ["dragenter", "dragover"]) {
+  $("view").addEventListener(evt, (e) => {
+    if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) {
+      e.preventDefault(); $("composer").classList.add("dragOver");
+    }
+  });
+}
+$("view").addEventListener("dragleave", (e) => {
+  if (!$("view").contains(e.relatedTarget)) $("composer").classList.remove("dragOver");
+});
+$("view").addEventListener("drop", (e) => {
+  if (e.dataTransfer && e.dataTransfer.files.length) {
+    e.preventDefault();
+    $("composer").classList.remove("dragOver");
+    addFiles(e.dataTransfer.files);
+  }
+});
+function attachmentEls(list) {
+  const wrap = el("div", "msgAttach");
+  for (const a of list || []) {
+    const isImg = a.kind === "image" || (a.mime || "").startsWith("image/") ||
+      ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(extOf(a.name || a.path));
+    if (isImg && (a.thumbUrl || a.path)) {
+      const img = document.createElement("img");
+      img.src = a.thumbUrl || ("/v1/files/download?path=" + encodeURIComponent(a.path));
+      img.alt = a.name || "attachment";
+      img.loading = "lazy";
+      wrap.appendChild(img);
+    } else {
+      const chip = document.createElement(a.path ? "a" : "span");
+      chip.className = "fileChip";
+      if (a.path) {
+        chip.href = "/v1/files/download?path=" + encodeURIComponent(a.path);
+        chip.setAttribute("download", a.name || "");
+      }
+      chip.append(iconEl("file"), el("span", "", a.name || baseName(a.path)));
+      wrap.appendChild(chip);
+    }
+  }
+  return wrap;
+}
+
+/* ---------- composer bar: research toggle + project chip ---------- */
+function renderComposerBar() {
+  const bar = $("composerBar");
+  bar.replaceChildren();
+  const research = el("button", "modeChip");
+  research.type = "button";
+  research.id = "researchChip";
+  research.setAttribute("aria-pressed", String(researchMode));
+  research.title = "Deep research: search and read sources before answering";
+  research.append(iconEl("telescope"), el("span", "", "Research"));
+  research.onclick = () => { researchMode = !researchMode; renderComposerBar(); $("q").focus(); };
+  bar.appendChild(research);
+  const proj = projects.find((p) => p.id === activeProjectId);
+  if (proj) {
+    const chip = el("button", "modeChip");
+    chip.type = "button";
+    chip.setAttribute("aria-pressed", "true");
+    chip.title = "Chatting in this project — tap to leave it";
+    const x = el("span", "chipX"); x.appendChild(iconEl("close"));
+    chip.append(iconEl("folder"), el("span", "", proj.name), x);
+    chip.onclick = () => { activeProjectId = null; renderComposerBar(); renderProjects(); };
+    bar.appendChild(chip);
+  }
+}
+
+/* ---------- artifacts ---------- */
+const ART_EXTS = ["html", "htm", "md", "markdown", "csv", "svg", "json", "txt", "js", "ts", "py", "css", "xml", "yaml", "yml", "pdf", "docx", "xlsx", "png", "jpg", "jpeg", "gif", "webp"];
+function detectArtifacts(text) {
+  const found = new Map();
+  const src = String(text || "");
+  const add = (path, name) => {
+    if (!path) return;
+    const clean = decodeURIComponentSafe(path).replace(/[)\].,;:'"]+$/, "");
+    if (!ART_EXTS.includes(extOf(clean))) return;
+    if (!found.has(clean)) found.set(clean, { path: clean, name: name || baseName(clean), kind: kindOf(clean) });
+  };
+  for (const m of src.matchAll(/\/v1\/files\/download\?path=([^\s)"'<>]+)/g)) add(m[1]);
+  for (const m of src.matchAll(/\[([^\]]+)\]\(([^)\s]+)\)/g)) {
+    if (/download\?path=/.test(m[2])) add(m[2].split("path=")[1], m[1]);
+    else if (!/^https?:\/\//.test(m[2])) add(m[2], m[1]);
+  }
+  for (const m of src.matchAll(/(?:^|[\s`(])((?:[\w.-]+\/)+[\w.-]+\.(?:html?|md|csv|svg|json|pdf|docx|xlsx|txt|js|ts|py))\b/g)) add(m[1]);
+  return [...found.values()];
+}
+function decodeURIComponentSafe(s) { try { return decodeURIComponent(s); } catch { return s; } }
+function kindOf(path, mime) {
+  const ext = extOf(path);
+  if (ext === "html" || ext === "htm" || mime === "text/html") return "app";
+  if (ext === "md" || ext === "markdown") return "document";
+  if (ext === "csv") return "table";
+  if (ext === "svg") return "chart";
+  if (["png", "jpg", "jpeg", "gif", "webp"].includes(ext) || (mime || "").startsWith("image/")) return "image";
+  if (["js", "ts", "py", "css", "json", "xml", "yaml", "yml"].includes(ext)) return "code";
+  return "file";
+}
+function artifactIcon(kind) {
+  return kind === "app" ? "monitor" : kind === "chart" ? "chart" : kind === "image" ? "image" :
+    kind === "code" ? "code" : kind === "table" ? "layers" : "file";
+}
+let currentArtifact = null; // {path,name,kind,content,mime,updatedAt}
+function openArtifactPanel() { $("artifactPanel").hidden = false; }
+function closeArtifactPanel() {
+  $("artifactPanel").hidden = true;
+  $("artifactPanel").classList.remove("fs");
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+$("artClose").onclick = closeArtifactPanel;
+$("artFull").onclick = () => {
+  const p = $("artifactPanel");
+  if (p.requestFullscreen && !document.fullscreenElement) p.requestFullscreen().catch(() => p.classList.toggle("fs"));
+  else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else p.classList.toggle("fs");
+};
+$("artBack").onclick = () => showArtifactList();
+$("artCopy").onclick = (e) => { if (currentArtifact && currentArtifact.content != null) copyText(currentArtifact.content, e.currentTarget); };
+$("artDownload").onclick = async () => {
+  if (!currentArtifact) return;
+  const name = currentArtifact.name || baseName(currentArtifact.path);
+  try {
+    const r = await api("/v1/files/download?path=" + encodeURIComponent(currentArtifact.path));
+    if (!r.ok) throw new Error("http " + r.status);
+    const blob = await r.blob();
+    triggerDownload(URL.createObjectURL(blob), name, true);
+  } catch {
+    if (currentArtifact.content != null) {
+      const blob = new Blob([currentArtifact.content], { type: currentArtifact.mime || "text/plain" });
+      triggerDownload(URL.createObjectURL(blob), name, true);
+    } else toast("Download failed");
+  }
+};
+function triggerDownload(href, name, revoke) {
+  const a = document.createElement("a");
+  a.href = href; a.download = name || "download";
+  document.body.appendChild(a); a.click(); a.remove();
+  if (revoke) setTimeout(() => URL.revokeObjectURL(href), 4000);
+}
+async function fetchArtifacts() {
+  const q = sessionId ? "?sessionId=" + encodeURIComponent(sessionId) : "";
+  const res = await apiJson("/v1/artifacts" + q);
+  if (!res.ok) return { ok: false, status: res.status, items: [] };
+  const items = Array.isArray(res.body) ? res.body : (res.body.artifacts || res.body.items || []);
+  return { ok: true, items };
+}
+async function showArtifactList() {
+  currentArtifact = null;
+  openArtifactPanel();
+  $("artTitle").textContent = "Artifacts";
+  $("artKind").textContent = sessionId ? "This chat" : "All chats";
+  $("artBack").hidden = true;
+  $("artCopy").hidden = true;
+  $("artDownload").hidden = true;
+  $("artNote").hidden = true;
+  const body = $("artifactBody");
+  body.replaceChildren(el("div", "dim", "Loading…"));
+  const { ok, status, items } = await fetchArtifacts();
+  body.replaceChildren();
+  if (!ok) {
+    body.appendChild(emptyState(status === 404 ? "Artifacts aren't available yet." :
+      "Couldn't load artifacts. Check your connection and try again."));
+    return;
+  }
+  if (!items.length) {
+    body.appendChild(emptyState("Nothing here yet. Ask blud to make a document, chart, spreadsheet or small app and it will appear here."));
+    return;
+  }
+  for (const item of items) {
+    const row = el("button", "artListRow");
+    row.type = "button";
+    const kind = item.kind || kindOf(item.path || item.name, item.mime);
+    const main = el("span", "alMain");
+    main.append(el("div", "alName", item.name || baseName(item.path)),
+      el("div", "alSub", [kind, fmtSize(item.size), item.updatedAt ? relativeTime(item.updatedAt) : ""].filter(Boolean).join(" · ")));
+    row.append(iconEl(artifactIcon(kind)), main);
+    row.onclick = () => openArtifact(item);
+    body.appendChild(row);
+  }
+}
+function emptyState(text, actionLabel, actionFn) {
+  const wrap = el("div", "emptyState");
+  const img = document.createElement("img");
+  img.className = "mascot"; img.src = "/mascot-blob.png"; img.alt = "";
+  wrap.append(img, el("div", "", text));
+  if (actionLabel && actionFn) {
+    const b = el("button", "btnOutline small", actionLabel);
+    b.type = "button"; b.onclick = actionFn;
+    wrap.appendChild(b);
+  }
+  return wrap;
+}
+async function openArtifact(item) {
+  openArtifactPanel();
+  const name = item.name || baseName(item.path);
+  const kind = item.kind || kindOf(item.path || name, item.mime);
+  currentArtifact = { path: item.path, name, kind, content: null, mime: item.mime || "", updatedAt: item.updatedAt || "" };
+  $("artTitle").textContent = name;
+  $("artKind").textContent = kind;
+  $("artBack").hidden = false;
+  $("artCopy").hidden = true;
+  $("artDownload").hidden = false;
+  const body = $("artifactBody");
+  body.replaceChildren(el("div", "dim", "Loading…"));
+  // Version note: same path seen before with an older updatedAt.
+  const seenKey = "blud.artSeen." + item.path;
+  const seen = localStorage.getItem(seenKey);
+  const note = $("artNote");
+  if (item.updatedAt && seen && seen !== item.updatedAt) {
+    note.textContent = "Updated " + relativeTime(item.updatedAt) + " — showing the newest version.";
+    note.hidden = false;
+  } else note.hidden = true;
+  if (item.updatedAt) { try { localStorage.setItem(seenKey, item.updatedAt); } catch {} }
+  const res = await apiJson("/v1/artifacts/content?path=" + encodeURIComponent(item.path));
+  if (!res.ok) {
+    body.replaceChildren(emptyState(res.status === 404
+      ? "Preview isn't available yet — use Download to get the file."
+      : "Couldn't load this artifact."));
+    return;
+  }
+  const content = typeof res.body.content === "string" ? res.body.content : "";
+  const mime = res.body.mime || item.mime || "";
+  currentArtifact.content = content;
+  currentArtifact.mime = mime;
+  $("artCopy").hidden = !content;
+  renderArtifactContent(body, { ...currentArtifact, content, mime });
+}
+function renderArtifactContent(body, art) {
+  body.replaceChildren();
+  const ext = extOf(art.path || art.name);
+  if (art.kind === "app" || ext === "html" || ext === "htm" || art.mime === "text/html") {
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.title = art.name;
+    frame.srcdoc = art.content;
+    body.appendChild(frame);
+    return;
+  }
+  if (ext === "svg" || art.mime === "image/svg+xml") {
+    const img = document.createElement("img");
+    img.className = "artImg"; img.alt = art.name;
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(art.content);
+    body.appendChild(img);
+    return;
+  }
+  if (art.kind === "image" || (art.mime || "").startsWith("image/")) {
+    const img = document.createElement("img");
+    img.className = "artImg"; img.alt = art.name;
+    img.src = art.content.startsWith("data:") ? art.content
+      : "data:" + (art.mime || "image/png") + ";base64," + art.content;
+    body.appendChild(img);
+    return;
+  }
+  if (ext === "csv" || art.mime === "text/csv") {
+    body.appendChild(csvTable(art.content));
+    return;
+  }
+  if (ext === "md" || ext === "markdown" || art.kind === "document") {
+    const div = el("div", "m b");
+    renderRich(div, art.content);
+    body.appendChild(div);
+    return;
+  }
+  let text = art.content;
+  if (ext === "json") { try { text = JSON.stringify(JSON.parse(text), null, 2); } catch {} }
+  const pre = document.createElement("pre");
+  pre.textContent = text;
+  body.appendChild(pre);
+}
+function csvTable(csv) {
+  const rows = String(csv).trim().split(/\r?\n/).slice(0, 500).map((line) => {
+    const cells = []; let cur = "", quoted = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const c = line[i];
+      if (quoted) {
+        if (c === '"' && line[i + 1] === '"') { cur += '"'; i += 1; }
+        else if (c === '"') quoted = false;
+        else cur += c;
+      } else if (c === '"') quoted = true;
+      else if (c === ",") { cells.push(cur); cur = ""; }
+      else cur += c;
+    }
+    cells.push(cur);
+    return cells;
+  });
+  const wrap = el("div", "tableWrap");
+  const table = document.createElement("table");
+  rows.forEach((cells, ri) => {
+    const tr = document.createElement("tr");
+    for (const c of cells) {
+      const cell = document.createElement(ri === 0 ? "th" : "td");
+      cell.textContent = c;
+      tr.appendChild(cell);
+    }
+    table.appendChild(tr);
+  });
+  wrap.appendChild(table);
+  return wrap;
+}
+async function maybeAutoOpenArtifacts(text) {
+  const found = detectArtifacts(text);
+  if (!found.length) return;
+  // Confirm against the server list when possible (gets size/updatedAt).
+  const { ok, items } = await fetchArtifacts();
+  let item = found[0];
+  if (ok) {
+    const match = items.find((i) => i.path === item.path || baseName(i.path) === baseName(item.path));
+    if (match) item = match;
+    else if (items.length) {
+      const newest = [...items].sort((a, b) => Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0))[0];
+      if (newest && Date.now() - Date.parse(newest.updatedAt || 0) < 5 * 60000) item = newest;
+    }
+  }
+  openArtifact(item);
+}
+
+/* ---------- generic panel ---------- */
+let panelOnClose = null;
+function openPanel(title, build) {
+  $("panelTitle").textContent = title;
+  const body = $("panelBody");
+  body.replaceChildren();
+  $("panelWrap").hidden = false;
+  build(body);
+}
+function closePanel() {
+  $("panelWrap").hidden = true;
+  if (panelOnClose) { const f = panelOnClose; panelOnClose = null; f(); }
+}
+$("panelClose").onclick = closePanel;
+$("panelWrap").addEventListener("click", (e) => { if (e.target === $("panelWrap")) closePanel(); });
+
+/* ---------- projects ---------- */
+async function loadProjects() {
+  const res = await apiJson("/v1/projects");
+  if (res.ok) projects = Array.isArray(res.body) ? res.body : (res.body.projects || []);
+  renderProjects();
+  renderComposerBar();
+}
+function renderProjects() {
+  const box = $("dProjects");
+  if (!box) return;
+  box.replaceChildren();
+  if (!projects.length) {
+    const p = el("div", "dim", "Group chats with shared instructions.");
+    p.style.textAlign = "left"; p.style.padding = "2px 10px 6px";
+    box.appendChild(p);
+    return;
+  }
+  for (const proj of projects) {
+    const row = el("div", "srow projRow" + (proj.id === activeProjectId ? " activeProj" : ""));
+    const open = el("button", "sopen");
+    open.type = "button";
+    open.title = "New chat in " + proj.name;
+    const t = el("span", "t", proj.name);
+    const count = sessions.filter((s) => s.projectId === proj.id).length;
+    const m = el("span", "m", count ? count + (count === 1 ? " chat" : " chats") : "No chats yet");
+    open.append(t, m);
+    open.onclick = () => { newChatInProject(proj.id); closeDrawer(); };
+    const menu = el("button", "iconbtn smenu");
+    menu.type = "button";
+    menu.setAttribute("aria-label", "Project options for " + proj.name);
+    menu.appendChild(iconEl("dots"));
+    menu.onclick = (e) => { e.stopPropagation(); projectMenu(proj, menu); };
+    row.append(open, menu);
+    box.appendChild(row);
+  }
+}
+function newChatInProject(projectId) {
+  newChat();
+  activeProjectId = projectId;
+  renderComposerBar();
+  renderProjects();
+  const proj = projects.find((p) => p.id === projectId);
+  if (proj) toast("New chat in " + proj.name);
+}
+function projectMenu(proj, anchor) {
+  showCtxMenu(anchor, [
+    { icon: "compose", label: "New chat in project", fn: () => { newChatInProject(proj.id); closeDrawer(); } },
+    { icon: "pencil", label: "Edit project", fn: () => editProject(proj) },
+    { icon: "trash", label: "Delete project", danger: true, fn: async () => {
+      if (!(await confirmDialog("Delete project “" + proj.name + "”? Its chats are kept, just ungrouped.", "Delete"))) return;
+      const res = await apiJson("/v1/projects/" + encodeURIComponent(proj.id), { method: "DELETE" });
+      if (res.ok || res.status === 404) {
+        if (activeProjectId === proj.id) activeProjectId = null;
+        await loadProjects(); loadSessions();
+      } else toast("Couldn't delete the project");
+    } }
+  ]);
+}
+function editProject(proj) {
+  openPanel(proj ? "Edit project" : "New project", (body) => {
+    const nameLabel = el("label", "fieldLabel", "Name");
+    const name = document.createElement("input");
+    name.type = "text"; name.placeholder = "e.g. Trip to Lisbon"; name.maxLength = 80;
+    name.value = proj ? proj.name : "";
+    const instLabel = el("label", "fieldLabel", "Instructions for chats in this project");
+    const inst = document.createElement("textarea");
+    inst.rows = 5; inst.placeholder = "e.g. Keep answers short. Budget is €800. Prefer trains over flights.";
+    inst.value = proj ? (proj.instructions || "") : "";
+    const msg = el("p", "dim", ""); msg.style.textAlign = "left";
+    const save = el("button", "btnPrimary", proj ? "Save project" : "Create project");
+    save.type = "button";
+    save.onclick = async () => {
+      const payload = { name: name.value.trim(), instructions: inst.value.trim() };
+      if (!payload.name) { msg.textContent = "Give the project a name."; return; }
+      save.disabled = true;
+      let res;
+      if (proj) {
+        res = await apiJson("/v1/projects/" + encodeURIComponent(proj.id), jsonOpts("PUT", payload));
+        if (res.status === 404 || res.status === 405) {
+          res = await apiJson("/v1/projects/" + encodeURIComponent(proj.id), jsonOpts("PATCH", payload));
+        }
+      } else {
+        res = await apiJson("/v1/projects", jsonOpts("POST", payload));
+      }
+      save.disabled = false;
+      if (res.ok) {
+        closePanel();
+        await loadProjects();
+        const created = res.body.project || res.body;
+        if (!proj && created && created.id) newChatInProject(created.id);
+        toast(proj ? "Project saved" : "Project created");
+      } else if (res.status === 404) {
+        msg.textContent = "Projects aren't available yet.";
+      } else {
+        msg.textContent = res.body.error || "Couldn't save the project.";
+      }
+    };
+    body.append(nameLabel, name, instLabel, inst, msg, save);
+    setTimeout(() => name.focus(), 60);
+  });
+}
+$("newProjectBtn").onclick = () => editProject(null);
+
+/* ---------- memory + personal panels ---------- */
+async function openMemoryPanel() {
+  openPanel("Memory", (body) => {
+    body.appendChild(el("div", "dim", "Loading…"));
+    (async () => {
+      const res = await apiJson("/v1/memory");
+      body.replaceChildren();
+      if (!res.ok) {
+        body.appendChild(emptyState(res.status === 404
+          ? "Memory isn't available yet."
+          : "Couldn't load memory. Check your connection."));
+        return;
+      }
+      const items = Array.isArray(res.body) ? res.body : (res.body.memories || res.body.items || []);
+      if (!items.length) {
+        body.appendChild(emptyState("Nothing remembered yet. Tell blud “remember that…” in chat and it will show up here.",
+          "Try it", () => { closePanel(); setInput("Remember that "); }));
+        return;
+      }
+      for (const item of items) body.appendChild(memoryRow(item, body));
+    })();
+  });
+}
+function memoryRow(item, body) {
+  const text = item.text || item.content || item.value || "";
+  const row = el("div", "listRow");
+  const main = el("div", "lrMain");
+  main.appendChild(el("div", "lrTitle", text));
+  if (item.updatedAt || item.createdAt) main.appendChild(el("div", "lrSub", relativeTime(item.updatedAt || item.createdAt)));
+  const edit = el("button", "iconbtn"); edit.type = "button";
+  edit.setAttribute("aria-label", "Edit memory"); edit.appendChild(iconEl("pencil"));
+  edit.onclick = () => {
+    const ta = document.createElement("textarea");
+    ta.rows = 3; ta.value = text;
+    const save = el("button", "btnPrimary small", "Save"); save.type = "button";
+    const cancel = el("button", "btnOutline small", "Cancel"); cancel.type = "button";
+    cancel.onclick = () => row.replaceWith(memoryRow(item, body));
+    save.onclick = async () => {
+      const res = await apiJson("/v1/memory/" + encodeURIComponent(item.id), jsonOpts("PUT", { text: ta.value.trim() }));
+      if (res.ok) { item.text = ta.value.trim(); row.replaceWith(memoryRow(item, body)); toast("Memory updated"); }
+      else toast(res.status === 404 ? "Memory editing isn't available yet" : "Couldn't save");
+    };
+    const btns = el("div", "editBtns"); btns.append(cancel, save);
+    main.replaceChildren(ta, btns);
+    edit.hidden = true; del.hidden = true;
+    ta.focus();
+  };
+  const del = el("button", "iconbtn"); del.type = "button";
+  del.setAttribute("aria-label", "Forget this"); del.appendChild(iconEl("trash"));
+  del.onclick = async () => {
+    if (!(await confirmDialog("Forget this memory?", "Forget"))) return;
+    const res = await apiJson("/v1/memory/" + encodeURIComponent(item.id), { method: "DELETE" });
+    if (res.ok || res.status === 404) { row.remove(); toast("Forgotten"); }
+    else toast("Couldn't delete");
+  };
+  row.append(main, edit, del);
+  return row;
+}
+const PERSONAL = {
+  todos: { title: "Todos", empty: "No todos yet. Ask blud to add one and it will appear here.", prompt: "Add a todo: ", icon: "todo" },
+  goals: { title: "Goals", empty: "No goals yet. Tell blud what you're working towards.", prompt: "Help me set a goal: ", icon: "target" },
+  people: { title: "People", empty: "No people saved yet. Mention someone important and blud can remember them.", prompt: "Remember this person: ", icon: "people" }
+};
+async function openPersonalPanel(kind) {
+  const cfg = PERSONAL[kind];
+  openPanel(cfg.title, (body) => {
+    body.appendChild(el("div", "dim", "Loading…"));
+    (async () => {
+      const res = await apiJson("/v1/personal/" + kind);
+      body.replaceChildren();
+      if (!res.ok) {
+        body.appendChild(emptyState(res.status === 404
+          ? cfg.title + " aren't available yet."
+          : "Couldn't load " + cfg.title.toLowerCase() + ". Check your connection."));
+        return;
+      }
+      const items = Array.isArray(res.body) ? res.body : (res.body[kind] || res.body.items || []);
+      if (!items.length) {
+        body.appendChild(emptyState(cfg.empty, "Ask blud", () => { closePanel(); closeDrawer(); setInput(cfg.prompt); }));
+        return;
+      }
+      for (const item of items) {
+        const row = el("div", "listRow");
+        const main = el("div", "lrMain");
+        const title = item.title || item.name || item.text || item.label || "Untitled";
+        main.appendChild(el("div", "lrTitle", (item.done || item.completed ? "✓ " : "") + title));
+        const sub = [item.status, item.dueAt ? "Due " + new Date(item.dueAt).toLocaleDateString() : "",
+          item.email, item.notes || item.description || item.detail, item.relationship]
+          .filter(Boolean).join(" · ");
+        if (sub) main.appendChild(el("div", "lrSub", sub));
+        row.append(iconEl(cfg.icon), main);
+        body.appendChild(row);
+      }
+    })();
+  });
+}
+
+/* ---------- settings: personalization, usage, push ---------- */
+async function loadPersonalSettings() {
+  const res = await apiJson("/v1/account/settings");
+  if (res.ok) {
+    const s = res.body.settings || res.body;
+    $("customInstructions").value = s.customInstructions || "";
+    $("persona").value = s.persona || "";
+    $("personalMsg").textContent = "";
+  } else if (res.status === 404) {
+    $("personalMsg").textContent = "Personalization isn't available yet.";
+  }
+  loadUsage();
+  refreshPushStatus();
+}
+$("savePersonalBtn").onclick = async () => {
+  const payload = { customInstructions: $("customInstructions").value.trim(), persona: $("persona").value.trim() };
+  const res = await apiJson("/v1/account/settings", jsonOpts("PUT", payload));
+  $("personalMsg").textContent = res.ok ? "Saved." :
+    res.status === 404 ? "Personalization isn't available yet." : (res.body.error || "Couldn't save.");
+  if (res.ok) toast("Personalization saved");
+};
+async function loadUsage() {
+  const box = $("usageBox");
+  const res = await apiJson("/v1/account/usage");
+  box.replaceChildren();
+  if (!res.ok) {
+    box.appendChild(el("div", "dim", res.status === 404 ? "Usage isn't available yet." : "Couldn't load usage."));
+    return;
+  }
+  const u = res.body.usage || res.body;
+  const used = u.used ?? u.messagesUsed ?? u.tokensUsed ?? u.count;
+  const limit = u.limit ?? u.messagesLimit ?? u.tokensLimit ?? u.quota;
+  if (typeof used === "number" && typeof limit === "number" && limit > 0) {
+    const row = el("div", "rowkv");
+    row.append(el("span", "", u.label || "Usage"), el("span", "", used.toLocaleString() + " / " + limit.toLocaleString()));
+    const bar = el("div", "usageBar");
+    const fill = document.createElement("i");
+    fill.style.width = Math.min(100, Math.round((used / limit) * 100)) + "%";
+    bar.appendChild(fill);
+    box.append(row, bar);
+    if (u.resetsAt) box.appendChild(el("div", "dim", "Resets " + new Date(u.resetsAt).toLocaleDateString()));
+    return;
+  }
+  const entries = Object.entries(u).filter(([, v]) => ["number", "string"].includes(typeof v));
+  if (!entries.length) { box.appendChild(el("div", "dim", "No usage recorded yet.")); return; }
+  for (const [k, v] of entries.slice(0, 8)) {
+    const row = el("div", "rowkv");
+    row.append(el("span", "", k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase())),
+      el("span", "", typeof v === "number" ? v.toLocaleString() : String(v)));
+    box.appendChild(row);
+  }
+}
+function urlBase64ToUint8Array(base64) {
+  const padding = "=".repeat((4 - (base64.length % 4)) % 4);
+  const raw = atob((base64 + padding).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+}
+async function currentPushSub() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return null;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    return await reg.pushManager.getSubscription();
+  } catch { return null; }
+}
+async function refreshPushStatus() {
+  const status = $("pushStatus"), btn = $("pushBtn");
+  if (!("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+    const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+    status.textContent = ios && !standalone
+      ? "Add blud to your Home Screen first — notifications need the installed app on iOS."
+      : "Notifications aren't supported in this browser.";
+    btn.hidden = true;
+    return;
+  }
+  btn.hidden = false;
+  if (Notification.permission === "denied") {
+    status.textContent = "Notifications are blocked in your browser settings.";
+    btn.textContent = "Notifications blocked";
+    btn.disabled = true;
+    return;
+  }
+  btn.disabled = false;
+  const sub = await currentPushSub();
+  status.textContent = sub ? "On — blud can notify you about reminders and finished work."
+    : "Off — get notified about reminders and finished work.";
+  btn.textContent = sub ? "Turn off notifications" : "Turn on notifications";
+  btn.dataset.on = sub ? "1" : "";
+}
+$("pushBtn").onclick = async () => {
+  const btn = $("pushBtn");
+  btn.disabled = true;
+  try {
+    if (btn.dataset.on) {
+      const sub = await currentPushSub();
+      if (sub) {
+        await apiJson("/v1/push/subscribe", jsonOpts("DELETE", { endpoint: sub.endpoint }));
+        await sub.unsubscribe().catch(() => {});
+      }
+      toast("Notifications off");
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") { toast("Notifications not allowed"); return; }
+    const keyRes = await apiJson("/v1/push/key");
+    const publicKey = keyRes.body.publicKey || keyRes.body.key;
+    if (!keyRes.ok || !publicKey) { unavailable("Notifications"); return; }
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(publicKey)
+    });
+    const payload = { ...sub.toJSON(), subscription: sub.toJSON() };
+    const res = await apiJson("/v1/push/subscribe", jsonOpts("POST", payload));
+    if (res.ok) toast("Notifications on");
+    else { await sub.unsubscribe().catch(() => {}); toast("Couldn't turn on notifications"); }
+  } catch {
+    toast("Couldn't change notifications");
+  } finally {
+    btn.disabled = false;
+    refreshPushStatus();
+  }
+};
+
+/* ---------- context menu ---------- */
+function hideCtxMenu() { $("ctxMenu").hidden = true; $("ctxMenu").replaceChildren(); }
+function showCtxMenu(anchor, items) {
+  const menu = $("ctxMenu");
+  menu.replaceChildren();
+  for (const item of items) {
+    if (item.head) { menu.appendChild(el("div", "ctxHead", item.head)); continue; }
+    if (item.sep) { menu.appendChild(el("div", "ctxSep")); continue; }
+    const b = el("button", "ctxItem" + (item.danger ? " danger" : ""));
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    b.append(iconEl(item.icon || "file"), el("span", "", item.label));
+    b.onclick = () => { hideCtxMenu(); item.fn(); };
+    menu.appendChild(b);
+  }
+  menu.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  const mw = menu.offsetWidth, mh = menu.offsetHeight;
+  menu.style.left = Math.max(8, Math.min(r.right - mw, window.innerWidth - mw - 8)) + "px";
+  menu.style.top = (r.bottom + mh + 8 > window.innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4) + "px";
+  const first = menu.querySelector(".ctxItem");
+  if (first) first.focus();
+}
+document.addEventListener("pointerdown", (e) => {
+  if (!$("ctxMenu").hidden && !$("ctxMenu").contains(e.target)) hideCtxMenu();
+}, true);
+window.addEventListener("resize", hideCtxMenu);
+
+/* ---------- chat management actions ---------- */
+async function patchSession(s, patch) {
+  const res = await apiJson("/v1/sessions/" + encodeURIComponent(s.id), jsonOpts("PATCH", patch));
+  if (res.ok) {
+    Object.assign(s, patch);
+    renderSessions(); renderProjects();
+    return true;
+  }
+  toast(res.status === 404 ? "That isn't available yet" : "Couldn't update the chat");
+  return false;
+}
+function sessionMenu(s, anchor, row) {
+  const items = [
+    { icon: "pencil", label: "Rename", fn: () => renameSession(s, row) },
+    { icon: "pin", label: s.pinned ? "Unpin" : "Pin", fn: () => patchSession(s, { pinned: !s.pinned }) },
+    { icon: "archive", label: s.archived ? "Unarchive" : "Archive", fn: async () => {
+      if (await patchSession(s, { archived: !s.archived })) loadSessions();
+    } },
+    { icon: "download", label: "Export as Markdown", fn: () => exportSession(s, "md") },
+    { icon: "download", label: "Export as JSON", fn: () => exportSession(s, "json") }
+  ];
+  if (navigator.share) {
+    items.push({ icon: "share", label: "Share…", fn: async () => {
+      try {
+        await navigator.share({ title: s.title || s.preview || "blud chat", text: s.preview || "A chat with blud" });
+      } catch { /* user cancelled */ }
+    } });
+  }
+  if (projects.length) {
+    items.push({ sep: true }, { head: "Move to project" });
+    items.push({ icon: "close", label: "No project", fn: () => patchSession(s, { projectId: null }) });
+    for (const p of projects) {
+      items.push({ icon: "folder", label: p.name + (s.projectId === p.id ? " ✓" : ""),
+        fn: () => patchSession(s, { projectId: p.id }) });
+    }
+  }
+  items.push({ sep: true }, { icon: "trash", label: "Delete", danger: true, fn: async () => {
+    if (!(await confirmDialog("Delete this conversation? This cannot be undone.", "Delete"))) return;
+    const res = await apiJson("/v1/sessions/" + encodeURIComponent(s.id), { method: "DELETE" });
+    if (res.ok || res.status === 404) {
+      removeCachedSession(s.id);
+      sessions = sessions.filter((x) => x.id !== s.id);
+      if (s.id === sessionId) newChat();
+      renderSessions(); loadSessions();
+      toast("Chat deleted");
+    } else toast("Couldn't delete the chat");
+  } });
+  showCtxMenu(anchor, items);
+}
+function renameSession(s, row) {
+  const input = document.createElement("input");
+  input.className = "renameInput";
+  input.value = s.title || s.preview || "";
+  input.setAttribute("aria-label", "Chat title");
+  row.replaceChildren(input);
+  input.focus(); input.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return; done = true;
+    const title = input.value.trim();
+    if (save && title && title !== (s.title || "")) await patchSession(s, { title });
+    renderSessions();
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); finish(true); }
+    if (e.key === "Escape") finish(false);
+    e.stopPropagation();
+  });
+  input.addEventListener("blur", () => finish(true));
+}
+async function exportSession(s, format) {
+  try {
+    const r = await api("/v1/sessions/" + encodeURIComponent(s.id) + "/export?format=" + format);
+    if (!r.ok) { unavailable("Export"); return; }
+    const blob = await r.blob();
+    const name = ((s.title || s.preview || "blud-chat").replace(/[^\w\- ]+/g, "").trim().slice(0, 48) || "blud-chat") +
+      "." + (format === "md" ? "md" : "json");
+    triggerDownload(URL.createObjectURL(blob), name, true);
+    toast("Export downloaded");
+  } catch { toast("Export failed"); }
+}
+$("archivedToggle").onclick = () => {
+  archivedView = !archivedView;
+  $("archivedToggle").textContent = archivedView ? "← Chats" : "Archived";
+  $("drawerListLabel").textContent = archivedView ? "Archived" : "Conversations";
+  loadSessions();
+};
+
+/* ---------- drawer library + topbar wiring ---------- */
+$("libArtifacts").onclick = () => { closeDrawer(); showArtifactList(); };
+$("libMemory").onclick = () => { closeDrawer(); openMemoryPanel(); };
+$("libTodos").onclick = () => { closeDrawer(); openPersonalPanel("todos"); };
+$("libGoals").onclick = () => { closeDrawer(); openPersonalPanel("goals"); };
+$("libPeople").onclick = () => { closeDrawer(); openPersonalPanel("people"); };
+$("artifactsBtn").onclick = () => showArtifactList();
+$("searchBtn").onclick = () => openSearch();
+$("voiceBtn").onclick = () => openVoice();
+$("settingsMemoryBtn").onclick = () => openMemoryPanel();
+$("shortcutsBtn").onclick = () => openShortcuts();
+
+/* ---------- follow-up suggestions ---------- */
+function followUpsFor(text, userText) {
+  const both = ((userText || "") + " " + (text || "")).toLowerCase();
+  if (/weather|forecast|rain|temperature/.test(both)) return ["What about tomorrow?", "Do I need an umbrella?", "Plan something for this weather"];
+  if (/news|headline/.test(both)) return ["Tell me more about the top story", "Anything in tech?", "Summarize in 3 bullets"];
+  if (/remind|reminder|todo|schedule/.test(both)) return ["Show my todos", "Remind me again tomorrow", "Plan my week"];
+  if (/image|draw|picture|illustrat/.test(both)) return ["Make another variation", "Try a different style", "Make it more detailed"];
+  if (/code|function|bug|error|script/.test(both)) return ["Explain how it works", "Add error handling", "Write a test for it"];
+  if (/research|source|study|report/.test(both)) return ["What are the key sources?", "Go deeper on one point", "Turn this into a document"];
+  if (/document|spreadsheet|chart|file|created|saved/.test(both)) return ["Make a chart of this", "Export it", "Summarize it"];
+  return ["Tell me more", "Give me an example", "Summarize that"];
+}
+
+/* ---------- slash commands ---------- */
+const SLASH = [
+  { cmd: "/image", icon: "image", hint: "Generate an image", run: () => setInput("Generate an image of ") },
+  { cmd: "/research", icon: "telescope", hint: "Deep research mode", run: () => { researchMode = true; renderComposerBar(); setInput(""); toast("Research mode on"); } },
+  { cmd: "/remind", icon: "bell", hint: "Set a reminder", run: () => setInput("Remind me to ") },
+  { cmd: "/weather", icon: "cloud", hint: "Weather today", run: () => send("What's the weather today? Ask me where I am if you need to.") },
+  { cmd: "/news", icon: "globe", hint: "Top headlines", run: () => send("What are the latest top news headlines?") },
+  { cmd: "/clear", icon: "compose", hint: "Start a new chat", run: () => newChat() }
+];
+let slashSel = 0;
+function slashMatches() {
+  const v = $("q").value;
+  if (!/^\/\w*$/.test(v)) return [];
+  return SLASH.filter((s) => s.cmd.startsWith(v.toLowerCase()));
+}
+function renderSlashMenu() {
+  const menu = $("slashMenu");
+  const matches = slashMatches();
+  if (!matches.length) { menu.hidden = true; menu.replaceChildren(); return; }
+  slashSel = Math.min(slashSel, matches.length - 1);
+  menu.replaceChildren();
+  matches.forEach((s, i) => {
+    const b = el("button", "slashItem" + (i === slashSel ? " sel" : ""));
+    b.type = "button";
+    b.append(iconEl(s.icon), el("span", "sCmd", s.cmd), el("span", "sHint", s.hint));
+    b.onpointerdown = (e) => { e.preventDefault(); runSlash(s); };
+    menu.appendChild(b);
+  });
+  menu.hidden = false;
+}
+function runSlash(s) {
+  $("q").value = "";
+  try { localStorage.removeItem("blud.draft"); } catch {}
+  $("slashMenu").hidden = true;
+  autoGrow();
+  s.run();
+}
+$("q").addEventListener("input", () => { slashSel = 0; renderSlashMenu(); });
+$("q").addEventListener("keydown", (e) => {
+  const matches = slashMatches();
+  if (!matches.length || $("slashMenu").hidden) return;
+  if (e.key === "ArrowDown") { e.preventDefault(); slashSel = (slashSel + 1) % matches.length; renderSlashMenu(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); slashSel = (slashSel - 1 + matches.length) % matches.length; renderSlashMenu(); }
+  else if (e.key === "Tab" || (e.key === "Enter" && $("q").value.trim() !== matches[slashSel].cmd)) {
+    e.preventDefault(); e.stopImmediatePropagation(); runSlash(matches[slashSel]);
+  } else if (e.key === "Escape") { $("slashMenu").hidden = true; }
+}, true);
+
+/* ---------- global search (cmd+K) ---------- */
+let searchSel = 0, searchItems = [], searchTimer = null;
+function openSearch() {
+  $("searchWrap").hidden = false;
+  const input = $("globalSearch");
+  input.value = "";
+  searchItems = sessions.slice(0, 12);
+  searchSel = 0;
+  renderSearchResults("");
+  setTimeout(() => input.focus(), 40);
+}
+function closeSearch() { $("searchWrap").hidden = true; }
+$("searchWrap").addEventListener("click", (e) => { if (e.target === $("searchWrap")) closeSearch(); });
+function renderSearchResults(query) {
+  const box = $("searchResults");
+  box.replaceChildren();
+  if (!searchItems.length) {
+    box.appendChild(el("div", "dim", query ? "No chats match “" + query + "”." : "No conversations yet."));
+    return;
+  }
+  searchItems.forEach((s, i) => {
+    const row = el("button", "searchRow" + (i === searchSel ? " sel" : ""));
+    row.type = "button";
+    row.append(el("span", "srT", (s.pinned ? "📌 " : "") + (s.title || s.preview || "Chat")),
+      el("span", "srM", [s.preview && s.title ? s.preview : "", relativeTime(s.updatedAt)].filter(Boolean).join(" · ")));
+    row.onclick = () => { closeSearch(); openSession(s.id); closeDrawer(); };
+    box.appendChild(row);
+  });
+}
+async function runGlobalSearch(query) {
+  if (!query) { searchItems = sessions.slice(0, 12); searchSel = 0; renderSearchResults(""); return; }
+  const res = await apiJson("/v1/sessions?q=" + encodeURIComponent(query));
+  if (res.ok) {
+    searchItems = (res.body.sessions || res.body.items || []).slice(0, 20);
+  } else {
+    const q = query.toLowerCase();
+    searchItems = sessions.filter((s) => ((s.title || "") + " " + (s.preview || "")).toLowerCase().includes(q)).slice(0, 20);
+  }
+  searchSel = 0;
+  renderSearchResults(query);
+}
+$("globalSearch").addEventListener("input", (e) => {
+  clearTimeout(searchTimer);
+  const q = e.target.value.trim();
+  searchTimer = setTimeout(() => runGlobalSearch(q), 220);
+});
+$("globalSearch").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") { e.preventDefault(); searchSel = Math.min(searchSel + 1, searchItems.length - 1); renderSearchResults($("globalSearch").value.trim()); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); searchSel = Math.max(searchSel - 1, 0); renderSearchResults($("globalSearch").value.trim()); }
+  else if (e.key === "Enter" && searchItems[searchSel]) {
+    e.preventDefault(); closeSearch(); openSession(searchItems[searchSel].id); closeDrawer();
+  }
+});
+
+/* ---------- keyboard shortcuts ---------- */
+function openShortcuts() {
+  openPanel("Keyboard shortcuts", (body) => {
+    const rows = [
+      ["⌘K / Ctrl+K", "Search all chats"],
+      ["⌘⇧O / Ctrl+Shift+O", "New chat"],
+      ["Enter", "Send message"],
+      ["Shift+Enter", "New line"],
+      ["/", "Slash commands"],
+      ["?", "This help"],
+      ["Esc", "Close panel or drawer"]
+    ];
+    for (const [keys, label] of rows) {
+      const row = el("div", "rowkv");
+      const k = el("span", "kbd", keys);
+      row.append(el("span", "", label), k);
+      body.appendChild(row);
+    }
+  });
+}
+document.addEventListener("keydown", (e) => {
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); openSearch(); return; }
+  if (mod && e.shiftKey && e.key.toLowerCase() === "o") { e.preventDefault(); newChat(); closeDrawer(); return; }
+  if (e.key === "Escape") {
+    if (!$("ctxMenu").hidden) { hideCtxMenu(); return; }
+    if (!$("searchWrap").hidden) { closeSearch(); return; }
+    if (!$("panelWrap").hidden) { closePanel(); return; }
+    if (!$("artifactPanel").hidden) { closeArtifactPanel(); return; }
+    if (!$("voiceWrap").hidden) { closeVoice(); return; }
+    return;
+  }
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement && document.activeElement.tagName || "") ||
+    (document.activeElement && document.activeElement.isContentEditable);
+  if (e.key === "?" && !typing && !$("main").hidden) { e.preventDefault(); openShortcuts(); }
+});
+
+/* ---------- voice mode ---------- */
+let voiceActive = false, voiceRec = null, voiceSpeaking = false;
+function voiceStatus(status, text) {
+  $("voiceStatus").textContent = status;
+  if (text !== undefined) $("voiceText").textContent = text;
+  $("voiceOrb").className = "voiceOrb" + (voiceSpeaking ? " speaking" : voiceRec ? " listening" : "");
+}
+function openVoice() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  $("voiceWrap").hidden = false;
+  if (!SR || !("speechSynthesis" in window)) {
+    voiceActive = false;
+    voiceStatus("Voice isn't supported here",
+      "This browser doesn't offer speech recognition. Try Safari or Chrome, or use the microphone in the composer to dictate.");
+    return;
+  }
+  voiceActive = true;
+  voiceStatus("Tap the orb to talk", "");
+  startVoiceListen();
+}
+function closeVoice() {
+  voiceActive = false;
+  stopVoiceListen();
+  stopSpeaking();
+  voiceSpeaking = false;
+  $("voiceWrap").hidden = true;
+}
+$("voiceClose").onclick = closeVoice;
+$("voiceOrb").onclick = () => {
+  if (!voiceActive) { openVoice(); return; }
+  if (voiceSpeaking) { // tap to interrupt: stop talking, start listening
+    stopSpeaking();
+    voiceSpeaking = false;
+    startVoiceListen();
+  } else if (voiceRec) {
+    stopVoiceListen();
+    voiceStatus("Tap the orb to talk");
+  } else if (!busy) {
+    startVoiceListen();
+  }
+};
+function stopVoiceListen() {
+  if (voiceRec) { try { voiceRec.stop(); } catch {} voiceRec = null; }
+}
+function startVoiceListen() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR || !voiceActive || busy) return;
+  stopVoiceListen();
+  const rec = new SR();
+  voiceRec = rec;
+  rec.lang = navigator.language || "en-US";
+  rec.interimResults = true;
+  rec.continuous = false;
+  let finalText = "";
+  rec.onresult = (e) => {
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i += 1) {
+      if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
+      else interim += e.results[i][0].transcript;
+    }
+    voiceStatus("Listening…", (finalText + interim).trim());
+  };
+  rec.onerror = (e) => {
+    voiceRec = null;
+    if (!voiceActive) return;
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      voiceStatus("Microphone blocked", "Allow microphone access in your browser settings, then tap the orb.");
+    } else if (e.error !== "aborted") {
+      voiceStatus("Didn't catch that", "Tap the orb to try again.");
+    }
+  };
+  rec.onend = () => {
+    const wasRec = voiceRec === rec;
+    if (wasRec) voiceRec = null;
+    const text = finalText.trim();
+    if (voiceActive && text) {
+      voiceStatus("Thinking…", text);
+      send(text, { voice: true });
+    } else if (voiceActive && !busy && !voiceSpeaking) {
+      voiceStatus("Tap the orb to talk");
+    }
+  };
+  try { rec.start(); voiceStatus("Listening…", ""); }
+  catch { voiceRec = null; voiceStatus("Tap the orb to talk"); }
+}
+function speakReply(text) {
+  if (!voiceActive) return;
+  const plain = String(text)
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/```[\s\S]*?```/g, " code block omitted. ")
+    .replace(/[#>*_`~|]/g, "")
+    .replace(/\s+/g, " ").trim();
+  if (!plain) { startVoiceListen(); return; }
+  voiceSpeaking = true;
+  voiceStatus("Speaking… tap to interrupt", plain.slice(0, 600));
+  const chunks = plain.match(/[^.!?]+[.!?]+\s*|[^.!?]+$/g) || [plain];
+  chunks.forEach((chunk, i) => {
+    const u = new SpeechSynthesisUtterance(chunk.trim().slice(0, 300));
+    if (i === chunks.length - 1) {
+      u.onend = u.onerror = () => {
+        if (!voiceSpeaking) return;
+        voiceSpeaking = false;
+        if (voiceActive) startVoiceListen();
+      };
+    }
+    speechSynthesis.speak(u);
+  });
+}
+
+/* ---------- onboarding ---------- */
+const ONBOARD_STEPS = [
+  { title: "Meet blud", text: "Your personal AI assistant. Chat naturally — blud can search the web, check weather and news, set reminders, write, code, and remember what matters to you." },
+  { title: "Attach, research, create", text: "Tap + to attach photos and files, turn on Research for deep, sourced answers, or use slash commands like /image and /remind. Documents and apps blud makes open in the artifacts panel." },
+  { title: "Make it yours", text: "Organize chats into projects with their own instructions, add custom instructions and a persona in Settings, and try voice mode with the waveform button. Press ? anytime for shortcuts." }
+];
+let onboardStep = 0;
+function maybeOnboard() {
+  try { if (localStorage.getItem("blud.onboarded") === "1") return; } catch { return; }
+  onboardStep = 0;
+  renderOnboard();
+  $("onboardWrap").hidden = false;
+}
+function renderOnboard() {
+  const step = ONBOARD_STEPS[onboardStep];
+  $("onboardTitle").textContent = step.title;
+  $("onboardText").textContent = step.text;
+  [...$("onboardDots").children].forEach((d, i) => d.className = i === onboardStep ? "on" : "");
+  $("onboardNext").querySelector("span").textContent = onboardStep === ONBOARD_STEPS.length - 1 ? "Start chatting" : "Next";
+}
+function endOnboard() {
+  $("onboardWrap").hidden = true;
+  try { localStorage.setItem("blud.onboarded", "1"); } catch {}
+  $("q").focus();
+}
+$("onboardNext").onclick = () => {
+  if (onboardStep >= ONBOARD_STEPS.length - 1) endOnboard();
+  else { onboardStep += 1; renderOnboard(); }
+};
+$("onboardSkip").onclick = endOnboard;
+
+/* ---------- offline banner + queued sends ---------- */
+function syncOnline() {
+  const online = navigator.onLine;
+  $("offlineBanner").hidden = online;
+  $("statusDot").className = "statusDot " + (online ? "on" : "off");
+  $("statusDot").title = online ? "Connected" : "Offline";
+  if (online && sendQueue.length && !busy) {
+    const next = sendQueue.shift();
+    toast("Back online — sending queued message");
+    send(next.text, { ...next.opts, existingTurn: next.turn, fromQueue: true });
+  }
+}
+window.addEventListener("online", syncOnline);
+window.addEventListener("offline", syncOnline);
+
+    $("chatSearch").addEventListener("input", (e) => {
+      sessionQuery = e.target.value.trim().toLowerCase();
+      renderSessions();
+      clearTimeout(sessionSearchTimer);
+      sessionSearchTimer = setTimeout(loadSessions, 280);
+    });
     $("drawerNewChat").onclick = () => { newChat(); closeDrawer(); };
     let touchX = null;
     $("drawer").addEventListener("touchstart", (e) => { touchX = e.touches[0].clientX; }, { passive: true });

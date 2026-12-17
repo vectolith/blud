@@ -1,9 +1,17 @@
 import { newId, nowIso } from "../ids.js";
-import { numberArg, stringArg, ToolError, type ToolContext, type ToolRegistry } from "../tools.js";
+import {
+  numberArg,
+  stringArg,
+  ToolError,
+  type ToolContext,
+  type ToolRegistry
+} from "../tools.js";
+import type { Store } from "../store.js";
 
-const MEMORIES = "memories";
+export const MEMORIES_TABLE = "memories";
+const MEMORIES = MEMORIES_TABLE;
 
-interface MemoryRecord {
+export interface MemoryRecord {
   id: string;
   /** Owning account. Absent on operator/legacy memories (operator scope). */
   accountId?: string;
@@ -14,7 +22,7 @@ interface MemoryRecord {
   createdAt: string;
 }
 
-interface MemoryResult {
+export interface MemoryResult {
   id: string;
   text: string;
   tags: string[];
@@ -52,7 +60,16 @@ function tokens(value: string): Set<string> {
   return new Set(meaningful.length > 0 ? meaningful : all);
 }
 
-function searchMemories(memories: MemoryRecord[], query: string, limit: number): MemoryResult[] {
+/**
+ * Keyword-overlap memory search (meaningful-token intersection, newest
+ * first on ties). Shared by the memory_search tool and the agent's
+ * per-turn auto-injection, so both rank identically.
+ */
+export function searchMemories(
+  memories: MemoryRecord[],
+  query: string,
+  limit: number
+): MemoryResult[] {
   const queryTokens = tokens(query);
   if (queryTokens.size === 0) return [];
 
@@ -145,4 +162,25 @@ export function registerMemoryTools(registry: ToolRegistry): void {
       return searchMemories(scoped, query, limit);
     }
   });
+}
+
+/**
+ * Memories relevant to `query` for one owner scope, for system-prompt
+ * auto-injection. Tenancy: exact accountId match — an account only ever
+ * sees its own memories, operator scope (undefined) only unscoped ones,
+ * channel scopes ("channel:...") only theirs. Only positive keyword
+ * overlap returns anything; an unrelated turn injects nothing.
+ */
+export async function relevantMemories(
+  store: Store,
+  accountId: string | undefined,
+  query: string,
+  limit = 5
+): Promise<MemoryResult[]> {
+  if (!query.trim()) return [];
+  const memories = await store.list<MemoryRecord>(MEMORIES);
+  const scoped = memories.filter(
+    (memory) => (memory.accountId ?? undefined) === (accountId ?? undefined)
+  );
+  return searchMemories(scoped, query, Math.min(Math.max(Math.trunc(limit), 1), 20));
 }

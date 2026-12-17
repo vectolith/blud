@@ -29,6 +29,7 @@ import { registerWebTools } from "@blud/core/tools/web.js";
 import { registerPersonalTools } from "@blud/core/tools/personal.js";
 import { registerMediaTools } from "@blud/core/tools/media.js";
 import { registerAppTools } from "@blud/core/tools/apps.js";
+import { registerDataTools } from "@blud/core/tools/data.js";
 import { registerToolSearchTool } from "@blud/core/tools.js";
 import { Connections } from "./connections.js";
 import { Accounts } from "./accounts.js";
@@ -40,6 +41,8 @@ import {
   senderAllowed
 } from "./channel-trust.js";
 import { createRuntimeServer, runCronJob, JOBS, type CronJobDeps, type JobRecord } from "./server.js";
+import { notifyAccount, pushSubject } from "./push.js";
+import { heartbeatMinutes, runHeartbeat } from "./heartbeat.js";
 import { DedupeStore } from "./dedupe.js";
 import { RateLimiter, TurnGate, envLimit } from "./rate-limit.js";
 import { countedRun, createMetricsCounters } from "./metrics.js";
@@ -190,6 +193,7 @@ async function main(): Promise<void> {
   registerPersonalTools(tools);
   registerMediaTools(tools);
   registerAppTools(tools);
+  registerDataTools(tools);
   registerToolSearchTool(tools);
 
   const scheduler = new Scheduler({
@@ -252,6 +256,7 @@ async function main(): Promise<void> {
           config.model.chain.map((entry) => ({
             label: entry.model,
             tokensPerMinute: entry.tokensPerMinute,
+            ...(entry.vision !== undefined ? { vision: entry.vision } : {}),
             provider: new OpenAICompatibleModel({
               baseUrl: entry.baseUrl,
               apiKey: entry.apiKey,
@@ -323,12 +328,20 @@ async function main(): Promise<void> {
     log,
     counters,
     connectionTokenForAccount: (accountId) => async (provider) => connections.token(accountId, provider),
-    // Proactive delivery: cron/reminder results are emailed to the job
-    // owner via the configured SMTP (Brevo free tier in production), so
-    // scheduled work reaches the user instead of sitting in a transcript
-    // nobody opens. No SMTP configured or operator job: no-op.
+    // Proactive delivery: cron/reminder results go to the job owner by
+    // web push (their subscribed devices) and email via the configured
+    // SMTP (Brevo free tier in production), so scheduled work reaches
+    // the user instead of sitting in a transcript nobody opens. The
+    // channels are independent: push works with no SMTP configured,
+    // email with no push subscription. Operator jobs: no-op.
     deliverResult: async (job, resultText) => {
-      if (!job.accountId || !config.mail.host || !config.mail.from) return;
+      if (!job.accountId) return;
+      await notifyAccount(
+        { store, subject: pushSubject(config.env, config.mail.from), log },
+        job.accountId,
+        { title: "blud: " + job.name, body: resultText.slice(0, 240), url: "/", tag: job.id }
+      );
+      if (!config.mail.host || !config.mail.from) return;
       const owner = jobOwnerAccounts.details(job.accountId);
       if (!owner?.email) return;
       await sendMail(
@@ -782,6 +795,49 @@ async function main(): Promise<void> {
   scheduler.start();
   backup.start();
 
+  // Proactive heartbeat (BLUD_HEARTBEAT_MINUTES, default off; 360 =
+  // every 6h is the suggested production value — set it in the host
+  // env, e.g. render.yaml). Checks due todos/tracking/goals and
+  // notifies owners once per item by push + email; silence when
+  // nothing is due. Honest limit: in-process timer, so on a sleeping
+  // free host it only runs while the process is awake.
+  const heartbeatEvery = heartbeatMinutes(config.env);
+  let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+  if (heartbeatEvery > 0) {
+    const beat = (): void => {
+      void runHeartbeat({
+        store,
+        log,
+        notify: async (accountId, title, body) => {
+          await notifyAccount(
+            { store, subject: pushSubject(config.env, config.mail.from), log },
+            accountId,
+            { title, body, url: "/", tag: "heartbeat" }
+          );
+          if (!accountId || !config.mail.host || !config.mail.from) return;
+          const owner = jobOwnerAccounts.details(accountId);
+          if (!owner?.email) return;
+          await sendMail(
+            {
+              host: config.mail.host,
+              port: config.mail.port,
+              user: config.mail.user,
+              pass: config.mail.pass,
+              from: config.mail.from
+            },
+            { to: owner.email, subject: title, text: body + "\n\n— blud check-in" }
+          );
+        }
+      }).catch((error: unknown) => log("heartbeat failed: " + String(error)));
+    };
+    // First pass shortly after boot (catches overdue items after a
+    // redeploy; dedupe state prevents repeats), then on the interval.
+    setTimeout(beat, 60_000).unref?.();
+    heartbeatTimer = setInterval(beat, heartbeatEvery * 60_000);
+    heartbeatTimer.unref?.();
+    log("heartbeat every " + heartbeatEvery + "m (push + email, deduped per item)");
+  }
+
   // Socket mode: no inbound HTTP at all, so it rides the same agent loop
   // here rather than through /v1/webhooks. Started in the background
   // after listen; preflight failure is logged, and the transport's own
@@ -889,6 +945,7 @@ async function main(): Promise<void> {
     log("shutting down on " + signal);
     log("model usage: " + JSON.stringify(meter.summary()));
     if (pumpTimer) clearInterval(pumpTimer);
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
     socketTransport?.close();
     scheduler.stop();
     for (const timer of reminderTimers.values()) clearTimeout(timer);

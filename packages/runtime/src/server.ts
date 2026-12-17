@@ -1,10 +1,11 @@
 import { timingSafeEqual } from "node:crypto";
 import { createReadStream, existsSync, statSync } from "node:fs";
-import { realpath, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { PathGuardError, resolveWithinReal } from "@blud/computer/fs.js";
-import type { Agent, AgentEvent, SessionRecord } from "@blud/core/agent.js";
+import type { Agent, AgentEvent, AgentRunOptions, SessionRecord } from "@blud/core/agent.js";
+import type { Attachment } from "@blud/core/model.js";
 import type { Config } from "@blud/core/config.js";
 import type { Entity, Store } from "@blud/core/store.js";
 import type { ToolRegistry } from "@blud/core/tools.js";
@@ -44,6 +45,34 @@ import { countedRun, createMetricsCounters, type MetricsCounters } from "./metri
 import { SUPABASE_URL_DEFAULT, verifySupabaseToken } from "./supabase.js";
 import { sendMail } from "./smtp.js";
 import { appendShare, deleteSharesForAccount } from "./sharing.js";
+import {
+  PUSH_SUBSCRIPTIONS_TABLE,
+  ensureVapidKeys,
+  notifyAccount,
+  pushSubject,
+  subscriptionId,
+  subscriptionProblem,
+  type PushSubscriptionRecord
+} from "./push.js";
+import {
+  EXTRACTED_TEXT_CAP,
+  HEARTBEAT_TABLE,
+  PROJECTS_TABLE,
+  SESSION_META_TABLE,
+  SETTINGS_TABLE,
+  UPLOADS_TABLE,
+  UPLOAD_LIMITS,
+  classifyUpload,
+  extractPdfText,
+  sanitizeUploadName,
+  scanArtifacts,
+  sessionExportMarkdown,
+  verifyUploadBytes,
+  type ProjectRecord,
+  type SessionMetaRecord,
+  type SettingsRecord,
+  type UploadRecord
+} from "./user-data.js";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
@@ -61,7 +90,27 @@ export interface JobRecord {
 
 export const JOBS = "jobs";
 
-const EXPORT_TABLES = ["sessions", "session_state", "memories", JOBS, "channels"] as const;
+// Operator export/delete-all tables. push_vapid is deliberately absent
+// from the export (it holds the VAPID private key); delete-all drops
+// it separately below.
+const EXPORT_TABLES = [
+  "sessions",
+  "session_state",
+  "memories",
+  JOBS,
+  "channels",
+  UPLOADS_TABLE,
+  PROJECTS_TABLE,
+  SETTINGS_TABLE,
+  SESSION_META_TABLE,
+  PUSH_SUBSCRIPTIONS_TABLE,
+  HEARTBEAT_TABLE,
+  "todos",
+  "goals",
+  "tracking",
+  "people",
+  "notes"
+] as const;
 const DELETE_ALL_CONFIRMATION = "DELETE ALL DATA";
 
 export interface ServerDeps {
@@ -244,13 +293,13 @@ function tooMany(res: ServerResponse, retryAfterMs: number, error: string): void
   json(res, 429, { error }, { "retry-after": String(Math.max(1, Math.ceil(retryAfterMs / 1000))) });
 }
 
-async function readBody(req: IncomingMessage): Promise<string> {
+async function readBody(req: IncomingMessage, maxBytes: number = MAX_BODY_BYTES): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     const buffer = chunk as Buffer;
     size += buffer.length;
-    if (size > MAX_BODY_BYTES) throw new Error("request body too large");
+    if (size > maxBytes) throw new Error("request body too large");
     chunks.push(buffer);
   }
   return Buffer.concat(chunks).toString("utf8");
@@ -292,7 +341,36 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     agent,
     log: deps.log,
     counters,
-    connectionTokenForAccount: (accountId) => async (provider) => connections.token(accountId, provider)
+    connectionTokenForAccount: (accountId) => async (provider) => connections.token(accountId, provider),
+    // Jobs created through this API deliver like main.ts-scheduled ones:
+    // web push to the owner's subscriptions plus email when SMTP is
+    // configured. Each channel is independent; one failing never
+    // blocks the other (runCronJob logs a delivery throw).
+    deliverResult: async (job, resultText) => {
+      if (!job.accountId) return;
+      await notifyAccount(
+        { store, subject: pushSubject(config.env, config.mail.from), log: deps.log },
+        job.accountId,
+        { title: "blud: " + job.name, body: resultText.slice(0, 240), url: "/", tag: job.id }
+      );
+      if (!config.mail.host || !config.mail.from) return;
+      const owner = accounts.details(job.accountId);
+      if (!owner?.email) return;
+      await sendMail(
+        {
+          host: config.mail.host,
+          port: config.mail.port,
+          user: config.mail.user,
+          pass: config.mail.pass,
+          from: config.mail.from
+        },
+        {
+          to: owner.email,
+          subject: "blud: " + job.name,
+          text: resultText + "\n\n— scheduled task \"" + job.name + "\" run by blud."
+        }
+      );
+    }
   };
   const githubClientId = (config.env.GITHUB_CLIENT_ID ?? "").trim();
   const githubScope = (config.env.GITHUB_OAUTH_SCOPE ?? "").trim() || GITHUB_DEFAULT_SCOPE;
@@ -580,6 +658,118 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     const account = accounts.authenticate(bearer(req));
     if (!account || !session.accountId || session.accountId !== account.id) return {};
     return { connectionToken: async (provider: string) => connections.token(account.id, provider) };
+  };
+
+  /* ---- console user-data helpers (uploads/projects/settings/...) ---- */
+
+  // Scope of a principal for user-data collections, mirroring the
+  // memory/personal tenancy rule: an account's id, or undefined for
+  // the operator scope. Rows match only on exact scope equality, so
+  // the operator's UI panels show operator-scope data, never an
+  // account's (operator powers stay on the operator-only routes).
+  const scopeOf = (who: Principal): string | undefined =>
+    who.kind === "account" ? who.account.id : undefined;
+  const inScope = (who: Principal, record: { accountId?: string }): boolean =>
+    (record.accountId ?? undefined) === scopeOf(who);
+  const ownerField = (who: Principal): { accountId?: string } => {
+    const scope = scopeOf(who);
+    return scope ? { accountId: scope } : {};
+  };
+  const scopedList = async <T extends { id: string; accountId?: string }>(
+    who: Principal,
+    table: string
+  ): Promise<T[]> => (await store.list<T>(table)).filter((row) => inScope(who, row));
+  const scopedGet = async <T extends { id: string; accountId?: string }>(
+    who: Principal,
+    table: string,
+    id: string
+  ): Promise<T | undefined> => {
+    const row = await store.get<T>(table, id);
+    return row && inScope(who, row) ? row : undefined;
+  };
+
+  const sessionMeta = async (sessionId: string): Promise<SessionMetaRecord | undefined> =>
+    store.get<SessionMetaRecord>(SESSION_META_TABLE, sessionId);
+  const allSessionMeta = async (): Promise<Map<string, SessionMetaRecord>> =>
+    new Map((await store.list<SessionMetaRecord>(SESSION_META_TABLE)).map((row) => [row.id, row]));
+
+  const settingsFor = async (who: Principal): Promise<SettingsRecord> => {
+    const id = scopeOf(who) ?? "operator";
+    const stored = await store.get<SettingsRecord>(SETTINGS_TABLE, id);
+    if (stored && inScope(who, stored)) return stored;
+    return { id, ...ownerField(who), customInstructions: "", updatedAt: nowIso() };
+  };
+  const settingsView = (settings: SettingsRecord) => ({
+    customInstructions: settings.customInstructions,
+    persona: settings.persona ?? null,
+    showTools: settings.showTools ?? true
+  });
+
+  /**
+   * Agent.run options (core AgentRunOptions: attachments, mode,
+   * customInstructions, projectInstructions). ChatAttachment adds the
+   * PDF extraction flag; core's Attachment kind has no "pdf", so PDFs
+   * ride as kind "file" with their extracted text (or none, honestly
+   * flagged extracted:false).
+   */
+  interface ChatAttachment extends Attachment {
+    extracted?: boolean;
+  }
+  type ExtendedRunOptions = AgentRunOptions & { attachments?: ChatAttachment[] };
+
+  const ATTACHMENT_TEXT_CAP = 60_000;
+  /** Resolve upload ids in the caller's scope to agent attachments. */
+  const resolveAttachments = async (
+    who: Principal,
+    ids: string[]
+  ): Promise<ChatAttachment[] | null> => {
+    const attachments: ChatAttachment[] = [];
+    for (const id of ids) {
+      const upload = await scopedGet<UploadRecord>(who, UPLOADS_TABLE, id);
+      if (!upload) return null;
+      const attachment: ChatAttachment = {
+        id: upload.id,
+        name: upload.name,
+        mime: upload.mime,
+        kind: upload.kind === "pdf" ? "file" : upload.kind
+      };
+      if (upload.kind === "image") {
+        const bytes = await readFile(join(agent.workspaceDirFor(scopeOf(who)), upload.path)).catch(
+          () => undefined
+        );
+        if (!bytes) return null;
+        attachment.dataUrl = "data:" + upload.mime + ";base64," + bytes.toString("base64");
+      } else if (upload.text !== undefined) {
+        attachment.text =
+          upload.text.length > ATTACHMENT_TEXT_CAP
+            ? upload.text.slice(0, ATTACHMENT_TEXT_CAP) + "\n[truncated]"
+            : upload.text;
+        if (upload.kind === "pdf") attachment.extracted = upload.extracted ?? true;
+      } else if (upload.kind === "pdf") {
+        // Honest: stored, downloadable, but no text could be extracted.
+        attachment.extracted = false;
+      }
+      attachments.push(attachment);
+    }
+    return attachments;
+  };
+
+  /** Custom + project instructions for a turn, from the caller's scope. */
+  const instructionsFor = async (
+    who: Principal,
+    projectId: string | undefined
+  ): Promise<{ customInstructions?: string; projectInstructions?: string }> => {
+    const settings = await settingsFor(who);
+    const out: { customInstructions?: string; projectInstructions?: string } = {};
+    const custom = [settings.customInstructions.trim(), settings.persona?.trim() ?? ""]
+      .filter(Boolean)
+      .join("\n\n");
+    if (custom) out.customInstructions = custom;
+    if (projectId) {
+      const project = await scopedGet<ProjectRecord>(who, PROJECTS_TABLE, projectId);
+      if (project?.instructions.trim()) out.projectInstructions = project.instructions;
+    }
+    return out;
   };
 
   /**
@@ -1239,22 +1429,42 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             }
             const details = accounts.details(account.id);
             const owned = (rows: { accountId?: string }[]) => rows.filter((row) => row.accountId === account.id);
-            const [allSessions, allMemories, allJobs] = await Promise.all([
-              store.list<SessionRecord & { id: string }>("sessions"),
-              store.list<{ id: string; accountId?: string }>("memories"),
-              store.list<JobRecord>(JOBS)
-            ]);
+            const [allSessions, allMemories, allJobs, allProjects, allUploads, allMeta] =
+              await Promise.all([
+                store.list<SessionRecord & { id: string }>("sessions"),
+                store.list<{ id: string; accountId?: string }>("memories"),
+                store.list<JobRecord>(JOBS),
+                store.list<ProjectRecord>(PROJECTS_TABLE),
+                store.list<UploadRecord>(UPLOADS_TABLE),
+                store.list<SessionMetaRecord>(SESSION_META_TABLE)
+              ]);
+            const ownSettings = await store.get<SettingsRecord>(SETTINGS_TABLE, account.id);
             json(res, 200, {
               schemaVersion: 1,
               exportedAt: nowIso(),
               account: details
                 ? { id: details.id, email: details.email, hasPassword: details.hasPassword, googleLinked: details.googleLinked }
                 : { id: account.id, email: account.email },
-              settings: { sharing: accounts.sharingEnabled(account.id) },
+              settings: {
+                sharing: accounts.sharingEnabled(account.id),
+                ...(ownSettings
+                  ? {
+                      customInstructions: ownSettings.customInstructions,
+                      persona: ownSettings.persona ?? null,
+                      showTools: ownSettings.showTools ?? true
+                    }
+                  : {})
+              },
               connections: connections.status(account.id),
               sessions: owned(allSessions),
+              sessionMeta: owned(allMeta),
               memories: owned(allMemories),
               jobs: owned(allJobs),
+              projects: owned(allProjects),
+              // Upload metadata only; the files themselves are workspace
+              // files, excluded like the rest (see note below). The
+              // extracted text is included so the export stays useful.
+              uploads: owned(allUploads),
               note: "Server-side data only. Phone-app transcripts live on the phone and are exported by the app itself; workspace files and connection tokens are not included."
             });
             return;
@@ -1334,6 +1544,27 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               scheduler.unschedule(job.id);
               await store.remove(JOBS, job.id);
             }
+            // Console user-data: uploads metadata (files go with the
+            // workspace below), projects, settings, session meta, push
+            // subscriptions, heartbeat state, personal records.
+            for (const table of [
+              UPLOADS_TABLE,
+              PROJECTS_TABLE,
+              SESSION_META_TABLE,
+              PUSH_SUBSCRIPTIONS_TABLE,
+              "todos",
+              "goals",
+              "tracking",
+              "people",
+              "notes"
+            ]) {
+              const rows = (await store.list<{ id: string; accountId?: string }>(table)).filter(
+                (row) => row.accountId === account.id
+              );
+              for (const row of rows) await store.remove(table, row.id);
+            }
+            await store.remove(SETTINGS_TABLE, account.id);
+            await store.remove(HEARTBEAT_TABLE, account.id);
             connections.clear(account.id);
             const deletedShares = deleteSharesForAccount(config.dataDir, account.id);
             await rm(agent.workspaceDirFor(account.id), { recursive: true, force: true }).catch((error) =>
@@ -1592,17 +1823,54 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       /* ---- sessions */
 
       if (path === "/v1/sessions" && method === "GET") {
+        // ?q= full-text search over own sessions (title + message
+        // bodies); ?archived=1 lists archived only, ?archived=all
+        // lists everything, default hides archived. ?limit= ≤ 200.
+        const query = (url.searchParams.get("q") ?? "").trim().toLocaleLowerCase();
+        const archivedParam = url.searchParams.get("archived");
+        const limit = Math.min(
+          200,
+          Math.max(1, Math.trunc(Number(url.searchParams.get("limit"))) || 50)
+        );
+        const meta = await allSessionMeta();
         const sessions = (await agent.listSessions())
           .filter((session) => sessionVisible(who, session) && session.messages.length > 0)
-          .slice(0, 50)
+          .filter((session) => {
+            const archived = meta.get(session.id)?.archived ?? false;
+            if (archivedParam === "1") return archived;
+            if (archivedParam === "all") return true;
+            return !archived;
+          })
+          .filter((session) => {
+            if (!query) return true;
+            const title = meta.get(session.id)?.title ?? "";
+            return (
+              title.toLocaleLowerCase().includes(query) ||
+              session.messages.some((message) =>
+                message.content.toLocaleLowerCase().includes(query)
+              )
+            );
+          })
+          // Pinned first; listSessions order (updatedAt desc) otherwise.
+          .sort(
+            (a, b) =>
+              Number(meta.get(b.id)?.pinned ?? false) - Number(meta.get(a.id)?.pinned ?? false)
+          )
+          .slice(0, limit)
           .map((session) => {
             const firstUser = session.messages.find((message) => message.role === "user");
             const preview = firstUser
               ? firstUser.content.replace(/\s+/g, " ").trim().slice(0, 80)
               : "";
+            const row = meta.get(session.id);
             return {
               id: session.id,
               channel: session.channel,
+              title: row?.title ?? preview,
+              pinned: row?.pinned ?? false,
+              archived: row?.archived ?? false,
+              projectId: row?.projectId ?? null,
+              createdAt: session.createdAt,
               updatedAt: session.updatedAt,
               messages: session.messages.length,
               preview
@@ -1636,7 +1904,18 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           json(res, 404, { error: "unknown session" });
           return;
         }
-        json(res, 200, { session });
+        const row = await sessionMeta(session.id);
+        // Messages pass through as stored (createdAt included when
+        // core records it); meta fields ride alongside.
+        json(res, 200, {
+          session: {
+            ...session,
+            title: row?.title ?? null,
+            pinned: row?.pinned ?? false,
+            archived: row?.archived ?? false,
+            projectId: row?.projectId ?? null
+          }
+        });
         return;
       }
 
@@ -1648,6 +1927,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           return;
         }
         await store.remove("sessions", sessionId);
+        await store.remove(SESSION_META_TABLE, sessionId);
         const state = await store.list<{ id: string; sessionId?: string }>("session_state");
         for (const row of state) {
           if (row.sessionId === sessionId || row.id.startsWith(sessionId + ":")) await store.remove("session_state", row.id);
@@ -1657,6 +1937,270 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         idempotencyPurgeSessions(new Set([sessionId]));
         await idempotencyWriter.flush();
         json(res, 200, { removed: true, sessionId });
+        return;
+      }
+
+      /* ---- chat management: title/pin/archive/project, export, rerun ---- */
+
+      if (sessionMatch && method === "PATCH") {
+        const sessionId = sessionMatch[1] as string;
+        const session = await agent.getSession(sessionId);
+        if (!session || !sessionVisible(who, session)) {
+          json(res, 404, { error: "unknown session" });
+          return;
+        }
+        let body: { title?: unknown; pinned?: unknown; archived?: unknown; projectId?: unknown };
+        try {
+          body = JSON.parse(await readBody(req)) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        const row: SessionMetaRecord = (await sessionMeta(sessionId)) ?? {
+          id: sessionId,
+          ...ownerField(who),
+          updatedAt: nowIso()
+        };
+        if (body.title !== undefined) {
+          if (body.title !== null && typeof body.title !== "string") {
+            json(res, 400, { error: "title must be a string" });
+            return;
+          }
+          const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : "";
+          if (title) row.title = title;
+          else delete row.title;
+        }
+        if (body.pinned !== undefined) {
+          if (typeof body.pinned !== "boolean") {
+            json(res, 400, { error: "pinned must be a boolean" });
+            return;
+          }
+          row.pinned = body.pinned;
+        }
+        if (body.archived !== undefined) {
+          if (typeof body.archived !== "boolean") {
+            json(res, 400, { error: "archived must be a boolean" });
+            return;
+          }
+          row.archived = body.archived;
+        }
+        if (body.projectId !== undefined) {
+          if (body.projectId === null || body.projectId === "") {
+            delete row.projectId;
+          } else if (typeof body.projectId === "string") {
+            const project = await scopedGet<ProjectRecord>(who, PROJECTS_TABLE, body.projectId);
+            if (!project) {
+              json(res, 404, { error: "unknown project" });
+              return;
+            }
+            row.projectId = project.id;
+          } else {
+            json(res, 400, { error: "projectId must be a string or null" });
+            return;
+          }
+        }
+        row.updatedAt = nowIso();
+        await store.put(SESSION_META_TABLE, row);
+        json(res, 200, {
+          session: {
+            id: sessionId,
+            title: row.title ?? null,
+            pinned: row.pinned ?? false,
+            archived: row.archived ?? false,
+            projectId: row.projectId ?? null,
+            updatedAt: session.updatedAt
+          }
+        });
+        return;
+      }
+
+      const sessionExportMatch = /^\/v1\/sessions\/([A-Za-z0-9_-]+)\/export$/.exec(path);
+      if (sessionExportMatch && method === "GET") {
+        const session = await agent.getSession(sessionExportMatch[1] as string);
+        if (!session || !sessionVisible(who, session)) {
+          json(res, 404, { error: "unknown session" });
+          return;
+        }
+        const format = url.searchParams.get("format") ?? "md";
+        if (format !== "md" && format !== "json") {
+          json(res, 400, { error: "format must be md or json" });
+          return;
+        }
+        const row = await sessionMeta(session.id);
+        const filename =
+          (row?.title ?? "blud-conversation").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").slice(0, 80) ||
+          "blud-conversation";
+        if (format === "json") {
+          const payload = JSON.stringify(
+            {
+              id: session.id,
+              title: row?.title ?? null,
+              channel: session.channel,
+              projectId: row?.projectId ?? null,
+              createdAt: session.createdAt,
+              updatedAt: session.updatedAt,
+              messages: session.messages
+            },
+            null,
+            2
+          );
+          res.writeHead(200, {
+            "content-type": "application/json; charset=utf-8",
+            "content-disposition": 'attachment; filename="' + filename + '.json"',
+            "cache-control": "no-store"
+          });
+          res.end(payload);
+          return;
+        }
+        res.writeHead(200, {
+          "content-type": "text/markdown; charset=utf-8",
+          "content-disposition": 'attachment; filename="' + filename + '.md"',
+          "cache-control": "no-store"
+        });
+        res.end(
+          sessionExportMarkdown({
+            id: session.id,
+            ...(row?.title ? { title: row.title } : {}),
+            createdAt: session.createdAt,
+            updatedAt: session.updatedAt,
+            messages: session.messages
+          })
+        );
+        return;
+      }
+
+      // Regenerate / edit-and-rerun: truncate the stored transcript at
+      // a user message, then run that (or the edited) text as a fresh
+      // turn, SSE when asked. Note: truncation happens outside the
+      // agent's per-session turn lock (no core API for it), so a turn
+      // already running on this session can interleave — the console
+      // only offers these when idle. Attachments stored on the
+      // original user message ride along on the rerun.
+      const rerunTurn = async (
+        session: SessionRecord,
+        truncateAt: number,
+        text: string,
+        attachments?: Attachment[]
+      ): Promise<void> => {
+        const turn = acquireTurn(req, res, who.kind === "account" ? who.account.id : "operator");
+        if (!turn) return;
+        session.messages = session.messages.slice(0, truncateAt);
+        session.updatedAt = nowIso();
+        await store.put("sessions", session);
+        const row = await sessionMeta(session.id);
+        const options: ExtendedRunOptions = {
+          ...runOptionsFor(req, session),
+          signal: turn.signal,
+          ...(attachments && attachments.length > 0 ? { attachments } : {}),
+          ...(await instructionsFor(who, row?.projectId))
+        };
+        if ((req.headers.accept ?? "").includes("text/event-stream")) {
+          res.writeHead(200, {
+            "content-type": "text/event-stream; charset=utf-8",
+            "cache-control": "no-cache, no-transform",
+            connection: "keep-alive",
+            "x-accel-buffering": "no"
+          });
+          res.write(":open\n\n");
+          const startedAt = Date.now();
+          const heartbeat = setInterval(() => {
+            if (!res.writableEnded) res.write(":ping\n\n");
+          }, 5000);
+          try {
+            await runTurn(
+              session.id,
+              text,
+              (event) => {
+                if (res.writableEnded) return;
+                res.write("event: " + event.type + "\n");
+                res.write("data: " + JSON.stringify(event) + "\n\n");
+              },
+              options as Parameters<Agent["run"]>[3]
+            );
+            if (!res.writableEnded) {
+              res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
+            }
+          } catch (error) {
+            if (!res.writableEnded) {
+              res.write("event: error\ndata: " + JSON.stringify({ error: String(error) }) + "\n\n");
+            }
+          } finally {
+            clearInterval(heartbeat);
+            turn.release();
+          }
+          res.end();
+          return;
+        }
+        try {
+          const events = await runTurn(
+            session.id,
+            text,
+            () => undefined,
+            options as Parameters<Agent["run"]>[3]
+          );
+          json(res, 200, { sessionId: session.id, events });
+        } finally {
+          turn.release();
+        }
+      };
+
+      const sessionRegenMatch = /^\/v1\/sessions\/([A-Za-z0-9_-]+)\/regenerate$/.exec(path);
+      if (sessionRegenMatch && method === "POST") {
+        const session = await agent.getSession(sessionRegenMatch[1] as string);
+        if (!session || !sessionVisible(who, session)) {
+          json(res, 404, { error: "unknown session" });
+          return;
+        }
+        let lastUser = -1;
+        for (let i = session.messages.length - 1; i >= 0; i -= 1) {
+          if (session.messages[i]?.role === "user") {
+            lastUser = i;
+            break;
+          }
+        }
+        if (lastUser === -1) {
+          json(res, 400, { error: "nothing to regenerate" });
+          return;
+        }
+        await rerunTurn(
+          session,
+          lastUser,
+          session.messages[lastUser]?.content ?? "",
+          session.messages[lastUser]?.attachments
+        );
+        return;
+      }
+
+      const sessionEditMatch = /^\/v1\/sessions\/([A-Za-z0-9_-]+)\/edit$/.exec(path);
+      if (sessionEditMatch && method === "POST") {
+        const session = await agent.getSession(sessionEditMatch[1] as string);
+        if (!session || !sessionVisible(who, session)) {
+          json(res, 404, { error: "unknown session" });
+          return;
+        }
+        let body: { messageIndex?: unknown; text?: unknown };
+        try {
+          body = JSON.parse(await readBody(req)) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        const index = body.messageIndex;
+        if (
+          typeof index !== "number" ||
+          !Number.isInteger(index) ||
+          index < 0 ||
+          index >= session.messages.length ||
+          session.messages[index]?.role !== "user"
+        ) {
+          json(res, 400, { error: "messageIndex must point at a user message" });
+          return;
+        }
+        if (typeof body.text !== "string" || body.text.trim().length === 0) {
+          json(res, 400, { error: "text is required" });
+          return;
+        }
+        await rerunTurn(session, index, body.text, session.messages[index]?.attachments);
         return;
       }
 
@@ -1736,6 +2280,532 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         return;
       }
 
+      /* ---- uploads (files in the caller's workspace uploads/) ---- */
+
+      const uploadView = (upload: UploadRecord) => ({
+        id: upload.id,
+        name: upload.name,
+        mime: upload.mime,
+        size: upload.size,
+        kind: upload.kind,
+        createdAt: upload.createdAt,
+        path: upload.path,
+        ...(upload.kind === "pdf" ? { extracted: upload.extracted ?? false } : {})
+      });
+
+      if (path === "/v1/uploads" && method === "POST") {
+        let body: { name?: unknown; mime?: unknown; dataBase64?: unknown };
+        try {
+          // 4MB file ≈ 5.6MB base64 + JSON overhead.
+          body = JSON.parse(await readBody(req, 8 * 1024 * 1024)) as typeof body;
+        } catch (error) {
+          const tooLarge = error instanceof Error && error.message === "request body too large";
+          json(res, tooLarge ? 413 : 400, { error: tooLarge ? "upload too large" : "invalid JSON body" });
+          return;
+        }
+        if (typeof body.name !== "string" || typeof body.dataBase64 !== "string") {
+          json(res, 400, { error: "name and dataBase64 are required" });
+          return;
+        }
+        const mime = typeof body.mime === "string" ? body.mime : "";
+        const classified = classifyUpload(body.name, mime);
+        if (!classified) {
+          json(res, 415, {
+            error: "unsupported file type — images (png/jpeg/webp/gif), pdf, and text/code files only"
+          });
+          return;
+        }
+        if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body.dataBase64.replace(/\s/g, ""))) {
+          json(res, 400, { error: "dataBase64 is not valid base64" });
+          return;
+        }
+        const bytes = Buffer.from(body.dataBase64, "base64");
+        if (bytes.length === 0) {
+          json(res, 400, { error: "file is empty" });
+          return;
+        }
+        if (bytes.length > classified.limit) {
+          json(res, 413, {
+            error:
+              classified.kind + " uploads are limited to " +
+              Math.round(classified.limit / (1024 * 1024)) + "MB"
+          });
+          return;
+        }
+        if (!verifyUploadBytes(classified.kind, classified.mime, bytes)) {
+          json(res, 415, { error: "file contents do not match its type" });
+          return;
+        }
+        const existing = await scopedList<UploadRecord>(who, UPLOADS_TABLE);
+        const totalBytes = existing.reduce((sum, row) => sum + row.size, 0);
+        if (existing.length >= UPLOAD_LIMITS.maxFiles || totalBytes + bytes.length > UPLOAD_LIMITS.maxTotalBytes) {
+          json(res, 413, { error: "upload storage limit reached — delete some uploads first" });
+          return;
+        }
+        const id = newId("up");
+        const name = sanitizeUploadName(body.name, extname(body.name).toLocaleLowerCase() || ".bin");
+        const storedName = id + "-" + name;
+        const workspace = agent.workspaceDirFor(scopeOf(who));
+        await mkdir(join(workspace, "uploads"), { recursive: true });
+        await writeFile(join(workspace, "uploads", storedName), bytes);
+        const record: UploadRecord = {
+          id,
+          ...ownerField(who),
+          name,
+          mime: classified.mime,
+          size: bytes.length,
+          kind: classified.kind,
+          path: "uploads/" + storedName,
+          createdAt: nowIso()
+        };
+        if (classified.kind === "text") {
+          record.text = bytes.toString("utf8").slice(0, EXTRACTED_TEXT_CAP);
+        } else if (classified.kind === "pdf") {
+          const extracted = extractPdfText(bytes);
+          record.extracted = extracted.length >= 20;
+          if (record.extracted) record.text = extracted;
+        }
+        await store.put(UPLOADS_TABLE, record);
+        json(res, 201, { upload: uploadView(record) });
+        return;
+      }
+
+      if (path === "/v1/uploads" && method === "GET") {
+        const uploads = (await scopedList<UploadRecord>(who, UPLOADS_TABLE))
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .map(uploadView);
+        json(res, 200, { uploads });
+        return;
+      }
+
+      const uploadMatch = /^\/v1\/uploads\/([A-Za-z0-9_-]+)$/.exec(path);
+      if (uploadMatch && method === "DELETE") {
+        const upload = await scopedGet<UploadRecord>(who, UPLOADS_TABLE, uploadMatch[1] as string);
+        if (!upload) {
+          json(res, 404, { error: "unknown upload" });
+          return;
+        }
+        await rm(join(agent.workspaceDirFor(scopeOf(who)), upload.path), { force: true }).catch(
+          () => undefined
+        );
+        await store.remove(UPLOADS_TABLE, upload.id);
+        json(res, 200, { removed: true, id: upload.id });
+        return;
+      }
+
+      /* ---- projects ---- */
+
+      const projectView = (project: ProjectRecord) => ({
+        id: project.id,
+        name: project.name,
+        instructions: project.instructions,
+        createdAt: project.createdAt,
+        updatedAt: project.updatedAt
+      });
+      const projectInput = (
+        body: { name?: unknown; instructions?: unknown },
+        partial: boolean
+      ): { name?: string; instructions?: string } | string => {
+        const out: { name?: string; instructions?: string } = {};
+        if (body.name !== undefined || !partial) {
+          if (typeof body.name !== "string" || body.name.trim().length === 0) {
+            return "name is required";
+          }
+          out.name = body.name.trim().slice(0, 120);
+        }
+        if (body.instructions !== undefined) {
+          if (typeof body.instructions !== "string") return "instructions must be a string";
+          out.instructions = body.instructions.slice(0, 8000);
+        } else if (!partial) out.instructions = "";
+        return out;
+      };
+
+      if (path === "/v1/projects" && method === "GET") {
+        const projects = (await scopedList<ProjectRecord>(who, PROJECTS_TABLE))
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+          .map(projectView);
+        json(res, 200, { projects });
+        return;
+      }
+
+      if (path === "/v1/projects" && method === "POST") {
+        let body: { name?: unknown; instructions?: unknown };
+        try {
+          body = JSON.parse(await readBody(req)) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        const input = projectInput(body, false);
+        if (typeof input === "string") {
+          json(res, 400, { error: input });
+          return;
+        }
+        const project: ProjectRecord = {
+          id: newId("proj"),
+          ...ownerField(who),
+          name: input.name as string,
+          instructions: input.instructions ?? "",
+          createdAt: nowIso(),
+          updatedAt: nowIso()
+        };
+        await store.put(PROJECTS_TABLE, project);
+        json(res, 201, { project: projectView(project) });
+        return;
+      }
+
+      const projectMatch = /^\/v1\/projects\/([A-Za-z0-9_-]+)$/.exec(path);
+      if (projectMatch && method === "GET") {
+        const project = await scopedGet<ProjectRecord>(who, PROJECTS_TABLE, projectMatch[1] as string);
+        if (!project) {
+          json(res, 404, { error: "unknown project" });
+          return;
+        }
+        json(res, 200, { project: projectView(project) });
+        return;
+      }
+      if (projectMatch && method === "PATCH") {
+        const project = await scopedGet<ProjectRecord>(who, PROJECTS_TABLE, projectMatch[1] as string);
+        if (!project) {
+          json(res, 404, { error: "unknown project" });
+          return;
+        }
+        let body: { name?: unknown; instructions?: unknown };
+        try {
+          body = JSON.parse(await readBody(req)) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        const input = projectInput(body, true);
+        if (typeof input === "string") {
+          json(res, 400, { error: input });
+          return;
+        }
+        if (input.name !== undefined) project.name = input.name;
+        if (input.instructions !== undefined) project.instructions = input.instructions;
+        project.updatedAt = nowIso();
+        await store.put(PROJECTS_TABLE, project);
+        json(res, 200, { project: projectView(project) });
+        return;
+      }
+      if (projectMatch && method === "DELETE") {
+        const project = await scopedGet<ProjectRecord>(who, PROJECTS_TABLE, projectMatch[1] as string);
+        if (!project) {
+          json(res, 404, { error: "unknown project" });
+          return;
+        }
+        await store.remove(PROJECTS_TABLE, project.id);
+        // Unassign its sessions (the chats themselves survive).
+        let unassigned = 0;
+        for (const row of await scopedList<SessionMetaRecord>(who, SESSION_META_TABLE)) {
+          if (row.projectId === project.id) {
+            delete row.projectId;
+            row.updatedAt = nowIso();
+            await store.put(SESSION_META_TABLE, row);
+            unassigned += 1;
+          }
+        }
+        json(res, 200, { removed: true, id: project.id, unassigned });
+        return;
+      }
+
+      /* ---- account settings (custom instructions / persona / tools) ---- */
+
+      if (path === "/v1/account/settings" && method === "GET") {
+        json(res, 200, { settings: settingsView(await settingsFor(who)) });
+        return;
+      }
+      if (path === "/v1/account/settings" && method === "PUT") {
+        let body: { customInstructions?: unknown; persona?: unknown; showTools?: unknown };
+        try {
+          body = JSON.parse(await readBody(req)) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        const settings = await settingsFor(who);
+        if (body.customInstructions !== undefined) {
+          if (typeof body.customInstructions !== "string") {
+            json(res, 400, { error: "customInstructions must be a string" });
+            return;
+          }
+          settings.customInstructions = body.customInstructions.slice(0, 8000);
+        }
+        if (body.persona !== undefined) {
+          if (body.persona !== null && typeof body.persona !== "string") {
+            json(res, 400, { error: "persona must be a string or null" });
+            return;
+          }
+          const persona = typeof body.persona === "string" ? body.persona.trim().slice(0, 2000) : "";
+          if (persona) settings.persona = persona;
+          else delete settings.persona;
+        }
+        if (body.showTools !== undefined) {
+          if (typeof body.showTools !== "boolean") {
+            json(res, 400, { error: "showTools must be a boolean" });
+            return;
+          }
+          settings.showTools = body.showTools;
+        }
+        settings.updatedAt = nowIso();
+        await store.put(SETTINGS_TABLE, settings);
+        json(res, 200, { settings: settingsView(settings) });
+        return;
+      }
+
+      /* ---- memory + personal panels (core tool collections) ---- */
+
+      interface MemoryRow {
+        id: string;
+        accountId?: string;
+        text: string;
+        tags?: string[];
+        source?: string;
+        createdAt: string;
+        updatedAt?: string;
+      }
+      const memoryView = (row: MemoryRow) => ({
+        id: row.id,
+        text: row.text,
+        tags: row.tags ?? [],
+        source: row.source ?? "",
+        createdAt: row.createdAt,
+        ...(row.updatedAt ? { updatedAt: row.updatedAt } : {})
+      });
+
+      if (path === "/v1/memory" && method === "GET") {
+        const memories = (await scopedList<MemoryRow>(who, "memories"))
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .slice(0, 500)
+          .map(memoryView);
+        json(res, 200, { memories });
+        return;
+      }
+      const memoryMatch = /^\/v1\/memory\/([A-Za-z0-9_-]+)$/.exec(path);
+      if (memoryMatch && method === "PUT") {
+        const row = await scopedGet<MemoryRow>(who, "memories", memoryMatch[1] as string);
+        if (!row) {
+          json(res, 404, { error: "unknown memory" });
+          return;
+        }
+        let body: { text?: unknown };
+        try {
+          body = JSON.parse(await readBody(req)) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        if (typeof body.text !== "string" || body.text.trim().length === 0) {
+          json(res, 400, { error: "text is required" });
+          return;
+        }
+        row.text = body.text.trim().slice(0, 4000);
+        row.updatedAt = nowIso();
+        await store.put("memories", row);
+        json(res, 200, { memory: memoryView(row) });
+        return;
+      }
+      if (memoryMatch && method === "DELETE") {
+        const row = await scopedGet<MemoryRow>(who, "memories", memoryMatch[1] as string);
+        if (!row) {
+          json(res, 404, { error: "unknown memory" });
+          return;
+        }
+        await store.remove("memories", row.id);
+        json(res, 200, { removed: true, id: row.id });
+        return;
+      }
+
+      const personalMatch = /^\/v1\/personal\/(todos|goals|people)$/.exec(path);
+      if (personalMatch && method === "GET") {
+        const table = personalMatch[1] as string;
+        const rows = (await scopedList<Record<string, unknown> & { id: string; accountId?: string }>(
+          who,
+          table
+        )).map(({ accountId: _accountId, ...rest }) => rest);
+        if (table === "todos") {
+          rows.sort((a, b) => {
+            const open = Number(a.status !== "open") - Number(b.status !== "open");
+            if (open !== 0) return open;
+            return String(a.due ?? "9999").localeCompare(String(b.due ?? "9999"));
+          });
+        } else if (table === "people") {
+          rows.sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? "")));
+        } else {
+          rows.sort((a, b) => String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")));
+        }
+        json(res, 200, { [table]: rows.slice(0, 500) });
+        return;
+      }
+
+      /* ---- artifacts (workspace documents/apps/charts) ---- */
+
+      if (path === "/v1/artifacts" && method === "GET") {
+        // sessionId is accepted and validated, but artifacts have no
+        // per-session index (the media/app tools write plain files),
+        // so the list is the caller's whole workspace either way.
+        const sessionId = url.searchParams.get("sessionId");
+        if (sessionId) {
+          const session = await agent.getSession(sessionId);
+          if (!session || !sessionVisible(who, session)) {
+            json(res, 404, { error: "unknown session" });
+            return;
+          }
+        }
+        const artifacts = await scanArtifacts(agent.workspaceDirFor(scopeOf(who)));
+        json(res, 200, { artifacts });
+        return;
+      }
+
+      if (path === "/v1/artifacts/content" && method === "GET") {
+        const requested = url.searchParams.get("path") ?? "";
+        if (!/^(documents|apps|charts)\//.test(requested)) {
+          json(res, 404, { error: "unknown artifact" });
+          return;
+        }
+        const root = agent.workspaceDirFor(scopeOf(who));
+        let target: string;
+        try {
+          target = await resolveWithinReal(root, requested);
+        } catch (error) {
+          if (error instanceof PathGuardError) {
+            json(res, 404, { error: "unknown artifact" });
+            return;
+          }
+          throw error;
+        }
+        if (who.kind === "operator") {
+          const [realRoot, realTarget] = await Promise.all([
+            realpath(root).catch(() => resolve(root)),
+            realpath(target).catch(() => target)
+          ]);
+          const rel = relative(realRoot, realTarget);
+          if (rel === "accounts" || rel.startsWith("accounts" + sep)) {
+            json(res, 404, { error: "unknown artifact" });
+            return;
+          }
+        }
+        const info = await stat(target).catch(() => undefined);
+        if (!info?.isFile()) {
+          json(res, 404, { error: "unknown artifact" });
+          return;
+        }
+        const TEXT_ARTIFACT_EXT = new Set([
+          ".md", ".txt", ".html", ".htm", ".css", ".js", ".mjs", ".json",
+          ".csv", ".svg", ".xml", ".ts", ".py"
+        ]);
+        if (!TEXT_ARTIFACT_EXT.has(extname(target).toLocaleLowerCase())) {
+          json(res, 415, { error: "artifact is not previewable text — use the download route" });
+          return;
+        }
+        const CONTENT_CAP = 512 * 1024;
+        const bytes = await readFile(target);
+        const truncated = bytes.length > CONTENT_CAP;
+        json(res, 200, {
+          path: requested,
+          content: bytes.subarray(0, CONTENT_CAP).toString("utf8"),
+          truncated
+        });
+        return;
+      }
+
+      /* ---- usage (own counts; process model totals, no model names) ---- */
+
+      if (path === "/v1/account/usage" && method === "GET") {
+        const [sessions, uploads] = await Promise.all([
+          agent.listSessions(),
+          scopedList<UploadRecord>(who, UPLOADS_TABLE)
+        ]);
+        const own =
+          who.kind === "account"
+            ? sessions.filter((session) => session.accountId === who.account.id)
+            : sessions.filter((session) => !session.accountId);
+        // Model totals come from the health deps (process-wide meter);
+        // only the numeric fields are surfaced — never model names or
+        // the chain status that rides along in health().
+        let modelUsage: Record<string, number> | null = null;
+        try {
+          const health = deps.health?.() as { modelUsage?: Record<string, unknown> } | undefined;
+          const raw = health?.modelUsage;
+          if (raw && typeof raw === "object") {
+            modelUsage = {};
+            for (const key of ["calls", "inputTokens", "outputTokens", "cachedTokens", "dollars"]) {
+              if (typeof raw[key] === "number") modelUsage[key] = raw[key] as number;
+            }
+          }
+        } catch {
+          modelUsage = null;
+        }
+        json(res, 200, {
+          sessions: own.length,
+          messages: own.reduce((sum, session) => sum + session.messages.length, 0),
+          uploads: uploads.length,
+          uploadsBytes: uploads.reduce((sum, upload) => sum + upload.size, 0),
+          modelUsage,
+          modelUsageScope: modelUsage ? "process" : null
+        });
+        return;
+      }
+
+      /* ---- web push subscriptions ---- */
+
+      if (path === "/v1/push/key" && method === "GET") {
+        const vapid = await ensureVapidKeys(store);
+        json(res, 200, { publicKey: vapid.publicKey });
+        return;
+      }
+      if (path === "/v1/push/subscribe" && method === "POST") {
+        let body: { endpoint?: unknown; keys?: unknown };
+        try {
+          body = JSON.parse(await readBody(req)) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        const problem = subscriptionProblem(body.endpoint, body.keys);
+        if (problem) {
+          json(res, 400, { error: problem });
+          return;
+        }
+        const endpoint = body.endpoint as string;
+        const keys = body.keys as { p256dh: string; auth: string };
+        const record: PushSubscriptionRecord = {
+          id: subscriptionId(scopeOf(who), endpoint),
+          ...ownerField(who),
+          endpoint,
+          keys: { p256dh: keys.p256dh, auth: keys.auth },
+          createdAt: nowIso()
+        };
+        await store.put(PUSH_SUBSCRIPTIONS_TABLE, record);
+        json(res, 201, { subscribed: true, id: record.id });
+        return;
+      }
+      if (path === "/v1/push/subscribe" && method === "DELETE") {
+        let endpoint = url.searchParams.get("endpoint") ?? "";
+        if (!endpoint) {
+          try {
+            const body = JSON.parse(await readBody(req)) as { endpoint?: unknown };
+            if (typeof body.endpoint === "string") endpoint = body.endpoint;
+          } catch {
+            /* no body: handled below */
+          }
+        }
+        if (!endpoint) {
+          json(res, 400, { error: "endpoint is required" });
+          return;
+        }
+        const id = subscriptionId(scopeOf(who), endpoint);
+        const existing = await scopedGet<PushSubscriptionRecord>(who, PUSH_SUBSCRIPTIONS_TABLE, id);
+        if (!existing) {
+          json(res, 404, { error: "unknown subscription" });
+          return;
+        }
+        await store.remove(PUSH_SUBSCRIPTIONS_TABLE, id);
+        json(res, 200, { removed: true });
+        return;
+      }
+
       /* ---- operator data export and deletion */
 
       if (path === "/v1/data/export" && method === "GET") {
@@ -1773,6 +2843,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         await flushState();
         for (const table of EXPORT_TABLES) await store.drop(table);
         await store.drop(RUNTIME_STATE_TABLE);
+        // VAPID private key: excluded from export, erased here. Existing
+        // push subscriptions were dropped above and would be invalid
+        // against a fresh keypair anyway.
+        await store.drop("push_vapid");
         // Physically erase: checkpoint + VACUUM (SQLite) / compaction
         // (file) so deleted bytes do not linger in freelist/WAL pages.
         await store.vacuum?.().catch((error) => deps.log("vacuum after delete-all failed: " + String(error)));
@@ -1948,29 +3022,106 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         return;
       }
 
-      /* ---- one-shot chat over the API channel */
+      /* ---- one-shot chat over the API channel ---- */
+      // Body: { text, sessionId?, skills?, attachmentIds?, mode?,
+      // projectId? }. Attachments resolve in the caller's scope only
+      // (unknown/other-account ids 404); custom + project instructions
+      // and mode ride to the agent as extended run options.
 
       if (path === "/v1/chat" && method === "POST") {
-        const body = JSON.parse(await readBody(req)) as { text?: string; sessionId?: string; skills?: string[] };
+        let body: {
+          text?: unknown;
+          sessionId?: unknown;
+          skills?: unknown;
+          attachmentIds?: unknown;
+          mode?: unknown;
+          projectId?: unknown;
+        };
+        try {
+          body = JSON.parse(await readBody(req)) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
         if (typeof body.text !== "string") {
           json(res, 400, { error: "text is required" });
           return;
         }
-        const turn = acquireTurn(req, res, who.kind === "account" ? who.account.id : "operator");
-        if (!turn) return;
-        const session = body.sessionId
-          ? await agent.getSession(body.sessionId)
-          : await agent.createSession(
-              "api",
-              undefined,
-              body.skills ?? [],
-              who.kind === "account" ? who.account.id : undefined
-            );
+        const text = body.text;
+        if (body.mode !== undefined && body.mode !== "chat" && body.mode !== "research") {
+          json(res, 400, { error: "mode must be chat or research" });
+          return;
+        }
+        const mode = body.mode as "chat" | "research" | undefined;
+        if (
+          body.attachmentIds !== undefined &&
+          (!Array.isArray(body.attachmentIds) ||
+            body.attachmentIds.length > 10 ||
+            body.attachmentIds.some((id) => typeof id !== "string"))
+        ) {
+          json(res, 400, { error: "attachmentIds must be an array of at most 10 upload ids" });
+          return;
+        }
+        const attachmentIds = (body.attachmentIds ?? []) as string[];
+        if (body.projectId !== undefined && body.projectId !== null && typeof body.projectId !== "string") {
+          json(res, 400, { error: "projectId must be a string" });
+          return;
+        }
+        const skills = Array.isArray(body.skills)
+          ? body.skills.filter((skill): skill is string => typeof skill === "string")
+          : [];
+        const session =
+          typeof body.sessionId === "string" && body.sessionId
+            ? await agent.getSession(body.sessionId)
+            : await agent.createSession(
+                "api",
+                undefined,
+                skills,
+                who.kind === "account" ? who.account.id : undefined
+              );
         if (!session || !sessionVisible(who, session)) {
-          turn.release();
           json(res, 404, { error: "unknown session" });
           return;
         }
+        // Project: an explicit projectId assigns the session to it;
+        // otherwise the session's stored project supplies instructions.
+        let projectId: string | undefined;
+        if (typeof body.projectId === "string" && body.projectId) {
+          const project = await scopedGet<ProjectRecord>(who, PROJECTS_TABLE, body.projectId);
+          if (!project) {
+            json(res, 404, { error: "unknown project" });
+            return;
+          }
+          projectId = project.id;
+          const row: SessionMetaRecord = (await sessionMeta(session.id)) ?? {
+            id: session.id,
+            ...ownerField(who),
+            updatedAt: nowIso()
+          };
+          if (row.projectId !== projectId) {
+            row.projectId = projectId;
+            row.updatedAt = nowIso();
+            await store.put(SESSION_META_TABLE, row);
+          }
+        } else {
+          projectId = (await sessionMeta(session.id))?.projectId;
+        }
+        const attachments =
+          attachmentIds.length > 0 ? await resolveAttachments(who, attachmentIds) : undefined;
+        if (attachmentIds.length > 0 && !attachments) {
+          json(res, 404, { error: "unknown attachment" });
+          return;
+        }
+        const turn = acquireTurn(req, res, who.kind === "account" ? who.account.id : "operator");
+        if (!turn) return;
+        const options: ExtendedRunOptions = {
+          ...runOptionsFor(req, session),
+          signal: turn.signal,
+          ...(attachments ? { attachments } : {}),
+          ...(mode ? { mode } : {}),
+          ...(await instructionsFor(who, projectId))
+        };
+        const runOptions = options as Parameters<Agent["run"]>[3];
         if ((req.headers.accept ?? "").includes("text/event-stream")) {
           res.writeHead(200, {
             "content-type": "text/event-stream; charset=utf-8",
@@ -1979,21 +3130,28 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             "x-accel-buffering": "no"
           });
           res.write(":open\n\n");
-              const startedAt = Date.now();
-              const heartbeat = setInterval(() => {
-                if (!res.writableEnded) res.write(":ping\n\n");
-              }, 5000);
-              let reply = "";
-              try {
-                await runTurn(session.id, body.text, (event) => {
-                  if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
-                  if (res.writableEnded) return;
-                  res.write("event: " + event.type + "\n");
-                  res.write("data: " + JSON.stringify(event) + "\n\n");
-                }, { ...runOptionsFor(req, session), signal: turn.signal });
-                shareTurn(req, body.text, reply);
-                if (!res.writableEnded) res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
-              } catch (error) {
+          const startedAt = Date.now();
+          const heartbeat = setInterval(() => {
+            if (!res.writableEnded) res.write(":ping\n\n");
+          }, 5000);
+          let reply = "";
+          try {
+            await runTurn(
+              session.id,
+              text,
+              (event) => {
+                if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
+                if (res.writableEnded) return;
+                res.write("event: " + event.type + "\n");
+                res.write("data: " + JSON.stringify(event) + "\n\n");
+              },
+              runOptions
+            );
+            shareTurn(req, text, reply);
+            if (!res.writableEnded) {
+              res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
+            }
+          } catch (error) {
             if (!res.writableEnded) {
               res.write("event: error\ndata: " + JSON.stringify({ error: String(error) }) + "\n\n");
             }
@@ -2006,13 +3164,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
 
         try {
-          const events: AgentEvent[] = await runTurn(session.id, body.text, () => undefined, {
-            ...runOptionsFor(req, session),
-            signal: turn.signal
-          });
+          const events: AgentEvent[] = await runTurn(session.id, text, () => undefined, runOptions);
           const replies = events.filter((event): event is Extract<AgentEvent, { type: "message" }> => event.type === "message");
           const last = [...replies].reverse().find((event) => event.message.role === "assistant");
-          shareTurn(req, body.text, last ? last.message.content : "");
+          shareTurn(req, text, last ? last.message.content : "");
           json(res, 200, {
             sessionId: session.id,
             reply: last ? last.message.content : "",

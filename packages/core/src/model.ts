@@ -6,12 +6,171 @@ export interface ToolCall {
   arguments: string;
 }
 
+/**
+ * A file the user attached to a message.
+ *
+ * - kind "image": `dataUrl` is a `data:image/...;base64,...` URI, sent to
+ *   vision-capable models as an OpenAI-compat `image_url` content part.
+ *   The console should downscale before upload; core still bounds size.
+ * - kind "text": `text` is the extracted/decoded file content, inlined
+ *   into the prompt (bounded) under a filename header.
+ * - kind "file": metadata only (binary the model cannot read directly);
+ *   `text` may carry an extracted preview when the uploader produced one.
+ */
+export interface Attachment {
+  id: string;
+  name: string;
+  mime: string;
+  kind: "image" | "text" | "file";
+  dataUrl?: string;
+  text?: string;
+}
+
 export interface ChatMessage {
   role: Role;
   content: string;
+  /** Stable id (newId("msg")); absent on legacy messages. Edit/regenerate key off it. */
+  id?: string;
+  /** ISO timestamp the message was recorded; absent on legacy messages. */
+  createdAt?: string;
+  attachments?: Attachment[];
   toolCalls?: ToolCall[];
   toolCallId?: string;
   name?: string;
+}
+
+/** Attachment bounds, enforced on input and re-checked on stored history. */
+export const MAX_ATTACHMENTS_PER_MESSAGE = 8;
+/** ~2.2MB of image bytes once base64-decoded; consoles should send far less. */
+export const MAX_IMAGE_DATA_URL_CHARS = 3_000_000;
+/** Stored extracted text per attachment (inlining is bounded tighter). */
+export const MAX_ATTACHMENT_TEXT_CHARS = 100_000;
+/** Text inlined into one prompt: per attachment, then across the message. */
+export const INLINE_TEXT_PER_ATTACHMENT_CHARS = 8_000;
+export const INLINE_TEXT_TOTAL_CHARS = 16_000;
+/**
+ * Fixed token estimate per image for budget fitting. Vision models bill
+ * by resolution, not base64 length; a downscaled (~1024px) image lands
+ * near this on Qwen/Gemini-class models. Deliberately not derived from
+ * dataUrl length, which would overcount by orders of magnitude.
+ */
+export const IMAGE_TOKEN_ESTIMATE = 1024;
+
+const IMAGE_DATA_URL = /^data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+$/i;
+
+/**
+ * Validate + normalize attachments arriving from a caller (runtime/console).
+ * Throws a plain Error with a user-safe message on anything unusable, so a
+ * bad upload fails the send honestly instead of poisoning stored history.
+ */
+export function validateAttachments(raw: Attachment[] | undefined): Attachment[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new Error("attachments must be an array");
+  if (raw.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+    throw new Error("at most " + MAX_ATTACHMENTS_PER_MESSAGE + " attachments per message");
+  }
+  return raw.map((attachment, index) => {
+    const a = attachment as Partial<Attachment> | null;
+    if (!a || typeof a !== "object") throw new Error("attachment " + index + " is not an object");
+    const kind = a.kind;
+    if (kind !== "image" && kind !== "text" && kind !== "file") {
+      throw new Error("attachment " + index + " kind must be image, text or file");
+    }
+    const name = typeof a.name === "string" && a.name.trim() ? a.name.trim().slice(0, 200) : "attachment";
+    const mime = typeof a.mime === "string" && a.mime.trim() ? a.mime.trim().slice(0, 128) : "application/octet-stream";
+    const out: Attachment = {
+      id: typeof a.id === "string" && a.id.trim() ? a.id.trim().slice(0, 128) : "att_" + index,
+      name,
+      mime,
+      kind
+    };
+    if (kind === "image") {
+      if (typeof a.dataUrl !== "string" || !IMAGE_DATA_URL.test(a.dataUrl)) {
+        throw new Error("image attachment " + name + " needs a data:image/...;base64 dataUrl");
+      }
+      if (a.dataUrl.length > MAX_IMAGE_DATA_URL_CHARS) {
+        throw new Error(
+          "image attachment " + name + " is too large (" + a.dataUrl.length +
+            " chars, max " + MAX_IMAGE_DATA_URL_CHARS + "); downscale it before sending"
+        );
+      }
+      out.dataUrl = a.dataUrl;
+    }
+    if (a.text !== undefined) {
+      if (typeof a.text !== "string") throw new Error("attachment " + name + " text must be a string");
+      out.text = a.text.slice(0, MAX_ATTACHMENT_TEXT_CHARS);
+    }
+    if (kind === "text" && !out.text) {
+      throw new Error("text attachment " + name + " has no text content");
+    }
+    return out;
+  });
+}
+
+/**
+ * Non-throwing variant for stored history: drop whatever no longer
+ * validates (oversized/corrupt rows from older builds) instead of
+ * wedging the session. Image attachments whose dataUrl was stripped by
+ * stored-history pruning survive as metadata so the UI can still show
+ * that an image was there.
+ */
+export function sanitizeAttachments(raw: unknown): Attachment[] {
+  if (!Array.isArray(raw)) return [];
+  const out: Attachment[] = [];
+  for (const item of raw.slice(0, MAX_ATTACHMENTS_PER_MESSAGE)) {
+    const a = item as Partial<Attachment> | null;
+    if (!a || typeof a !== "object") continue;
+    if (a.kind !== "image" && a.kind !== "text" && a.kind !== "file") continue;
+    const attachment: Attachment = {
+      id: typeof a.id === "string" && a.id ? a.id : "att_" + out.length,
+      name: typeof a.name === "string" && a.name ? a.name.slice(0, 200) : "attachment",
+      mime: typeof a.mime === "string" && a.mime ? a.mime.slice(0, 128) : "application/octet-stream",
+      kind: a.kind
+    };
+    if (
+      a.kind === "image" &&
+      typeof a.dataUrl === "string" &&
+      a.dataUrl.length <= MAX_IMAGE_DATA_URL_CHARS &&
+      IMAGE_DATA_URL.test(a.dataUrl)
+    ) {
+      attachment.dataUrl = a.dataUrl;
+    }
+    if (typeof a.text === "string" && a.text) {
+      attachment.text = a.text.slice(0, MAX_ATTACHMENT_TEXT_CHARS);
+    }
+    out.push(attachment);
+  }
+  return out;
+}
+
+/** True when any message carries an image the model would actually see. */
+export function messagesNeedVision(messages: ChatMessage[]): boolean {
+  return messages.some((message) =>
+    (message.attachments ?? []).some((a) => a.kind === "image" && a.dataUrl)
+  );
+}
+
+/**
+ * Copy of the messages with image payloads removed (metadata kept, a
+ * note appended), for sending to a text-only model: the turn still
+ * runs and the model knows an image existed but was not visible to it,
+ * instead of the provider 400ing on image_url parts.
+ */
+export function stripImageAttachments(messages: ChatMessage[]): ChatMessage[] {
+  return messages.map((message) => {
+    const attachments = message.attachments ?? [];
+    if (!attachments.some((a) => a.kind === "image" && a.dataUrl)) return message;
+    const names = attachments.filter((a) => a.kind === "image" && a.dataUrl).map((a) => a.name);
+    return {
+      ...message,
+      content:
+        message.content +
+        "\n[Attached image(s) not visible to this model: " + names.join(", ") + "]",
+      attachments: attachments.map((a) =>
+        a.kind === "image" ? { id: a.id, name: a.name, mime: a.mime, kind: a.kind } : a
+      )
+    };
+  });
 }
 
 export interface ToolSpec {
@@ -330,6 +489,35 @@ export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
+/** Estimated tokens for one message, attachments included (never base64 length). */
+export function estimateMessageTokens(message: ChatMessage): number {
+  let tokens = estimateTokens(message.content ?? "") + 4;
+  for (const call of message.toolCalls ?? []) {
+    tokens += estimateTokens(call.name + call.arguments) + 4;
+  }
+  let inlineBudget = INLINE_TEXT_TOTAL_CHARS;
+  for (const attachment of message.attachments ?? []) {
+    if (attachment.kind === "image" && attachment.dataUrl) {
+      tokens += IMAGE_TOKEN_ESTIMATE;
+    } else if (attachment.text) {
+      const inlined = Math.min(attachment.text.length, INLINE_TEXT_PER_ATTACHMENT_CHARS, inlineBudget);
+      inlineBudget -= inlined;
+      tokens += estimateTokens("x".repeat(Math.max(0, inlined))) + 8;
+    } else {
+      tokens += 8; // filename/mime note only
+    }
+  }
+  return tokens;
+}
+
+/** Estimated input tokens for a whole request, schemas included. */
+export function estimateRequestTokens(messages: ChatMessage[], tools: ToolSpec[] = []): number {
+  return (
+    messages.reduce((sum, message) => sum + estimateMessageTokens(message), 0) +
+    estimateTokens(JSON.stringify(tools))
+  );
+}
+
 export interface PriceBook {
   /** US dollars per million input tokens. */
   inputPerMillion: number;
@@ -425,12 +613,56 @@ export class ScriptedModel implements ModelProvider {
   }
 }
 
+type WireContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
 interface WireMessage {
   role: string;
-  content: string | null;
+  content: string | WireContentPart[] | null;
   tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[];
   tool_call_id?: string;
   name?: string;
+}
+
+/**
+ * The text a model sees for a message: content plus text/file
+ * attachments inlined under a filename header, bounded per attachment
+ * and in total so one huge upload cannot blow the context budget.
+ * Images are not text; they ride as image_url parts (see toWire).
+ */
+export function messageTextForModel(message: ChatMessage): string {
+  const attachments = message.attachments ?? [];
+  if (attachments.length === 0) return message.content;
+  const parts = [message.content];
+  let inlineBudget = INLINE_TEXT_TOTAL_CHARS;
+  for (const attachment of attachments) {
+    if (attachment.kind === "image") {
+      if (!attachment.dataUrl) {
+        parts.push("[Attached image: " + attachment.name + " (image data no longer stored)]");
+      }
+      continue;
+    }
+    if (attachment.text) {
+      const allowed = Math.max(0, Math.min(INLINE_TEXT_PER_ATTACHMENT_CHARS, inlineBudget));
+      inlineBudget -= Math.min(attachment.text.length, allowed);
+      const shown = attachment.text.slice(0, allowed);
+      const truncated =
+        attachment.text.length > shown.length
+          ? "\n[truncated: showing " + shown.length + " of " + attachment.text.length + " chars]"
+          : "";
+      parts.push(
+        "--- Attached file: " + attachment.name + " (" + attachment.mime + ") ---\n" +
+          shown + truncated + "\n--- End of " + attachment.name + " ---"
+      );
+    } else {
+      parts.push(
+        "[Attached file: " + attachment.name + " (" + attachment.mime +
+          ") — binary content is not readable here; ask the user for its text if needed.]"
+      );
+    }
+  }
+  return parts.filter((part) => part.length > 0).join("\n\n");
 }
 
 function toWire(message: ChatMessage): WireMessage {
@@ -450,7 +682,21 @@ function toWire(message: ChatMessage): WireMessage {
     if (message.name) wire.name = message.name;
     return wire;
   }
-  return { role: message.role, content: message.content };
+  const images = (message.attachments ?? []).filter(
+    (a) => a.kind === "image" && a.dataUrl
+  );
+  if (message.role === "user" && images.length > 0) {
+    // OpenAI-compat multimodal content parts (Groq Qwen, Gemini's
+    // OpenAI-compat endpoint, OpenAI, OpenRouter all accept this).
+    const parts: WireContentPart[] = [{ type: "text", text: messageTextForModel(message) }];
+    for (const image of images) {
+      parts.push({ type: "image_url", image_url: { url: image.dataUrl as string } });
+    }
+    return { role: message.role, content: parts };
+  }
+  // No images: plain string content, maximally provider-compatible,
+  // with any text attachments inlined.
+  return { role: message.role, content: messageTextForModel(message) };
 }
 
 export interface OpenAIModelOptions {
@@ -470,6 +716,14 @@ export interface OpenAIModelOptions {
   retries?: number;
   /** Base delay for exponential backoff, default 500ms. */
   backoffMs?: number;
+  /**
+   * Whether this model accepts image_url content parts. Explicit false
+   * strips image payloads before sending (metadata note kept) so a
+   * text-only model never 400s on an attachment. Undefined = send as-is
+   * (single-model deployments opt in by configuring a vision model);
+   * ModelChain sets this per entry from its vision flag/heuristic.
+   */
+  vision?: boolean;
   /** Optional extra headers, e.g. OpenRouter attribution. Cannot override auth. */
   headers?: Record<string, string>;
   /** Fetch override for tests. */
@@ -546,9 +800,11 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
   }
 
   private body(request: ModelRequest, stream: boolean): Record<string, unknown> {
+    const messages =
+      this.options.vision === false ? stripImageAttachments(request.messages) : request.messages;
     const body: Record<string, unknown> = {
       model: this.options.model,
-      messages: request.messages.map(toWire),
+      messages: messages.map(toWire),
       max_tokens: this.options.maxTokens,
       stream
     };
@@ -967,6 +1223,14 @@ export interface ModelChainEntry {
    * 0/undefined = no local cap (provider still enforces its own).
    */
   tokensPerMinute?: number;
+  /**
+   * Accepts image attachments. Undefined = infer from the label via
+   * isVisionModelLabel (qwen/gemini/...); set explicitly to override
+   * the heuristic either way. Requests carrying images prefer vision
+   * entries; a text-only entry only serves them (images stripped to a
+   * metadata note) when no vision entry is available.
+   */
+  vision?: boolean;
 }
 
 export interface ModelChainEntryStatus {
@@ -976,6 +1240,24 @@ export interface ModelChainEntryStatus {
   cooldownRemainingMs: number;
   requests: number;
   failures: number;
+  vision: boolean;
+}
+
+/**
+ * Vision capability inferred from a model id/label. Covers the free
+ * chain this ships with (Groq's Qwen — multimodal — and Gemini) plus
+ * common vision families. Heuristic only: ModelChainEntry.vision and
+ * OpenAIModelOptions.vision override it, and a wrong "true" surfaces
+ * as a provider error that fails over, never silent data loss.
+ */
+export function isVisionModelLabel(label: string): boolean {
+  return /qwen|gemini|gemma-?3|gpt-4o|gpt-4\.1|gpt-5|claude|pixtral|llava|vision|multimodal|-vl\b|llama-?4|mistral-(?:small|medium|large)/i.test(
+    label
+  );
+}
+
+function entryVision(entry: ModelChainEntry): boolean {
+  return entry.vision ?? isVisionModelLabel(entry.label);
 }
 
 interface ChainState {
@@ -1060,7 +1342,8 @@ export class ModelChain implements StreamingModelProvider {
       usedLastMinute: this.used(state, now),
       cooldownRemainingMs: Math.max(0, state.cooldownUntil - now),
       requests: state.requests,
-      failures: state.failures
+      failures: state.failures,
+      vision: entryVision(state.entry)
     }));
   }
 
@@ -1069,11 +1352,22 @@ export class ModelChain implements StreamingModelProvider {
     return state.ledger.reduce((sum, item) => sum + item.tokens, 0);
   }
 
-  /** Least-used (by quota fraction) entry that can take this request now. */
-  private pick(estimatedTokens: number, exclude: Set<ChainState>): ChainState | undefined {
+  /**
+   * Least-used (by quota fraction) entry that can take this request now.
+   * When the request carries images, vision entries win over text-only
+   * ones regardless of quota fraction; text-only entries are the
+   * fallback (images stripped at invoke time) so the turn still runs
+   * when every vision entry is cooling down or exhausted.
+   */
+  private pick(
+    estimatedTokens: number,
+    exclude: Set<ChainState>,
+    needsVision = false
+  ): ChainState | undefined {
     const now = this.now();
     let best: ChainState | undefined;
     let bestRatio = Infinity;
+    let bestVision = false;
     for (let offset = 0; offset < this.states.length; offset += 1) {
       const state = this.states[(this.cursor + offset) % this.states.length] as ChainState;
       if (exclude.has(state) || state.cooldownUntil > now) continue;
@@ -1083,9 +1377,20 @@ export class ModelChain implements StreamingModelProvider {
       // try an idle entry rather than wait forever (provider decides).
       if (cap > 0 && used > 0 && used + estimatedTokens > cap) continue;
       const ratio = cap > 0 ? used / cap : 0;
+      const vision = entryVision(state.entry);
+      if (needsVision && vision !== bestVision) {
+        // A vision entry beats any text-only pick; a text-only entry
+        // never displaces a vision pick.
+        if (!vision) continue;
+        best = state;
+        bestRatio = ratio;
+        bestVision = true;
+        continue;
+      }
       if (ratio < bestRatio) {
         best = state;
         bestRatio = ratio;
+        bestVision = vision;
       }
     }
     if (best) this.cursor = (this.states.indexOf(best) + 1) % this.states.length;
@@ -1115,12 +1420,17 @@ export class ModelChain implements StreamingModelProvider {
 
   private async run(
     request: ModelRequest,
-    invoke: (provider: StreamingModelProvider, emitted: () => boolean) => Promise<Completion>,
+    invoke: (
+      provider: StreamingModelProvider,
+      entryRequest: ModelRequest,
+      emitted: () => boolean
+    ) => Promise<Completion>,
     emitted: () => boolean
   ): Promise<Completion> {
-    const estimatedTokens =
-      estimateTokens(JSON.stringify(request.messages)) +
-      estimateTokens(JSON.stringify(request.tools));
+    // Attachment-aware estimate: JSON length would count base64 image
+    // payloads as ~750k tokens and wedge the ledger for a minute.
+    const estimatedTokens = estimateRequestTokens(request.messages, request.tools);
+    const needsVision = messagesNeedVision(request.messages);
     let lastError: unknown;
     // Bounded: each round tries every entry at most once; waiting
     // rounds are capped so a permanently-dead chain errors honestly.
@@ -1128,13 +1438,20 @@ export class ModelChain implements StreamingModelProvider {
       const tried = new Set<ChainState>();
       for (;;) {
         if (request.signal?.aborted) throw new Error("aborted");
-        const state = this.pick(estimatedTokens, tried);
+        const state = this.pick(estimatedTokens, tried, needsVision);
         if (!state) break;
         tried.add(state);
         state.requests += 1;
         state.ledger.push({ at: this.now(), tokens: estimatedTokens });
+        // Text-only fallback for an image request: strip payloads to a
+        // metadata note rather than sending image_url parts it will
+        // reject. Vision entries get the request untouched.
+        const entryRequest =
+          needsVision && !entryVision(state.entry)
+            ? { ...request, messages: stripImageAttachments(request.messages) }
+            : request;
         try {
-          return await invoke(state.entry.provider, emitted);
+          return await invoke(state.entry.provider, entryRequest, emitted);
         } catch (error) {
           lastError = error;
           state.failures += 1;
@@ -1171,7 +1488,7 @@ export class ModelChain implements StreamingModelProvider {
   }
 
   async complete(request: ModelRequest): Promise<Completion> {
-    return this.run(request, (provider) => provider.complete(request), () => false);
+    return this.run(request, (provider, entryRequest) => provider.complete(entryRequest), () => false);
   }
 
   async completeStreaming(
@@ -1181,8 +1498,8 @@ export class ModelChain implements StreamingModelProvider {
     let emittedAny = false;
     return this.run(
       request,
-      (provider) =>
-        provider.completeStreaming(request, (text) => {
+      (provider, entryRequest) =>
+        provider.completeStreaming(entryRequest, (text) => {
           emittedAny = true;
           onDelta(text);
         }),
