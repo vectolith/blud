@@ -62,7 +62,9 @@ blud is pre-release (version 0.0.0, no tagged releases yet); the web
 deployment above is the current build. Questions and bug reports go
 through the [GitHub repository](https://github.com/vectolith/blud) —
 check `CHANGELOG.md` for what changed and `docs/RELEASING.md` for how
-releases will be cut. Self-hosters: `docs/GO-LIVE.md` is the runbook.
+releases will be cut. Self-hosters: `docs/GO-LIVE.md` is the runbook,
+and `docs/FREE-DEPLOY.md` covers deploying on free, no-card hosting
+(Render + Groq) via the `render.yaml` blueprint.
 
 ## License
 

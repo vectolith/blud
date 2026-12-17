@@ -23,6 +23,12 @@ docs/RELEASING.md; until the first tagged release, deploy an exact commit.
 
 ## Deployment
 
+No payment method available? `docs/FREE-DEPLOY.md` is the free,
+no-card route (Render free web service via the `render.yaml`
+blueprint + Groq's free model API), with its limits stated plainly —
+sleep after idle and an ephemeral disk that resets accounts on
+redeploy. The options below are for hosts you control.
+
 ### Docker Compose
 
 Copy the template, set a unique API key, and keep the file private:

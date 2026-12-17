@@ -945,6 +945,13 @@ test("config validation: invalid enums/numbers fail, empty counts as unset", () 
   assert.throws(() => loadConfig({ BLUD_STORE: "postgres" }), /BLUD_STORE/);
   assert.throws(() => loadConfig({ BLUD_TZ: "Mars/Olympus" }), /BLUD_TZ/);
   assert.throws(() => loadConfig({ BLUD_PORT: "eighty" }), /BLUD_PORT/);
+  // PaaS port injection: PORT is honored when BLUD_PORT is unset,
+  // BLUD_PORT wins when both are set, garbage PORT fails loudly.
+  assert.equal(loadConfig({}).port, 8080);
+  assert.equal(loadConfig({ PORT: "10000" }).port, 10000);
+  assert.equal(loadConfig({ BLUD_PORT: "9090", PORT: "10000" }).port, 9090);
+  assert.equal(loadConfig({ BLUD_PORT: "", PORT: "10000" }).port, 10000);
+  assert.throws(() => loadConfig({ PORT: "eighty" }), /PORT/);
   const config = loadConfig({ BLUD_MODEL_PROVIDER: "  ", BLUD_STORE: "", BLUD_API_KEY: "" });
   assert.equal(config.model.provider, "openai");
   assert.equal(config.store.kind, "sqlite");

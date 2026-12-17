@@ -153,10 +153,17 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     }
   }
   const dataDir = resolve(str(env, "BLUD_DATA_DIR") ?? "./data");
+  // BLUD_PORT wins; PORT is the fallback because PaaS hosts (Render,
+  // Railway, Fly) inject it and route traffic to whatever it says —
+  // ignoring it means the health check never passes. Default 8080.
+  const port =
+    str(env, "BLUD_PORT") !== undefined
+      ? int(env, "BLUD_PORT", 8080)
+      : int(env, "PORT", 8080);
 
   return {
     host: str(env, "BLUD_HOST") ?? "127.0.0.1",
-    port: int(env, "BLUD_PORT", 8080),
+    port,
     dataDir,
     workspaceDir: resolve(str(env, "BLUD_WORKSPACE_DIR") ?? "./workspace"),
     apiKey: str(env, "BLUD_API_KEY") ?? "",
