@@ -1,14 +1,17 @@
 """
 Blud runtime + Ash Prime on Modal: one container, one public URL.
 
-The container runs two processes:
+The container runs the Node runtime on 0.0.0.0:8080 (the HTTP/SSE API), and Modal
+routes the public *.modal.run URL to that port. The model lives wherever
+BLUD_MODEL_BASE_URL (a Modal secret, blud-model-url) points:
 
-  llama-server  127.0.0.1:8081  serving ash-prime-Q6_K with llama.cpp on a T4 GPU
-  node          0.0.0.0:8080    packages/runtime/dist/src/main.js (the HTTP/SSE API)
+  http://127.0.0.1:8081/v1  the image's own llama-server on CPU (the fallback)
+  https://<tunnel>/v1       a free Kaggle T4 serving ash-prime-Q6_K (see
+                            deploy/kaggle/blud-serve.ipynb)
 
-Modal routes the public *.modal.run URL to port 8080. The model is baked into the
-image, so a cold container only has to load it from disk. SQLite state (accounts,
-sessions, memories) lives on the blud-ash-prime-data volume at /data.
+When it points at a tunnel the container starts no llama-server at all and is a
+pure proxy, so the GPU cost is zero. SQLite state (accounts, sessions, memories)
+lives on the blud-ash-prime-data volume at /data.
 
     Deploy from the repo root:
 
@@ -97,13 +100,15 @@ def _commit_loop() -> None:
 
 @app.function(
     image=image,
-    gpu="T4",
     cpu=2.0,
     memory=12288,
     volumes={"/data": volume},
     secrets=[
         modal.Secret.from_name("blud-ash-prime"),
         modal.Secret.from_name("blud-smtp"),
+        # BLUD_MODEL_BASE_URL: the loopback URL means the local llama-server;
+        # a tunnel URL means serve the model from Kaggle's free T4 instead.
+        modal.Secret.from_name("blud-model-url"),
     ],
     timeout=3600,
     scaledown_window=60,
@@ -114,6 +119,12 @@ def _commit_loop() -> None:
 def serve() -> None:
     os.makedirs("/data/workspace", exist_ok=True)
 
+    model_url = os.environ.get("BLUD_MODEL_BASE_URL", "").strip().rstrip("/")
+    use_local = model_url == "" or model_url.startswith("http://127.0.0.1")
+    if use_local:
+        model_url = "http://127.0.0.1:8081/v1"
+    print("blud model base url:", model_url, "(local llama-server)" if use_local else "(external tunnel)", flush=True)
+
     env = os.environ.copy()
     env.update(
         {
@@ -123,26 +134,39 @@ def serve() -> None:
             "BLUD_WORKSPACE_DIR": "/data/workspace",
             "BLUD_DB_PATH": "/data/blud.db",
             "BLUD_MODEL_PROVIDER": "openai",
-            "BLUD_MODEL_BASE_URL": "http://127.0.0.1:8081/v1",
+            "BLUD_MODEL_BASE_URL": model_url,
             "BLUD_MODEL_API_KEY": "",
             "BLUD_MODEL": MODEL_ALIAS,
             "BLUD_MODEL_TIMEOUT_MS": "300000",
         }
     )
 
+    if use_local:
+        _start_local_llama(env)
+
+    # The runtime is the process Modal's port 8080 routes to.
+    subprocess.Popen(
+        ["node", "packages/runtime/dist/src/main.js"],
+        cwd="/app",
+        env=env,
+    )
+
+    threading.Thread(target=_commit_loop, daemon=True).start()
+
+
+def _start_local_llama(env: dict[str, str]) -> None:
+    """CPU fallback: the image's llama-server on the Q6_K it was built with."""
     threads = str(os.cpu_count() or 2)
     llama = subprocess.Popen(
         [
             "/opt/llama/llama-server",
             "-m",
             MODEL_PATH,
-            # Every layer on the T4; the rest is a CPU fallback.
+            # Offloaded to the GPU when there is one; on CPU the flag is ignored.
             "-ngl",
             "99",
-            # 8 parallel slots, each with its own 4096-token window, so eight
-            # people can stream at once. Flash attention + a q8_0 KV cache keep
-            # the cache at ~72 KB/token (~2.4 GB for all 32768 tokens), which
-            # fits the 16 GB T4 beside the 6.73 GB of Q6_K weights.
+            # The same slot layout as the Kaggle T4 notebook: 8 slots of 4096
+            # tokens, flash attention and a q8_0 KV cache.
             "-c",
             "32768",
             "-np",
@@ -168,12 +192,3 @@ def serve() -> None:
         env=env,
     )
     _wait_llama(llama)
-
-    # The runtime is the process Modal's port 8080 routes to.
-    subprocess.Popen(
-        ["node", "packages/runtime/dist/src/main.js"],
-        cwd="/app",
-        env=env,
-    )
-
-    threading.Thread(target=_commit_loop, daemon=True).start()
