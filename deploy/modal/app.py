@@ -48,7 +48,7 @@ import modal
 REPO = "https://github.com/vectolith/blud.git"
 # Includes Batches 1-5 (tenancy, channels, core, account lifecycle).
 # Bump to the Batch 6 head in a follow-up commit before deploying it.
-REPO_SHA = "5feaf86b0ee1afae7bfb7c5fecc4d6ef56f06d31"
+REPO_SHA = "7c8d1068563382e4638d51a5925fc3794c01f1ff"
 
 # CPU build (the runtime container is CPU-only). The Ubuntu binaries need glibc
 # 2.38+, hence the trixie-slim base image below (bookworm's 2.36 crashes on
@@ -85,7 +85,7 @@ image = (
         "node:26.0.0-trixie-slim@sha256:ccd1c33b2876c07564b3fae7f6a5815aa42f71163faf07d00a9907e398d48bdc",
         add_python="3.12",
     )
-    .apt_install("git", "curl", "ca-certificates", "libgomp1")
+    .apt_install("git", "curl", "ca-certificates", "libgomp1", "bubblewrap")
     .run_commands(
         "mkdir -p /opt/llama /models",
         # Pinned checkout of the public repo: reproducible builds.
