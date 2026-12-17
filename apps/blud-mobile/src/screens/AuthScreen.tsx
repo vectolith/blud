@@ -35,6 +35,7 @@ interface AuthResponseBody {
   error?: unknown;
   code?: unknown;
   pending?: unknown;
+  message?: unknown;
 }
 
 export function AuthScreen() {
@@ -122,9 +123,17 @@ export function AuthScreen() {
         signal: AbortSignal.timeout(15000)
       });
       const body = (await response.json().catch(() => null)) as AuthResponseBody | null;
-      if (response.status === 202 && body?.pending) {
+      // Register always answers 202 {ok, message} — the same whether the
+      // address is new, already registered, or already verified — so the
+      // only next step is the code screen with generic copy. (pending is
+      // accepted too, for older runtimes.)
+      if (response.status === 202 && (mode === "register" || body?.pending)) {
         setCode("");
-        setNotice("We sent a 6-digit code to " + trimmedEmail + ".");
+        setPassword("");
+        setNotice(
+          "If that address can be registered, a 6-digit code is on its way to " + trimmedEmail +
+            ". Enter it below; if you already have an account, sign in instead."
+        );
         setStage("verify");
         return;
       }

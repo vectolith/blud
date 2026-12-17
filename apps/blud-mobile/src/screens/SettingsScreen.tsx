@@ -5,7 +5,7 @@
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as WebBrowser from "expo-web-browser";
 
@@ -21,9 +21,11 @@ import {
   giveModelConsent,
   LOCAL_MODEL,
   modelDownloaded,
+  partialModelDownload,
   onLocalPhase,
   type LocalPhase
 } from "../lib/localLlama";
+import { shareExportJson } from "../lib/exportFile";
 import { exportLocalSessions } from "../lib/localSessions";
 import { defaultBaseUrl, useRuntime } from "../lib/runtime";
 import { layout, radii, spacing, typography } from "../theme/tokens";
@@ -55,6 +57,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
     const [ghBusy, setGhBusy] = useState(false);
     const [ghError, setGhError] = useState("");
     const [ghDevice, setGhDevice] = useState<{ userCode: string; verificationUri: string; flowId: string } | null>(null);
+    const [ghToken, setGhToken] = useState("");
     const ghPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [account, setAccount] = useState<{ hasPassword: boolean; googleLinked: boolean } | null>(null);
   const [accountSessions, setAccountSessions] = useState<{ id: string; createdAt: string; current: boolean }[]>([]);
@@ -64,6 +67,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const [deletePassword, setDeletePassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [modelPhase, setModelPhase] = useState<LocalPhase>({ phase: "idle" });
+  const [partialBytes, setPartialBytes] = useState<number | null>(null);
   const [runtimeUrl, setRuntimeUrl] = useState(config.baseUrl);
   const [allowHttp, setAllowHttp] = useState(allowInsecureHttp);
 
@@ -216,6 +220,16 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
     return onLocalPhase(setModelPhase);
   }, [loadAccount]);
 
+  useEffect(() => {
+    let cancelled = false;
+    void partialModelDownload().then((partial) => {
+      if (!cancelled) setPartialBytes(partial ? partial.bytesWritten : null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [modelPhase]);
+
   const run = useCallback(async (action: () => Promise<string>) => {
     setBusy(true);
     setNotice("");
@@ -360,6 +374,55 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                       </Pressable>
                     </View>
                   )}
+              {ghLogin ? null : (
+                <View style={{ gap: spacing.sm }}>
+                  <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                    Or paste a fine-grained personal access token. Create one for selected
+                    repositories only, with Contents, Issues and Pull requests read &amp; write
+                    and Metadata read — nothing else. A classic token works too but grants far
+                    more than blud needs.
+                  </Text>
+                  <Pressable
+                    onPress={() =>
+                      void WebBrowser.openBrowserAsync(
+                        "https://github.com/settings/personal-access-tokens/new"
+                      ).catch(() => undefined)
+                    }
+                    accessibilityRole="link"
+                    accessibilityLabel="Create a fine-grained GitHub token"
+                  >
+                    <Text style={[typography.caption, { color: palette.accent }]}>
+                      github.com/settings/personal-access-tokens/new
+                    </Text>
+                  </Pressable>
+                  <TextInput
+                    value={ghToken}
+                    onChangeText={setGhToken}
+                    placeholder="github_pat_…"
+                    placeholderTextColor={palette.onSurfaceMuted}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    secureTextEntry
+                    accessibilityLabel="GitHub personal access token"
+                    style={[styles.tokenInput, { color: palette.onSurface, borderColor: palette.border }]}
+                  />
+                  <Pressable
+                    disabled={ghBusy || !client || ghToken.trim().length === 0}
+                    accessibilityRole="button"
+                    accessibilityLabel="Connect with token"
+                    onPress={() =>
+                      void run(async () => {
+                        const login = await client?.connectGitHubToken(ghToken.trim());
+                        setGhToken("");
+                        setGhLogin(login ?? null);
+                        return "GitHub connected" + (login ? " as @" + login : "") + ".";
+                      })
+                    }
+                  >
+                    <Text style={[typography.body, { color: palette.accent }]}>Connect with token</Text>
+                  </Pressable>
+                </View>
+              )}
               {ghError.length > 0 ? (
                 <Text style={[typography.caption, styles.connError, { color: palette.accent }]}>{ghError}</Text>
               ) : null}
@@ -465,8 +528,15 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                     const server = (await client?.exportAccount()) ?? {};
                     const local = session ? await exportLocalSessions(session.email) : [];
                     const payload = JSON.stringify({ server, localSessions: local }, null, 2);
-                    await Share.share({ title: "blud data export", message: payload });
-                    return "Export ready — it includes your server data and this phone's transcripts.";
+                    const shared = await shareExportJson(payload);
+                    if (shared.kind === "saved-only") {
+                      return (
+                        "Export written to " + shared.fileName + " in the app cache, but this export is too " +
+                        "large to share as text on Android and the app cannot share files there yet. " +
+                        "Export from the web console instead for the full file."
+                      );
+                    }
+                    return "Export ready (" + shared.fileName + ") — it includes your server data and this phone's transcripts.";
                   })
                 }
               >
@@ -535,7 +605,13 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                     ? "Downloading… " +
                       String(Math.min(100, Math.round((modelPhase.progress.bytesWritten / LOCAL_MODEL.expectedBytes) * 100))) +
                       "%"
-                    : "Not downloaded. One-time download of about " +
+                    : partialBytes !== null
+                      ? "Download paused — " +
+                        String(Math.round((partialBytes / 1e9) * 10) / 10) +
+                        " of " +
+                        String(Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10) +
+                        " GB is kept on this phone."
+                      : "Not downloaded. One-time download of about " +
                       String(Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10) +
                       " GB from Hugging Face — use Wi-Fi."}
               </Text>
@@ -557,7 +633,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                       {
                         text: "Delete",
                         style: "destructive",
-                        onPress: () => void deleteLocalModel().then(() => setNotice("Model deleted."))
+                        onPress: () => void deleteLocalModel().then(() => { setPartialBytes(null); setNotice("Model deleted."); })
                       }
                     ])
                   }
@@ -565,19 +641,59 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                   <Text style={[typography.body, { color: palette.accent }]}>Delete model</Text>
                 </Pressable>
               ) : (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Download model"
-                  onPress={() =>
-                    void run(async () => {
-                      await giveModelConsent();
-                      await ensureLocalContext();
-                      return "Model downloaded and ready.";
-                    })
-                  }
-                >
-                  <Text style={[typography.body, { color: palette.accent }]}>Download model</Text>
-                </Pressable>
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      partialBytes !== null
+                        ? "Resume download (" +
+                          String(Math.round((partialBytes / 1e9) * 10) / 10) +
+                          " of " +
+                          String(Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10) +
+                          " GB)"
+                        : "Download model"
+                    }
+                    onPress={() =>
+                      void run(async () => {
+                        await giveModelConsent();
+                        await ensureLocalContext();
+                        return "Model downloaded and ready.";
+                      })
+                    }
+                  >
+                    <Text style={[typography.body, { color: palette.accent }]}>
+                      {partialBytes !== null
+                        ? "Resume download (" +
+                          String(Math.round((partialBytes / 1e9) * 10) / 10) +
+                          " of " +
+                          String(Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10) +
+                          " GB)"
+                        : "Download model"}
+                    </Text>
+                  </Pressable>
+                  {partialBytes !== null ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Delete partial model download"
+                      onPress={() =>
+                        Alert.alert("Delete the partial download?", "The kept bytes are removed; a later download starts from zero.", [
+                          { text: "Cancel", style: "cancel" },
+                          {
+                            text: "Delete",
+                            style: "destructive",
+                            onPress: () =>
+                              void deleteLocalModel().then(() => {
+                                setPartialBytes(null);
+                                setNotice("Partial download deleted.");
+                              })
+                          }
+                        ])
+                      }
+                    >
+                      <Text style={[typography.body, { color: palette.accent }]}>Delete partial download</Text>
+                    </Pressable>
+                  ) : null}
+                </>
               )}
             </View>
 

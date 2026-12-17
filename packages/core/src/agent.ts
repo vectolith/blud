@@ -88,6 +88,21 @@ const READ_ONLY_TOOLS = new Set([
   "github_list_pull_requests"
 ]);
 
+/**
+ * Tools offered in every skill-scoped session, whatever the active
+ * skills declare: durable memory, per-session scratch, and the skill
+ * code paths themselves. Everything else must be declared in an
+ * active skill's front-matter `tools:` to be offered (or invoked).
+ */
+export const ALWAYS_ALLOWED_TOOLS = [
+  "memory_save",
+  "memory_search",
+  "stash",
+  "recall",
+  "run_code",
+  "call_skill_function"
+] as const;
+
 /** Canonical JSON for dedupe comparison: key order and whitespace vanish. */
 function canonicalArgs(raw: string): string {
   if (!raw.trim()) return "{}";
@@ -411,6 +426,34 @@ export class Agent {
     return join(this.deps.config.workspaceDir, "accounts", component);
   }
 
+  /**
+   * Skills active for a session: load-when:always skills plus the
+   * session's own, restricted to skills that actually exist. An
+   * unknown name (typo, deleted skill file) activates nothing rather
+   * than silently stripping the session down to the core tool set.
+   */
+  private activeSkills(session: SessionRecord): string[] {
+    return [...new Set([...this.deps.skills.alwaysLoaded(), ...session.skills])].filter((name) =>
+      this.deps.skills.has(name)
+    );
+  }
+
+  /**
+   * The tool names a session may use, or null for "no restriction".
+   * Skill-scoped sessions (any active skill — cron's
+   * [computer, scheduling], channel sessions' [computer], or an
+   * explicit API/console selection) get the union of their skills'
+   * declared tools plus ALWAYS_ALLOWED_TOOLS. Sessions with no
+   * active skills (plain console/API chat) keep the full toolset.
+   * Note a load-when:always skill therefore scopes EVERY session;
+   * declare its tools accordingly.
+   */
+  private allowedTools(session: SessionRecord): Set<string> | null {
+    const active = this.activeSkills(session);
+    if (active.length === 0) return null;
+    return new Set([...ALWAYS_ALLOWED_TOOLS, ...this.deps.skills.toolsForSkills(active)]);
+  }
+
   systemPrompt(session: SessionRecord, specs: ToolSpec[] = this.deps.tools.specs()): string {
     const config = this.deps.config;
     // Stable prefix first (identity, workspace, skills, tools) so the
@@ -426,7 +469,7 @@ export class Agent {
       this.deps.skills.catalog()
     ];
 
-    const activeSkills = [...new Set([...this.deps.skills.alwaysLoaded(), ...session.skills])];
+    const activeSkills = this.activeSkills(session);
     if (activeSkills.length > 0) {
       const activation = this.deps.skills.activation(activeSkills);
       if (activation.length > 0) parts.push("", "Active skill instructions:", activation);
@@ -591,10 +634,16 @@ export class Agent {
         }
       }
       const excluded = new Set(options.excludeTools ?? []);
+      // Skill-tools enforcement: a session with active skills is only
+      // offered those skills' declared tools plus the core set.
+      // excludeTools and the GitHub-connection gate narrow further.
+      const allowed = this.allowedTools(session);
       const specs = this.deps.tools
         .specs()
+        .filter((spec) => allowed === null || allowed.has(spec.name))
         .filter((spec) => !excluded.has(spec.name))
         .filter((spec) => !spec.name.startsWith("github_") || githubConnected);
+      const offered = new Set(specs.map((spec) => spec.name));
 
       // Dedupe: only identical SUCCESSFUL calls are served from cache,
       // with the cached result actually returned. Failed calls may be
@@ -708,8 +757,12 @@ export class Agent {
                 "[cached result: identical successful call earlier in this turn]\n" + cached.text
             };
           } else {
-            // Withheld tools stay withheld even if the model names one anyway.
-            outcome = excluded.has(call.name)
+            // Withheld tools stay withheld even if the model names one
+            // anyway: skill-scope, excludeTools and the GitHub gate all
+            // bind at invoke time, not just in the offered list. (This
+            // also covers the tools-disabled loop-break step, where a
+            // named tool is refused rather than run.)
+            outcome = toolsDisabled || !offered.has(call.name)
               ? { ok: false, text: "tool " + call.name + " is not available in this conversation" }
               : await this.invokeTool(call, ctx);
             if (outcome.ok) {

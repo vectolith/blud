@@ -25,6 +25,14 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages ./packages
 COPY console ./console
 COPY skills ./skills
+# bubblewrap: jail for exec/run_code (workspace-only filesystem, no
+# network by default). The runtime probes it at first use and falls
+# back loudly if the container policy blocks user namespaces — plain
+# Docker may need --security-opt seccomp=unconfined and/or
+# apparmor=unconfined for the jail to engage; see docs/DEVELOPMENT.md.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends bubblewrap \
+  && rm -rf /var/lib/apt/lists/*
 RUN useradd -m -u 10001 blud && mkdir -p /app/data /app/workspace && chown -R blud /app
 USER blud
 EXPOSE 8080

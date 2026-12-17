@@ -43,6 +43,14 @@ export interface ExecConfig {
   /** Hard ceiling on a model-chosen exec timeout (BLUD_EXEC_MAX_TIMEOUT_MS). */
   maxTimeoutMs: number;
   maxBytes: number;
+  /**
+   * BLUD_EXEC_NETWORK=1: let exec shell commands use the network.
+   * Default false — inside the bubblewrap jail exec runs with no
+   * network namespace access, so curl/pip/git-fetch fail; http_fetch
+   * is the network path. Only set this if exec workflows genuinely
+   * need direct network (package installs, git clones).
+   */
+  network: boolean;
 }
 
 export interface FetchConfig {
@@ -186,7 +194,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     exec: {
       timeoutMs: int(env, "BLUD_EXEC_TIMEOUT_MS", 60000),
       maxTimeoutMs: int(env, "BLUD_EXEC_MAX_TIMEOUT_MS", 120000),
-      maxBytes: int(env, "BLUD_EXEC_MAX_BYTES", 262144)
+      maxBytes: int(env, "BLUD_EXEC_MAX_BYTES", 262144),
+      network: str(env, "BLUD_EXEC_NETWORK") === "1"
     },
     fetch: {
       timeoutMs: int(env, "BLUD_FETCH_TIMEOUT_MS", 20000),

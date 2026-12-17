@@ -97,9 +97,14 @@ The authenticated operator endpoints are:
 
 - `GET /v1/data/export` exports sessions, scratch state, memories, jobs, and
   channel settings as JSON. Workspace files are intentionally excluded.
-- `DELETE /v1/sessions/:id` removes one session and its scratch state.
-- `DELETE /v1/data` removes all exported tables and unschedules all jobs. It
-  requires `{ "confirmation": "DELETE ALL DATA" }`.
+  Operational state in the `runtime_state` table (webhook dedupe keys,
+  rate-limit windows, idempotency records — keys hashed, entries TTL-pruned)
+  is also excluded from the export; it persists across restarts so retries
+  and abuse budgets survive them, and it is not user data to hand back.
+- `DELETE /v1/sessions/:id` removes one session, its scratch state, and any
+  stored idempotency responses for it.
+- `DELETE /v1/data` removes all exported tables plus `runtime_state` and
+  unschedules all jobs. It requires `{ "confirmation": "DELETE ALL DATA" }`.
 
 Automated backups are the default: `scripts/backup.sh` is safe to run
 while the runtime is up (SQLite databases are snapshotted with
@@ -156,6 +161,23 @@ previously shared turns. The operator still owns retention for logs,
 exports, and backups — choose and document periods before public use, set
 `BLUD_BACKUP_KEEP` to match, and apply the same periods to off-box copies.
 
+Shared turns recorded before account ids were stored have no `accountId`
+in `data/training/shares.jsonl`, so opt-out and account deletion cannot
+remove them. Purge them with the offline script — stop the runtime first
+(a turn appended during the rewrite would be lost), dry-run, then run it
+for real and record the kept/removed counts:
+
+```sh
+node scripts/purge-legacy-shares.mjs --data /opt/blud/data --dry-run
+node scripts/purge-legacy-shares.mjs --data /opt/blud/data
+```
+
+The script drops every line without a non-empty string `accountId`
+(including unparseable lines), keeps attributable lines verbatim, and
+rewrites the file atomically (tmp + rename). A missing file is a no-op.
+Run it once per deployment that predates account ids, and again after
+restoring an old backup.
+
 The runtime may persist user messages, model replies, tool results, memories,
 session metadata, and channel configuration. Publish a deployment-specific
 privacy notice describing what is stored, where it is stored, who can access it,
@@ -169,7 +191,8 @@ At minimum, monitor `/healthz?deep=1` (readiness: store + model; shallow
 `/healthz` is liveness only), process restarts, disk/inode usage, data and
 workspace growth, model latency/errors, failed tool calls, delivery retries,
 rate limits, and backup age. `GET /v1/metrics` with the operator key gives
-counts (accounts/sessions/jobs, request/turn/tool counters, model usage,
+counts (accounts/sessions/jobs, request counters, and turn/tool counters
+that cover HTTP, webhook, cron and Slack-socket turns alike, model usage,
 socket state); `BLUD_LOG_FORMAT=json` makes logs pipeline-ready, and every
 response carries an `x-request-id` that appears in the request log line.
 Alert on deep-health 503s, 5xx rate, tool-error rate, and backup age —

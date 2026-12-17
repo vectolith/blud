@@ -261,7 +261,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 </section>
 <section id="verify" hidden>
   <h1>Check your email</h1>
-  <p>Enter the 6-digit code we sent to <span id="vemail"></span>.</p>
+  <p>Enter the 6-digit code for <span id="vemail"></span> if one was sent.</p>
   <form id="vf">
     <label class="fieldLabel" for="code">Verification code</label>
     <input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" autocapitalize="none" required>
@@ -409,6 +409,13 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
               <div class="connRow" id="ghConnect">
                 <span id="ghDeviceHint" style="opacity:.7;font-size:13px">Authorize blud with GitHub</span>
                 <button id="ghConnectBtn" class="iconbtn primary" type="button" aria-label="Connect GitHub" title="Connect GitHub"><svg class="ic g"><use href="#i-github"/></svg></button>
+              </div>
+              <div id="ghPat">
+                <p style="opacity:.7;font-size:13px;margin:8px 0">Or paste a fine-grained personal access token. Create one at <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a> for <strong>selected repositories only</strong>, with <strong>Contents</strong>, <strong>Issues</strong> and <strong>Pull requests</strong> read &amp; write and <strong>Metadata</strong> read — nothing else. A classic token works too but grants far more than blud needs.</p>
+                <label class="fieldLabel" for="ghToken">GitHub personal access token</label>
+                <input id="ghToken" type="password" placeholder="github_pat_…" autocomplete="off" autocapitalize="none">
+                <button id="ghTokenBtn" type="button" class="textBtn">Connect with token</button>
+                <p id="ghTokenMsg" role="status" aria-live="polite"></p>
               </div>
               <div class="connRow" id="ghDevice" hidden>
                 <span id="ghCode" style="font-size:20px;letter-spacing:3px;font-weight:600"></span>
@@ -692,7 +699,10 @@ function setMode(next) {
   try {
     const r = await fetch("/v1/auth/" + mode, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: addr, password }) });
     const body = await r.json().catch(() => ({}));
-    if (r.status === 202 && body.pending) { $("pw").value = ""; showVerify(body.email || addr, "we sent a 6-digit code to your email"); return; }
+    // Register always answers 202 {ok, message} — the same whether the address is
+    // new, already registered, or already verified — so go straight to the code
+    // screen with generic copy. (body.pending accepted for older runtimes.)
+    if (r.status === 202 && (mode === "register" || body.pending)) { $("pw").value = ""; showVerify(addr, "if that address can be registered, a 6-digit code is on its way - enter it below; if you already have an account, sign in instead"); return; }
     if (r.status === 403 && body.code === "email_unverified") { $("pw").value = ""; showVerify(addr, ""); resendCode(); return; }
     if (!r.ok) { $("msg").textContent = body.error || "something went wrong"; return; }
     token = body.token;
@@ -1446,6 +1456,7 @@ $("settingsBack").onclick = () => closeSettings();
                 const connected = !!(gh && gh.connected);
                 $("ghStatus").textContent = connected ? ("@" + gh.login) : "Not connected";
                 $("ghConnect").hidden = connected;
+                $("ghPat").hidden = connected;
                 $("ghDisconnect").hidden = !connected;
                 if (connected) { stopGhPoll(); $("ghDevice").hidden = true; $("dGhDevice").hidden = true; $("ghDeviceHint").hidden = false; }
                 drawerGh = { connected, login: gh ? gh.login || null : null };
@@ -1505,6 +1516,22 @@ $("settingsBack").onclick = () => closeSettings();
             $("ghStatus").textContent = err && err.message ? err.message : "Could not start GitHub sign-in";
             $("ghConnectBtn").disabled = false;
           }
+        };
+
+        $("ghTokenBtn").onclick = async () => {
+          const token = $("ghToken").value.trim();
+          if (!token) { $("ghTokenMsg").textContent = "Paste a token first."; return; }
+          $("ghTokenBtn").disabled = true;
+          $("ghTokenMsg").textContent = "";
+          try {
+            const r = await api("/v1/connections/github/token", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }) });
+            const body = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(body.error || "GitHub rejected that token");
+            $("ghToken").value = "";
+            await loadConnections();
+          } catch (err) {
+            $("ghTokenMsg").textContent = err && err.message ? err.message : "Could not connect with that token";
+          } finally { $("ghTokenBtn").disabled = false; }
         };
 
         $("ghDisconnectBtn").onclick = async () => {

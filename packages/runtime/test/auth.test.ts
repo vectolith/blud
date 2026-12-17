@@ -65,9 +65,14 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
       body: JSON.stringify({ email: "Ganiyu@Example.com", password: "correct horse battery" })
     });
     assert.equal(register.status, 202);
-    const registered = (await register.json()) as { pending?: boolean; email?: string; token?: string };
-    assert.equal(registered.pending, true);
-    assert.equal(registered.email, "ganiyu@example.com");
+    // Enumeration-safe generic answer: identical whether the email is
+    // new, unverified or already verified; no email/token echoed back.
+    const registered = (await register.json()) as { ok?: boolean; message?: string; token?: string };
+    assert.equal(registered.ok, true);
+    assert.equal(
+      registered.message,
+      "If that email can be registered, a verification code is on its way."
+    );
     assert.equal(registered.token, undefined);
     assert.equal(sent.length, 1);
     assert.equal(sent[0]?.email, "ganiyu@example.com");
@@ -83,13 +88,20 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
     const unverifiedBody = (await unverified.json()) as { code?: string };
     assert.equal(unverifiedBody.code, "email_unverified");
 
-    // The same email cannot register twice.
+    // Registering the same (still unverified) email again answers the
+    // same generic 202 — never a 409 that would confirm the account
+    // exists. The resend cooldown means no second code is mailed yet.
     const duplicate = await fetch(base + "/v1/auth/register", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email: "ganiyu@example.com", password: "another password" })
     });
-    assert.equal(duplicate.status, 409);
+    assert.equal(duplicate.status, 202);
+    assert.deepEqual(await duplicate.json(), {
+      ok: true,
+      message: "If that email can be registered, a verification code is on its way."
+    });
+    assert.equal(sent.length, 1, "cooldown: no second code mailed");
 
     // Short passwords and bad emails are refused.
     const weak = await fetch(base + "/v1/auth/register", {

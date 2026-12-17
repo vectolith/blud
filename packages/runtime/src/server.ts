@@ -30,8 +30,16 @@ import {
   senderAllowed,
   type ChannelAllowlist
 } from "./channel-trust.js";
-import { RateLimiter, TurnGate, envLimit } from "./rate-limit.js";
-import { DedupeStore } from "./dedupe.js";
+import { RateLimiter, TurnGate, envLimit, type RateLimitEntry } from "./rate-limit.js";
+import { DedupeStore, type DedupeEntry } from "./dedupe.js";
+import {
+  RUNTIME_STATE_TABLE,
+  StateWriter,
+  stateKeyId,
+  storeStateBackend,
+  type PersistedEntry
+} from "./persistent-state.js";
+import { countedRun, createMetricsCounters, type MetricsCounters } from "./metrics.js";
 import { SUPABASE_URL_DEFAULT, verifySupabaseToken } from "./supabase.js";
 import { sendMail } from "./smtp.js";
 import { appendShare, deleteSharesForAccount } from "./sharing.js";
@@ -83,12 +91,19 @@ export interface ServerDeps {
   /**
    * Webhook dedupe store. main.ts shares one instance between the HTTP
    * webhooks and the Slack socket pump so an event delivered both ways
-   * still runs once. Defaults to a fresh in-memory store.
+   * still runs once. The server attaches the durable store backend
+   * either way. Defaults to a fresh store.
    */
   webhookDedupe?: DedupeStore;
   /** Shared abuse-limit state (main.ts shares with the socket pump). */
   rateLimiter?: RateLimiter;
   turnGate?: TurnGate;
+  /**
+   * Shared operator counters. main.ts creates one object and passes it
+   * here, to the cron runner and to the socket pump, so /v1/metrics
+   * counts every turn source. Defaults to a fresh counters object.
+   */
+  counters?: MetricsCounters;
   /** GitHub API seams, injectable for tests. Defaults to the real API. */
   github?: {
     startDeviceFlow(clientId: string, scope: string): Promise<DeviceStart>;
@@ -101,6 +116,8 @@ export interface CronJobDeps {
   store: Store;
   agent: Agent;
   log: (message: string) => void;
+  /** Shared operator counters, so cron turns count in /v1/metrics. */
+  counters?: MetricsCounters;
   /** Token resolver for a job owner's platform connections, if available. */
   connectionTokenForAccount?: (
     accountId: string
@@ -123,14 +140,16 @@ export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void
   const session = await deps.agent.createSession(
     "cron",
     job.id + ":" + nowIso(),
-    ["computer", "scheduling"],
+    ["computer", "scheduling", "github"],
     job.accountId
   );
   const connectionToken =
     job.accountId && deps.connectionTokenForAccount
       ? deps.connectionTokenForAccount(job.accountId)
       : undefined;
-  await deps.agent.run(
+  await countedRun(
+    deps.counters,
+    deps.agent,
     session.id,
     job.prompt,
     () => undefined,
@@ -217,10 +236,20 @@ function bearer(req: IncomingMessage): string {
   return header.replace(/^Bearer\s+/i, "").trim();
 }
 
-/** The runtime server, plus a drain hook for async webhook processing. */
+/** The runtime server, plus drain/ready hooks for tests and shutdown. */
 export interface RuntimeServer extends Server {
   /** Resolve when every queued webhook turn has finished. For tests/shutdown. */
   drainWebhooks(): Promise<void>;
+  /**
+   * Resolve when persisted dedupe/rate-limit/idempotency state has
+   * loaded from the store (never rejects; a load failure is logged and
+   * the server continues with in-memory state). Requests wait for this
+   * internally, so callers only need it before starting non-HTTP turn
+   * sources (cron, socket pump) that share the same state.
+   */
+  ready(): Promise<void>;
+  /** Resolve when every queued state write has landed in the store. */
+  flushState(): Promise<void>;
 }
 
 export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
@@ -232,10 +261,12 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   // Platform connections (GitHub, ...) per signed-in account: tokens are only
   // looked up here when a tool runs for a turn that account owns.
   const connections = deps.connections ?? new Connections(join(config.dataDir, "connections.db"));
+  const counters = deps.counters ?? createMetricsCounters();
   const cronDeps: CronJobDeps = {
     store,
     agent,
     log: deps.log,
+    counters,
     connectionTokenForAccount: (accountId) => async (provider) => connections.token(accountId, provider)
   };
   const githubClientId = (config.env.GITHUB_CLIENT_ID ?? "").trim();
@@ -248,10 +279,15 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   const deviceFlows = new DeviceFlowStore();
   const channelAllowlist = deps.channelAllowlist ?? parseChannelAllowlist(config.env);
 
-  // Abuse/cost limits (env-tunable; see docs/DEVELOPMENT.md). In-memory
-  // and per-process: a restart resets counters, which is fine for abuse
-  // control. Defaults are set so normal console/mobile use never trips.
-  const limiter = deps.rateLimiter ?? new RateLimiter();
+  // Abuse/cost limits (env-tunable; see docs/DEVELOPMENT.md). Windows
+  // persist in the runtime store (attached below), so a restart does
+  // not reset an attacker's budget. Defaults are set so normal
+  // console/mobile use never trips.
+  const limiter =
+    deps.rateLimiter ??
+    new RateLimiter(Date.now, (error) =>
+      deps.log("rate-limit state write failed: " + (error instanceof Error ? error.message : String(error)))
+    );
   const limits = {
     chatPerMinute: envLimit(config.env, "BLUD_RATE_CHAT_PER_MINUTE", 30),
     chatIpPerMinute: envLimit(config.env, "BLUD_RATE_CHAT_IP_PER_MINUTE", 120),
@@ -271,7 +307,12 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   // Webhook dedupe (provider message ids) and async processing queue.
   // Ack-first dispatch: verify+parse+dedupe happen synchronously, the
   // provider gets its 200/deferred answer immediately, turns run after.
-  const webhookDedupe = deps.webhookDedupe ?? new DedupeStore();
+  const webhookDedupe =
+    deps.webhookDedupe ??
+    new DedupeStore({
+      onPersistError: (error) =>
+        deps.log("dedupe state write failed: " + (error instanceof Error ? error.message : String(error)))
+    });
   const pendingWebhooks = new Set<Promise<void>>();
   const trackWebhook = (work: Promise<void>): void => {
     pendingWebhooks.add(work);
@@ -280,30 +321,118 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
 
   // Idempotency-Key dedupe for POST /v1/sessions/:id/messages: a retried
   // request with the same key replays the stored response instead of
-  // running the turn twice. In-memory, TTL-bounded (see dedupe.ts).
-  type IdempotencyRecord =
-    | { state: "pending"; at: number }
-    | { state: "done"; at: number; status: number; body: unknown; events?: AgentEvent[]; ms?: number };
+  // running the turn twice. Records persist in the runtime store (see
+  // persistent-state.ts), TTL-bounded, keyed by a hash of
+  // session+key; the session id rides along so session/account
+  // deletion can purge the stored response bodies with the session.
+  // Only "done" records reload after a restart: a "pending" record
+  // from a dead process is an interrupted turn, and forgetting it lets
+  // the retry run instead of answering 409 until the TTL.
+  type IdempotencyRecord = {
+    state: "pending" | "done";
+    at: number;
+    sessionId: string;
+    status?: number;
+    body?: unknown;
+    events?: AgentEvent[];
+    ms?: number;
+  };
+  interface IdempotencyEntry extends PersistedEntry, IdempotencyRecord {
+    kind: "idempotency";
+  }
   const idempotency = new Map<string, IdempotencyRecord>();
   const IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
-  const idempotencyGet = (key: string): IdempotencyRecord | undefined => {
-    const record = idempotency.get(key);
+  const idempotencyBackend = storeStateBackend<IdempotencyEntry>(store, "idempotency");
+  const idempotencyWriter = new StateWriter((error) =>
+    deps.log("idempotency state write failed: " + (error instanceof Error ? error.message : String(error)))
+  );
+  const idempotencyForgetId = (id: string): void => {
+    if (idempotency.delete(id)) {
+      idempotencyWriter.write(() => idempotencyBackend.remove(id));
+    }
+  };
+  const idempotencySet = (id: string, record: IdempotencyRecord): void => {
+    idempotency.delete(id);
+    idempotency.set(id, record);
+    const entry: IdempotencyEntry = {
+      id,
+      kind: "idempotency",
+      ...record,
+      expiresAt: record.at + IDEMPOTENCY_TTL_MS
+    };
+    idempotencyWriter.write(() => idempotencyBackend.put(entry));
+  };
+  const idempotencyGet = (id: string): IdempotencyRecord | undefined => {
+    const record = idempotency.get(id);
     if (!record) return undefined;
     if (Date.now() - record.at > IDEMPOTENCY_TTL_MS) {
-      idempotency.delete(key);
+      idempotencyForgetId(id);
       return undefined;
     }
     return record;
   };
   const idempotencyPrune = (): void => {
-    if (idempotency.size <= 1000) return;
     const now = Date.now();
-    for (const [key, record] of idempotency) {
-      if (now - record.at > IDEMPOTENCY_TTL_MS) idempotency.delete(key);
+    for (const [id, record] of idempotency) {
+      if (now - record.at > IDEMPOTENCY_TTL_MS) idempotencyForgetId(id);
     }
     while (idempotency.size > 1000) {
-      idempotency.delete(idempotency.keys().next().value as string);
+      idempotencyForgetId(idempotency.keys().next().value as string);
     }
+  };
+  /** Purge stored responses for deleted sessions (bodies included). */
+  const idempotencyPurgeSessions = (sessionIds: ReadonlySet<string>): void => {
+    for (const [id, record] of idempotency) {
+      if (sessionIds.has(record.sessionId)) idempotencyForgetId(id);
+    }
+  };
+  const idempotencyLoad = async (): Promise<void> => {
+    const entries = await idempotencyBackend.load();
+    const now = Date.now();
+    const live = entries
+      .filter(
+        (entry) =>
+          entry.state === "done" &&
+          typeof entry.at === "number" &&
+          now - entry.at <= IDEMPOTENCY_TTL_MS
+      )
+      .sort((a, b) => a.at - b.at);
+    const liveIds = new Set(live.map((entry) => entry.id));
+    for (const entry of entries) {
+      if (!liveIds.has(entry.id)) {
+        idempotencyWriter.write(() => idempotencyBackend.remove(entry.id));
+      }
+    }
+    for (const entry of live) {
+      if (!idempotency.has(entry.id)) {
+        const { id: _id, kind: _kind, expiresAt: _expiresAt, ...record } = entry;
+        idempotency.set(entry.id, record);
+      }
+    }
+    idempotencyPrune();
+  };
+
+  // Attach durable state and load it. Requests await stateReady (see
+  // the handler) so no webhook/turn is admitted against a half-loaded
+  // dedupe or rate-limit map; a load failure logs and continues with
+  // in-memory state rather than refusing to serve.
+  const stateReady: Promise<void> = Promise.all([
+    webhookDedupe.init(storeStateBackend<DedupeEntry>(store, "dedupe")),
+    limiter.init(storeStateBackend<RateLimitEntry>(store, "rate")),
+    idempotencyLoad()
+  ]).then(
+    () => undefined,
+    (error) => {
+      deps.log(
+        "persisted runtime state failed to load, continuing in-memory: " +
+          (error instanceof Error ? error.message : String(error))
+      );
+    }
+  );
+  const idempotencyTimer = setInterval(() => idempotencyPrune(), 60 * 1000);
+  idempotencyTimer.unref?.();
+  const flushState = async (): Promise<void> => {
+    await Promise.all([webhookDedupe.flush(), limiter.flush(), idempotencyWriter.flush()]);
   };
 
   /**
@@ -464,39 +593,15 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     return { release, signal: controller.signal };
   };
 
-  // In-memory operator counters for GET /v1/metrics. Per-process and
-  // reset on restart by design: they answer "what is this process
-  // doing", not billing questions. No bodies, emails or ids are kept.
-  const counters = {
-    startedAt: new Date().toISOString(),
-    requests: 0,
-    responses2xx: 0,
-    responses4xx: 0,
-    responses5xx: 0,
-    turns: 0,
-    turnErrors: 0,
-    toolCalls: 0,
-    toolErrors: 0
-  };
   const jsonLogs = (config.env.BLUD_LOG_FORMAT ?? "").trim().toLowerCase() === "json";
 
-  /** agent.run with metrics interception; every server turn goes through here. */
-  const runTurn: typeof agent.run = async (sessionId, text, emit, options) => {
-    counters.turns += 1;
-    try {
-      return await agent.run(sessionId, text, (event) => {
-        if (event.type === "tool_result") {
-          counters.toolCalls += 1;
-          if (!event.ok) counters.toolErrors += 1;
-        }
-        if (event.type === "error") counters.turnErrors += 1;
-        emit(event);
-      }, options);
-    } catch (error) {
-      counters.turnErrors += 1;
-      throw error;
-    }
-  };
+  /**
+   * agent.run with metrics interception; every server turn goes through
+   * here, and cron/socket turns through the same countedRun with the
+   * same shared counters (see metrics.ts).
+   */
+  const runTurn: typeof agent.run = (sessionId, text, emit, options) =>
+    countedRun(counters, agent, sessionId, text, emit, options);
 
   // Deep-health model probe, cached so a monitoring loop cannot hammer
   // the model endpoint. Shallow /healthz never probes anything.
@@ -565,6 +670,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     });
 
     try {
+      // No request is admitted against half-loaded dedupe/rate-limit/
+      // idempotency state. The load is a local store read and
+      // stateReady never rejects, so this only bites at startup.
+      await stateReady;
       if (path === "/healthz") {
         let extra: Record<string, unknown> = {};
         try {
@@ -651,27 +760,46 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               tooMany(res, registerLimit.retryAfterMs, "too many accounts created from here, try again later");
               return;
             }
-            const account = accounts.register(email, password);
-            if (!account) {
-              json(res, 409, { error: "that email is already registered" });
-              return;
+            // Enumeration-safe: the answer is the same 202 whatever the
+            // email's state — new, unverified, or already verified — so
+            // this endpoint cannot be used to probe which emails have
+            // accounts. Internally: a new email creates the account and
+            // mails a code; an unverified email re-mails a code subject
+            // to the resend cooldown and daily cap (password unchanged);
+            // a verified email changes nothing and gets no mail.
+            // registerAttempt pays one scrypt hash in every path, and
+            // the mail is fire-and-forget, so timing does not separate
+            // the paths either. A mail failure is logged, not answered:
+            // reporting it only for registerable emails would reopen
+            // the oracle, and the user can simply ask again.
+            const outcome = accounts.registerAttempt(email, password);
+            if (outcome === "verified") {
+              deps.log("register attempt for an already-verified email; no code sent");
+            } else if (
+              outcome === "created" ||
+              limiter.check("resend|" + email, limits.resendPerDay).allowed
+            ) {
+              const started = accounts.startVerification(email);
+              if (started.ok) {
+                if (outcome === "unverified") {
+                  limiter.record("resend|" + email, 24 * 60 * 60 * 1000);
+                }
+                void sendVerificationCode(email, started.code).catch((error) => {
+                  deps.log(
+                    "verification email failed: " +
+                      (error instanceof Error ? error.message : String(error))
+                  );
+                });
+              }
+              // Cooldown (code sent <60s ago): silently keep the
+              // existing code; the generic answer covers it.
             }
-            const started = accounts.startVerification(email);
-            if (!started.ok) {
-              json(res, 500, { error: "could not start verification" });
-              return;
-            }
-            try {
-              await sendVerificationCode(account.email, started.code);
-            } catch (error) {
-              deps.log("verification email failed: " + (error instanceof Error ? error.message : String(error)));
-              json(res, 502, { error: "could not send the verification email, try again" });
-              return;
-            }
+            // The register/resend rate windows must survive a restart
+            // even if the process dies right after this answer.
+            await limiter.flush();
             json(res, 202, {
-              pending: true,
-              email: account.email,
-              message: "we sent a 6-digit code to " + account.email
+              ok: true,
+              message: "If that email can be registered, a verification code is on its way."
             });
             return;
           }
@@ -1146,6 +1274,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                 }
               }
             }
+            // Stored idempotency responses for the deleted sessions
+            // duplicate their reply bodies; purge them too.
+            idempotencyPurgeSessions(new Set(ownedSessions.map((session) => session.id)));
+            await idempotencyWriter.flush();
             const ownedMemories = (await store.list<{ id: string; accountId?: string }>("memories")).filter(
               (row) => row.accountId === account.id
             );
@@ -1367,9 +1499,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       }
 
       // Operator-only process metrics: counts only, no content. Turn
-      // and tool counters cover HTTP/webhook turns through this server
-      // (cron and Slack-socket turns run outside it); model usage and
-      // socket state ride along from deps.health when wired.
+      // and tool counters are the shared process counters, so cron and
+      // Slack-socket turns count too when main.ts wires them (request
+      // counters are HTTP-only by nature); model usage and socket
+      // state ride along from deps.health when wired.
       if (path === "/v1/metrics" && method === "GET") {
         const [sessions, memories, jobs] = await Promise.all([
           store.list("sessions"),
@@ -1472,6 +1605,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         for (const row of state) {
           if (row.sessionId === sessionId || row.id.startsWith(sessionId + ":")) await store.remove("session_state", row.id);
         }
+        // Stored idempotency responses duplicate this session's reply
+        // bodies; they go with the session.
+        idempotencyPurgeSessions(new Set([sessionId]));
+        await idempotencyWriter.flush();
         json(res, 200, { removed: true, sessionId });
         return;
       }
@@ -1501,11 +1638,22 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           return;
         }
         for (const entry of scheduler.list()) scheduler.unschedule(entry.id);
+        // runtime_state (dedupe/rate/idempotency) is operational state,
+        // excluded from the export, but delete-all must still erase it:
+        // idempotency records duplicate response bodies. Flush queued
+        // writes first so none lands after the drop and resurrects a
+        // row, then forget the in-memory copies too.
+        await flushState();
+        webhookDedupe.clearAll();
+        limiter.clearAll();
+        idempotency.clear();
+        await flushState();
         for (const table of EXPORT_TABLES) await store.drop(table);
+        await store.drop(RUNTIME_STATE_TABLE);
         // Physically erase: checkpoint + VACUUM (SQLite) / compaction
         // (file) so deleted bytes do not linger in freelist/WAL pages.
         await store.vacuum?.().catch((error) => deps.log("vacuum after delete-all failed: " + String(error)));
-        json(res, 200, { removed: true, tables: EXPORT_TABLES });
+        json(res, 200, { removed: true, tables: [...EXPORT_TABLES, RUNTIME_STATE_TABLE] });
         return;
       }
 
@@ -1539,7 +1687,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           json(res, 400, { error: "idempotency-key too long" });
           return;
         }
-        const idemStoreKey = idempotencyKey ? sessionId + ":" + idempotencyKey : undefined;
+        const idemStoreKey = idempotencyKey
+          ? stateKeyId("idempotency", sessionId + ":" + idempotencyKey)
+          : undefined;
         if (idemStoreKey) {
           const existing = idempotencyGet(idemStoreKey);
           if (existing?.state === "pending") {
@@ -1562,34 +1712,50 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               res.write("event: done\ndata: {\"ms\":" + (existing.ms ?? 0) + "}\n\n");
               res.end();
             } else {
-              json(res, existing.status, existing.body);
+              json(res, existing.status ?? 200, existing.body);
             }
             return;
           }
           // Synchronous check-and-set: no await between get and set.
-          idempotency.set(idemStoreKey, { state: "pending", at: Date.now() });
+          idempotencySet(idemStoreKey, { state: "pending", at: Date.now(), sessionId });
           idempotencyPrune();
+          // The pending marker must be durable before the turn runs,
+          // so a restart mid-turn is distinguishable from never-seen
+          // (and the done record queued after it cannot overtake it).
+          await idempotencyWriter.flush();
         }
-        const idemDone = (status: number, responseBody: unknown, events?: AgentEvent[], ms?: number): void => {
+        const idemDone = async (
+          status: number,
+          responseBody: unknown,
+          events?: AgentEvent[],
+          ms?: number
+        ): Promise<void> => {
           if (idemStoreKey) {
-            idempotency.set(idemStoreKey, {
+            idempotencySet(idemStoreKey, {
               state: "done",
               at: Date.now(),
+              sessionId,
               status,
               body: responseBody,
               ...(events ? { events } : {}),
               ...(ms !== undefined ? { ms } : {})
             });
+            // Durable before the answer: a retry after a restart must
+            // replay this response, not rerun the turn.
+            await idempotencyWriter.flush();
           }
         };
-        const idemForget = (): void => {
+        const idemForget = async (): Promise<void> => {
           // A failed turn may be retried with the same key.
-          if (idemStoreKey) idempotency.delete(idemStoreKey);
+          if (idemStoreKey) {
+            idempotencyForgetId(idemStoreKey);
+            await idempotencyWriter.flush();
+          }
         };
 
         const turn = acquireTurn(req, res, who.kind === "account" ? who.account.id : "operator");
         if (!turn) {
-          idemForget();
+          await idemForget();
           return;
         }
         if (!wantsStream) {
@@ -1602,11 +1768,11 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               (event): event is Extract<AgentEvent, { type: "message" }> => event.type === "message" && event.message.role === "assistant"
             );
             shareTurn(req, body.text, lastReply ? lastReply.message.content : "");
-            if (events.some((event) => event.type === "error")) idemForget();
-            else idemDone(200, { events }, events);
+            if (events.some((event) => event.type === "error")) await idemForget();
+            else await idemDone(200, { events }, events);
             json(res, 200, { events });
           } catch (error) {
-            idemForget();
+            await idemForget();
             throw error;
           } finally {
             turn.release();
@@ -1643,11 +1809,11 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           });
           shareTurn(req, body.text, reply);
           const ms = Date.now() - startedAt;
-          if (collected.some((event) => event.type === "error")) idemForget();
-          else idemDone(200, { events: collected }, collected, ms);
+          if (collected.some((event) => event.type === "error")) await idemForget();
+          else await idemDone(200, { events: collected }, collected, ms);
           if (!res.writableEnded) res.write("event: done\ndata: {\"ms\":" + ms + "}\n\n");
         } catch (error) {
-          idemForget();
+          await idemForget();
           if (!res.writableEnded) {
             res.write("event: error\ndata: " + JSON.stringify({ error: String(error) }) + "\n\n");
           }
@@ -1949,6 +2115,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           if (turn.message.dedupeId) webhookDedupe.mark(channelId + ":" + turn.message.dedupeId);
           limiter.record("chat|" + turn.scope, 60 * 1000);
         }
+        // Dedupe marks and rate records must be durable before the
+        // ack: if the process dies after acking, the provider's retry
+        // (or its absence) must not turn into a second run.
+        await Promise.all([webhookDedupe.flush(), limiter.flush()]);
 
         const processTurn = async (turn: QueuedTurn): Promise<void> => {
           const { message, scope, release } = turn;
@@ -2024,6 +2194,21 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       await Promise.allSettled([...pendingWebhooks]);
     }
   };
+  runtimeServer.ready = () => stateReady;
+  runtimeServer.flushState = flushState;
+  // close() first lands queued state writes and stops the prune
+  // timers, then closes the listener: a caller that closes the server
+  // and then the store (shutdown, tests) must not race writes that
+  // were still queued behind the last response.
+  const originalClose = server.close.bind(server);
+  runtimeServer.close = ((callback?: (error?: Error) => void) => {
+    void (async () => {
+      clearInterval(idempotencyTimer);
+      await Promise.allSettled([webhookDedupe.close(), limiter.close(), idempotencyWriter.flush()]);
+      originalClose(callback);
+    })();
+    return runtimeServer;
+  }) as RuntimeServer["close"];
   return runtimeServer;
 }
 

@@ -19,12 +19,23 @@ key: one build serves unlimited users.
   quant: Ash Prime is 8B, whose smallest GGUF is 5 GB, too large for a phone.
 - **First launch** — the app asks first (size, Wi-Fi, storage), then downloads
   the GGUF once into `<documents>/models/`, pinned to an immutable Hugging Face
-  revision, showing progress and offering cancel. A file is only reused when
-  its size matches the expected byte count exactly and it carries GGUF magic;
-  a partial file is deleted and fetched again. Settings can delete the model.
-  SHA-256 verification is wired (`file.digest("SHA-256")`, native streaming)
-  but the expected hash is not yet recorded — see the header of
-  `src/lib/localLlama.ts`; revision pin + exact size + magic is the interim.
+  revision, showing progress and offering cancel. Before the model is loaded
+  the file must match the exact expected byte count, carry GGUF magic, and
+  pass SHA-256 verification (`file.digest("SHA-256")`, native streaming)
+  against the recorded hash — the LFS oid at the pinned revision
+  (`6a9cadec…8207a`, in `src/lib/localLlama.ts`). A file that fails any check
+  is deleted, never loaded.
+- **Resumable download** — the transfer is a pausable expo-file-system
+  `DownloadTask`. Cancelling, backgrounding the app, and a checkpoint pause
+  every 256 MB all persist `task.savable()` resume state plus the byte count
+  in AsyncStorage; the next launch restores it with
+  `DownloadTask.fromSavable()` and continues, including after the app was
+  killed (the checkpoint bounds the loss from a foreground kill/crash, where
+  no lifecycle hook runs). The consent card and Settings offer
+  "Resume download (x of 1.4 GB)"; Settings can also delete the partial,
+  which clears the partial file and the saved state. A hard network failure
+  mid-transfer produces no resume data, so that attempt resumes from the
+  last checkpoint if one exists, else from zero.
 - **Transcripts** — local-first and app-private on the phone (AsyncStorage,
   account-scoped keys plus an index for Home; `src/lib/localSessions.ts`).
   A new chat gets a local id immediately and works offline; a server session
@@ -210,8 +221,30 @@ phoned home.
   quant exists yet; an Ash Prime Lite would need a distilled 1-2B model and its
   own quant.
 - **The model download is ~1.4 GB** (after consent) and needs a working network
-  once. It is not resumable across app restarts: a cancelled or cut-short
-  download restarts cleanly from zero.
+  once. It resumes across cancels, backgrounding and app kills (see
+  "Resumable download" above), but a hard network failure with no checkpoint
+  saved yet restarts from zero.
+- **Device gating is coarse.** There is no `expo-device` dependency, so the
+  app cannot see RAM, chipset or device model. What gates the on-device model
+  today (`deviceProblem()` / `storageProblem()` in `src/lib/localLlama.ts`):
+  iOS or Android only, Android API 24+ / iOS 15+, free storage for the model
+  plus 256 MB (remaining bytes only, when resuming), and explicit consent.
+  A low-RAM phone that passes those checks still downloads the model and may
+  then fail to load it; the only mitigation is the 4096 → 2048-token CPU
+  fallback when `initLlama` throws. Adding `expo-device` (total memory) is
+  the fix when a new native dependency is acceptable.
+- **Data export is a file on iOS, text on Android.** The export JSON is
+  written to the app cache (`src/lib/exportFile.ts`) and shared by file URL
+  on iOS, where React Native `Share` supports `url`. On Android `Share` has
+  no file URL and there is no `expo-sharing` dependency, so exports up to
+  512 KB share as text and larger ones stay in the app cache with a notice
+  to export from the web console instead. Adding `expo-sharing` is the fix.
+- **GitHub connect** is the OAuth device flow, or a pasted token in
+  Settings. The paste UI steers to a fine-grained PAT (selected repositories
+  only; Contents, Issues, Pull requests read & write; Metadata read) at
+  github.com/settings/personal-access-tokens/new. The client sends only the
+  token; the connections API exposes no `tokenType`/scopes field to record
+  or display (see the GitHub App plan in `docs/DEVELOPMENT.md`).
 
 - **Theme tokens are provisional** — see above; re-cut the palette with a designer
   before this is called a brand.

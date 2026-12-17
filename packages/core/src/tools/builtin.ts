@@ -30,6 +30,8 @@ export function registerComputerTools(registry: ToolRegistry): void {
         cwd: ctx.workspaceDir,
         timeoutMs,
         maxBytes: ctx.config.exec.maxBytes,
+        // Default off (BLUD_EXEC_NETWORK=1 opts in); see ExecConfig.
+        network: ctx.config.exec.network,
         signal: ctx.signal
       });
       return {
@@ -117,6 +119,9 @@ export function registerComputerTools(registry: ToolRegistry): void {
       if (args.body !== undefined && typeof args.body !== "string") {
         throw new ToolError("argument body must be a string");
       }
+      // Deliberately no lookup/allowPrivate passthrough: those are
+      // test-only seams in @blud/computer and must never be reachable
+      // from model-supplied arguments.
       const result = await fetchLimited(stringArg(args, "url"), {
         timeoutMs: ctx.config.fetch.timeoutMs,
         maxBytes: ctx.config.fetch.maxBytes,

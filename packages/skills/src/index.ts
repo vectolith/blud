@@ -62,9 +62,27 @@ export class SkillRegistry {
     return registry;
   }
 
-  /** Tools declared by a skill's front-matter, or [] when undeclared. */
+  /** Tools declared by a skill's front-matter, or [] when undeclared/unknown. */
   declaredTools(name: string): string[] {
     return this.skills.get(name)?.tools ?? [];
+  }
+
+  /** True when a skill with this name is registered. */
+  has(name: string): boolean {
+    return this.skills.has(name);
+  }
+
+  /**
+   * Union of the tools declared by the named skills (unknown names
+   * contribute nothing). This is the skill half of the offered-tool
+   * set the agent enforces for sessions with active skills.
+   */
+  toolsForSkills(names: string[]): string[] {
+    const tools = new Set<string>();
+    for (const name of names) {
+      for (const tool of this.declaredTools(name)) tools.add(tool);
+    }
+    return [...tools].sort();
   }
 
   /** Every declared tool across skills, for startup validation. */

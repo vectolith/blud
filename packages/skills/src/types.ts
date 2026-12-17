@@ -29,10 +29,14 @@ export interface SkillDefinition {
   loadWhen: SkillLoadWhen;
   /**
    * Runtime tools this skill's instructions rely on (markdown
-   * front-matter `tools:`). Declared, validated at startup against the
-   * tool registry, and shown in the catalog — activation does not
-   * restrict the offered tool set, because a turn may legitimately
-   * need tools beyond its active skills.
+   * front-matter `tools:`). Declared and validated at startup against
+   * the tool registry. Enforcement: when a session has any active
+   * (known) skills, the offered tools are the union of the active
+   * skills' declared tools plus the agent's always-allowed core set
+   * (memory_save, memory_search, stash, recall, run_code,
+   * call_skill_function) — a skill that declares no tools therefore
+   * restricts its sessions to that core set. Sessions with no active
+   * skills get the full toolset. See Agent in @blud/core.
    */
   tools?: string[];
 }

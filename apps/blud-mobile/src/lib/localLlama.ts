@@ -7,19 +7,29 @@
  *
  * Integrity: the URL is pinned to an immutable Hugging Face revision
  * (not `main`), the downloaded file must match the exact expected byte
- * size and carry GGUF magic, and when `sha256` is set below it is
- * verified with the native streaming file digest. The expected SHA-256
- * was not obtainable from Hugging Face's public pages when this was
- * pinned, so it is intentionally left unset rather than guessed; fill it
- * from the repo's LFS oid and verification turns on automatically.
+ * size and carry GGUF magic, and its SHA-256 (the LFS oid at the pinned
+ * revision, verified against the Hugging Face API tree) is checked with
+ * the native streaming file digest before the model is ever loaded.
+ *
+ * Resume: the download is a pausable expo-file-system DownloadTask.
+ * Cancelling, backgrounding the app, and periodic checkpoints all pause
+ * it and persist `task.savable()` (opaque native resume data) plus the
+ * byte count in AsyncStorage, so a later launch — including after the
+ * app was killed — restores it with `DownloadTask.fromSavable()` and
+ * continues instead of restarting the 1.4 GB. The checkpoint pause
+ * every 256 MB is what bounds the loss from a foreground kill/crash,
+ * where no lifecycle hook runs. A hard network failure mid-transfer
+ * produces no resume data; the next attempt then resumes from the last
+ * checkpoint if one was saved, else starts over. Deleting the model
+ * clears the partial file and the saved state.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
 import { fitTurnsToContext, type LocalTurn } from "@blud/sdk";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Directory, DownloadTask, File, Paths } from "expo-file-system";
+import { Directory, DownloadTask, File, Paths, type DownloadPauseState } from "expo-file-system";
 import { initLlama, type LlamaContext, type TokenData } from "llama.rn";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 
 export interface LocalModelSpec {
   name: string;
@@ -27,7 +37,7 @@ export interface LocalModelSpec {
   revision: string;
   url: string;
   expectedBytes: number;
-  sha256?: string;
+  sha256: string;
   contextSize: number;
 }
 
@@ -42,6 +52,9 @@ export const LOCAL_MODEL: LocalModelSpec = {
     MODEL_REVISION +
     "/Qwen3-1.7B-Q6_K.gguf",
   expectedBytes: 1417755200,
+  // LFS oid of Qwen3-1.7B-Q6_K.gguf at MODEL_REVISION (Hugging Face API
+  // tree, lfs.oid; lfs.size matches expectedBytes).
+  sha256: "6a9cadec4883df6f3efcf337103479dcc6a3efa9f5f8cc64a904dba57808207a",
   contextSize: 4096
 };
 
@@ -54,6 +67,7 @@ export type LocalPhase =
   | { phase: "idle" }
   | { phase: "needs-consent" }
   | { phase: "downloading"; progress: LocalDownloadProgress }
+  | { phase: "paused"; progress: LocalDownloadProgress }
   | { phase: "verifying" }
   | { phase: "loading" }
   | { phase: "ready" }
@@ -63,6 +77,8 @@ export type { LocalTurn };
 
 const SYSTEM_PROMPT = "You are Blud, a friendly, helpful AI assistant. Answer clearly and concisely.";
 const CONSENT_KEY = "blud.model.consent";
+const DOWNLOAD_STATE_KEY = "blud.model.download.v1";
+const CHECKPOINT_BYTES = 256 * 1024 * 1024;
 const N_PREDICT = 1024;
 
 let currentPhase: LocalPhase = { phase: "idle" };
@@ -86,6 +102,13 @@ let activeContext: LlamaContext | null = null;
 let activeContextSize = LOCAL_MODEL.contextSize;
 let cancelRequested = false;
 let activeDownload: DownloadTask | null = null;
+// Why the active download is being paused: "user" (cancel tap) and
+// "background" stop it until the user resumes; "checkpoint" pauses only
+// long enough to persist savable state, then resumes immediately.
+let pauseReason: "user" | "background" | "checkpoint" | null = null;
+// Set by deleteLocalModel: an in-flight download must not persist resume
+// state (or keep its partial) once the user asked for deletion.
+let discardDownload = false;
 
 function modelDirectory(): Directory {
   return new Directory(Paths.document, "models");
@@ -129,10 +152,10 @@ export function deviceProblem(): string | null {
   return null;
 }
 
-function storageProblem(): string | null {
+function storageProblem(remainingBytes: number = LOCAL_MODEL.expectedBytes): string | null {
   try {
     const free = Paths.availableDiskSpace;
-    if (free > 0 && free < LOCAL_MODEL.expectedBytes + 256 * 1024 * 1024) {
+    if (free > 0 && free < remainingBytes + 256 * 1024 * 1024) {
       return (
         "Not enough free storage for the on-device model: it needs about " +
         String(Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10) +
@@ -151,64 +174,217 @@ function abortError(): Error {
   return error;
 }
 
-async function verifyModelFile(file: File): Promise<void> {
+async function verifyModelFile(file: File, checkHash = true): Promise<void> {
   setPhase({ phase: "verifying" });
-  if (file.size !== LOCAL_MODEL.expectedBytes) {
-    throw new Error(
-      "Model download is incomplete (" + String(file.size ?? 0) + " of " + String(LOCAL_MODEL.expectedBytes) + " bytes)."
-    );
-  }
-  const handle = file.open();
   try {
-    const head = await handle.readBytes(4);
-    if (String.fromCharCode(...head) !== "GGUF") {
-      throw new Error("Downloaded model file is not a GGUF file. Delete it in Settings and download again.");
+    if (file.size !== LOCAL_MODEL.expectedBytes) {
+      throw new Error(
+        "Model download is incomplete (" + String(file.size ?? 0) + " of " + String(LOCAL_MODEL.expectedBytes) + " bytes)."
+      );
     }
-  } finally {
-    handle.close();
-  }
-  if (LOCAL_MODEL.sha256) {
-    const digest = await file.digest("SHA-256");
-    if (digest.toLowerCase() !== LOCAL_MODEL.sha256.toLowerCase()) {
-      file.delete();
-      throw new Error("Model download failed its SHA-256 check and was deleted. Download it again on a trusted connection.");
+    const handle = file.open();
+    try {
+      const head = await handle.readBytes(4);
+      if (String.fromCharCode(...head) !== "GGUF") {
+        throw new Error("Downloaded model file is not a GGUF file. It was deleted; download it again.");
+      }
+    } finally {
+      handle.close();
     }
+    if (checkHash) {
+      const digest = await file.digest("SHA-256");
+      if (digest.toLowerCase() !== LOCAL_MODEL.sha256.toLowerCase()) {
+        throw new Error("Model download failed its SHA-256 check and was deleted. Download it again on a trusted connection.");
+      }
+    }
+  } catch (caught) {
+    // A file that fails verification is never kept: it cannot be resumed
+    // (the transfer already completed) and must not be loaded.
+    try {
+      if (file.exists) file.delete();
+    } catch {
+      // Best effort.
+    }
+    throw caught;
   }
+}
+
+interface SavedDownload {
+  revision: string;
+  bytesWritten: number;
+  state: DownloadPauseState;
+}
+
+async function readSavedDownload(): Promise<SavedDownload | null> {
+  try {
+    const raw = await AsyncStorage.getItem(DOWNLOAD_STATE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedDownload>;
+    const state = parsed.state;
+    if (
+      parsed.revision !== LOCAL_MODEL.revision ||
+      typeof parsed.bytesWritten !== "number" ||
+      !Number.isFinite(parsed.bytesWritten) ||
+      parsed.bytesWritten <= 0 ||
+      parsed.bytesWritten >= LOCAL_MODEL.expectedBytes ||
+      !state ||
+      state.url !== LOCAL_MODEL.url ||
+      typeof state.resumeData !== "string" ||
+      state.resumeData.length === 0
+    ) {
+      await AsyncStorage.removeItem(DOWNLOAD_STATE_KEY).catch(() => undefined);
+      return null;
+    }
+    return { revision: parsed.revision, bytesWritten: parsed.bytesWritten, state };
+  } catch {
+    return null;
+  }
+}
+
+async function persistSavedDownload(task: DownloadTask, bytesWritten: number): Promise<void> {
+  if (discardDownload) return;
+  try {
+    // Clamp into (0, expected): a pause at a reported 100% still needs
+    // resume, and readSavedDownload rejects out-of-range byte counts.
+    const clamped = Math.min(Math.max(bytesWritten, 1), LOCAL_MODEL.expectedBytes - 1);
+    const saved: SavedDownload = { revision: LOCAL_MODEL.revision, bytesWritten: clamped, state: task.savable() };
+    await AsyncStorage.setItem(DOWNLOAD_STATE_KEY, JSON.stringify(saved));
+  } catch {
+    // No resume data (paused before any bytes) or storage refused: the
+    // next attempt simply starts from the last checkpoint, or from zero.
+  }
+}
+
+async function clearSavedDownload(): Promise<void> {
+  await AsyncStorage.removeItem(DOWNLOAD_STATE_KEY).catch(() => undefined);
+}
+
+/**
+ * A resumable partial download, if one is saved: bytes already fetched of
+ * the expected total. Consent and Settings UI use it to offer
+ * "Resume download (x of 1.4 GB)" instead of a fresh download.
+ */
+export async function partialModelDownload(): Promise<LocalDownloadProgress | null> {
+  if (modelDownloaded()) return null;
+  let saved = await readSavedDownload();
+  if (!saved) return null;
+  return { bytesWritten: saved.bytesWritten, totalBytes: LOCAL_MODEL.expectedBytes };
 }
 
 async function ensureModelFile(): Promise<File> {
   const dir = modelDirectory();
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
   const file = modelFile();
-  if (file.exists) {
-    if (file.size === LOCAL_MODEL.expectedBytes) return file;
-    file.delete();
-  }
-  const problem = storageProblem();
-  if (problem) throw new Error(problem);
-  setPhase({ phase: "downloading", progress: { bytesWritten: 0, totalBytes: LOCAL_MODEL.expectedBytes } });
-  const task = File.createDownloadTask(LOCAL_MODEL.url, file, {
-    onProgress: (progress) => {
-      setPhase({ phase: "downloading", progress });
+  let saved = await readSavedDownload();
+  if (file.exists && file.size === LOCAL_MODEL.expectedBytes) {
+    // Exact size on disk. If resume state was still saved, the transfer
+    // finished while the app was gone and was never verified: run the
+    // full check (size, magic, SHA-256). With no saved state it was
+    // verified when it downloaded, so size + magic is enough per launch.
+    try {
+      await verifyModelFile(file, saved !== null);
+      await clearSavedDownload();
+      return file;
+    } catch {
+      // verifyModelFile deleted the bad file; fall through and refetch
+      // from zero — the saved state belonged to that completed transfer.
+      saved = null;
+      await clearSavedDownload();
     }
-  });
+  } else if (file.exists && !saved) {
+    // A partial with no resume data (e.g. from before resumable
+    // downloads, or a hard failure) cannot be continued.
+    file.delete();
+  } else if (file.exists && (file.size ?? 0) > LOCAL_MODEL.expectedBytes) {
+    file.delete();
+    saved = null;
+    await clearSavedDownload();
+  }
+  const resumeFrom = saved && !discardDownload ? saved : null;
+  const problem = storageProblem(LOCAL_MODEL.expectedBytes - (resumeFrom?.bytesWritten ?? 0));
+  if (problem) throw new Error(problem);
+
+  let bytesWritten = resumeFrom?.bytesWritten ?? 0;
+  let nextCheckpoint = bytesWritten + CHECKPOINT_BYTES;
+  const onProgress = (progress: LocalDownloadProgress) => {
+    // Progress may restart from the segment on some platforms; the
+    // persisted byte count only ever moves forward.
+    bytesWritten = Math.max(bytesWritten, Math.min(progress.bytesWritten, LOCAL_MODEL.expectedBytes));
+    setPhase({
+      phase: "downloading",
+      progress: { bytesWritten, totalBytes: LOCAL_MODEL.expectedBytes }
+    });
+    if (!pauseReason && bytesWritten >= nextCheckpoint && bytesWritten < LOCAL_MODEL.expectedBytes) {
+      nextCheckpoint = bytesWritten + CHECKPOINT_BYTES;
+      pauseReason = "checkpoint";
+      try {
+        activeDownload?.pause();
+      } catch {
+        pauseReason = null;
+      }
+    }
+  };
+  setPhase({ phase: "downloading", progress: { bytesWritten, totalBytes: LOCAL_MODEL.expectedBytes } });
+  // fileUri is rewritten to the current container path: an iOS app
+  // container UUID can change across reinstalls/updates, and the native
+  // resume takes the destination separately from the opaque resume data.
+  const task = resumeFrom
+    ? DownloadTask.fromSavable(
+        { ...resumeFrom.state, fileUri: file.uri, isDirectory: false },
+        { onProgress }
+      )
+    : File.createDownloadTask(LOCAL_MODEL.url, file, { onProgress });
   activeDownload = task;
+  pauseReason = null;
+  let verificationFailed = false;
   try {
-    const downloaded = await task.downloadAsync();
-    if (cancelRequested) throw abortError();
-    if (!downloaded) throw new Error("Model download was paused before it finished. Tap download to restart it.");
-    await verifyModelFile(downloaded);
+    let downloaded: File | null = null;
+    let first = true;
+    for (;;) {
+      downloaded = first && !resumeFrom ? await task.downloadAsync() : await task.resumeAsync();
+      first = false;
+      if (downloaded) break;
+      // Paused: persist savable state before deciding what happens next,
+      // so even a kill right here keeps the partial.
+      await persistSavedDownload(task, bytesWritten);
+      if (discardDownload) throw abortError();
+      if (pauseReason === "checkpoint" && !cancelRequested) {
+        pauseReason = null;
+        continue;
+      }
+      setPhase({
+        phase: "paused",
+        progress: { bytesWritten, totalBytes: LOCAL_MODEL.expectedBytes }
+      });
+      throw abortError();
+    }
+    if (cancelRequested || discardDownload) throw abortError();
+    try {
+      await verifyModelFile(downloaded);
+    } catch (caught) {
+      verificationFailed = true;
+      throw caught;
+    }
+    await clearSavedDownload();
     return downloaded;
   } catch (caught) {
-    try {
-      const partial = modelFile();
-      if (partial.exists && partial.size !== LOCAL_MODEL.expectedBytes) partial.delete();
-    } catch {
-      // Best effort.
+    if (discardDownload) {
+      await clearSavedDownload();
+      try {
+        const partial = modelFile();
+        if (partial.exists) partial.delete();
+      } catch {
+        // Best effort.
+      }
     }
+    // Otherwise the partial and its saved state stay for resume; only a
+    // verification failure (which deletes the file itself) is terminal,
+    // and its stale resume state is cleared with it.
+    if (verificationFailed) await clearSavedDownload();
     throw caught;
   } finally {
     activeDownload = null;
+    pauseReason = null;
     task.release();
   }
 }
@@ -220,6 +396,7 @@ export function ensureLocalContext(): Promise<LlamaContext> {
         const problem = deviceProblem();
         if (problem) throw new Error(problem);
         cancelRequested = false;
+        discardDownload = false;
         if (!modelDownloaded() && !(await modelConsentGiven())) {
           setPhase({ phase: "needs-consent" });
           const error = new Error("The on-device model has not been downloaded yet.");
@@ -261,7 +438,9 @@ export function ensureLocalContext(): Promise<LlamaContext> {
         return context;
       } catch (caught) {
         contextPromise = null;
-        if (!(caught instanceof Error && caught.name === "NeedsConsent")) {
+        if (
+          !(caught instanceof Error && (caught.name === "NeedsConsent" || caught.name === "AbortError"))
+        ) {
           setPhase({ phase: "error", message: caught instanceof Error ? caught.message : String(caught) });
         }
         throw caught;
@@ -271,14 +450,13 @@ export function ensureLocalContext(): Promise<LlamaContext> {
   return contextPromise;
 }
 
-/** Stop whatever is happening: download, load, or generation. */
+/**
+ * Stop whatever is happening: download, load, or generation. A download
+ * is paused, not cancelled, so its partial is kept and can resume.
+ */
 export function cancelLocalReply(): void {
   cancelRequested = true;
-  try {
-    activeDownload?.cancel();
-  } catch {
-    // Already finished.
-  }
+  pauseActiveDownload("user");
   const context = activeContext as unknown as { stopCompletion?: () => void } | null;
   try {
     context?.stopCompletion?.();
@@ -287,8 +465,32 @@ export function cancelLocalReply(): void {
   }
 }
 
+function pauseActiveDownload(reason: "user" | "background"): void {
+  if (!activeDownload || activeDownload.state !== "active") return;
+  pauseReason = reason;
+  try {
+    activeDownload.pause();
+  } catch {
+    pauseReason = null;
+  }
+}
+
+// Backgrounding pauses the download so its resume state is persisted
+// before the OS can kill the app; without this a kill mid-transfer would
+// lose everything since the last checkpoint. The user resumes from the
+// consent card or Settings when they come back.
+AppState.addEventListener("change", (state) => {
+  if (state === "background" || state === "inactive") pauseActiveDownload("background");
+});
+
 export async function deleteLocalModel(): Promise<void> {
-  cancelLocalReply();
+  discardDownload = true;
+  cancelRequested = true;
+  try {
+    activeDownload?.cancel();
+  } catch {
+    // Already finished.
+  }
   if (activeContext) {
     await activeContext.release().catch(() => undefined);
     activeContext = null;
@@ -300,6 +502,7 @@ export async function deleteLocalModel(): Promise<void> {
   } catch {
     // Already gone.
   }
+  await clearSavedDownload();
   await AsyncStorage.removeItem(CONSENT_KEY).catch(() => undefined);
   setPhase({ phase: "idle" });
 }

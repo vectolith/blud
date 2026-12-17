@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { jailedCommand, logJailModeOnce } from "./jail.js";
 
 export interface ExecOptions {
   cwd: string;
@@ -12,6 +13,13 @@ export interface ExecOptions {
    * decision by the caller, never an implicit leak of runtime secrets.
    */
   env?: Record<string, string | undefined>;
+  /**
+   * Allow the shell to use the network. Default: BLUD_EXEC_NETWORK=1
+   * in the runtime environment, otherwise off. Enforced by the
+   * bubblewrap jail's network namespace; without a working bwrap the
+   * fallback cannot withhold the network (logged once, see jail.ts).
+   */
+  network?: boolean;
   /** Aborting kills the whole process tree, like the timeout does. */
   signal?: AbortSignal;
 }
@@ -120,7 +128,11 @@ function appendCapped(state: { text: string; bytes: number; truncated: boolean }
  * Run a shell command with a hard timeout and an output cap.
  *
  * The child is started in its own process group so a timeout kills the whole
- * tree, not only the shell wrapper.
+ * tree, not only the shell wrapper. On Linux with a working bubblewrap
+ * the shell additionally runs jailed: workspace read-write at its real
+ * path, /usr read-only, tmpfs /tmp, no network unless allowed (see
+ * jail.ts). HOME/TMPDIR then point at the workspace's real path, the
+ * only spelling that resolves inside the jail.
  */
 export function execCommand(command: string, options: ExecOptions): Promise<ExecResult> {
   return new Promise((resolve) => {
@@ -131,15 +143,21 @@ export function execCommand(command: string, options: ExecOptions): Promise<Exec
     const args = process.platform === "win32"
       ? ["/d", "/s", "/c", `"${command}"`]
       : ["-lc", command];
-    const env = scrubbedEnv(options.cwd, options.env);
+    const network = options.network ?? process.env.BLUD_EXEC_NETWORK === "1";
+    const wrapped =
+      process.platform === "win32"
+        ? { file: shell, args, jailed: false, workspaceDir: options.cwd }
+        : jailedCommand(shell, args, { workspaceDir: options.cwd, network });
+    if (process.platform !== "win32") logJailModeOnce();
+    const env = scrubbedEnv(wrapped.workspaceDir, options.env);
     try {
       mkdirSync(env.TMPDIR as string, { recursive: true });
     } catch {
       // A missing TMPDIR only breaks tools that need it; the spawn below
       // reports the real problem if cwd itself is unusable.
     }
-    const child = spawn(shell, args, {
-      cwd: options.cwd,
+    const child = spawn(wrapped.file, wrapped.args, {
+      cwd: wrapped.workspaceDir,
       detached: process.platform !== "win32",
       windowsVerbatimArguments: process.platform === "win32",
       stdio: ["ignore", "pipe", "pipe"],

@@ -34,6 +34,7 @@ import {
 import { createRuntimeServer, runCronJob, JOBS, type CronJobDeps, type JobRecord } from "./server.js";
 import { DedupeStore } from "./dedupe.js";
 import { RateLimiter, TurnGate, envLimit } from "./rate-limit.js";
+import { countedRun, createMetricsCounters } from "./metrics.js";
 
 /** Minimal .env loader: KEY=value lines, # comments, optional quotes. */
 async function loadEnvFile(path: string): Promise<void> {
@@ -224,10 +225,15 @@ async function main(): Promise<void> {
       );
     }
   }
+  // One counters object for the whole process: HTTP/webhook turns via
+  // the server, cron turns via cronDeps, Slack-socket turns via the
+  // pump below — /v1/metrics reads the same totals for all of them.
+  const counters = createMetricsCounters();
   const cronDeps: CronJobDeps = {
     store,
     agent,
     log,
+    counters,
     connectionTokenForAccount: (accountId) => async (provider) => connections.token(accountId, provider)
   };
   const channels = new ChannelRegistry(store);
@@ -249,8 +255,15 @@ async function main(): Promise<void> {
   // Shared between HTTP webhooks and the socket pump: one dedupe store
   // (an event delivered both ways runs once), one rate limiter and one
   // turn gate (socket turns count against the same caps as HTTP turns).
-  const webhookDedupe = new DedupeStore();
-  const rateLimiter = new RateLimiter();
+  // The server attaches the durable store backend to dedupe/limiter,
+  // so both survive a restart; the turn gate stays in-memory.
+  const webhookDedupe = new DedupeStore({
+    onPersistError: (error) =>
+      log("dedupe state write failed: " + (error instanceof Error ? error.message : String(error)))
+  });
+  const rateLimiter = new RateLimiter(Date.now, (error) =>
+    log("rate-limit state write failed: " + (error instanceof Error ? error.message : String(error)))
+  );
   const turnGate = new TurnGate(
     envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS", 8),
     envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS_PER_ACCOUNT", 2)
@@ -274,6 +287,7 @@ async function main(): Promise<void> {
     webhookDedupe,
     rateLimiter,
     turnGate,
+    counters,
     health: () => ({
       ...(socketTransport ? { slackSocket: socketTransport.health() } : {}),
       modelUsage: meter.summary()
@@ -315,6 +329,10 @@ async function main(): Promise<void> {
   if (config.apiKey.length === 0) {
     log("warning: BLUD_API_KEY is empty, operator endpoints are disabled (account sign-in still works)");
   }
+  // Persisted dedupe/rate-limit state must be loaded before cron or
+  // socket turns are admitted against it (HTTP requests gate on the
+  // same load inside the server).
+  await server.ready();
   scheduler.start();
 
   // Socket mode: no inbound HTTP at all, so it rides the same agent loop
@@ -358,6 +376,9 @@ async function main(): Promise<void> {
               log("channel slack: dropped message from " + scope + " (rate limit)");
               continue;
             }
+            // Dedupe mark + rate record durable before the turn runs,
+            // so a restart cannot replay this delivery.
+            await Promise.all([webhookDedupe.flush(), rateLimiter.flush()]);
             const release = turnGate.acquire(scope);
             if (!release) {
               // Already acked to Slack, so there is no 429 to give:
@@ -372,7 +393,10 @@ async function main(): Promise<void> {
               const session = await agent.sessionFor("slack", message.externalId, ["computer"], scope);
               let reply = "";
               let turnError: string | undefined;
-              await agent.run(
+              // Counted in the shared metrics, like HTTP/cron turns.
+              await countedRun(
+                counters,
+                agent,
                 session.id,
                 message.text,
                 (event) => {
@@ -425,6 +449,9 @@ async function main(): Promise<void> {
         server.drainWebhooks(),
         new Promise((resolve) => setTimeout(resolve, 4000))
       ]).catch(() => undefined);
+      // Land queued dedupe/rate/idempotency writes before closing the
+      // store, so shutdown does not forget them.
+      await server.flushState().catch(() => undefined);
       await store.close().catch((error) => log("store close failed: " + String(error)));
       process.exit(0);
     });

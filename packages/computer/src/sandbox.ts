@@ -1,22 +1,29 @@
 import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { jailedCommand, logJailModeOnce } from "./jail.js";
 
 /**
  * Run model-written code in a child process with a named set of functions
  * injected as globals. Every call travels as one JSON line each way.
  *
- * Isolation: the child is spawned under Node's permission model
+ * Isolation, outermost first: when bubblewrap works (see jail.ts) the
+ * child runs jailed — workspace read-write, /usr and the runner file
+ * read-only, no network namespace access, host filesystem absent.
+ * Inside that, the child is spawned under Node's permission model
  * (--permission), which denies filesystem, child-process, worker, addon
  * and network access at the runtime level; the environment is empty (not
  * inherited); and the code itself runs in a vm context with eval/Function
  * code generation and dynamic import disabled, with process/fetch and
  * friends deleted from the host globals (see runner.mjs).
  *
- * This is capability limitation, not a jail: vm contexts are escapable by
- * determined code via host-function constructors, and while the permission
- * model still blocks files/network/processes after such an escape, the
- * child runs as the same uid and could e.g. signal processes. Untrusted
- * multi-tenant code belongs in a container or VM per tenant.
+ * Without bubblewrap this is capability limitation, not a jail: vm
+ * contexts are escapable by determined code via host-function
+ * constructors, and while the permission model still blocks
+ * files/network/processes after such an escape, the child runs as the
+ * same uid and could e.g. signal processes. sandboxMode() reports
+ * which isolation is actually in force; the fallback is logged once.
+ * Untrusted multi-tenant code belongs in a container or VM per tenant.
  */
 
 export type SandboxFunction = (...args: unknown[]) => Promise<unknown>;
@@ -62,19 +69,34 @@ export async function runInSandbox(options: SandboxOptions): Promise<SandboxResu
   const startedAt = Date.now();
   const logs: string[] = [];
 
+  // run_code never gets the network, jailed or not. The runner file
+  // is bound read-only at its own path (it lives outside the
+  // workspace); node is invoked by its real path so it resolves
+  // inside the jail even when execPath traverses a symlink.
+  let nodePath = process.execPath;
+  try {
+    nodePath = realpathSync(nodePath);
+  } catch {
+    // Keep execPath; the unjailed spawn still works.
+  }
+  const wrapped = jailedCommand(
+    nodePath,
+    ["--permission", "--no-addons", "--no-warnings", "--max-old-space-size=256", RUNNER_PATH],
+    { workspaceDir: options.cwd, network: false, extraRoBinds: [RUNNER_PATH] }
+  );
+  logJailModeOnce();
+
   return new Promise<SandboxResult>((resolve) => {
-    const child = spawn(
-      process.execPath,
-      ["--permission", "--no-addons", "--no-warnings", "--max-old-space-size=256", RUNNER_PATH],
-      {
-        cwd: options.cwd,
-        detached: true,
-        stdio: ["pipe", "pipe", "pipe"],
-        // Empty environment: no inherited secrets, no PATH. Callers may add
-        // explicit values via options.env; nothing in-tree does.
-        env: { ...options.env }
-      }
-    );
+    const child = spawn(wrapped.file, wrapped.args, {
+      cwd: wrapped.workspaceDir,
+      detached: true,
+      stdio: ["pipe", "pipe", "pipe"],
+      // Empty environment: no inherited secrets, no PATH. HOME/TMPDIR
+      // point at the workspace/tmpfs so anything that insists on them
+      // stays inside the jail. Callers may add explicit values via
+      // options.env; nothing in-tree does.
+      env: { HOME: wrapped.workspaceDir, TMPDIR: "/tmp", ...options.env }
+    });
 
     let settled = false;
     let timedOut = false;

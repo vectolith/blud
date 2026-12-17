@@ -35,6 +35,7 @@ import {
   giveModelConsent,
   LOCAL_MODEL,
   onLocalPhase,
+  partialModelDownload,
   streamLocalReply,
   type LocalPhase
 } from "../lib/localLlama";
@@ -69,6 +70,13 @@ function describePhase(phase: LocalPhase): string | null {
     const mb = (bytesWritten / (1024 * 1024)).toFixed(0);
     return "Downloading " + LOCAL_MODEL.name + " for this phone (first launch)… " + mb + " MB";
   }
+  if (phase.phase === "paused") {
+    const gb = (bytes: number) => String(Math.round((bytes / 1e9) * 10) / 10);
+    return (
+      "Model download paused (" + gb(phase.progress.bytesWritten) + " of " + gb(phase.progress.totalBytes) +
+      " GB kept on this phone). Resume it below or in Settings."
+    );
+  }
   if (phase.phase === "verifying") return "Verifying the downloaded model…";
   if (phase.phase === "loading") return "Loading " + LOCAL_MODEL.name + "…";
   if (phase.phase === "error") return "Model unavailable: " + phase.message;
@@ -98,6 +106,7 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
   const [stopped, setStopped] = useState(false);
   const draftSent = useRef(false);
   const [localPhase, setLocalPhase] = useState<LocalPhase>({ phase: "idle" });
+  const [partialBytes, setPartialBytes] = useState<number | null>(null);
 
   // The phone's own GPU is the model: download (first launch) and load it as
   // soon as a conversation opens, and follow its progress.
@@ -230,8 +239,23 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
   const downloadModel = useCallback(async () => {
     await giveModelConsent();
     setError(null);
-    await ensureLocalContext().catch((caught) => setError(describeError(caught)));
+    await ensureLocalContext().catch((caught) => {
+      // Pausing/cancelling keeps the partial for resume; not an error.
+      if (!isAbort(caught)) setError(describeError(caught));
+    });
   }, []);
+
+  // A kept partial turns the consent card into a resume offer.
+  useEffect(() => {
+    if (localPhase.phase !== "needs-consent" && localPhase.phase !== "paused") return;
+    let cancelled = false;
+    void partialModelDownload().then((partial) => {
+      if (!cancelled) setPartialBytes(partial ? partial.bytesWritten : null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [localPhase.phase]);
 
   const renderTurn = ({ item }: { item: Turn }) =>
     item.role === "user" ? (
@@ -284,22 +308,45 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
         </Text>
       ) : null}
 
-      {localPhase.phase === "needs-consent" ? (
+      {localPhase.phase === "needs-consent" || localPhase.phase === "paused" ? (
         <View style={[styles.errorCard, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}>
-          <Text style={[typography.title, { color: palette.onSurface }]}>Download the on-device model?</Text>
+          <Text style={[typography.title, { color: palette.onSurface }]}>
+            {partialBytes !== null ? "Resume the model download?" : "Download the on-device model?"}
+          </Text>
           <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
             Replies run on this phone. That needs a one-time download of {LOCAL_MODEL.name}, about{" "}
             {Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10} GB from Hugging Face. Use Wi-Fi, and make
             sure you have the storage to spare. You can delete it later in Settings. Your messages stay on this
             phone either way.
+            {partialBytes !== null
+              ? " " +
+                String(Math.round((partialBytes / 1e9) * 10) / 10) +
+                " GB is already on this phone and will not be downloaded again."
+              : ""}
           </Text>
           <Pressable
             onPress={() => void downloadModel()}
             accessibilityRole="button"
-            accessibilityLabel="Download the on-device model"
+            accessibilityLabel={
+              partialBytes !== null
+                ? "Resume download (" +
+                  String(Math.round((partialBytes / 1e9) * 10) / 10) +
+                  " of " +
+                  String(Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10) +
+                  " GB)"
+                : "Download the on-device model"
+            }
             style={[styles.headerButton, { borderWidth: 1, borderColor: palette.border, width: "auto", paddingHorizontal: spacing.md }]}
           >
-            <Text style={[typography.body, { color: palette.onSurface }]}>Download</Text>
+            <Text style={[typography.body, { color: palette.onSurface }]}>
+              {partialBytes !== null
+                ? "Resume download (" +
+                  String(Math.round((partialBytes / 1e9) * 10) / 10) +
+                  " of " +
+                  String(Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10) +
+                  " GB)"
+                : "Download"}
+            </Text>
           </Pressable>
         </View>
       ) : null}

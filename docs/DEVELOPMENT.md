@@ -178,6 +178,8 @@ In-memory, per-process, env-tunable; a restart resets counters.
 | `BLUD_RATE_RESEND_IP_PER_DAY` | 20 | resends per IP |
 | `BLUD_RATE_GOOGLE_PER_15_MINUTES` | 20 | Google sign-in attempts per IP |
 | `BLUD_EXEC_MAX_TIMEOUT_MS` | 120000 | hard ceiling on exec timeouts, model-chosen or configured |
+| `BLUD_EXEC_NETWORK` | off | `1` lets exec use the network inside the jail (default: no network; http_fetch is the network path) |
+| `BLUD_JAIL` | on | `0` disables the bubblewrap jail (exec unjailed, run_code permission-model only) |
 
 Client IP is the socket address unless `BLUD_TRUST_PROXY=1`, in which case
 the first `X-Forwarded-For` hop is used — only set that behind a proxy you
@@ -230,6 +232,20 @@ listSkills() (name, description, loadWhen); loadSkills(names) returns the instru
 the function list, and run_code hands the model a sandbox where only those functions exist
 as globals. call_skill_function stays as the JSON-tool path for small models. State written
 inside a run (stash('key', value)) is persisted per conversation and readable on a later turn.
+
+Skill tools are enforced, not just declared. When a session has active skills
+(load-when: always skills plus the session's own), the offered tools are the
+union of those skills' front-matter `tools:` plus an always-allowed core set
+(memory_save, memory_search, stash, recall, run_code, call_skill_function) —
+and naming a non-offered tool is refused at invoke time, like excludeTools.
+Sessions with no active skills (plain console/API chat) keep the full toolset.
+Consequences to know: channel sessions run with [computer] (exec/fs/http_fetch
++ core; schedule_create stays excluded), cron runs with [computer, scheduling]
+(exec/fs/http_fetch + schedule_create + core — GitHub tools are NOT in that set,
+so a cron prompt cannot use a connected GitHub account unless a github skill is
+added to the cron session), and a load-when: always skill scopes every session,
+so declare its tools accordingly. A skill declaring no tools restricts its
+sessions to the core set; unknown skill names activate nothing.
 
 ## Runtime internals
 
@@ -288,7 +304,8 @@ Only the loaded skills' functions are bound into the sandbox, so a skill is the 
 capability rather than a prompt fragment. run_code is the code path; call_skill_function
 is the JSON path for small models. load-when: always skills are activated on every
 turn. Front-matter tools: declarations are validated against the registry at
-startup (unknown names warn); activation does not restrict the offered tools.
+startup (unknown names warn) and enforced per session — see "Skills as code"
+above for the offered-tool rule and its channel/cron consequences.
 A malformed skill file is skipped with a log line, never a startup crash.
 Stash is capped per value (256KB) and per session (1MB).
 
@@ -299,8 +316,27 @@ chunk with it too. SlackDelivery keeps thread replies in their thread, escapes
 broadcast mentions, serialises sends per channel (one room's rate-limit wait does
 not stall another), and waits out a rate-limit instead of dropping the message.
 
-Sandbox. A child process with no inherited env, a 256 MB heap ceiling, a byte cap on
-output and a wall-clock timeout. Process isolation, not a jail: same kernel, same files.
+Sandbox and exec jail. When a working bubblewrap is present (probed by actually
+running it once, cached — installed-but-blocked bwrap, e.g. user namespaces off or
+a container seccomp/AppArmor policy, counts as absent), exec and the run_code
+child run jailed: workspace bind-mounted read-write at its real path (HOME there),
+/usr read-only plus the Node prefix when node lives outside /usr, a few /etc files
+(TLS roots, resolver) but never /etc wholesale, tmpfs /tmp, minimal /dev, all
+namespaces unshared, capabilities dropped, --die-with-parent. run_code never gets
+the network; exec gets it only with BLUD_EXEC_NETWORK=1 — by default curl/pip/
+git-fetch inside exec fail and http_fetch is the network path (this is a behavior
+change from unjailed exec). Inside the jail run_code keeps its Node permission
+model, empty env, 256 MB heap ceiling, output cap and wall-clock timeout.
+Without bubblewrap (or BLUD_JAIL=0) exec runs unjailed — scrubbed env and workspace
+cwd, but host filesystem and network reachable — and run_code relies on the
+permission model alone; the mode in force is logged once at first use and exposed
+as sandboxMode()/execMode() from @blud/computer. The Docker image installs
+bubblewrap; plain Docker may still block user namespaces (try
+--security-opt seccomp=unconfined / apparmor=unconfined). Modal's image must add
+bubblewrap to its apt list for the jail to engage there. http_fetch is SSRF-guarded
+with DNS pinning: each hop resolves once, validates every address as public, and
+dials only a validated address (Host/SNI/cert identity use the original hostname,
+certificate validation on, proxies bypassed), re-validating every redirect.
 
 ## Observability and backups
 
@@ -322,3 +358,59 @@ output and a wall-clock timeout. Process isolation, not a jail: same kernel, sam
   mobile audit is report-only), a coverage report in the run summary
   (`npm run test:coverage`, no threshold gate yet), and a Docker image
   smoke job (deep health + console + unauthenticated refusal).
+
+## Coverage gate
+
+`npm run check:coverage` builds, then runs the full test suite under Node's
+built-in coverage (`--experimental-test-coverage`) with
+`--test-coverage-lines=80`, so it exits non-zero when line coverage of the
+`packages/*/dist/src/**` code (tests excluded, same glob as
+`npm run test:coverage`) drops under 80%. `test:coverage` remains the
+report-only variant. Wiring `check:coverage` into CI is pending workflow
+permission (`.github/workflows/*` is owner-edited); until then it is a local
+gate to run before pushing changes that touch `packages/**`.
+
+## GitHub connection: fine-grained PATs today, GitHub App next
+
+Today an account connects GitHub two ways: the OAuth device flow, or a
+pasted personal access token (`POST /v1/connections/github/token`). The
+console and mobile paste UIs steer users to a **fine-grained** PAT created
+at <https://github.com/settings/personal-access-tokens/new> with
+**selected repositories only** and exactly: Contents read & write, Issues
+read & write, Pull requests read & write, Metadata read. Classic tokens
+still work but are discouraged in the copy because they grant every repo
+the user can reach. The client sends only `{token}`; the runtime records
+the token's scopes server-side. The connections API
+(`GET /v1/connections`, `ProviderConnection` in the SDK) exposes only
+`provider`/`connected`/`login` — there is no `tokenType` or scopes field
+for clients to send or display, so neither client records token type.
+Exposing `tokenType: "fine-grained" | "classic" | "oauth"` (derived
+server-side from the token prefix/scopes) on that endpoint is a small,
+compatible addition when the UI wants to warn about classic tokens.
+
+The durable fix is a **GitHub App**, which removes user tokens entirely:
+
+- **Permissions** (repository): Contents read & write, Issues read & write,
+  Pull requests read & write, Metadata read. No organization permissions,
+  no user permissions beyond identifying the installer. Webhooks: none
+  initially; add `issues`/`pull_request` only if a feature needs push
+  instead of polling.
+- **Installation flow**: user clicks Connect → redirect to
+  `https://github.com/apps/<slug>/installations/new` → GitHub lets them
+  pick selected repositories → redirect back with `installation_id` (and a
+  signed `state` tying it to the blud account) → runtime stores
+  `installation_id` per account, mints short-lived installation access
+  tokens (1 h) with the App private key (JWT, RS256) as needed, and never
+  stores a user credential. Disconnect = delete the stored installation id
+  (and optionally deep-link to GitHub's uninstall page). The private key
+  and webhook secret are operator secrets, like the model key.
+- **Migration**: keep device flow and PAT connect working; when an account
+  with either installs the App, the installation replaces the stored token
+  (one connection row, `kind: "app" | "oauth" | "pat"`). New connects
+  default to the App once `BLUD_GITHUB_APP_ID`/private key are configured;
+  self-hosted runtimes without an App keep today's flows. Token scopes
+  recorded for PATs make it possible to nudge classic-token users to
+  migrate first.
+- **Why**: per-repository selection enforced by GitHub, tokens that expire
+  in an hour and are minted server-side, no credential for the user to
+  paste or leak, and an audit trail under the App's identity.

@@ -92,7 +92,9 @@ email is never stored with a shared turn. Turning sharing off deletes your
 previously shared turns. Deleting your account deletes them too. Shared
 turns recorded before account ids were stored cannot be attributed to an
 account, so they cannot be deleted by opt-out or account deletion; the
-operator can remove them from the file manually.
+operator can erase them with the offline purge script
+(`scripts/purge-legacy-shares.mjs`, documented in `docs/GO-LIVE.md`),
+which removes every shared turn that carries no account id.
 
 ## Retention and deletion
 

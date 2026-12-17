@@ -30,6 +30,7 @@
     "start:check": "node packages/runtime/dist/src/main.js --check",
     "stack": "bash scripts/stack.sh",
     "test:coverage": "node --experimental-test-coverage --test-coverage-exclude='packages/*/dist/test/**' --test packages/computer/dist/test/*.test.js packages/transports/dist/test/*.test.js packages/sdk/dist/test/*.test.js packages/core/dist/test/*.test.js packages/runtime/dist/test/*.test.js",
+    "check:coverage": "npm run build && node --experimental-test-coverage --test-coverage-lines=80 --test-coverage-exclude='packages/*/dist/test/**' --test packages/computer/dist/test/*.test.js packages/transports/dist/test/*.test.js packages/sdk/dist/test/*.test.js packages/core/dist/test/*.test.js packages/runtime/dist/test/*.test.js",
     "check:scripts": "bash -n scripts/stack.sh scripts/backup.sh scripts/restore-verify.sh deploy/modal/smoke.sh && node scripts/check-console.mjs"
   },
   "devDependencies": {

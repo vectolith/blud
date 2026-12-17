@@ -194,6 +194,41 @@ export class Accounts {
     return { id, email };
   }
 
+  /**
+   * One registration attempt, enumeration-safe: the caller answers the
+   * same generic 202 whatever this returns, so the outcome is for
+   * internal use only (whether to mail a code). Every path pays one
+   * scrypt hash — the real one for a new account, a discarded one for
+   * an existing email — so response timing does not reveal which
+   * emails are registered either.
+   *
+   * - "created": new unverified account row; mail a verification code.
+   * - "unverified": account exists but never confirmed its code; the
+   *   password is NOT changed (whoever is asking has not proved they
+   *   own the mailbox), the caller re-mails a code subject to the
+   *   usual cooldown/limits.
+   * - "verified": account exists and is verified; no state change and
+   *   no code — mailing one would turn this endpoint into a way to
+   *   spam (or probe) registered addresses.
+   */
+  registerAttempt(email: string, password: string): "created" | "unverified" | "verified" {
+    const row = this.db
+      .prepare("SELECT email_verified FROM accounts WHERE email = ?")
+      .get(email) as { email_verified: number } | undefined;
+    if (row) {
+      hashPassword(password); // discarded: comparable work in every path
+      return row.email_verified ? "verified" : "unverified";
+    }
+    if (this.register(email, password)) return "created";
+    // Lost an insert race: re-read and report the winner's state,
+    // still paying the hash so this path costs the same.
+    hashPassword(password);
+    const winner = this.db
+      .prepare("SELECT email_verified FROM accounts WHERE email = ?")
+      .get(email) as { email_verified: number } | undefined;
+    return winner?.email_verified ? "verified" : "unverified";
+  }
+
   /** Create a fresh 6-digit code for an unverified account; null code on cooldown. */
   startVerification(email: string): StartVerificationResult {
     const row = this.db
