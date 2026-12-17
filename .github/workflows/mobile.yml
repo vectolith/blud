@@ -106,7 +106,20 @@ jobs:
           set -euo pipefail
           npx --no-install expo prebuild --platform android --no-install
           cd android
-          ./gradlew --no-daemon --stacktrace assembleDebug
+          # Plugin and dependency downloads from Maven Central / Google / the
+          # Gradle Plugin Portal fail transiently on hosted runners (seen as
+          # "Plugin [...] was not found" or "Could not find org.jetbrains..."),
+          # so a failed attempt is retried rather than failing the whole run.
+          attempt=1
+          until ./gradlew --no-daemon --stacktrace assembleDebug; do
+            if [ "$attempt" -ge 4 ]; then
+              echo "gradle failed after $attempt attempts"
+              exit 1
+            fi
+            attempt=$((attempt + 1))
+            echo "gradle attempt $((attempt - 1)) failed; retrying in 30s..."
+            sleep 30
+          done
           cp app/build/outputs/apk/debug/app-debug.apk ./blud.apk
           ls -l ./blud.apk
 
