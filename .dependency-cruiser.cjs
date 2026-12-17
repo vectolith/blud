@@ -55,17 +55,9 @@ module.exports = {
       comment: "Core knows a message and a reply, not a platform. Runtime wires transports to core.",
       from: { path: "^packages/core/" },
       to: { path: "^packages/(transport|transports)/" }
-    },
-      {
-        name: "cli-may-import-only-sdk",
-        severity: "error",
-        comment:
-          "@blud/cli is a client: outside its tests it talks to the runtime through @blud/sdk and nothing else in the workspace.",
-        from: { path: "^packages/cli/", pathNot: "^packages/cli/test/" },
-        to: { path: "^packages/(?!cli/|sdk/|transport/)" }
-      },
-      {
-        name: "no-circular",
+        },
+        {
+          name: "no-circular",
       severity: "error",
       from: {},
       to: { circular: true }

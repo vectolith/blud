@@ -21,7 +21,7 @@ packages/
   skills/       lazy skill registry; markdown skill dirs -> typed functions.
   computer/     workspace tools + sandboxed code execution (child process, JSON wire protocol).
   core/         the agent loop, tool runtime, session store, scheduler.
-  runtime/      composition root: HTTP/SSE server, socket worker, scheduler, CLI.
+      runtime/      composition root: HTTP/SSE server, socket worker, scheduler.
 ```
 
 Dependency direction is one-way and enforced in CI by dependency-cruiser:
