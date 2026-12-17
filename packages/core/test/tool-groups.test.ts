@@ -13,12 +13,14 @@ import { loadConfig } from "@blud/core/config.js";
 class CapturingModel implements ModelProvider {
   readonly name = "capturing";
   readonly offered: string[][] = [];
+  readonly systems: string[] = [];
   private readonly script: Completion[];
   constructor(script: Completion[]) {
     this.script = [...script];
   }
   async complete(request: ModelRequest): Promise<Completion> {
     this.offered.push((request.tools ?? []).map((tool) => tool.name).sort());
+    this.systems.push(request.messages.find((m) => m.role === "system")?.content ?? "");
     return this.script.shift() ?? { content: "done", toolCalls: [] };
   }
 }
@@ -43,6 +45,23 @@ function registry(): ToolRegistry {
       return { tempC: 20 };
     }
   });
+  for (const [name, group] of [
+    ["repo_map", "code"],
+    ["test_run", "code"],
+    ["git_status", "code"],
+    ["repo_clone", "github"]
+  ] as const) {
+    tools.register({
+      name,
+      description: name,
+      parameters: { type: "object", properties: {}, required: [] },
+      group,
+      keywords: ["zzz-no-match"],
+      async run() {
+        return { ok: true };
+      }
+    });
+  }
   registerToolSearchTool(tools);
   return tools;
 }
@@ -112,6 +131,32 @@ test("tool_search activates grouped tools for the next step", async () => {
       (event) => event.type === "tool_result" && event.name === "weather"
     );
     assert.ok(weatherResult && weatherResult.type === "tool_result" && weatherResult.ok);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test("coding/repository intent auto-loads code+git groups; prompt carries capability manifest", async () => {
+  const ctx = await setup([{ content: "on it", toolCalls: [] }, { content: "hi", toolCalls: [] }]);
+  try {
+    const session = await ctx.agent.createSession("api");
+    await ctx.agent.run(
+      session.id,
+      "pull https://github.com/vectolith/velnor and run a full check: npm install, lint, tsc, tests",
+      () => undefined
+    );
+    const offered = ctx.model.offered[0] ?? [];
+    for (const name of ["exec", "repo_map", "test_run", "git_status", "repo_clone", "tool_search"]) {
+      assert.ok(offered.includes(name), name + " offered for coding ask");
+    }
+    const system = ctx.model.systems[0] ?? "";
+    assert.match(system, /real shell/i);
+    assert.match(system, /git clone/);
+    assert.match(system, /Never claim you cannot/i);
+    assert.match(system, /tool_search/);
+    // A plain greeting does not drag the code group in.
+    await ctx.agent.run(session.id, "hello there", () => undefined);
+    assert.ok(!(ctx.model.offered[1] ?? []).includes("repo_map"));
   } finally {
     await ctx.cleanup();
   }

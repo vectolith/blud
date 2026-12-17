@@ -301,9 +301,11 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
 .codeCopy{display:inline-flex;align-items:center;gap:5px;border:0;background:none;color:#cfe3f5;font:inherit;font-size:12px;min-height:32px;padding:0 8px;border-radius:8px;cursor:pointer}
 .codeCopy .ic{width:14px;height:14px}
 .codeBlock pre{margin:0;padding:12px 14px;overflow-x:auto;color:#E6F0F8;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;line-height:1.55;white-space:pre}
-.tableWrap{overflow-x:auto;margin:0 0 10px;border:1px solid var(--hairline);border-radius:12px}
-.md table{border-collapse:collapse;width:100%;font-size:13.5px}
-.md th,.md td{padding:8px 11px;text-align:left;border-bottom:1px solid var(--hairline);white-space:nowrap}
+.tableWrap{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch;margin:0 0 10px;border:1px solid var(--hairline);border-radius:12px}
+.md{min-width:0}
+.md table{border-collapse:collapse;width:100%;max-width:100%;font-size:13.5px}
+.md th,.md td{padding:8px 11px;text-align:left;border-bottom:1px solid var(--hairline);white-space:normal;overflow-wrap:anywhere;word-break:break-word;min-width:72px;vertical-align:top}
+.md th code,.md td code{white-space:normal;overflow-wrap:anywhere}
 .md th{background:var(--inset);font-weight:600}
 .md tr:last-child td{border-bottom:0}
 .cursor{display:inline-block;width:8px;height:1em;background:var(--accent);border-radius:2px;vertical-align:-2px;animation:blink 1s steps(1) infinite}

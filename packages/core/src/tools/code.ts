@@ -68,7 +68,9 @@ const CODE_KEYWORDS = [
   "fix the", "refactor", "repository", "repo", "codebase", "source code",
   "function", "class", "compile", "typescript", "javascript", "python",
   "run tests", "test suite", "unit test", "git", "commit", "diff",
-  "full-stack", "fullstack", "backend", "frontend", "api endpoint", "script"
+  "full-stack", "fullstack", "backend", "frontend", "api endpoint", "script",
+  "clone", "npm", "yarn", "pnpm", "install", "lint", "eslint", "tsc",
+  "typecheck", "build", "check the", "pull"
 ];
 
 /** True for files whose contents must never enter results or a commit. */

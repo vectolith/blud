@@ -967,10 +967,23 @@ export class Agent {
       // Names only: full descriptions already ride in the tool
       // schemas, and repeating them here cost ~half the schema size
       // again on every request (fatal at a 3k free-tier budget).
+      const offered = new Set(specs.map((spec) => spec.name));
+      const manifest: string[] = [];
+      if (offered.has("exec")) {
+        manifest.push(
+          "You have a real shell in your workspace (exec): git clone, curl, npm/yarn/pnpm install, builds, lint, typecheck and test suites all run there, plus file read/write/edit tools."
+        );
+      }
+      if (offered.has("tool_search")) {
+        manifest.push(
+          "More tools exist than are shown (code/git, browser, web, personal, documents, delegation): call tool_search with the capability in plain words to activate them."
+        );
+      }
       parts.push(
         "",
         "Tools you can call (schemas attached): " + specs.map((spec) => spec.name).join(", ") + ".",
-        "Call them yourself whenever the request needs one; never write a tool name or tool-call syntax in a reply. If a call failed, fix the problem before retrying it. When you have the results, answer in plain text."
+        ...manifest,
+        "Call tools yourself whenever the request needs one; never write a tool name or tool-call syntax in a reply. Never claim you cannot do something (no shell, no network, cannot pull a repository, cannot browse) without first calling tool_search and trying the relevant tool; if it fails, report the actual error. Do not tell the user to run commands locally when you can run them. If a call failed, fix the problem before retrying it. When you have the results, answer in plain text."
       );
     }
     // Per-turn blocks, after the stable prefix: relevant memories,
@@ -1374,11 +1387,23 @@ export class Agent {
       // Research mode always offers the evidence-gathering tools, even
       // when the question's wording matches no lazy-group keyword.
       const researchTools = new Set(["web_search", "web_read", "delegate", "delegate_parallel"]);
+      // Coding/repository intent auto-loads the code + git groups (exec
+      // is core, always offered): keyword matching alone missed asks
+      // like "pull velnor and check it", and the model then falsely
+      // claimed it had no shell/repository access.
+      const codingIntent =
+        /github\.com\/|git\s+(clone|pull|push|commit|status|diff|log)|\b(clone|repo|repository|codebase|npm|yarn|pnpm|node_modules|eslint|lint|tsc|typecheck|compile|build|test suite|unit tests?|run (the )?tests?|debug|refactor|pull request|source code)\b/i.test(
+          text
+        );
       const specs =
         allowed !== null
           ? eligible
           : eligible.filter((spec) => {
               if (options.mode === "research" && researchTools.has(spec.name)) return true;
+              if (codingIntent) {
+                const group = this.deps.tools.get(spec.name)?.group;
+                if (group === "code" || group === "github") return true;
+              }
               const group = this.deps.tools.get(spec.name)?.group;
               return !group || group === "core" || recentlyUsed.has(spec.name) || keywordHit(spec.name);
             });

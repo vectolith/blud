@@ -376,9 +376,24 @@ export function stripReasoningStreaming(text: string): string {
  * Markup inside fenced code blocks is left alone — quoting the format
  * as an example is legitimate content.
  */
-const TOOL_CALL_BLOCK = /<tool_call\b[^>]*>([\s\S]*?)(?:<\/tool_call\s*>|$)/gi;
-const FUNCTION_BLOCK = /<function=([A-Za-z0-9_.-]+)>([\s\S]*?)(?:<\/function\s*>|$)/gi;
-const PARAMETER_BLOCK = /<parameter=([A-Za-z0-9_.-]+)>([\s\S]*?)<\/parameter\s*>/gi;
+const TOOL_NAME = "[A-Za-z0-9_.-]+";
+const FUNCTION_BLOCK = new RegExp(
+  "<function(?:=(" + TOOL_NAME + ")|\\s+name\\s*=\\s*[\"']?(" + TOOL_NAME + ")[\"']?)\\s*>([\\s\\S]*?)(?:</function\\s*>|$)",
+  "gi"
+);
+const INVOKE_BLOCK = new RegExp(
+  "<(?:antml:)?invoke(?:=(" + TOOL_NAME + ")|\\s+name\\s*=\\s*[\"']?(" + TOOL_NAME + ")[\"']?)\\s*>([\\s\\S]*?)(?:</(?:antml:)?invoke\\s*>|$)",
+  "gi"
+);
+const PARAMETER_BLOCK = new RegExp(
+  "<(?:antml:)?parameter(?:=(" + TOOL_NAME + ")|\\s+name\\s*=\\s*[\"']?(" + TOOL_NAME + ")[\"']?)\\s*>([\\s\\S]*?)(?:</(?:antml:)?parameter\\s*>|(?=</(?:function|invoke|tool_call|function_calls)\\s*>)|$)",
+  "gi"
+);
+// Any of these in prose means tool-call markup (opening OR orphan
+// closing fragments — a reply truncated mid-call can surface as just
+// "30000.0 </parameter> </function> </tool_call>").
+const TOOL_MARKER =
+  /<\/?(?:antml:)?(?:tool_calls?|function_calls?|function|invoke|parameter)\b|<\/?function=|<\/?parameter=|<\/?invoke=|<\|(?:\/)?tool_call|\[\/?TOOL_CALL\]|\{\s*"(?:name|tool|function)"\s*:/i;
 
 function coerceParameter(raw: string): unknown {
   const value = raw.trim();
@@ -396,32 +411,49 @@ function coerceParameter(raw: string): unknown {
   return value;
 }
 
+function extractParameters(inner: string): { args: Record<string, unknown>; saw: boolean } {
+  const args: Record<string, unknown> = {};
+  let saw = false;
+  for (const param of inner.matchAll(PARAMETER_BLOCK)) {
+    saw = true;
+    args[(param[1] ?? param[2]) as string] = coerceParameter(param[3] as string);
+  }
+  return { args, saw };
+}
+
 function parseToolCallInner(inner: string, nameHint?: string): ToolCall[] {
   const calls: ToolCall[] = [];
-  // Qwen function/parameter form (one block may carry several). The
-  // Llama variant puts a JSON object inside <function=name> instead of
-  // <parameter> tags; parse that rather than calling with empty args.
-  for (const fn of inner.matchAll(FUNCTION_BLOCK)) {
-    const args: Record<string, unknown> = {};
-    let sawParam = false;
-    for (const param of (fn[2] as string).matchAll(PARAMETER_BLOCK)) {
-      sawParam = true;
-      args[param[1] as string] = coerceParameter(param[2] as string);
-    }
-    if (!sawParam) {
-      const body = (fn[2] as string).trim();
-      if (body.startsWith("{")) {
+  // Qwen function/parameter form (one block may carry several), plus
+  // Anthropic-style <invoke name="...">. The Llama variant puts a JSON
+  // object inside <function=name> instead of <parameter> tags; parse
+  // that rather than calling with empty args.
+  for (const block of [...inner.matchAll(FUNCTION_BLOCK), ...inner.matchAll(INVOKE_BLOCK)]) {
+    const name = (block[1] ?? block[2]) as string;
+    const body = block[3] as string;
+    const { args, saw } = extractParameters(body);
+    if (!saw) {
+      const trimmed = body.trim();
+      if (trimmed.startsWith("{")) {
         try {
-          const parsed = JSON.parse(body) as unknown;
+          const parsed = JSON.parse(trimmed) as unknown;
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
             Object.assign(args, parsed as Record<string, unknown>);
           }
         } catch { /* unparseable: empty args, markup still stripped */ }
       }
     }
-    calls.push({ id: "", name: fn[1] as string, arguments: JSON.stringify(args) });
+    calls.push({ id: "", name, arguments: JSON.stringify(args) });
   }
   if (calls.length > 0) return calls;
+  // Plain <function>exec<parameter=...>name</function> variant.
+  const plain = new RegExp(
+    "<function\\s*>\\s*(" + TOOL_NAME + ")\\s*([\\s\\S]*?)(?:</function\\s*>|$)",
+    "i"
+  ).exec(inner);
+  if (plain && /<parameter/i.test(plain[2] as string)) {
+    const { args } = extractParameters(plain[2] as string);
+    return [{ id: "", name: plain[1] as string, arguments: JSON.stringify(args) }];
+  }
   // JSON form: {"name": "...", "arguments"|"parameters"|"args": {...}}
   // (arguments may itself be a JSON string).
   const jsonStart = inner.indexOf("{");
@@ -452,8 +484,83 @@ function parseToolCallInner(inner: string, nameHint?: string): ToolCall[] {
   return calls;
 }
 
+/**
+ * Bare JSON call in prose: {"name":"exec","arguments":{...}} with no
+ * wrapper at all. Balanced-brace scan (string-aware); only objects
+ * carrying both a name-ish key and an arguments-ish key qualify, so
+ * ordinary JSON answers survive.
+ */
+function extractBareJsonCalls(segment: string, toolCalls: ToolCall[]): string {
+  let out = segment;
+  for (;;) {
+    const start = out.search(/\{\s*"(?:name|tool|function)"\s*:/);
+    if (start === -1) return out;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let end = -1;
+    for (let i = start; i < out.length; i += 1) {
+      const ch = out[i] as string;
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+      } else if (ch === '"') inString = true;
+      else if (ch === "{") depth += 1;
+      else if (ch === "}") {
+        depth -= 1;
+        if (depth === 0) { end = i; break; }
+      }
+    }
+    if (end === -1) {
+      // Truncated JSON call: strip from its start, never surface it.
+      return out.slice(0, start);
+    }
+    let parsed: Record<string, unknown> | undefined;
+    try {
+      parsed = JSON.parse(out.slice(start, end + 1)) as Record<string, unknown>;
+    } catch { /* not a call */ }
+    const rawName = parsed?.name ?? parsed?.tool ?? parsed?.function;
+    const rawArgs = parsed?.arguments ?? parsed?.parameters ?? parsed?.args ?? parsed?.input;
+    if (typeof rawName !== "string" || !/^[A-Za-z0-9_.-]+$/.test(rawName.trim()) || rawArgs === undefined) {
+      return out; // ordinary JSON content; leave it (and the rest) alone
+    }
+    let args: unknown = rawArgs;
+    if (typeof args === "string") {
+      try { args = JSON.parse(args) as unknown; } catch { args = {}; }
+    }
+    if (!args || typeof args !== "object" || Array.isArray(args)) args = {};
+    toolCalls.push({ id: "", name: rawName.trim(), arguments: JSON.stringify(args) });
+    out = out.slice(0, start) + out.slice(end + 1);
+  }
+}
+
+/** Strip leftover markup fragments: orphan closers (with a preceding
+ * bare parameter value, e.g. "30000.0 </parameter>"), unclosed
+ * parameter blocks, and stray tags. Raw tool syntax never shows. */
+function stripMarkupFragments(out: string): string {
+  let text = out;
+  // Orphan </parameter> with a scalar value in front of it: both go.
+  text = text.replace(
+    /(?:^|\n)[ \t]*(?:-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|"(?:[^"\\]|\\.)*")\s*(?=<\/(?:antml:)?parameter\s*>)/gi,
+    "\n"
+  );
+  // Unclosed/orphan parameter blocks run to the next closer or EOF.
+  text = text.replace(
+    /<(?:antml:)?parameter(?:=[^>]*)?(?:\s[^>]*)?>[\s\S]*?(?=<\/(?:function|invoke|tool_call|function_calls)\s*>|$)/gi,
+    ""
+  );
+  return text
+    // Incomplete tag at EOF ("<tool_call" still arriving / truncated).
+    .replace(/<\/?(?:antml:)?(?:tool_calls?|function_calls?|function|invoke|parameter)\b[^>]*$/gi, "")
+    .replace(/<\/?(?:antml:)?(?:tool_calls?|function_calls?|invoke|parameter)\b[^>]*>/gi, "")
+    .replace(/<\/?function(?:=[^>]*)?(?:\s[^>]*)?>/gi, "")
+    .replace(/<\|(?:\/)?tool_call\|?>/gi, "")
+    .replace(/\[\/?TOOL_CALL\]/gi, "");
+}
+
 export function extractTextualToolCalls(content: string): { content: string; toolCalls: ToolCall[] } {
-  if (!/<tool_call\b|<function=|<invoke\b/i.test(content)) return { content, toolCalls: [] };
+  if (!TOOL_MARKER.test(content)) return { content, toolCalls: [] };
   // Split out fenced code blocks; only prose segments are scanned.
   // Only CLOSED fences are protected examples; an unclosed fence is
   // usually a truncated reply, and markup after it must not leak.
@@ -461,35 +568,42 @@ export function extractTextualToolCalls(content: string): { content: string; too
   const toolCalls: ToolCall[] = [];
   const cleaned = segments.map((segment, index) => {
     if (index % 2 === 1) return segment; // fenced code: untouched
-    let out = segment.replace(/<tool_call\b([^>]*)>([\s\S]*?)(?:<\/tool_call\s*>|$)/gi, (_match, attrs: string, inner: string) => {
-      const hint = /\bname\s*=\s*["']?([A-Za-z0-9_.-]+)/.exec(attrs)?.[1];
-      toolCalls.push(...parseToolCallInner(inner, hint));
-      return "";
-    });
-    // Bare <function=...> without the <tool_call> wrapper.
-    out = out.replace(FUNCTION_BLOCK, (_match, name: string, inner: string) => {
-      toolCalls.push(...parseToolCallInner("<function=" + name + ">" + inner + "</function>"));
-      return "";
-    });
-    out = out.replace(/<invoke\b[^>]*\bname\s*=\s*["']([A-Za-z0-9_.-]+)["'][^>]*>([\s\S]*?)(?:<\/invoke\s*>|$)/gi,
-      (_match, name: string, inner: string) => {
-        const args: Record<string, unknown> = {};
-        for (const param of inner.matchAll(/<parameter\b[^>]*\bname\s*=\s*["']([A-Za-z0-9_.-]+)["'][^>]*>([\s\S]*?)<\/parameter\s*>/gi)) {
-          args[param[1] as string] = coerceParameter(param[2] as string);
-        }
-        toolCalls.push({ id: "", name, arguments: JSON.stringify(args) });
+    let out = segment;
+    // Wrapper forms: <tool_call>, <function_calls>, antml:, [TOOL_CALL],
+    // <|tool_call|> — closed or truncated at EOF.
+    out = out.replace(
+      /<(?:antml:)?(?:tool_calls?|function_calls?)\b([^>]*)>([\s\S]*?)(?:<\/(?:antml:)?(?:tool_calls?|function_calls?)\s*>|$)/gi,
+      (_match, attrs: string, inner: string) => {
+        const hint = /\bname\s*=\s*["']?([A-Za-z0-9_.-]+)/.exec(attrs)?.[1];
+        toolCalls.push(...parseToolCallInner(inner, hint));
         return "";
-      });
-    // Any leftover fragments of the markup (stray closers, orphan
-    // parameter tags) are stripped too: raw tool syntax never shows.
-    out = out
-      .replace(/<\/?tool_call\b[^>]*>/gi, "")
-      .replace(/<\/?function=[^>]*>/gi, "")
-      .replace(/<parameter=[^>]*>[\s\S]*?<\/parameter\s*>/gi, "")
-      .replace(/<\/?parameter\b[^>]*>/gi, "")
-      .replace(/<\/?invoke\b[^>]*>/gi, "")
-      .replace(/<\/?function_calls\b[^>]*>/gi, "");
-    return out;
+      }
+    );
+    out = out.replace(/\[TOOL_CALL\]([\s\S]*?)(?:\[\/TOOL_CALL\]|$)/gi, (_match, inner: string) => {
+      toolCalls.push(...parseToolCallInner(inner));
+      return "";
+    });
+    out = out.replace(/<\|tool_call\|?>([\s\S]*?)(?:<\|\/tool_call\|?>|$)/gi, (_match, inner: string) => {
+      toolCalls.push(...parseToolCallInner(inner));
+      return "";
+    });
+    // Bare <function=...> / <function name="..."> without a wrapper.
+    out = out.replace(FUNCTION_BLOCK, (_match, eqName: string, attrName: string, inner: string) => {
+      toolCalls.push(
+        ...parseToolCallInner(
+          "<function=" + (eqName ?? attrName) + ">" + inner + "</function>"
+        )
+      );
+      return "";
+    });
+    // Bare <invoke name="..."> (Anthropic style), antml: included.
+    out = out.replace(INVOKE_BLOCK, (_match, eqName: string, attrName: string, inner: string) => {
+      const { args } = extractParameters(inner);
+      toolCalls.push({ id: "", name: eqName ?? attrName, arguments: JSON.stringify(args) });
+      return "";
+    });
+    out = extractBareJsonCalls(out, toolCalls);
+    return stripMarkupFragments(out);
   });
   const text = cleaned
     .join("")
@@ -505,25 +619,44 @@ export function stripToolCallMarkup(content: string): string {
   return extractTextualToolCalls(content).content;
 }
 
+const STREAM_MARKERS = [
+  "<tool_call", "</tool_call", "<tool_calls", "</tool_calls",
+  "<function_calls", "</function_calls", "<function", "</function",
+  "<invoke", "</invoke", "<parameter", "</parameter",
+  "<antml:", "</antml:", "[tool_call]", "[/tool_call]",
+  "<|tool_call", "<|/tool_call"
+];
+
 /**
- * Streaming variant: cumulative text in, visible text out. Everything
- * from the first tool-call marker onward is held back (it is either a
- * call still arriving or markup that must never show), as is a partial
- * marker at the tail ("<tool_c").
+ * Streaming variant: cumulative text in, visible text out. Complete
+ * markup blocks are extracted (prose after them shows); an unclosed
+ * block, an orphan fragment, a partial marker at the tail ("<tool_c",
+ * "<fun", "[TOOL_"), or a bare-JSON call still arriving is held back
+ * so no fragment of tool syntax is ever emitted.
  */
 export function stripToolCallMarkupStreaming(text: string): string {
+  // Bare JSON call arriving at the start (or after a newline): hold it.
+  const bareJson = /(?:^|\n)[ \t]*(\{\s*"(?:name|tool|function)"\s*:)/.exec(text);
+  if (bareJson) {
+    const at = text.indexOf(bareJson[1] as string, bareJson.index);
+    return stripToolCallMarkupStreaming(text.slice(0, at));
+  }
+  if (TOOL_MARKER.test(text)) {
+    return extractTextualToolCalls(text).content;
+  }
   let out = text;
-  const marker = /<tool_call\b|<function=|<invoke\b/i.exec(out);
-  if (marker) out = out.slice(0, marker.index);
-  const lastLt = out.lastIndexOf("<");
-  if (lastLt !== -1) {
-    const tail = out.slice(lastLt).toLowerCase();
-    for (const tag of ["<tool_call>", "<function=", "<invoke "]) {
-      if (tail.length < tag.length && tag.startsWith(tail)) {
-        out = out.slice(0, lastLt);
-        break;
-      }
+  // Partial marker at the tail.
+  const tailStart = Math.max(out.lastIndexOf("<"), out.lastIndexOf("["));
+  if (tailStart !== -1) {
+    const tail = out.slice(tailStart).toLowerCase();
+    if (STREAM_MARKERS.some((marker) => tail.length < marker.length && marker.startsWith(tail))) {
+      out = out.slice(0, tailStart);
     }
+  }
+  // Partial bare-JSON call at the tail: {"na / {"name" / {"name":
+  const partialJson = /(?:^|\n)[ \t]*(\{\s*"(?:n|na|nam|name|t|to|too|tool|f|fu|fun|func|funct|functi|functio|function)?"?\s*:?\s*)$/.exec(out);
+  if (partialJson) {
+    out = out.slice(0, out.lastIndexOf(partialJson[1] as string));
   }
   return out.replace(/\s+$/, "");
 }

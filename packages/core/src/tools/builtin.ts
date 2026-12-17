@@ -8,7 +8,7 @@ import { mkdir } from "node:fs/promises";
 export function registerComputerTools(registry: ToolRegistry): void {
   registry.register({
     name: "exec",
-    description: "Run a shell command in the agent workspace and return stdout, stderr and the exit code.",
+    description: "Run a shell command in the agent workspace (real shell: git clone, curl, npm install, builds, lint, tests) and return stdout, stderr and the exit code.",
     parameters: {
       type: "object",
       properties: {

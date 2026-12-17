@@ -86,6 +86,82 @@ test("streaming strip holds back partial and complete markup", () => {
   assert.equal(stripToolCallMarkupStreaming("Hello world"), "Hello world");
 });
 
+
+test("textual tool call: every markup variant parses or strips, never leaks", () => {
+  const variants: [string, string][] = [
+    // Orphan closing fragments only (live screenshot tail).
+    ["30000.0\n</parameter>\n</function>\n</tool_call>", ""],
+    // Bare function/parameter, no wrapper.
+    ["<function=exec><parameter=command>ls</parameter></function>", "exec"],
+    // function name attribute + parameter name attribute.
+    ['<function name="exec"><parameter name="command">ls</parameter></function>', "exec"],
+    // Anthropic invoke, bare and wrapped.
+    ['<invoke name="exec"><parameter name="command">ls</parameter></invoke>', "exec"],
+    ['<function_calls><invoke name="exec"><parameter name="command">ls</parameter></invoke></function_calls>', "exec"],
+    ['<antml:function_calls><antml:invoke name="exec"><antml:parameter name="command">ls</antml:parameter></antml:invoke></antml:function_calls>', "exec"],
+    // [TOOL_CALL] and <|tool_call|> wrappers.
+    ['[TOOL_CALL]{"name":"exec","arguments":{"command":"ls"}}[/TOOL_CALL]', "exec"],
+    ['<|tool_call|>{"name":"exec","arguments":{"command":"ls"}}<|/tool_call|>', "exec"],
+    // Bare JSON, no wrapper at all.
+    ['{"name":"exec","arguments":{"command":"ls"}}', "exec"],
+    ['Running it.\n{"tool":"exec","parameters":{"command":"ls"}}', "exec"],
+    // Truncated / unclosed markup still parses what arrived.
+    ["<tool_call><function=exec><parameter=command>ls", "exec"],
+    ["<function=exec><parameter=command>ls</parameter>", "exec"],
+    ['<tool_call>{"name":"exec","arguments":{"command":"ls"}}', "exec"],
+    // Unparseable markup: stripped, no call.
+    ["<tool_call>garbage</tool_call>done", ""]
+  ];
+  for (const [input, expectedName] of variants) {
+    const { content, toolCalls } = extractTextualToolCalls(input);
+    assert.doesNotMatch(
+      content,
+      /<\/?(?:tool_call|function|invoke|parameter)\b|<function=|<parameter=|\[TOOL_CALL\]/,
+      "markup leaked for: " + input
+    );
+    if (expectedName) {
+      assert.equal(toolCalls.length, 1, input);
+      assert.equal(toolCalls[0]?.name, expectedName, input);
+      assert.equal(
+        (JSON.parse(toolCalls[0]?.arguments ?? "{}") as Record<string, unknown>).command,
+        "ls",
+        input
+      );
+    } else {
+      assert.equal(toolCalls.length, 0, input);
+    }
+  }
+  // Ordinary JSON content is not a tool call.
+  const plain = extractTextualToolCalls('{"name":"Ada","age":36}');
+  assert.equal(plain.toolCalls.length, 0);
+  assert.match(plain.content, /Ada/);
+});
+
+test("streaming strip: split chunks never emit partial markup", () => {
+  const full =
+    'Checking.\n<tool_call>\n<function=exec>\n<parameter=command>ls</parameter>\n' +
+    "<parameter=timeout_ms>30000.0</parameter>\n</function>\n</tool_call>\nDone.";
+  // Every possible split point, cumulative like the real stream.
+  for (let i = 1; i <= full.length; i += 1) {
+    const visible = stripToolCallMarkupStreaming(full.slice(0, i));
+    assert.doesNotMatch(
+      visible,
+      /<\/?(?:tool_call|function|invoke|parameter)\b|<function=|<parameter=|30000/,
+      "leaked at split " + i + ": " + JSON.stringify(visible)
+    );
+  }
+  assert.equal(stripToolCallMarkupStreaming(full), "Checking.\n\nDone.");
+  // Partial markers of every flavour are held back.
+  for (const partial of ["<", "<t", "<tool_c", "<fun", "<function", "<inv", "<par", "</par", "[TOOL_", "<|tool_"]) {
+    assert.equal(stripToolCallMarkupStreaming("Hi " + partial), "Hi", partial);
+  }
+  // Bare JSON call arriving in chunks is held, then extracted.
+  assert.equal(stripToolCallMarkupStreaming('{"na'), "");
+  assert.equal(stripToolCallMarkupStreaming('{"name":"exec","arguments":{"command":"ls"}}'), "");
+  // Orphan fragment stream.
+  assert.equal(stripToolCallMarkupStreaming("30000.0\n</parameter>"), "");
+});
+
 test("sanitizeHistory strips legacy markup from stored assistant content", () => {
   const out = sanitizeHistory([{ role: "assistant", content: SCREENSHOT_PAYLOAD }]);
   assert.equal(out[0]?.content, "");

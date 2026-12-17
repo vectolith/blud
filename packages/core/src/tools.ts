@@ -131,7 +131,7 @@ export function registerToolSearchTool(registry: ToolRegistry): void {
   registry.register({
     name: "tool_search",
     description:
-      "Search for additional tools by capability (e.g. 'weather', 'todo', 'places', 'image') and activate them for this conversation. Use when the tools you can see do not cover the request.",
+      "Search for additional tools by capability (e.g. 'code git repository', 'browser', 'weather', 'todo', 'places', 'image') and activate them for this conversation. ALWAYS use this before claiming you cannot do something — most capabilities exist but are hidden to save context.",
     parameters: {
       type: "object",
       properties: { query: { type: "string", description: "Capability to find, in plain words." } },
