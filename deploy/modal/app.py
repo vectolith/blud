@@ -36,15 +36,12 @@ import modal
 REPO = "https://github.com/vectolith/blud.git"
 REPO_SHA = "ad0b2b1c669735c2fbc3e1554a76f48b166d72d0"
 
-# CUDA 12.8 build plus its bundled CUDA runtime libraries (libggml and friends
-# sit beside llama-server in /opt/llama, found through its $ORIGIN rpath).
+# CPU build (the runtime container is CPU-only). The Ubuntu binaries need glibc
+# 2.38+, hence the trixie-slim base image below (bookworm's 2.36 crashes on
+# startup with "GLIBC_2.38 not found").
 LLAMA_URL = (
     "https://github.com/ggml-org/llama.cpp/releases/download/"
-    "b13373/llama-b13373-bin-ubuntu-cuda-12.8-x64.tar.gz"
-)
-CUDART_URL = (
-    "https://github.com/ggml-org/llama.cpp/releases/download/"
-    "b13373/cudart-llama-b13373-bin-ubuntu-cuda-12.8-x64.tar.gz"
+    "b13373/llama-b13373-bin-ubuntu-x64.tar.gz"
 )
 MODEL_URL = (
     "https://huggingface.co/vectolith/ash-prime-GGUF/resolve/main/"
@@ -58,15 +55,14 @@ app = modal.App("blud-ash-prime")
 volume = modal.Volume.from_name("blud-ash-prime-data", create_if_missing=True)
 
 image = (
-    modal.Image.from_registry("node:26-bookworm-slim", add_python="3.12")
+    modal.Image.from_registry("node:26-trixie-slim", add_python="3.12")
     .apt_install("git", "curl", "ca-certificates", "libgomp1")
     .run_commands(
         "mkdir -p /opt/llama /models",
         # Pinned checkout of the public repo: reproducible builds.
         f"git clone {REPO} /app && cd /app && git checkout {REPO_SHA}",
         "cd /app && npm ci --no-audit --no-fund && npm run build",
-        f"curl -fsSL {LLAMA_URL} | tar xz -C /opt/llama --strip-components=1",
-        f"curl -fsSL {CUDART_URL} | tar xz -C /opt/llama --strip-components=1",
+            f"curl -fsSL {LLAMA_URL} | tar xz -C /opt/llama --strip-components=1",
         f"curl -fsSL -o {MODEL_PATH} {MODEL_URL}",
     )
 )
