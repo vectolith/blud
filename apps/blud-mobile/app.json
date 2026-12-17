@@ -42,7 +42,8 @@
         }
       ],
       "./plugins/withAndroidReleaseSigning.js",
-      "expo-web-browser"
+      "expo-web-browser",
+      "llama.rn"
     ],
     "extra": {
       "bludBaseUrl": "https://ganiyusail101--blud-ash-prime-serve.us-east.modal.run"

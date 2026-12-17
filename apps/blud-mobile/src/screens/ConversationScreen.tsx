@@ -1,16 +1,18 @@
 /**
- * Conversation: one session, streamed from the runtime.
+ * Conversation: one session, streamed on the phone's own GPU.
  *
- * Every turn streams, including the first one of a new conversation. With no
- * session yet, the screen calls client.startConversation(), which creates the
- * session and reads the reply stream in one call; the session event it yields
- * first gives the id the screen keeps for every later turn, which then goes
- * through client.replies(). Stopping (the Stop control) aborts the request, and
- * what already arrived is kept and marked stopped.
+ * The reply comes from llama.rn on the device (see ../lib/localLlama), token by
+ * token, so the runtime is never asked to generate anything and costs nothing
+ * per message. The runtime still owns accounts and the session id: a new
+ * conversation gets its id from client.createSession(), and the transcript is
+ * kept app-private on the phone, keyed by that id. A transcript from before the
+ * move to on-device inference is pulled from the runtime once and kept locally.
+ * Stopping (the Stop control) ends the generation, and what already arrived is
+ * kept and marked stopped.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import type { BludClient, ConversationEvent, Session } from "@blud/sdk";
+import type { Session } from "@blud/sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   FlatList,
@@ -27,6 +29,16 @@ import { Composer } from "../components/Composer";
 import { MascotBlink } from "../components/MascotBlink";
 import { API_CHANNEL, cancelStream } from "../lib/client";
 import { describeError, formatError, isAbort, type DescribedError } from "../lib/errors";
+import {
+  cancelLocalReply,
+  ensureLocalContext,
+  loadLocalTurns,
+  LOCAL_MODEL,
+  onLocalPhase,
+  saveLocalTurns,
+  streamLocalReply,
+  type LocalPhase
+} from "../lib/localLlama";
 import { useRuntime } from "../lib/runtime";
 import { layout, radii, spacing, typography } from "../theme/tokens";
 import { useTheme } from "../theme/theme";
@@ -47,21 +59,19 @@ function turnsOf(session: Session): Turn[] {
     }));
 }
 
-/**
- * One stream either way: startConversation() for a new conversation, replies()
- * for a later turn. Both yield ConversationEvents (the session event only
- * arrives on the first), so the caller reads one shape and never branches.
- */
-async function* streamFor(
-  client: BludClient,
-  sessionId: string | undefined,
-  text: string
-): AsyncGenerator<ConversationEvent, void, void> {
-  if (sessionId) {
-    yield* client.replies(sessionId, text);
-    return;
+function describePhase(phase: LocalPhase): string | null {
+  if (phase.phase === "downloading") {
+    const { bytesWritten, totalBytes } = phase.progress;
+    if (totalBytes > 0) {
+      const percent = Math.min(100, Math.round((bytesWritten / totalBytes) * 100));
+      return "Downloading " + LOCAL_MODEL.name + " for this phone (first launch)… " + percent + "%";
+    }
+    const mb = (bytesWritten / (1024 * 1024)).toFixed(0);
+    return "Downloading " + LOCAL_MODEL.name + " for this phone (first launch)… " + mb + " MB";
   }
-  yield* client.startConversation({ channel: API_CHANNEL, text });
+  if (phase.phase === "loading") return "Loading " + LOCAL_MODEL.name + "…";
+  if (phase.phase === "error") return "Model unavailable: " + phase.message;
+  return null;
 }
 
 export interface ConversationScreenProps {
@@ -85,21 +95,40 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
   const [error, setError] = useState<DescribedError | null>(null);
   const [stopped, setStopped] = useState(false);
   const draftSent = useRef(false);
+  const [localPhase, setLocalPhase] = useState<LocalPhase>({ phase: "idle" });
 
-  // An existing session is read from the runtime once; the transcript is its own.
+  // The phone's own GPU is the model: download (first launch) and load it as
+  // soon as a conversation opens, and follow its progress.
   useEffect(() => {
-    if (!client || !sessionId) return;
+    const off = onLocalPhase(setLocalPhase);
+    void ensureLocalContext().catch(() => undefined);
+    return off;
+  }, []);
+
+  // The transcript is app-private and lives on the phone. A session that only
+  // has its history on the runtime (from before on-device inference) is pulled
+  // once and stored locally from then on.
+  useEffect(() => {
+    if (!sessionId) return;
     let cancelled = false;
     setLoading(true);
-    client
-      .getSession(sessionId)
-      .then((session) => {
-        if (cancelled) return;
-        setTurns(turnsOf(session));
+    const load = async (): Promise<Turn[]> => {
+      const stored = await loadLocalTurns(sessionId);
+      if (stored.length > 0 || !client) return stored;
+      try {
+        const session = await client.getSession(sessionId);
+        const migrated = turnsOf(session);
+        if (migrated.length > 0) await saveLocalTurns(sessionId, migrated);
+        return migrated;
+      } catch {
+        return stored;
+      }
+    };
+    load()
+      .then((loaded) => {
+        if (!cancelled) setTurns(loaded);
       })
-      .catch((caught) => {
-        if (!cancelled) setError(describeError(caught));
-      })
+      .catch(() => undefined)
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
@@ -111,7 +140,8 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
   const send = useCallback(
     async (text: string) => {
       if (!client) return;
-      setTurns((current) => [...current, { id: "local-" + current.length, role: "user", text }]);
+      const history: Turn[] = [...turns, { id: "local-" + turns.length, role: "user", text }];
+      setTurns(history);
       setBusy(true);
       setError(null);
       setStopped(false);
@@ -119,27 +149,28 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
 
       let buffer = "";
       try {
-        for await (const event of streamFor(client, id, text)) {
-          if (event.type === "session") {
-            // The id of the conversation just created, before its first token.
-            setId(event.id);
-          } else if (event.type === "delta") {
-            // delta.text is the whole answer so far, not an increment.
-            buffer = event.text;
-            setStreamText(buffer);
-          } else if (event.type === "done") {
-            break;
-          }
+        // The runtime stays the account and session backend only. The answer
+        // is generated on the phone by llama.rn and streamed token by token,
+        // so it costs the server nothing.
+        let conversationId = id;
+        if (!conversationId) {
+          conversationId = (await client.createSession({ channel: API_CHANNEL })).id;
+          setId(conversationId);
         }
+        buffer = await streamLocalReply(
+          history.map((turn) => ({ role: turn.role, text: turn.text })),
+          (textSoFar) => setStreamText(textSoFar)
+        );
         if (buffer.length > 0) {
-          setTurns((current) => [
-            ...current,
-            { id: "assistant-" + current.length, role: "assistant", text: buffer }
-          ]);
+          const finished: Turn[] = [
+            ...history,
+            { id: "assistant-" + history.length, role: "assistant", text: buffer }
+          ];
+          setTurns(finished);
+          await saveLocalTurns(conversationId, finished);
         }
       } catch (caught) {
-        // A BludError carries the runtime's own status, code and message; a
-        // stopped request is not an error and says so instead.
+        // A stopped reply keeps what already streamed and is not an error.
         if (isAbort(caught)) {
           if (buffer.length > 0) {
             setTurns((current) => [
@@ -156,7 +187,7 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
         setBusy(false);
       }
     },
-    [client, id]
+    [client, id, turns]
   );
 
   // A conversation opened from the home composer carries its first message.
@@ -187,6 +218,8 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
     </View>
   );
 
+  const phaseNote = describePhase(localPhase);
+
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: palette.surface, paddingTop: insets.top }]}
@@ -198,13 +231,26 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
         </Pressable>
         <Text style={[typography.title, { color: palette.onSurface }]}>Conversation</Text>
         {busy ? (
-          <Pressable onPress={() => cancelStream()} accessibilityRole="button" accessibilityLabel="Stop">
+          <Pressable
+            onPress={() => {
+              cancelLocalReply();
+              cancelStream();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Stop"
+          >
             <Text style={[typography.caption, { color: palette.accent }]}>Stop</Text>
           </Pressable>
         ) : (
           <View style={styles.spacer} />
         )}
       </View>
+
+      {phaseNote ? (
+        <Text style={[typography.caption, styles.note, { color: palette.onSurfaceMuted }]}>
+          {phaseNote}
+        </Text>
+      ) : null}
 
       {client === null ? (
         <View style={styles.empty}>
