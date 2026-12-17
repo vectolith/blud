@@ -430,7 +430,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
       /* ---- sessions */
 
       if (path === "/v1/sessions" && method === "GET") {
-        const sessions = (await agent.listSessions()).slice(0, 50).map((session) => {
+        const sessions = (await agent.listSessions()).filter((session) => session.messages.length > 0).slice(0, 50).map((session) => {
           const firstUser = session.messages.find((message) => message.role === "user");
           const preview = firstUser
             ? firstUser.content.replace(/\s+/g, " ").trim().slice(0, 80)

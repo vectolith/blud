@@ -219,7 +219,7 @@ let token = localStorage.getItem(TOKEN_STORE) || "";
 let mode = "login";
 let pendingEmail = "";
 let email = "";
-let sessionId = localStorage.getItem(ACTIVE_STORE) || null;
+let sessionId = null;
 let busy = false;
 let abortCtl = null;
 let sessions = [];
@@ -678,8 +678,11 @@ $("settingsBack").onclick = () => { setView("chat"); renderTurns(); loadSessions
   loadHealth();
   loadSkills();
   loadSessions();
-  if (sessionId) openSession(sessionId); else renderTurns();
-}
+      sessionId = null;
+      localStorage.removeItem(ACTIVE_STORE);
+      turns = [];
+      renderTurns();
+    }
 
 async function check() {
   if (!token) { show("signin"); return; }
