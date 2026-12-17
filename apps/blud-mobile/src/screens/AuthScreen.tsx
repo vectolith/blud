@@ -195,7 +195,7 @@ export function AuthScreen() {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Image source={require("../../assets/mascot.png")} style={styles.mascot} resizeMode="contain" />
+        <Image source={require("../../assets/mascot-blob.png")} style={styles.mascot} resizeMode="contain" />
         <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>Blud</Text>
         <Text style={[typography.body, styles.subtitle, { color: palette.onSurfaceMuted }]}>
           {stage === "verify" ? "Check your email." : mode === "login" ? "Sign in to continue." : "Create your account."}

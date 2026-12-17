@@ -286,22 +286,22 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
               </Text>
             )
           }
-          ListFooterComponent={
-            busy ? (
-              <View style={[styles.bubble, styles.assistantBubble]}>
-                {streamText.length > 0 ? (
-                  <Text style={[typography.body, { color: palette.onSurface }]}>
-                    {streamText}
-                    <Text style={{ color: palette.accent }}>{"\u258C"}</Text>
-                  </Text>
-                ) : (
-                  <View style={styles.waiting}>
-                    <MascotBlink size={56} />
-                  </View>
-                )}
-              </View>
-            ) : undefined
-          }
+              ListFooterComponent={
+                busy ? (
+                  streamText.length > 0 ? (
+                    <View style={styles.assistantTurn}>
+                      <Text style={[typography.body, { color: palette.onSurface }]}>
+                        {streamText}
+                        <Text style={{ color: palette.accent }}>{"\u258C"}</Text>
+                      </Text>
+                    </View>
+                  ) : (
+                    <View style={styles.waiting}>
+                      <MascotBlink size={56} />
+                    </View>
+                  )
+                ) : undefined
+              }
         />
       )}
 
@@ -352,7 +352,7 @@ const styles = StyleSheet.create({
   assistantTurn: { alignSelf: "stretch", paddingVertical: 2 },
   userBubble: { alignSelf: "flex-end" },
   assistantBubble: { alignSelf: "flex-start" },
-  waiting: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+      waiting: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", paddingVertical: 2 },
   empty: { flex: 1, alignItems: "center", justifyContent: "center", gap: spacing.sm, paddingHorizontal: layout.gutter },
   emptyText: { textAlign: "center" },
   note: { paddingHorizontal: layout.gutter, paddingBottom: spacing.sm },

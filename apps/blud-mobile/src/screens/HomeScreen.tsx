@@ -136,7 +136,7 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
           <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.onSurfaceMuted} />
         }
       >
-            <Image source={require("../../assets/mascot.png")} style={styles.mascot} resizeMode="contain" />
+            <Image source={require("../../assets/mascot-blob.png")} style={styles.mascot} resizeMode="contain" />
                 <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>How can I help you?</Text>
                 <Text style={[typography.body, styles.model, { color: palette.onSurfaceMuted }]}>Ask anything — blud is here to help.</Text>
     
