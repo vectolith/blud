@@ -50,7 +50,7 @@ export interface HomeScreenProps {
 export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation }: HomeScreenProps) {
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
-  const { client, loading: configLoading, config, allowInsecureHttp } = useRuntime();
+  const { client, config, allowInsecureHttp } = useRuntime();
 
   const [skills, setSkills] = useState<SkillSummary[] | null>(null);
   const [model, setModel] = useState<string | null>(null);
@@ -138,18 +138,6 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
               </Text>
             ) : null}
 
-        {configLoading ? null : connected ? null : (
-          <Pressable
-            onPress={onOpenSettings}
-            accessibilityRole="button"
-            style={[styles.card, styles.notice, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}
-          >
-            <Text style={[typography.title, { color: palette.onSurface }]}>No runtime connected</Text>
-            <Text style={[typography.body, styles.noticeBody, { color: palette.onSurfaceMuted }]}>
-              Set the runtime URL in Settings.
-            </Text>
-          </Pressable>
-        )}
 
         {connected ? (
           <View style={styles.sections}>

@@ -68,14 +68,10 @@ function Shell() {
  */
 function Gate() {
   const { loading, session } = useRuntime();
-  const [runtimeRoute, setRuntimeRoute] = useState(false);
 
   if (loading) return <View style={styles.root} />;
 
-  if (!session) {
-    if (runtimeRoute) return <SettingsScreen onBack={() => setRuntimeRoute(false)} />;
-    return <AuthScreen onOpenRuntimeSettings={() => setRuntimeRoute(true)} />;
-  }
+  if (!session) return <AuthScreen />;
 
   return <Shell />;
 }

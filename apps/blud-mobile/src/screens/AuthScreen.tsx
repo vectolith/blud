@@ -27,11 +27,6 @@ import { useTheme } from "../theme/theme";
 
 type Mode = "login" | "register";
 
-export interface AuthScreenProps {
-  /** Opens the runtime settings screen (only needed when this build has no baked-in URL). */
-  onOpenRuntimeSettings: () => void;
-}
-
 interface AuthResponseBody {
   token?: unknown;
   account?: { email?: unknown };
@@ -40,7 +35,7 @@ interface AuthResponseBody {
   pending?: unknown;
 }
 
-export function AuthScreen({ onOpenRuntimeSettings }: AuthScreenProps) {
+export function AuthScreen() {
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
   const { config, signIn } = useRuntime();
@@ -204,21 +199,7 @@ export function AuthScreen({ onOpenRuntimeSettings }: AuthScreenProps) {
           {stage === "verify" ? "Check your email." : mode === "login" ? "Sign in to continue." : "Create your account."}
         </Text>
 
-        {baseUrl.length === 0 ? (
-          <View style={[styles.notice, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}>
-            <Text style={[typography.body, { color: palette.onSurface }]}>No runtime is configured.</Text>
-            <Text style={[typography.caption, styles.noticeBody, { color: palette.onSurfaceMuted }]}>
-              Set the runtime URL, then come back and sign in.
-            </Text>
-            <Pressable
-              onPress={onOpenRuntimeSettings}
-              accessibilityRole="button"
-              style={[styles.button, { backgroundColor: palette.accent }]}
-            >
-              <Text style={[typography.title, { color: palette.accentContrast }]}>Runtime settings</Text>
-            </Pressable>
-          </View>
-        ) : stage === "verify" ? (
+            {stage === "verify" ? (
           <>
             <Text style={[typography.body, styles.subtitle, { color: palette.onSurfaceMuted }]}>{notice}</Text>
             <TextInput
@@ -378,6 +359,4 @@ const styles = StyleSheet.create({
   },
   googleButton: { borderWidth: 1, marginTop: spacing.md },
   toggle: { alignItems: "center", marginTop: spacing.lg, paddingVertical: spacing.sm },
-  notice: { padding: spacing.lg, marginTop: spacing.xl, gap: spacing.sm, borderWidth: 1, borderRadius: radii.md },
-  noticeBody: { marginBottom: spacing.xs }
 });
