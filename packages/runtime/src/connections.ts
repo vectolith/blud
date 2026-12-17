@@ -10,6 +10,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { applySqliteMemoryPragmas } from "@blud/core/store_sqlite.js";
 
 export interface Connection {
   provider: string;
@@ -133,6 +134,9 @@ export class Connections {
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
+    // WAL + small page cache (see store_sqlite.ts). synchronous
+    // stays FULL: token writes are rare and worth the fsync.
+    applySqliteMemoryPragmas(this.db);
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS connections (" +
         "account_id TEXT NOT NULL, provider TEXT NOT NULL, token TEXT NOT NULL, " +

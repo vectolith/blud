@@ -19,8 +19,8 @@ what needs accounts/keys/infrastructure the user does not yet have.
 
 ## Tool budget note (why lazy tool groups)
 
-Groq free tier caps input at 7,000 tokens/minute. All 64 tool schemas
-together are ~5,400 tokens — offering everything every turn would leave
+Groq free tier caps input at 7,000 tokens/minute. All 82 tool schemas
+together are several thousand tokens — offering everything every turn would leave
 almost no room for conversation (this is exactly what caused the live
 413 error). Tools therefore carry a `group` + `keywords`: core tools
 (exec/files/http/memory/run_code/stash/recall/tool_search, ~600 schema
@@ -45,8 +45,8 @@ offered cannot run.
 | Scheduling / reminders | crons, one-shot, hooks | cron only, results undelivered | reminder_create, schedule_list/delete, results by email + web push | No event hooks |
 | Proactive / heartbeat / feed | heartbeat, feed, nudges | none | heartbeat loop (due todos/goals, deduped, push+email, silent otherwise) | No feed; nothing runs while host sleeps |
 | Web search | yes | none (http_fetch only) | web_search (DuckDuckGo HTML, free, no key) | DDG can rate-limit/block datacenter IPs; no keyed fallback yet |
-| Read URL / research | browser + fetch | http_fetch raw | web_read + deep-research mode (plan, multi-search/read, parallel delegation, cited report) | No JS rendering; JS-heavy pages read poorly |
-| Browser automation / logged-in sites / checkout | hosted Chromium, sign-in, forms, purchases | none | none | **Platform gap.** Headless Chromium on Render free 512 MB is not viable; needs a paid host or a user-run browser bridge |
+| Read URL / research | browser + fetch | http_fetch raw | web_read + deep-research mode (plan, multi-search/read, parallel delegation, cited report); JS-heavy pages can go through the browser tools | web_read itself does not render JS |
+| Browser automation / logged-in sites / checkout | hosted Chromium, sign-in, forms, purchases | none | 7 browser tools (`browser_open/snapshot/click/type/screenshot/eval/close`) over CDP: remote free-lane failover chain (`BLUD_BROWSER_CHAIN`) on Render free, local Chromium (`BLUD_CHROMIUM_PATH`) on bigger hosts | Fresh profile only — no user's logged-in sessions, no checkout/payment. Free lanes are quota-capped (below); local Chromium needs a host with RAM (Oracle Always Free 12 GB) |
 | Code execution | shell, files | jailed exec (bubblewrap, no network), fs_*, run_code sandbox | Code mode (editor/terminal/dev-server/git) + code tools (`repo_map`, `code_search`, `symbol_search`, `file_edit`, `diagnostics`, `test_run`, `git_*`); exec network opt-in via `BLUD_EXEC_NETWORK=1` (on in the live deployment) | Render free 512 MB/sleep caps dev servers; see coding section below |
 | GitHub | connector | 11 tools, device flow + PAT | unchanged (now lazy-loaded) | Parity |
 | Email | Gmail read/send/search | auth codes only (Brevo SMTP) | cron results emailed; calendar_read (ICS) | Gmail/Calendar/Drive need Google OAuth app + verification — service gap |
@@ -125,10 +125,10 @@ cannot run while Render sleeps; regenerate/edit assume idle chat.
 
 ## Truly impossible / paid on the current route
 
-- **Hosted browser with logins + checkout** — needs a real Chromium
-  host with persistent profiles; Render free (512 MB, sleeps) cannot.
-  Options: paid host, or a browser bridge running on the user's own
-  machine/phone (new component).
+- **Hosted browser with logins + checkout** — the browser tools now
+  exist (below), but with a fresh profile: no persistent logged-in
+  sessions, no wallet, no purchases. That part still needs a
+  user-run browser bridge or a platform wallet.
 - **Wallet payments / booking** — regulated; needs payment provider
   onboarding and a payment method the user does not have.
 - **Phone calls / voice notes as the user** — telephony is paid.
@@ -154,8 +154,13 @@ cannot run while Render sleeps; regenerate/edit assume idle chat.
    upload plumbing — code next, no new account.
 4. **Keyed search fallback** (Brave/Tavily free tiers) if DuckDuckGo
    blocks Render's IP — free account, API key in Render env.
-5. **Paid decisions only if wanted**: host upgrade (always-on, more
-   RAM → browser automation, ash-prime), model API tier, telephony.
+5. **Oracle Always Free host** (card verification, $0): 12 GB /
+   2 OCPU always-on, local Chromium, real disk, heartbeat/cron on
+   time. Walkthrough: `deploy/oracle.md`. This is the single
+   biggest unlock left and it is free — the blocker is only the
+   card check and A1 capacity.
+6. **Paid decisions only if wanted**: model API tier, telephony,
+   a paid host if Oracle capacity never lands.
 
 ## Next code gaps (no accounts needed, in value order)
 
@@ -177,13 +182,60 @@ per-project env vars encrypted at rest and injected into
 terminal/dev-server only. Agent coding tools (`code` group):
 `repo_map`, `code_search`, `symbol_search`, `file_edit` (multi-file,
 diff-returning), `diagnostics`, `test_run`, `git_status/diff/commit/log`
-(no agent push). 75 tools registered in total (including
-`tool_search` and the older `stash`, previously uncounted).
+(no agent push). 82 tools registered in total (including
+`tool_search`, the older `stash`, and the 7 browser tools below).
 Workspace files are included in the encrypted
 snapshot (v2, size-capped, newest-first, restore-only-if-missing).
 Honest limits: Render free 512MB + sleep (dev servers die on sleep,
 no always-on), terminal network off unless `BLUD_EXEC_NETWORK=1`
 (npm install needs that opt-in), dev-server/git-clone share host
-network namespace, no CPU/memory ulimits beyond timeout/output caps,
-clone DNS-rebinding not checked, preview apps need relative asset
-paths.
+network namespace, no CPU/memory ulimits beyond timeout/output caps
+plus the RSS soft limit below, clone DNS-rebinding not checked,
+preview apps need relative asset paths.
+
+## Browser + RAM pass
+
+Browser tools (7): `browser_open`, `browser_snapshot`,
+`browser_click`, `browser_type`, `browser_screenshot`,
+`browser_eval`, `browser_close` — headless Chromium driven over
+CDP, lazy `browser` tool group. Two backends, same tools:
+
+- **Remote chain** (`BLUD_BROWSER_CHAIN=name|wss://endpoint|TOKEN_ENV[|tokenParam],...`,
+  failover in order, unset-token entries skipped) — how Render
+  free gets a browser at all, since local Chromium (200-500 MB
+  RAM) does not fit in 512 MB next to the runtime. Free lanes at
+  time of writing: Browserless 1,000 units/month (~8
+  browser-hours, no card), Kernel $5/month credits (no card),
+  Cloudflare Browser Rendering 10 min/day, Hyperbrowser 5,000
+  credits one-time, Steel $30 credits one-time. Rotating lanes
+  multiplies the allowance the same way the model chain does;
+  when every lane is exhausted the tools fail honestly.
+- **Local Chromium** (`BLUD_CHROMIUM_PATH`) on hosts with RAM:
+  the Oracle Always Free deployment (`deploy/oracle.md`, 12 GB)
+  builds Chromium into the image via the root Dockerfile's opt-in
+  `BLUD_INSTALL_CHROMIUM=1` build arg (off by default, so the
+  Render image is unchanged) and runs it locally with no lane
+  quotas. Sessions are fresh-profile; idle sessions close
+  (`BLUD_BROWSER_IDLE_MS`, default 5 min) and concurrency is
+  capped (`BLUD_BROWSER_MAX_SESSIONS`, default 4).
+
+RAM hardening for the 512 MB host: V8 heap capped at 384 MB in
+the image; every SQLite connection (store, accounts ×2,
+connections, backup reader) runs WAL with a 512 KiB page cache,
+no mmap, file-backed temp store and a 1 MiB WAL cap; in-memory
+caches are capped (dedupe/rate-limit 10k keys, idempotency 1k
+records enforced on insert, tool-result dedupe ~256k chars/turn,
+scheduler formatter LRU 32); cumulative stream deltas are
+coalesced in retained event arrays and idempotency records no
+longer store the response twice; uploads/attachments are
+size-checked before decoding/reading (image attachments ≤2.25 MB
+each, ≤4.5 MB per message); request bodies are single-buffer;
+snapshot encrypt/decrypt and the operator export stream instead
+of holding multiple full copies; model response accumulation is
+capped. Dev-server and browser starts are refused with an honest
+503 when process RSS passes `BLUD_MEMORY_SOFT_LIMIT_MB`
+(default 420; 0 disables; Oracle compose sets 6144) instead of
+letting the OOM killer take the whole service. Idle RSS measured
+~82 MB (echo provider, heap cap on; ~86 MB after a chat turn) —
+the budget is spent on turns, uploads, snapshots and
+subprocesses, not on boot.

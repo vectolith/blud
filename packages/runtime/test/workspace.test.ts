@@ -30,7 +30,11 @@ async function harness(): Promise<Harness> {
     ...loadConfig({
       BLUD_API_KEY: "operator-key",
       BLUD_DATA_DIR: root,
-      BLUD_WORKSPACE_DIR: workspace
+      BLUD_WORKSPACE_DIR: workspace,
+      // Host RSS must not gate these tests (the guard itself is
+      // covered in memory-bounds.test.ts); a loaded CI/dev box
+      // otherwise flakes dev-server starts with 503s.
+      BLUD_MEMORY_SOFT_LIMIT_MB: "0"
     }),
     dataDir: root,
     workspaceDir: workspace
@@ -443,12 +447,33 @@ test("workspace devserver: script detection, preview proxy, logs, stop", async (
     assert.equal(started.command, "npm run dev");
     assert.equal(started.scripts.build, "true");
 
-    // Poll the preview until the dev server answers.
+    // Poll the preview until the dev server answers. npm + node
+    // cold-start under host memory pressure can take well over
+    // 10s; wait up to 30s, but fail fast (with logs) if the child
+    // exited instead of burning the whole deadline on 502s.
     let preview: Response | undefined;
-    for (let attempt = 0; attempt < 50; attempt += 1) {
+    const deadline = Date.now() + 30_000;
+    for (;;) {
       preview = await fetch(h.base + "/v1/workspace/preview/hello?x=1", { headers: bearer(a.token) });
       if (preview.status === 200) break;
       await preview.text().catch(() => undefined);
+      const status = (await (
+        await fetch(h.base + "/v1/workspace/devserver", {
+          method: "POST",
+          headers: jsonHeaders(a.token),
+          body: JSON.stringify({ action: "status" })
+        })
+      ).json()) as { running: boolean; status?: string };
+      if (!status.running || Date.now() > deadline) {
+        const logs = (await (
+          await fetch(h.base + "/v1/workspace/devserver/logs", { headers: bearer(a.token) })
+        ).json()) as { logs: { text: string }[] };
+        assert.fail(
+          "dev server never answered preview (status " + (status.status ?? "?") +
+            ", preview " + preview.status + "); logs: " +
+            logs.logs.map((line) => line.text).join(" | ")
+        );
+      }
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
     assert.equal(preview?.status, 200);

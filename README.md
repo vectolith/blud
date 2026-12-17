@@ -69,7 +69,7 @@ The two are the same assistant in two shapes:
 
 ## What blud can do
 
-75 tools, loaded lazily by group so tool schemas don't eat the
+82 tools, loaded lazily by group so tool schemas don't eat the
 context budget (`tool_search` activates more mid-turn). The full
 ledger — including what blud *cannot* do and why — is
 [docs/CAPABILITY-PARITY.md](./docs/CAPABILITY-PARITY.md).
@@ -101,6 +101,15 @@ ledger — including what blud *cannot* do and why — is
 - **Web & world** — web search and page reading, weather, places,
   news, translation, currency conversion, a safe calculator,
   date/time, and reading a calendar from an ICS URL/file.
+- **Browser** — a real headless Chromium for sites that need
+  JavaScript or interaction (`browser_open/snapshot/click/type/
+  screenshot/eval/close`). On the 512 MB free host the browser is
+  remote: a failover chain of free CDP lanes
+  (`BLUD_BROWSER_CHAIN` — Browserless, Kernel, Cloudflare,
+  Hyperbrowser, Steel; quotas in `.env.example`). On a bigger host
+  it is a local Chromium (`BLUD_CHROMIUM_PATH`; the Oracle
+  deployment below builds one in). No browser configured = the
+  tools say so honestly instead of pretending.
 - **Memory & personal** — durable memory (save/search/list/forget),
   notes, todos, goals, tracking (commitments, bookings, plans),
   people notes, and searching your past conversations. All
@@ -139,13 +148,15 @@ ledger — including what blud *cannot* do and why — is
   iMessage) with per-sender allowlists and isolated scopes;
   scheduling/delegation are withheld on channel turns.
 
-What it cannot do on the current free route, honestly: hosted
-browser automation with your logins/checkout, wallet payments or
-booking, phone calls, proprietary connectors (Gmail/Calendar/Drive
-need a Google OAuth app), video generation/understanding, and
-always-on proactivity while the free host sleeps (heartbeat and
-reminders fire on wake). Details and the
-exact next step for each: the parity doc.
+What it cannot do on the current free route, honestly: browser
+automation *with your logged-in sessions*/checkout (the headless
+browser above is a fresh profile, and free-lane quotas cap how
+much of it you get), wallet payments or booking, phone calls,
+proprietary connectors (Gmail/Calendar/Drive need a Google OAuth
+app), video generation/understanding, and always-on proactivity
+while the free host sleeps (heartbeat and reminders fire on wake;
+the Oracle deployment below fixes that one). Details and the exact
+next step for each: the parity doc.
 
 ## How the live deployment runs (free, no card)
 
@@ -226,8 +237,16 @@ exact next step for each: the parity doc.
   encrypted snapshots above, within their size caps (large files,
   `node_modules` and `.git` do not ride along — reinstall/re-clone
   after a redeploy).
-- **512 MB RAM:** fine for the runtime plus a remote model; no
-  local large model, no headless Chromium.
+- **512 MB RAM:** fine for the runtime plus a remote model and a
+  remote browser; no local large model, no local headless
+  Chromium (200-500 MB per browser). The image caps the V8 heap
+  at 384 MB, SQLite page caches are small, and dev-server/browser
+  starts are refused past a 420 MB RSS soft limit
+  (`BLUD_MEMORY_SOFT_LIMIT_MB`) with an honest error instead of an
+  OOM kill. The way out is a bigger host: Oracle Cloud Always
+  Free gives 12 GB / 2 OCPU always-on for $0 (card verification
+  required) — [deploy/oracle.md](./deploy/oracle.md) is the full
+  walkthrough, local Chromium included.
 
 ## Run it yourself
 
@@ -257,7 +276,9 @@ Model options, simplest first:
 
 Deploying the free route (Render blueprint + Groq chain + Brevo +
 backup snapshots) is walked through in
-[docs/FREE-DEPLOY.md](./docs/FREE-DEPLOY.md); the full production
+[docs/FREE-DEPLOY.md](./docs/FREE-DEPLOY.md); the always-on 12 GB
+Oracle Always Free route (local Chromium, real disk, no sleep) is
+[deploy/oracle.md](./deploy/oracle.md); the full production
 runbook is [docs/GO-LIVE.md](./docs/GO-LIVE.md), development notes
 are in [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md), and
 `deploy/modal/` still works if you have a Modal account with a
@@ -294,6 +315,11 @@ The ones that matter most; `.env.example` is the complete list.
 | `BLUD_PUSH_SUBJECT` | Web-push VAPID subject; defaults to the SMTP from-address. |
 | `BLUD_EXEC_NETWORK=1` | Let jailed `exec` use the network (default off). |
 | `BLUD_TZ` | IANA timezone cron expressions are evaluated in. |
+| `BLUD_BROWSER_CHAIN` | Remote-browser CDP failover chain: `name\|wss://endpoint\|TOKEN_ENV[\|tokenParam]` entries; unset-token entries skipped. |
+| `BROWSERLESS_TOKEN` / `KERNEL_TOKEN` / `CLOUDFLARE_API_TOKEN` / `HYPERBROWSER_API_KEY` / `STEEL_API_KEY` | Free-lane browser tokens named by the chain (quotas in `.env.example`). |
+| `BLUD_CHROMIUM_PATH` | Local Chromium binary on bigger hosts (Oracle compose: `/usr/bin/chromium`); unset on Render free. |
+| `BLUD_BROWSER_IDLE_MS` / `BLUD_BROWSER_MAX_SESSIONS` | Browser session idle timeout / concurrency cap (defaults 300000 / 4). |
+| `BLUD_MEMORY_SOFT_LIMIT_MB` | Refuse dev-server/browser starts past this RSS in MiB (default 420; 0 disables; Oracle: 6144). |
 | `BLUD_LOG_FORMAT=json` | Structured logs. |
 
 ## Support and releases

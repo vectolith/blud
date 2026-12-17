@@ -1205,7 +1205,17 @@ export class Agent {
 
     const events: AgentEvent[] = [];
     const send = (event: AgentEvent) => {
-      events.push(event);
+      // Deltas are CUMULATIVE (whole visible answer so far), so
+      // keeping every intermediate copy is O(answer^2) memory — and
+      // the returned array is also what idempotency records persist.
+      // Live consumers still receive every delta via emit(); the
+      // retained array keeps only the latest of a consecutive run.
+      const last = events[events.length - 1];
+      if (event.type === "delta" && last?.type === "delta") {
+        events[events.length - 1] = event;
+      } else {
+        events.push(event);
+      }
       try {
         emit(event);
       } catch {
@@ -1391,8 +1401,13 @@ export class Agent {
       // A second repeat of the same call disables tools for the next
       // step (with a prompt that says so) to break small-model loops.
       const seenCalls = new Map<string, { text: string; repeats: number }>();
+      let seenCallsChars = 0;
       let toolsDisabled = false;
-      const turnOutcomes: { name: string; ok: boolean; text: string }[] = [];
+      // Only what finish() needs is retained per outcome: a 240-char
+      // snippet for the step-limit summary and up to 12 retrieved
+      // URLs for the research citation check. Keeping every full
+      // tool result here duplicated session.messages + seenCalls.
+      const turnOutcomes: { name: string; ok: boolean; snippet: string; urls: string[] }[] = [];
 
       const completeStep = async (
         stepSpecs: ToolSpec[],
@@ -1508,8 +1523,7 @@ export class Agent {
           const urls: string[] = [];
           for (const outcome of turnOutcomes) {
             if (!outcome.ok || !evidenceTools.has(outcome.name)) continue;
-            for (const match of outcome.text.matchAll(/https?:\/\/[^\s"'<>\])}]+/g)) {
-              const url = match[0].replace(/[.,;:]+$/, "");
+            for (const url of outcome.urls) {
               if (!urls.includes(url)) urls.push(url);
               if (urls.length >= 12) break;
             }
@@ -1637,11 +1651,46 @@ export class Agent {
                 ? { ok: false, text: "tool " + call.name + " is not available in this conversation" }
                 : await this.invokeTool(call, ctx);
             if (outcome.ok) {
-              if (!READ_ONLY_TOOLS.has(call.name)) seenCalls.clear();
+              if (!READ_ONLY_TOOLS.has(call.name)) {
+                seenCalls.clear();
+                seenCallsChars = 0;
+              }
               seenCalls.set(key, { text: outcome.text, repeats: 0 });
+              seenCallsChars += outcome.text.length;
+              // Bound the dedupe cache (~256k chars/turn; 8 concurrent
+              // turns on 512 MB). Evict oldest READ-ONLY entries only:
+              // forgetting a write could let an identical repeat run
+              // it twice, forgetting a read just re-reads.
+              while (seenCallsChars > 256 * 1024) {
+                let evicted = false;
+                for (const [oldKey, oldValue] of seenCalls) {
+                  if (oldKey === key) continue;
+                  if (!READ_ONLY_TOOLS.has(oldKey.split("|", 1)[0] as string)) continue;
+                  seenCalls.delete(oldKey);
+                  seenCallsChars -= oldValue.text.length;
+                  evicted = true;
+                  break;
+                }
+                if (!evicted) break;
+              }
             }
           }
-          turnOutcomes.push({ name: call.name, ok: outcome.ok, text: outcome.text });
+          turnOutcomes.push({
+            name: call.name,
+            ok: outcome.ok,
+            snippet: outcome.text.replace(/\s+/g, " ").slice(0, 240),
+            urls:
+              outcome.ok &&
+              ["web_search", "web_read", "news", "delegate", "delegate_parallel"].includes(call.name)
+              ? [
+                  ...new Set(
+                    [...outcome.text.matchAll(/https?:\/\/[^\s"'<>\])}]+/g)].map((match) =>
+                      match[0].replace(/[.,;:]+$/, "")
+                    )
+                  )
+                ].slice(0, 12)
+              : []
+          });
           send({
             type: "tool_result",
             sessionId,
@@ -1681,8 +1730,7 @@ export class Agent {
         .slice(-6)
         .map(
           (outcome) =>
-            "- " + outcome.name + (outcome.ok ? "" : " (failed)") + ": " +
-            outcome.text.replace(/\s+/g, " ").slice(0, 240)
+            "- " + outcome.name + (outcome.ok ? "" : " (failed)") + ": " + outcome.snippet
         )
         .join("\n");
       return await finish(

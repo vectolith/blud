@@ -9,7 +9,16 @@
 
 services:
   blud:
-    build: .
+    build:
+      context: .
+      args:
+        # Local headless Chromium is opt-in (default off: it does
+        # not fit a 512 MB host). On a bigger machine set
+        # BLUD_INSTALL_CHROMIUM=1 and BLUD_CHROMIUM_PATH=/usr/bin/chromium
+        # in .env; see deploy/oracle/ for the 12 GB always-on setup.
+        # Remote CDP browsers (BLUD_BROWSER_CHAIN) need no build arg.
+        BLUD_INSTALL_CHROMIUM: ${BLUD_INSTALL_CHROMIUM:-0}
+        BLUD_CHROMIUM_PATH: ${BLUD_CHROMIUM_PATH:-}
     init: true
     restart: unless-stopped
     read_only: true
@@ -61,6 +70,22 @@ services:
       BLUD_PUSH_SUBJECT: ${BLUD_PUSH_SUBJECT:-}
       BLUD_CHANNEL_ALLOWLIST: ${BLUD_CHANNEL_ALLOWLIST:-}
       BLUD_PUBLIC_URL: ${BLUD_PUBLIC_URL:-}
+      # Browser tools: remote CDP failover chain and/or local
+      # Chromium. Chain format name|wss://endpoint|TOKEN_ENV[|tokenParam],
+      # comma-separated; entries with an unset token are skipped.
+      # See .env.example for the free lanes and their quotas.
+      BLUD_BROWSER_CHAIN: ${BLUD_BROWSER_CHAIN:-}
+      BROWSERLESS_TOKEN: ${BROWSERLESS_TOKEN:-}
+      KERNEL_TOKEN: ${KERNEL_TOKEN:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      HYPERBROWSER_API_KEY: ${HYPERBROWSER_API_KEY:-}
+      STEEL_API_KEY: ${STEEL_API_KEY:-}
+      BLUD_CHROMIUM_PATH: ${BLUD_CHROMIUM_PATH:-}
+      BLUD_BROWSER_IDLE_MS: ${BLUD_BROWSER_IDLE_MS:-}
+      BLUD_BROWSER_MAX_SESSIONS: ${BLUD_BROWSER_MAX_SESSIONS:-}
+      # Refuse dev-server/browser starts past this RSS (MiB);
+      # default 420 suits 512 MB hosts, 0 disables.
+      BLUD_MEMORY_SOFT_LIMIT_MB: ${BLUD_MEMORY_SOFT_LIMIT_MB:-}
     ports:
       - "${BLUD_BIND:-127.0.0.1}:${BLUD_PORT:-8080}:8080"
     volumes:

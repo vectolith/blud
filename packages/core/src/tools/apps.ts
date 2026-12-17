@@ -143,6 +143,8 @@ let store;
 try {
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(join(dataDir, "app.db"));
+  // Small page cache, no mmap: generated apps share blud's 512 MB.
+  db.exec("PRAGMA journal_mode=WAL; PRAGMA cache_size=-512; PRAGMA mmap_size=0; PRAGMA temp_store=FILE; PRAGMA wal_autocheckpoint=256");
   db.exec("CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)");
   store = {
     all: () => db.prepare("SELECT data FROM records ORDER BY created_at").all().map((r) => JSON.parse(r.data)),

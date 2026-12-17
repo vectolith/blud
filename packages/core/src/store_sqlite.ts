@@ -23,6 +23,33 @@ import {
  * thread never parses every session's history. A row whose JSON is corrupt
  * is quarantined — skipped and logged — instead of downing every list.
  */
+/**
+ * Memory-bounding pragmas for every SQLite connection blud opens
+ * (main store, accounts, connections, backup's VACUUM INTO reader).
+ *
+ * The process shares a 512 MB free-tier container with jailed
+ * subprocesses, and it holds several connections at once (accounts.db
+ * is opened twice: server + cron owner lookup), so SQLite's defaults
+ * are too generous in aggregate: cache_size defaults to -2000 (2 MiB
+ * of page cache PER connection), the WAL autocheckpoint threshold is
+ * 1000 pages (~4 MiB) and temp b-trees for sorts may live in RAM.
+ * 512 KiB of page cache per connection is plenty for blud's
+ * point-lookup/small-scan workload; mmap is off so database pages
+ * never count against RSS as mapped file; temp_store=FILE keeps sort
+ * spill on disk; the WAL is checkpointed every 256 pages and capped
+ * at 1 MiB after checkpoint. On a big host these are still fine —
+ * the working set is small and the OS page cache does the rest.
+ */
+export function applySqliteMemoryPragmas(db: DatabaseSync): void {
+  db.exec("pragma journal_mode = wal");
+  db.exec("pragma cache_size = -512");
+  db.exec("pragma mmap_size = 0");
+  db.exec("pragma temp_store = file");
+  db.exec("pragma wal_autocheckpoint = 256");
+  db.exec("pragma journal_size_limit = 1048576");
+  db.exec("pragma busy_timeout = 5000");
+}
+
 export class SqliteStore implements Store {
   private db: DatabaseSync | null = null;
   private readonly path: string;
@@ -42,9 +69,8 @@ export class SqliteStore implements Store {
     if (this.db) return;
     if (this.path !== ":memory:") mkdirSync(dirname(this.path), { recursive: true });
     const db = new DatabaseSync(this.path);
-    db.exec("pragma journal_mode = wal");
+    applySqliteMemoryPragmas(db);
     db.exec("pragma synchronous = normal");
-    db.exec("pragma busy_timeout = 5000");
     db.exec("pragma foreign_keys = on");
     db.exec(
       [

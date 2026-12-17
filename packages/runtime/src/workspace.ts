@@ -91,15 +91,40 @@ function json(res: ServerResponse, status: number, body: unknown): void {
 }
 
 async function readBody(req: IncomingMessage, maxBytes: number): Promise<string> {
-  const chunks: Buffer[] = [];
+  // Reject on the declared length before buffering anything, then
+  // copy chunks into ONE preallocated buffer: chunks[] + concat +
+  // toString held the body three times (file writes ride this path
+  // at up to ~2.8 MB base64 on a 512 MB host).
+  const declared = Number(req.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new HttpError(413, "request body too large");
+  }
+  const capacity =
+    Number.isFinite(declared) && declared > 0
+      ? Math.min(declared, maxBytes)
+      : Math.min(maxBytes, 64 * 1024);
+  const body = Buffer.alloc(capacity);
   let size = 0;
   for await (const chunk of req) {
     const buffer = chunk as Buffer;
+    if (size + buffer.length > maxBytes) throw new HttpError(413, "request body too large");
+    if (size + buffer.length > body.length) {
+      // Declared length lied / chunked past it: fall back to concat
+      // for the remainder (still bounded by maxBytes above).
+      const rest: Buffer[] = [body.subarray(0, size), buffer];
+      let total = size + buffer.length;
+      for await (const more of req) {
+        const piece = more as Buffer;
+        total += piece.length;
+        if (total > maxBytes) throw new HttpError(413, "request body too large");
+        rest.push(piece);
+      }
+      return Buffer.concat(rest, total).toString("utf8");
+    }
+    buffer.copy(body, size);
     size += buffer.length;
-    if (size > maxBytes) throw new HttpError(413, "request body too large");
-    chunks.push(buffer);
   }
-  return Buffer.concat(chunks).toString("utf8");
+  return body.subarray(0, size).toString("utf8");
 }
 
 async function readJson<T extends Record<string, unknown>>(
@@ -205,6 +230,37 @@ interface DevServerState {
 }
 
 export const PREVIEW_COOKIE = "blud_preview";
+
+/**
+ * Dev-server admission vs process RSS. A dev server (npm/vite/next)
+ * easily wants 100-300 MB; on Render free's 512 MB the runtime plus
+ * one dev server is already the whole budget, and the kernel OOM
+ * killer takes blud itself down with it. Refuse to START (restart
+ * counts; status/stop/logs never do) when RSS is already past
+ * BLUD_MEMORY_SOFT_LIMIT_MB (default 420, 0 disables — set it high
+ * or 0 on the Oracle 12 GB host). Read from the env snapshot handed
+ * to WorkspaceApi, falling back to process.env, so config plumbing
+ * is not required for the guard to work.
+ */
+export function devServerMemoryProblem(
+  env: Record<string, string | undefined>,
+  rssBytes: number = process.memoryUsage().rss
+): string | null {
+  const raw = (env.BLUD_MEMORY_SOFT_LIMIT_MB ?? process.env.BLUD_MEMORY_SOFT_LIMIT_MB ?? "").trim();
+  const parsed = raw === "" ? 420 : Number(raw);
+  const limitMb = Number.isFinite(parsed) && parsed >= 0 ? parsed : 420;
+  if (limitMb === 0) return null;
+  const rssMb = rssBytes / (1024 * 1024);
+  if (rssMb <= limitMb) return null;
+  return (
+    "not starting a dev server: blud is already using " +
+    Math.round(rssMb) +
+    " MB of RAM (soft limit " +
+    limitMb +
+    " MB, BLUD_MEMORY_SOFT_LIMIT_MB) and a dev server would likely OOM-kill the whole service on this host. " +
+    "Stop other work, raise BLUD_MEMORY_SOFT_LIMIT_MB if this host has RAM to spare, or move to a bigger host (see deploy/oracle.md)."
+  );
+}
 
 export class WorkspaceApi {
   private readonly deps: WorkspaceDeps;
@@ -1072,6 +1128,12 @@ export class WorkspaceApi {
       throw new HttpError(400, "action must be start, stop, restart or status");
     }
     const existing = this.devServers.get(scope.key);
+    // Idempotent start of an already-running server allocates
+    // nothing; only a real spawn is memory-gated.
+    if (!(action === "start" && existing?.status === "running")) {
+      const memoryProblem = devServerMemoryProblem(this.env);
+      if (memoryProblem) throw new HttpError(503, memoryProblem);
+    }
     if (existing?.status === "running") {
       if (action === "start") {
         json(res, 200, await this.devServerStatus(scope));
@@ -1265,7 +1327,10 @@ export class WorkspaceApi {
           resolvePromise();
           return;
         }
-        upstream.write(chunk);
+        if (!upstream.write(chunk)) {
+          req.pause();
+          upstream.once("drain", () => req.resume());
+        }
       });
       req.on("end", () => upstream.end());
       req.on("error", () => upstream.destroy());

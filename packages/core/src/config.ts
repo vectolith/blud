@@ -92,6 +92,45 @@ export interface FetchConfig {
   maxBytes: number;
 }
 
+/** One BLUD_BROWSER_CHAIN entry: a remote headless-Chromium CDP endpoint. */
+export interface BrowserChainConfigEntry {
+  /** Provider label for health/logs (browserless, kernel, ...). */
+  name: string;
+  /** CDP websocket endpoint (wss://...), without any token. */
+  endpoint: string;
+  /** Name of the env var the token came from (never the token in logs). */
+  tokenEnv: string;
+  token: string;
+  /** Query parameter the token is sent as at connect time. */
+  tokenParam: string;
+}
+
+export interface BrowserConfig {
+  /**
+   * Remote-browser failover chain from BLUD_BROWSER_CHAIN (empty =
+   * no remote browser). Render's free 512MB cannot run Chromium
+   * alongside blud, so the browser lives with a provider and blud
+   * drives it over CDP; free lanes rotate like the model chain.
+   * Entries whose token env var is unset are skipped at load.
+   */
+  chain: BrowserChainConfigEntry[];
+  /**
+   * BLUD_CHROMIUM_PATH: local Chromium binary for bigger hosts
+   * (self-host / Oracle Always Free 12GB). Empty = no local browser.
+   */
+  chromiumPath: string;
+  /** Idle browser sessions close after this long (BLUD_BROWSER_IDLE_MS). */
+  idleMs: number;
+  /** Global concurrent browser sessions cap (BLUD_BROWSER_MAX_SESSIONS). */
+  maxSessions: number;
+  /**
+   * Refuse new browser sessions / dev servers when process RSS passes
+   * this many MiB (BLUD_MEMORY_SOFT_LIMIT_MB; 0 disables). Default
+   * 420 leaves headroom under Render free's 512MB hard kill.
+   */
+  memorySoftLimitMb: number;
+}
+
 export type StoreKind = "sqlite" | "file";
 
 export interface StoreConfig {
@@ -126,6 +165,7 @@ export interface Config {
   agent: AgentConfig;
   exec: ExecConfig;
   fetch: FetchConfig;
+  browser: BrowserConfig;
   store: StoreConfig;
   env: Record<string, string | undefined>;
 }
@@ -158,7 +198,7 @@ function intAllowZero(env: Record<string, string | undefined>, key: string, fall
 }
 
 const DEFAULT_IDENTITY = [
-  "You are Blud, a personal AI agent. You act, not just chat: you have a workspace with shell and files, web search and reading, weather/places/news, memory, todos/goals/tracking, people notes, reminders and recurring schedules, document/spreadsheet/chart/image creation, GitHub when connected, and child agents you can delegate to.",
+  "You are Blud, a personal AI agent. You act, not just chat: you have a workspace with shell and files, web search and reading, a real headless browser for websites that need interaction (when configured), weather/places/news, memory, todos/goals/tracking, people notes, reminders and recurring schedules, document/spreadsheet/chart/image creation, GitHub when connected, and child agents you can delegate to.",
   "Only some tools are shown each turn to save context. If the visible tools do not cover a request, call tool_search with the capability in plain words before saying you cannot do it.",
   "Remember durable facts and preferences with memory_save; record commitments, bookings and plans with tracking/todo tools; search memory and past conversations before asking the user to repeat themselves. Never store secrets.",
   "Be concise and concrete. Never claim an action succeeded unless a tool result says it did. If something is genuinely impossible here (payments, phone calls, logged-in website checkout), say so plainly and offer the closest alternative.",
@@ -260,6 +300,80 @@ export function parseModelChain(
   return entries;
 }
 
+/**
+ * BLUD_BROWSER_CHAIN: comma-separated entries of
+ *   name|wss://endpoint|TOKEN_ENV[|tokenParam]
+ * e.g. browserless|wss://production-sfo.browserless.io|BROWSERLESS_TOKEN
+ *      kernel|wss://...|KERNEL_TOKEN
+ * The endpoint is a generic CDP websocket (browser-level or page-level);
+ * the token rides as a query parameter (default "token") added only at
+ * connect time, so it never sits in the chain string, logs, or health.
+ * Entries whose token env var is unset are skipped, which is how
+ * optional free lanes are expressed; a chain where every entry is
+ * skipped fails at boot instead of silently having no browser.
+ */
+export function parseBrowserChain(
+  raw: string | undefined,
+  env: Record<string, string | undefined>
+): BrowserChainConfigEntry[] {
+  if (raw === undefined || raw.trim() === "") return [];
+  const entries: BrowserChainConfigEntry[] = [];
+  for (const part of raw.split(",")) {
+    const entry = part.trim();
+    if (!entry) continue;
+    const fields = entry.split("|").map((field) => field.trim());
+    if (fields.length < 3 || fields.length > 4 || !fields[0] || !fields[1] || !fields[2]) {
+      throw new Error(
+        "BLUD_BROWSER_CHAIN entry must be name|wss://endpoint|TOKEN_ENV[|tokenParam], got: " +
+          JSON.stringify(entry)
+      );
+    }
+    const [name, endpointRaw, tokenEnv, tokenParamRaw] = fields as [
+      string,
+      string,
+      string,
+      string?
+    ];
+    let parsed: URL;
+    try {
+      parsed = new URL(endpointRaw);
+    } catch {
+      throw new Error(
+        "BLUD_BROWSER_CHAIN endpoint is not a valid URL: " + JSON.stringify(endpointRaw)
+      );
+    }
+    if (parsed.protocol !== "wss:" && parsed.protocol !== "ws:") {
+      throw new Error("BLUD_BROWSER_CHAIN endpoint must be ws(s)://, got: " + JSON.stringify(endpointRaw));
+    }
+    if (parsed.protocol === "ws:" && !isLoopbackBaseUrl("http://" + parsed.host)) {
+      throw new Error(
+        "BLUD_BROWSER_CHAIN endpoint must be wss:// unless loopback: " + JSON.stringify(endpointRaw)
+      );
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error("BLUD_BROWSER_CHAIN endpoint must not carry credentials; name a token env var");
+    }
+    const tokenParam = tokenParamRaw !== undefined && tokenParamRaw !== "" ? tokenParamRaw : "token";
+    if (!/^[A-Za-z0-9_-]+$/.test(tokenParam)) {
+      throw new Error("BLUD_BROWSER_CHAIN tokenParam is invalid: " + JSON.stringify(tokenParam));
+    }
+    const token = str(env, tokenEnv) ?? "";
+    if (token.length === 0 && !isLoopbackBaseUrl("http://" + parsed.host)) continue;
+    const endpoint = endpointRaw.replace(/\/+$/, "");
+    if (entries.some((e) => e.name === name && e.endpoint === endpoint && e.tokenEnv === tokenEnv)) {
+      continue;
+    }
+    entries.push({ name, endpoint, tokenEnv, token, tokenParam });
+  }
+  if (entries.length === 0) {
+    throw new Error(
+      "BLUD_BROWSER_CHAIN is set but every entry was skipped (missing token env vars). " +
+        "Set the named token variables or unset BLUD_BROWSER_CHAIN."
+    );
+  }
+  return entries;
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   // Invalid enum values fail at boot with a clear error instead of
   // silently switching behavior (a typo'd provider used to mean
@@ -340,6 +454,13 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     fetch: {
       timeoutMs: int(env, "BLUD_FETCH_TIMEOUT_MS", 20000),
       maxBytes: int(env, "BLUD_FETCH_MAX_BYTES", 1048576)
+    },
+    browser: {
+      chain: parseBrowserChain(str(env, "BLUD_BROWSER_CHAIN"), env),
+      chromiumPath: str(env, "BLUD_CHROMIUM_PATH") ?? "",
+      idleMs: int(env, "BLUD_BROWSER_IDLE_MS", 300000),
+      maxSessions: int(env, "BLUD_BROWSER_MAX_SESSIONS", 4),
+      memorySoftLimitMb: intAllowZero(env, "BLUD_MEMORY_SOFT_LIMIT_MB", 420)
     },
     store: {
       kind: kindRaw,

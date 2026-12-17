@@ -20,6 +20,21 @@ ENV NODE_ENV=production
 # being OOM-killed (heap + native + jailed subprocesses share the
 # limit). Override NODE_OPTIONS in the host env on bigger machines.
 ENV NODE_OPTIONS=--max-old-space-size=384
+# Headless Chromium is deliberately NOT in this image by default:
+# it adds ~300 MB of image and 200-500 MB of RAM per browser, which
+# does not fit Render free's 512 MB alongside the runtime. On that
+# host the browser tools drive a REMOTE Chromium over CDP instead
+# (BLUD_BROWSER_CHAIN, see .env.example / docs/FREE-DEPLOY.md).
+# Bigger hosts (Oracle Always Free 12 GB, a VPS, your own box) can
+# opt into a local Chromium at build time:
+#   docker build --build-arg BLUD_INSTALL_CHROMIUM=1 \
+#                --build-arg BLUD_CHROMIUM_PATH=/usr/bin/chromium .
+# BLUD_CHROMIUM_PATH is the runtime env var naming the local
+# Chromium binary; empty/unset = no local browser (remote chain
+# only). deploy/oracle/docker-compose.yml builds exactly this.
+ARG BLUD_INSTALL_CHROMIUM=0
+ARG BLUD_CHROMIUM_PATH=
+ENV BLUD_CHROMIUM_PATH=$BLUD_CHROMIUM_PATH
 # Runtime tree only: built packages + node_modules from the build
 # stage, plus everything main.ts reads at boot relative to the repo
 # root — console/ (web UI + privacy page), skills/ (markdown skills).
@@ -42,6 +57,9 @@ COPY skills ./skills
 # move); the base image digest above is the reproducibility anchor.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends bubblewrap git ca-certificates python3 \
+  && if [ "$BLUD_INSTALL_CHROMIUM" = "1" ]; then \
+       apt-get install -y --no-install-recommends chromium fonts-liberation; \
+     fi \
   && rm -rf /var/lib/apt/lists/*
 RUN useradd -m -u 10001 blud && mkdir -p /app/data /app/workspace && chown -R blud /app
 USER blud

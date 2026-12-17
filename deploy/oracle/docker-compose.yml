@@ -1,0 +1,122 @@
+# blud on Oracle Cloud Always Free (Ampere A1, 12 GB RAM) — the
+# always-on, local-Chromium deployment. Full walkthrough, including
+# the card-verification and capacity caveats: deploy/oracle.md.
+#
+#   cp .env.example .env        # in the repo root; set model + keys
+#   docker compose -f deploy/oracle/docker-compose.yml up -d --build
+#   curl -s localhost:8080/healthz
+#
+# This builds the repo-root Dockerfile with its opt-in Chromium
+# build arg (BLUD_INSTALL_CHROMIUM=1) instead of maintaining a
+# second Dockerfile that would drift from the Render image: same
+# image, plus chromium + fonts, BLUD_CHROMIUM_PATH=/usr/bin/chromium.
+# On Render free (512 MB) that arg stays off and the browser tools
+# use the remote CDP chain (BLUD_BROWSER_CHAIN) instead.
+#
+# blud binds loopback only. For public HTTPS either run the Caddy
+# profile below with a domain pointing at this host:
+#   BLUD_DOMAIN=blud.example.com docker compose \
+#     -f deploy/oracle/docker-compose.yml --profile https up -d
+# or put any TLS reverse proxy in front of 127.0.0.1:8080. Do not
+# publish 8080 directly: it is plain HTTP.
+
+services:
+  blud:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        BLUD_INSTALL_CHROMIUM: "1"
+        BLUD_CHROMIUM_PATH: /usr/bin/chromium
+    image: blud-oracle:local
+    init: true
+    restart: unless-stopped
+    read_only: true
+    # Chromium wants a real /dev/shm and a writable HOME/profile dir;
+    # the rootfs is read-only, so both live on tmpfs. Browser
+    # profiles are per-session scratch, not durable state.
+    shm_size: "1gb"
+    tmpfs:
+      - /tmp:rw,size=512m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Model keys, SMTP, backup, browser-chain tokens etc. come from
+    # the repo-root .env (same file the root compose uses); the
+    # environment: block below overrides only what this deployment
+    # must pin regardless of what .env says.
+    env_file:
+      - ../../.env
+    environment:
+      BLUD_HOST: 0.0.0.0
+      BLUD_PORT: 8080
+      BLUD_STORE: sqlite
+      BLUD_DB_PATH: /app/data/blud.db
+      BLUD_DATA_DIR: /app/data
+      BLUD_WORKSPACE_DIR: /app/workspace
+      BLUD_CHROMIUM_PATH: /usr/bin/chromium
+      # Chromium's own sandbox needs user namespaces this hardened
+      # container (cap_drop ALL, no-new-privileges) does not grant;
+      # the container + SSRF guards are the isolation boundary here.
+      BLUD_CHROMIUM_NO_SANDBOX: "1"
+      HOME: /tmp
+      # 12 GB host: the 512 MB defaults (384 MB heap, 420 MB RSS
+      # soft limit for dev-server/browser starts) would strangle
+      # exactly the workloads this deployment exists for. Raise
+      # both, keeping headroom for Chromium + dev servers.
+      NODE_OPTIONS: ${NODE_OPTIONS:---max-old-space-size=2048}
+      BLUD_MEMORY_SOFT_LIMIT_MB: ${BLUD_MEMORY_SOFT_LIMIT_MB:-6144}
+    ports:
+      - "127.0.0.1:${BLUD_PORT:-8080}:8080"
+    volumes:
+      # Durable disk (unlike Render free): accounts/sessions and
+      # workspace files survive restarts and rebuilds. The encrypted
+      # GitHub snapshot backup is still worth enabling as an
+      # off-box copy (BLUD_BACKUP_* in .env).
+      - blud-data:/app/data
+      - blud-workspace:/app/workspace
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Optional HTTPS front door. Needs BLUD_DOMAIN set (in .env or the
+  # shell) with DNS A/AAAA pointing at this host, and ports 80/443
+  # open in BOTH the Oracle security list and the host firewall
+  # (see deploy/oracle.md). Caddy gets/renews the certificate itself.
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on:
+      - blud
+    # No :? guard here: compose interpolates profiled services too,
+    # and a missing BLUD_DOMAIN must not break the plain (no-https)
+    # deployment. Enabling the profile without a domain fails in
+    # Caddy's logs, visibly.
+    command: ["caddy", "reverse-proxy", "--from", "${BLUD_DOMAIN:-localhost}", "--to", "blud:8080"]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  blud-data:
+  blud-workspace:
+  caddy-data:
+  caddy-config:

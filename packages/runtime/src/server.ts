@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
-import { mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { PathGuardError, resolveWithinReal } from "@blud/computer/fs.js";
@@ -306,15 +306,39 @@ async function readJson(req: IncomingMessage, maxBytes: number = MAX_BODY_BYTES)
 }
 
 async function readBody(req: IncomingMessage, maxBytes: number = MAX_BODY_BYTES): Promise<string> {
-  const chunks: Buffer[] = [];
+  // Reject on the declared length before buffering, then copy into
+  // ONE preallocated buffer. The old chunks[] + Buffer.concat +
+  // toString held an upload body (up to 8 MB base64 JSON) three
+  // times over before JSON.parse made a fourth copy of the string.
+  const declared = Number(req.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error("request body too large");
+  }
+  const capacity =
+    Number.isFinite(declared) && declared > 0
+      ? Math.min(declared, maxBytes)
+      : Math.min(maxBytes, 64 * 1024);
+  const body = Buffer.alloc(capacity);
   let size = 0;
   for await (const chunk of req) {
     const buffer = chunk as Buffer;
+    if (size + buffer.length > maxBytes) throw new Error("request body too large");
+    if (size + buffer.length > body.length) {
+      // Chunked / understated length: concat fallback, still capped.
+      const rest: Buffer[] = [body.subarray(0, size), buffer];
+      let total = size + buffer.length;
+      for await (const more of req) {
+        const piece = more as Buffer;
+        total += piece.length;
+        if (total > maxBytes) throw new Error("request body too large");
+        rest.push(piece);
+      }
+      return Buffer.concat(rest, total).toString("utf8");
+    }
+    buffer.copy(body, size);
     size += buffer.length;
-    if (size > maxBytes) throw new Error("request body too large");
-    chunks.push(buffer);
   }
-  return Buffer.concat(chunks).toString("utf8");
+  return body.subarray(0, size).toString("utf8");
 }
 
 function bearer(req: IncomingMessage): string {
@@ -485,6 +509,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       expiresAt: record.at + IDEMPOTENCY_TTL_MS
     };
     idempotencyWriter.write(() => idempotencyBackend.put(entry));
+    // Enforce the cap on insert, not just on the minute timer: a
+    // burst of keyed sends could otherwise hold far more than 1000
+    // stored response bodies in RAM (and queue them to disk).
+    if (idempotency.size > 1000) idempotencyPrune();
   };
   const idempotencyGet = (id: string): IdempotencyRecord | undefined => {
     const record = idempotency.get(id);
@@ -739,12 +767,27 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   type ExtendedRunOptions = AgentRunOptions & { attachments?: ChatAttachment[] };
 
   const ATTACHMENT_TEXT_CAP = 60_000;
+  /**
+   * Image attachment RAM caps. Each image is read whole and held as
+   * a base64 dataUrl (4/3x) in the attachment, the stored session,
+   * and the model request — 10 ids x 4 MB uploads was ~53 MB of
+   * strings before the turn even started. Core caps one dataUrl at
+   * 3M chars (~2.25 MB of bytes) and stored images at 6M chars per
+   * session; enforce the same bounds HERE, before reading files,
+   * with an honest 413 instead of a downstream validation failure.
+   */
+  const MAX_IMAGE_ATTACHMENT_BYTES = 2_250_000;
+  const MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES = 4_500_000;
   /** Resolve upload ids in the caller's scope to agent attachments. */
   const resolveAttachments = async (
     who: Principal,
     ids: string[]
   ): Promise<ChatAttachment[] | null> => {
+    if (ids.length > 8) {
+      throw new Error("too many attachments: at most 8 files per message");
+    }
     const attachments: ChatAttachment[] = [];
+    let imageBytesTotal = 0;
     for (const id of ids) {
       const upload = await scopedGet<UploadRecord>(who, UPLOADS_TABLE, id);
       if (!upload) return null;
@@ -755,6 +798,22 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         kind: upload.kind === "pdf" ? "file" : upload.kind
       };
       if (upload.kind === "image") {
+        if (upload.size > MAX_IMAGE_ATTACHMENT_BYTES) {
+          throw new Error(
+            "image attachment " + upload.name + " is too large to send to the model (" +
+              Math.round(upload.size / 1024) + " KB, max " +
+              Math.round(MAX_IMAGE_ATTACHMENT_BYTES / 1024) +
+              " KB); downscale it before attaching"
+          );
+        }
+        imageBytesTotal += upload.size;
+        if (imageBytesTotal > MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES) {
+          throw new Error(
+            "image attachments are too large in total (max " +
+              Math.round(MAX_IMAGE_ATTACHMENTS_TOTAL_BYTES / 1024) +
+              " KB of images per message); attach fewer or smaller images"
+          );
+        }
         // Symlink-aware: a planted uploads/ link must not let an
         // attachment read outside the caller's workspace.
         const bytes = await resolveWithinReal(agent.workspaceDirFor(scopeOf(who)), upload.path)
@@ -1476,15 +1535,15 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             }
             const details = accounts.details(account.id);
             const owned = (rows: { accountId?: string }[]) => rows.filter((row) => row.accountId === account.id);
-            const [allSessions, allMemories, allJobs, allProjects, allUploads, allMeta] =
-              await Promise.all([
-                store.list<SessionRecord & { id: string }>("sessions"),
-                store.list<{ id: string; accountId?: string }>("memories"),
-                store.list<JobRecord>(JOBS),
-                store.list<ProjectRecord>(PROJECTS_TABLE),
-                store.list<UploadRecord>(UPLOADS_TABLE),
-                store.list<SessionMetaRecord>(SESSION_META_TABLE)
-              ]);
+            // Sequential load+filter: Promise.all held EVERY
+            // account's sessions/memories/uploads in RAM at once
+            // just to keep one account's rows.
+            const ownSessions = owned(await store.list<SessionRecord & { id: string }>("sessions"));
+            const ownMemories = owned(await store.list<{ id: string; accountId?: string }>("memories"));
+            const ownJobs = owned(await store.list<JobRecord>(JOBS));
+            const ownProjects = owned(await store.list<ProjectRecord>(PROJECTS_TABLE));
+            const ownUploads = owned(await store.list<UploadRecord>(UPLOADS_TABLE));
+            const ownMeta = owned(await store.list<SessionMetaRecord>(SESSION_META_TABLE));
             const ownSettings = await store.get<SettingsRecord>(SETTINGS_TABLE, account.id);
             json(res, 200, {
               schemaVersion: 1,
@@ -1503,15 +1562,15 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                   : {})
               },
               connections: connections.status(account.id),
-              sessions: owned(allSessions),
-              sessionMeta: owned(allMeta),
-              memories: owned(allMemories),
-              jobs: owned(allJobs),
-              projects: owned(allProjects),
+              sessions: ownSessions,
+              sessionMeta: ownMeta,
+              memories: ownMemories,
+              jobs: ownJobs,
+              projects: ownProjects,
               // Upload metadata only; the files themselves are workspace
               // files, excluded like the rest (see note below). The
               // extracted text is included so the export stays useful.
-              uploads: owned(allUploads),
+              uploads: ownUploads,
               note: "Server-side data only. Phone-app transcripts live on the phone and are exported by the app itself; workspace files and connection tokens are not included."
             });
             return;
@@ -2396,11 +2455,26 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           });
           return;
         }
-        if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body.dataBase64.replace(/\s/g, ""))) {
+        if (!/^[A-Za-z0-9+/\s]+={0,2}\s*$/.test(body.dataBase64)) {
           json(res, 400, { error: "dataBase64 is not valid base64" });
           return;
         }
+        // Reject on encoded length BEFORE decoding: a 4 MB cap means
+        // ~5.6M base64 chars; decoding first would allocate the full
+        // oversized buffer just to throw it away. Slack covers
+        // whitespace/newlines in the encoding.
+        if (body.dataBase64.length > Math.ceil(classified.limit / 3) * 4 + 4096) {
+          json(res, 413, {
+            error:
+              classified.kind + " uploads are limited to " +
+              Math.round(classified.limit / (1024 * 1024)) + "MB"
+          });
+          return;
+        }
         const bytes = Buffer.from(body.dataBase64, "base64");
+        // Release the ~5.6 MB base64 string before write/extract so
+        // it does not sit alongside the decoded bytes.
+        body.dataBase64 = "";
         if (bytes.length === 0) {
           json(res, 400, { error: "file is empty" });
           return;
@@ -2798,12 +2872,21 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           return;
         }
         const CONTENT_CAP = 512 * 1024;
-        const bytes = await readFile(target);
-        const truncated = bytes.length > CONTENT_CAP;
+        // Read only the cap: artifacts can be arbitrarily large
+        // files, and readFile-then-slice buffered all of one.
+        const handle = await open(target, "r");
+        let content: string;
+        try {
+          const buffer = Buffer.alloc(Math.min(info.size, CONTENT_CAP));
+          const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+          content = buffer.subarray(0, bytesRead).toString("utf8");
+        } finally {
+          await handle.close();
+        }
         json(res, 200, {
           path: requested,
-          content: bytes.subarray(0, CONTENT_CAP).toString("utf8"),
-          truncated
+          content,
+          truncated: info.size > CONTENT_CAP
         });
         return;
       }
@@ -2915,18 +2998,49 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       /* ---- operator data export and deletion */
 
       if (path === "/v1/data/export" && method === "GET") {
-        const tables = Object.fromEntries(
-          await Promise.all(
-            EXPORT_TABLES.map(async (table) => [table, await store.list<Entity>(table)] as const)
-          )
-        );
-        json(res, 200, {
-          schemaVersion: 1,
-          exportedAt: nowIso(),
-          store: config.store.kind,
-          workspaceExcluded: true,
-          tables
+        // Streamed table-by-table, row-by-row: loading every table
+        // at once plus one giant JSON.stringify was the single
+        // largest transient allocation in the runtime (all sessions
+        // with image dataUrls included). Same wire shape as before.
+        res.writeHead(200, {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store"
         });
+        const writeChunk = async (chunk: string): Promise<void> => {
+          if (res.writableEnded || res.destroyed) return;
+          if (!res.write(chunk)) {
+            await new Promise<void>((resolvePromise) => {
+              res.once("drain", resolvePromise);
+              res.once("close", resolvePromise);
+            });
+          }
+        };
+        try {
+          await writeChunk(
+            '{"schemaVersion":1,"exportedAt":' + JSON.stringify(nowIso()) +
+              ',"store":' + JSON.stringify(config.store.kind) +
+              ',"workspaceExcluded":true,"tables":{'
+          );
+          let firstTable = true;
+          for (const table of EXPORT_TABLES) {
+            const rows = await store.list<Entity>(table);
+            await writeChunk((firstTable ? "" : ",") + JSON.stringify(table) + ":[");
+            firstTable = false;
+            let firstRow = true;
+            for (const row of rows) {
+              await writeChunk((firstRow ? "" : ",") + JSON.stringify(row));
+              firstRow = false;
+            }
+            await writeChunk("]");
+          }
+          await writeChunk("}}");
+          res.end();
+        } catch (error) {
+          // Headers are already sent; a truncated export must look
+          // truncated, not like a successful short one.
+          deps.log("data export failed mid-stream: " + String(error));
+          res.destroy();
+        }
         return;
       }
 
@@ -3017,7 +3131,11 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               res.write("event: done\ndata: {\"ms\":" + (existing.ms ?? 0) + "}\n\n");
               res.end();
             } else {
-              json(res, existing.status ?? 200, existing.body);
+              json(
+                res,
+                existing.status ?? 200,
+                existing.body ?? { events: existing.events ?? [] }
+              );
             }
             return;
           }
@@ -3041,8 +3159,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               at: Date.now(),
               sessionId,
               status,
-              body: responseBody,
-              ...(events ? { events } : {}),
+              // body is { events } in both callers; storing both
+              // doubled every replay record in RAM and on disk.
+              // Replay reconstructs { events } when body is absent.
+              ...(events ? { events } : { body: responseBody }),
               ...(ms !== undefined ? { ms } : {})
             });
             // Durable before the answer: a retry after a restart must
@@ -3096,7 +3216,15 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         let reply = "";
         const collected: AgentEvent[] = [];
         const send = (event: AgentEvent) => {
-          collected.push(event);
+          // Cumulative deltas: keep only the latest of a run (the
+          // live stream below still forwards every one). This array
+          // is what the idempotency record persists.
+          const lastCollected = collected[collected.length - 1];
+          if (event.type === "delta" && lastCollected?.type === "delta") {
+            collected[collected.length - 1] = event;
+          } else {
+            collected.push(event);
+          }
           if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
           if (res.writableEnded) return;
           res.write("event: " + event.type + "\n");
@@ -3214,8 +3342,18 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         } else {
           projectId = (await sessionMeta(session.id))?.projectId;
         }
-        const attachments =
-          attachmentIds.length > 0 ? await resolveAttachments(who, attachmentIds) : undefined;
+        let attachments: ChatAttachment[] | null | undefined;
+        try {
+          attachments =
+            attachmentIds.length > 0 ? await resolveAttachments(who, attachmentIds) : undefined;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (/too (large|many)/.test(message)) {
+            json(res, 413, { error: message });
+            return;
+          }
+          throw error;
+        }
         if (attachmentIds.length > 0 && !attachments) {
           json(res, 404, { error: "unknown attachment" });
           return;

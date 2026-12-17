@@ -1,0 +1,1644 @@
+import { spawn as nodeSpawn } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { isIP } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { assertPublicHttpUrl, isBlockedAddress } from "@blud/computer/http.js";
+
+import { ToolError } from "./tools.js";
+
+/**
+ * Headless-browser sessions over the Chrome DevTools Protocol (CDP),
+ * zero third-party dependencies: Node's global WebSocket speaks CDP
+ * directly to a remote provider (Browserless/Kernel/Cloudflare/...)
+ * or to a locally spawned Chromium.
+ *
+ * Why remote-first: blud runs on Render's free 512MB instance, where a
+ * local Chromium is heavy and may not even be installed. Providers are
+ * tried as a chain with per-provider cooldown, exactly like the model
+ * chain: free lanes are small, so failover is the capacity strategy.
+ * A local Chromium (BLUD_CHROMIUM_PATH) is the last-resort entry.
+ *
+ * Config is read defensively: `config.browser` is parsed by the
+ * runtime/config layer (BLUD_BROWSER_CHAIN / BLUD_CHROMIUM_PATH); this
+ * module declares the shape locally and casts, so it compiles and
+ * behaves (honest "not configured" errors) before that wiring lands.
+ * As a fallback it can also parse the same env vars itself from
+ * `config.env` / process.env when `config.browser` is absent.
+ *
+ * Safety posture:
+ * - Navigation targets must pass assertPublicHttpUrl (public DNS).
+ * - Every page request is Fetch-intercepted and refused when its host
+ *   is localhost/*.local/a metadata name/a blocked IP literal. This
+ *   catches redirects and subresources to private addresses, but NOT
+ *   DNS rebinding of a public name to a private address inside the
+ *   remote browser (we cannot pin the provider's resolver). See
+ *   skills/browser.md for the honest residual.
+ * - browser_type refuses password and payment-card fields outright.
+ * - Downloads are denied (Browser.setDownloadBehavior, best effort).
+ * - Provider tokens are appended to the connect URL only; they never
+ *   appear in status, errors, or logs produced here.
+ */
+
+/** One BLUD_BROWSER_CHAIN entry, token resolved from its named env var. */
+export interface BrowserProviderConfig {
+  name: string;
+  /** ws:// or wss:// CDP endpoint (browser-level or /devtools/page/...). */
+  endpoint: string;
+  /** Name of the env var the token came from (never logged with value). */
+  tokenEnv?: string;
+  /** Resolved token; appended as a query param at connect time only. */
+  token?: string;
+  /** Query param name for the token. Default "token". */
+  tokenParam?: string;
+}
+
+export interface BrowserConfig {
+  chain?: BrowserProviderConfig[];
+  /** Local Chromium/Chrome binary; empty/undefined disables local. */
+  chromiumPath?: string;
+  /** Idle session auto-close. Default 300000; 0 disables. */
+  idleMs?: number;
+  /** Global concurrent session cap. Default 4. */
+  maxSessions?: number;
+  /** Refuse new sessions above this process RSS (MB). Default 420; 0 disables. */
+  memorySoftLimitMb?: number;
+}
+
+interface NormalizedProvider {
+  name: string;
+  kind: "remote" | "local";
+  endpoint: string;
+  tokenEnv: string;
+  token: string;
+  tokenParam: string;
+  chromiumPath: string;
+  configured: boolean;
+  index: number;
+}
+
+export interface NormalizedBrowserConfig {
+  providers: NormalizedProvider[];
+  idleMs: number;
+  maxSessions: number;
+  memorySoftLimitMb: number;
+}
+
+export interface BrowserProviderStatus {
+  name: string;
+  kind: "remote" | "local";
+  configured: boolean;
+  cooldownRemainingMs: number;
+  sessions: number;
+  uses: number;
+  failures: number;
+}
+
+export interface BrowserStatus {
+  configured: boolean;
+  providers: BrowserProviderStatus[];
+  sessions: number;
+  maxSessions: number;
+  idleMs: number;
+}
+
+export const BROWSER_NOT_CONFIGURED =
+  "browser is not configured: set BLUD_BROWSER_CHAIN=name|wss://endpoint|TOKEN_ENV[|tokenParam],... " +
+  "(free lanes: Browserless, Kernel, Cloudflare Browser Rendering, Hyperbrowser, Steel) " +
+  "or BLUD_CHROMIUM_PATH=/path/to/chromium for a local browser, then restart blud";
+
+const DEFAULT_IDLE_MS = 300_000;
+const DEFAULT_MAX_SESSIONS = 4;
+const DEFAULT_MEMORY_SOFT_LIMIT_MB = 420;
+const COOLDOWN_BASE_MS = 60_000;
+const COOLDOWN_MAX_MS = 15 * 60_000;
+const SNAPSHOT_TEXT_CAP = 6_000;
+const SNAPSHOT_ELEMENT_CAP = 80;
+const SCREENSHOT_MAX_BYTES = 5 * 1024 * 1024;
+const EVAL_MAX_CHARS = 2_000;
+const EVAL_RESULT_CAP = 4_000;
+
+export class BrowserConnectionError extends ToolError {}
+
+/* ------------------------------------------------------------------ */
+/* Config normalization                                                */
+/* ------------------------------------------------------------------ */
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined;
+}
+
+function strField(record: Record<string, unknown>, key: string): string {
+  const value = record[key];
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function numField(record: Record<string, unknown>, key: string, fallback: number): number {
+  const value = record[key];
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+/**
+ * BLUD_BROWSER_CHAIN: comma-separated entries of
+ *   name|wss://endpoint|TOKEN_ENV[|tokenParam]
+ * The token itself never sits in the chain string; TOKEN_ENV names the
+ * env var holding it. Entries whose token env var is unset stay in the
+ * list as unconfigured (visible in status, skipped at connect), which
+ * is how optional free lanes are expressed. TOKEN_ENV may be empty for
+ * a tokenless endpoint (e.g. a self-hosted browser on a private LAN
+ * reached over wss, or a local ws:// endpoint).
+ */
+export function parseBrowserChain(
+  raw: string | undefined,
+  env: Record<string, string | undefined>
+): BrowserProviderConfig[] {
+  if (raw === undefined || raw.trim() === "") return [];
+  const entries: BrowserProviderConfig[] = [];
+  for (const part of raw.split(",")) {
+    const entry = part.trim();
+    if (!entry) continue;
+    const fields = entry.split("|").map((field) => field.trim());
+    if (fields.length < 2 || fields.length > 4 || !fields[0] || !fields[1]) {
+      throw new Error(
+        "BLUD_BROWSER_CHAIN entry must be name|wss://endpoint|TOKEN_ENV[|tokenParam], got: " +
+          JSON.stringify(entry)
+      );
+    }
+    const [name, endpoint, tokenEnv = "", tokenParam = ""] = fields as [
+      string,
+      string,
+      string?,
+      string?
+    ];
+    let parsed: URL;
+    try {
+      parsed = new URL(endpoint);
+    } catch {
+      throw new Error("BLUD_BROWSER_CHAIN endpoint is not a valid URL for provider " + name);
+    }
+    if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
+      throw new Error("BLUD_BROWSER_CHAIN endpoint must be ws(s) for provider " + name);
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error(
+        "BLUD_BROWSER_CHAIN endpoint must not carry credentials for provider " + name +
+          " (use TOKEN_ENV)"
+      );
+    }
+    entries.push({
+      name,
+      endpoint,
+      tokenEnv,
+      token: tokenEnv ? (env[tokenEnv] ?? "").trim() : "",
+      tokenParam: tokenParam || "token"
+    });
+  }
+  return entries;
+}
+
+function normalizeProvider(raw: unknown, index: number): NormalizedProvider | undefined {
+  const record = asRecord(raw);
+  if (!record) return undefined;
+  const endpoint = strField(record, "endpoint");
+  const tokenEnv = strField(record, "tokenEnv");
+  const token = strField(record, "token");
+  let endpointOk = false;
+  try {
+    const parsed = new URL(endpoint);
+    endpointOk = parsed.protocol === "ws:" || parsed.protocol === "wss:";
+  } catch {
+    endpointOk = false;
+  }
+  return {
+    name: strField(record, "name") || "provider-" + (index + 1),
+    kind: "remote",
+    endpoint,
+    tokenEnv,
+    token,
+    tokenParam: strField(record, "tokenParam") || "token",
+    chromiumPath: "",
+    // A named-but-unresolved token env var means "lane not set up yet",
+    // not "connect without a token and burn a failure".
+    configured: endpointOk && (tokenEnv === "" || token !== ""),
+    index
+  };
+}
+
+/**
+ * Accept either a full blud Config (reads `.browser`, falling back to
+ * parsing BLUD_BROWSER_CHAIN / BLUD_CHROMIUM_PATH from `.env`), a bare
+ * BrowserConfig, or undefined. Never throws on shape surprises: worst
+ * case is "not configured", which the tools report honestly.
+ */
+export function normalizeBrowserConfig(
+  input: unknown,
+  fallbackEnv?: Record<string, string | undefined>
+): NormalizedBrowserConfig {
+  const record = asRecord(input) ?? {};
+  let browser = asRecord(record.browser);
+  if (!browser && (Array.isArray(record.chain) || typeof record.chromiumPath === "string")) {
+    browser = record;
+  }
+  if (!browser) {
+    const env =
+      (asRecord(record.env) as Record<string, string | undefined> | undefined) ??
+      fallbackEnv ??
+      process.env;
+    try {
+      browser = {
+        chain: parseBrowserChain(env.BLUD_BROWSER_CHAIN, env),
+        chromiumPath: (env.BLUD_CHROMIUM_PATH ?? "").trim()
+      };
+    } catch {
+      browser = {};
+    }
+  }
+  const providers: NormalizedProvider[] = [];
+  const chain = Array.isArray(browser.chain) ? browser.chain : [];
+  chain.forEach((entry, index) => {
+    const provider = normalizeProvider(entry, index);
+    if (provider) providers.push(provider);
+  });
+  const chromiumPath = strField(browser, "chromiumPath");
+  if (chromiumPath !== "") {
+    providers.push({
+      name: "local-chromium",
+      kind: "local",
+      endpoint: "",
+      tokenEnv: "",
+      token: "",
+      tokenParam: "token",
+      chromiumPath,
+      configured: true,
+      index: providers.length
+    });
+  }
+  const maxSessionsRaw = Math.floor(numField(browser, "maxSessions", DEFAULT_MAX_SESSIONS));
+  return {
+    providers,
+    idleMs: Math.floor(numField(browser, "idleMs", DEFAULT_IDLE_MS)),
+    maxSessions: Math.max(1, maxSessionsRaw),
+    memorySoftLimitMb: numField(browser, "memorySoftLimitMb", DEFAULT_MEMORY_SOFT_LIMIT_MB)
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* SSRF guards                                                         */
+/* ------------------------------------------------------------------ */
+
+const METADATA_HOSTS = new Set([
+  "metadata",
+  "metadata.google.internal",
+  "metadata.google",
+  "instance-data",
+  "instance-data-compute"
+]);
+
+/**
+ * Synchronous host check for Fetch interception: true when a page
+ * request must be refused. Covers localhost/*.localhost, *.local
+ * (mDNS), cloud metadata names, and blocked IP literals (private,
+ * loopback, link-local incl. 169.254.169.254, CGNAT, reserved, and
+ * IPv6 forms embedding those). Public hostnames pass here; their DNS
+ * answers are the provider browser's business (rebinding residual).
+ * Non-http(s)/ws(s) schemes are refused except page-internal ones.
+ */
+export function isBlockedBrowserRequestUrl(rawUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return true;
+  }
+  const scheme = parsed.protocol.toLowerCase();
+  if (scheme === "about:" || scheme === "data:" || scheme === "blob:") return false;
+  if (scheme !== "http:" && scheme !== "https:" && scheme !== "ws:" && scheme !== "wss:") {
+    return true;
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  if (host === "") return true;
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (host.endsWith(".local")) return true;
+  if (METADATA_HOSTS.has(host)) return true;
+  if (isIP(host) !== 0) return isBlockedAddress(host);
+  return false;
+}
+
+type LookupFn = (hostname: string) => Promise<{ address: string; family: number }[]>;
+
+/** Validate a navigation target; throws ToolError with a plain reason. */
+export async function assertBrowserNavigationUrl(
+  rawUrl: string,
+  lookup?: LookupFn
+): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new ToolError("browser_open: not a valid URL: " + rawUrl.slice(0, 200));
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new ToolError("browser_open: only http and https URLs can be opened");
+  }
+  if (isBlockedBrowserRequestUrl(parsed.toString())) {
+    throw new ToolError(
+      "browser_open: refusing to open a non-public address: " + parsed.hostname
+    );
+  }
+  try {
+    await assertPublicHttpUrl(parsed, lookup ? { lookup } : {});
+  } catch (error) {
+    throw new ToolError(
+      "browser_open: " + (error instanceof Error ? error.message : "URL refused")
+    );
+  }
+  return parsed;
+}
+
+/* ------------------------------------------------------------------ */
+/* Eval guard                                                          */
+/* ------------------------------------------------------------------ */
+
+const EVAL_BLOCKED: { pattern: RegExp; what: string }[] = [
+  { pattern: /\bdocument\s*\.\s*cookie\b/i, what: "document.cookie" },
+  { pattern: /\blocalStorage\b/, what: "localStorage" },
+  { pattern: /\bsessionStorage\b/, what: "sessionStorage" },
+  { pattern: /\bindexedDB\b/i, what: "indexedDB" },
+  { pattern: /\bfetch\s*\(/, what: "fetch()" },
+  { pattern: /\bXMLHttpRequest\b/, what: "XMLHttpRequest" },
+  { pattern: /\bWebSocket\b/, what: "WebSocket" },
+  { pattern: /\beval\s*\(/, what: "eval()" },
+  { pattern: /\bFunction\s*\(/, what: "Function()" },
+  { pattern: /\bimportScripts\b/, what: "importScripts" },
+  { pattern: /\bimport\s*\(/, what: "dynamic import()" },
+  { pattern: /\bsendBeacon\b/, what: "navigator.sendBeacon" },
+  { pattern: /\bconstructor\b/, what: "constructor access" }
+];
+
+/**
+ * Best-effort guard for browser_eval: the expression runs in the page,
+ * so credential/storage exfiltration and network calls are refused by
+ * pattern. This is a seatbelt, not a sandbox — obfuscated access can
+ * evade regexes; the real protections are the type-refusals, the
+ * request interception, and not signing in as the user.
+ */
+export function assertSafeEvalExpression(expression: string): void {
+  if (expression.trim() === "") throw new ToolError("browser_eval: expression must not be empty");
+  if (expression.length > EVAL_MAX_CHARS) {
+    throw new ToolError("browser_eval: expression must be " + EVAL_MAX_CHARS + " characters or fewer");
+  }
+  for (const { pattern, what } of EVAL_BLOCKED) {
+    if (pattern.test(expression)) {
+      throw new ToolError("browser_eval: refusing expression using " + what);
+    }
+  }
+}
+
+function truncateEvalResult(value: unknown): unknown {
+  if (value === undefined) return null;
+  if (typeof value === "string") {
+    return value.length > EVAL_RESULT_CAP
+      ? { truncated: true, preview: value.slice(0, EVAL_RESULT_CAP) }
+      : value;
+  }
+  if (value === null || typeof value === "number" || typeof value === "boolean") return value;
+  let json: string | undefined;
+  try {
+    json = JSON.stringify(value);
+  } catch {
+    json = undefined;
+  }
+  if (json === undefined) return { truncated: true, preview: String(value).slice(0, EVAL_RESULT_CAP) };
+  if (json.length > EVAL_RESULT_CAP) {
+    return { truncated: true, preview: json.slice(0, EVAL_RESULT_CAP) };
+  }
+  return value;
+}
+
+/* ------------------------------------------------------------------ */
+/* CDP client (zero-dep, Node global WebSocket)                        */
+/* ------------------------------------------------------------------ */
+
+export interface BrowserWebSocketEvent {
+  data?: unknown;
+  code?: number;
+  reason?: string;
+  message?: string;
+  error?: unknown;
+}
+
+export interface BrowserWebSocket {
+  readyState?: number;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  addEventListener(
+    type: string,
+    listener: (event: BrowserWebSocketEvent) => void,
+    options?: { once?: boolean }
+  ): void;
+  removeEventListener?(type: string, listener: (event: BrowserWebSocketEvent) => void): void;
+}
+
+export type BrowserWebSocketFactory = (
+  url: string
+) => BrowserWebSocket | Promise<BrowserWebSocket>;
+
+function defaultWebSocketFactory(url: string): BrowserWebSocket {
+  const ctor = (globalThis as { WebSocket?: new (url: string) => BrowserWebSocket }).WebSocket;
+  if (!ctor) {
+    throw new BrowserConnectionError(
+      "no global WebSocket in this Node runtime (need Node >= 22); cannot speak CDP"
+    );
+  }
+  return new ctor(url);
+}
+
+interface PendingRequest {
+  method: string;
+  resolve: (value: Record<string, unknown>) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+type CdpEventHandler = (params: Record<string, unknown>, sessionId?: string) => void;
+
+const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
+const DEFAULT_CONNECT_TIMEOUT_MS = 20_000;
+
+export class CdpClient {
+  private nextId = 1;
+  private readonly pending = new Map<number, PendingRequest>();
+  private readonly handlers = new Map<string, Set<CdpEventHandler>>();
+  private closeHandlers = new Set<() => void>();
+  closed = false;
+  private closeReason = "connection closed";
+
+  private constructor(
+    private readonly ws: BrowserWebSocket,
+    private readonly commandTimeoutMs: number
+  ) {
+    ws.addEventListener("message", (event) => this.onMessage(event.data));
+    ws.addEventListener("close", (event) => {
+      this.closeReason =
+        "connection closed" + (event.code ? " (code " + event.code + ")" : "");
+      this.markClosed();
+    });
+    ws.addEventListener("error", () => {
+      // An error is normally followed by close; if it is not, pending
+      // requests still have their own timeouts. Nothing to log here:
+      // the error object can embed the connect URL (and its token).
+    });
+  }
+
+  static async connect(
+    url: string,
+    factory: BrowserWebSocketFactory,
+    timeoutMs: number,
+    commandTimeoutMs: number
+  ): Promise<CdpClient> {
+    const ws = await factory(url);
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try {
+          ws.close();
+        } catch {
+          /* already gone */
+        }
+        reject(new BrowserConnectionError("timed out connecting to browser provider"));
+      }, timeoutMs);
+      timer.unref?.();
+      ws.addEventListener("open", () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      });
+      const fail = (what: string) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(new BrowserConnectionError(what));
+      };
+      // Node's WebSocket does not expose the HTTP status of a refused
+      // upgrade (429 quota / 5xx provider trouble look identical), so
+      // every connect failure is a failover signal for the chain.
+      ws.addEventListener("error", () => fail("browser provider refused the connection"));
+      ws.addEventListener("close", (event) =>
+        fail(
+          "browser provider closed the connection during setup" +
+            (event.code ? " (code " + event.code + ")" : "")
+        )
+      );
+    });
+    return new CdpClient(ws, commandTimeoutMs);
+  }
+
+  on(method: string, handler: CdpEventHandler): () => void {
+    let set = this.handlers.get(method);
+    if (!set) {
+      set = new Set();
+      this.handlers.set(method, set);
+    }
+    set.add(handler);
+    return () => set.delete(handler);
+  }
+
+  onClose(handler: () => void): void {
+    if (this.closed) handler();
+    else this.closeHandlers.add(handler);
+  }
+
+  send(
+    method: string,
+    params: Record<string, unknown> = {},
+    sessionId?: string,
+    timeoutMs?: number
+  ): Promise<Record<string, unknown>> {
+    if (this.closed) {
+      return Promise.reject(new BrowserConnectionError(this.closeReason));
+    }
+    const id = this.nextId;
+    this.nextId += 1;
+    const payload: Record<string, unknown> = { id, method, params };
+    if (sessionId) payload.sessionId = sessionId;
+    return new Promise<Record<string, unknown>>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new ToolError("browser command timed out: " + method));
+      }, timeoutMs ?? this.commandTimeoutMs);
+      timer.unref?.();
+      this.pending.set(id, { method, resolve, reject, timer });
+      try {
+        this.ws.send(JSON.stringify(payload));
+      } catch {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(new BrowserConnectionError("failed to send browser command: " + method));
+      }
+    });
+  }
+
+  private onMessage(data: unknown): void {
+    let message: Record<string, unknown>;
+    try {
+      message = JSON.parse(typeof data === "string" ? data : String(data)) as Record<
+        string,
+        unknown
+      >;
+    } catch {
+      return;
+    }
+    if (typeof message.id === "number") {
+      const pending = this.pending.get(message.id);
+      if (!pending) return;
+      this.pending.delete(message.id);
+      clearTimeout(pending.timer);
+      const error = asRecord(message.error);
+      if (error) {
+        const detail = typeof error.message === "string" ? error.message : "CDP error";
+        pending.reject(new ToolError(pending.method + " failed: " + detail.slice(0, 300)));
+      } else {
+        pending.resolve(asRecord(message.result) ?? {});
+      }
+      return;
+    }
+    if (typeof message.method === "string") {
+      const set = this.handlers.get(message.method);
+      if (!set) return;
+      const params = asRecord(message.params) ?? {};
+      const sessionId = typeof message.sessionId === "string" ? message.sessionId : undefined;
+      for (const handler of [...set]) {
+        try {
+          handler(params, sessionId);
+        } catch {
+          /* event handlers must never take the client down */
+        }
+      }
+    }
+  }
+
+  private markClosed(): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(new BrowserConnectionError(this.closeReason));
+    }
+    this.pending.clear();
+    for (const handler of [...this.closeHandlers]) {
+      try {
+        handler();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.closeHandlers.clear();
+  }
+
+  close(): void {
+    if (this.closed) return;
+    try {
+      this.ws.close();
+    } catch {
+      /* already gone */
+    }
+    this.markClosed();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Local Chromium spawn                                                */
+/* ------------------------------------------------------------------ */
+
+export interface BrowserChildProcess {
+  pid?: number;
+  stderr: { on(event: "data", listener: (chunk: Buffer | string) => void): void } | null;
+  kill(signal?: string): boolean;
+  on(event: string, listener: (...args: unknown[]) => void): void;
+}
+
+export type BrowserSpawnFn = (
+  command: string,
+  args: string[],
+  options: { stdio: ["ignore", "ignore", "pipe"]; env: Record<string, string | undefined> }
+) => BrowserChildProcess;
+
+const defaultSpawn: BrowserSpawnFn = (command, args, options) =>
+  nodeSpawn(command, args, options) as unknown as BrowserChildProcess;
+
+interface LocalBrowser {
+  endpoint: string;
+  child: BrowserChildProcess;
+  userDataDir: string;
+}
+
+async function spawnLocalChromium(
+  chromiumPath: string,
+  spawnFn: BrowserSpawnFn,
+  env: Record<string, string | undefined>,
+  timeoutMs: number
+): Promise<LocalBrowser> {
+  const userDataDir = await mkdtemp(join(tmpdir(), "blud-browser-"));
+  const args = [
+    "--headless=new",
+    "--disable-gpu",
+    "--disable-dev-shm-usage",
+    "--no-first-run",
+    "--remote-debugging-port=0",
+    "--user-data-dir=" + userDataDir
+  ];
+  // --no-sandbox weakens Chromium's isolation; only when the operator
+  // explicitly opts in (some containers cannot run the sandbox).
+  if (env.BLUD_CHROMIUM_NO_SANDBOX === "1") args.push("--no-sandbox");
+  args.push("about:blank");
+  let child: BrowserChildProcess;
+  try {
+    child = spawnFn(chromiumPath, args, { stdio: ["ignore", "ignore", "pipe"], env });
+  } catch {
+    await rm(userDataDir, { recursive: true, force: true }).catch(() => undefined);
+    throw new BrowserConnectionError("failed to launch local Chromium at " + chromiumPath);
+  }
+  try {
+    const endpoint = await new Promise<string>((resolve, reject) => {
+      let buffer = "";
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new BrowserConnectionError("local Chromium did not start in time"));
+      }, timeoutMs);
+      timer.unref?.();
+      child.stderr?.on("data", (chunk) => {
+        buffer += String(chunk);
+        const match = /DevTools listening on (ws:\/\/\S+)/.exec(buffer);
+        if (match && !settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(match[1] as string);
+        }
+        if (buffer.length > 8192) buffer = buffer.slice(-4096);
+      });
+      child.on("error", () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(new BrowserConnectionError("failed to launch local Chromium at " + chromiumPath));
+      });
+      child.on("exit", () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(new BrowserConnectionError("local Chromium exited during startup"));
+      });
+    });
+    return { endpoint, child, userDataDir };
+  } catch (error) {
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      /* already gone */
+    }
+    await rm(userDataDir, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Page-side scripts (Runtime.evaluate payloads)                       */
+/* ------------------------------------------------------------------ */
+
+export interface BrowserSnapshotElement {
+  ref: string;
+  tag: string;
+  type?: string;
+  label: string;
+  href?: string;
+  placeholder?: string;
+  password?: boolean;
+  disabled?: boolean;
+}
+
+export interface BrowserSnapshot {
+  url: string;
+  title: string;
+  text: string;
+  elements: BrowserSnapshotElement[];
+}
+
+const SNAPSHOT_EXPRESSION = `/*__bludSnapshot*/ (() => {
+  const cap = ${SNAPSHOT_ELEMENT_CAP};
+  document.querySelectorAll("[data-blud-ref]").forEach((el) => el.removeAttribute("data-blud-ref"));
+  const visible = (el) => {
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const style = window.getComputedStyle(el);
+    return style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0";
+  };
+  const clean = (value, max) => String(value || "").replace(/\\s+/g, " ").trim().slice(0, max);
+  const labelFor = (el) => {
+    const aria = el.getAttribute("aria-label");
+    if (aria) return clean(aria, 200);
+    if (el.id) {
+      const label = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+      if (label) return clean(label.innerText, 200);
+    }
+    const wrapping = el.closest("label");
+    if (wrapping) return clean(wrapping.innerText, 200);
+    const inputType = (el.getAttribute("type") || "").toLowerCase();
+    const buttonValue = inputType === "submit" || inputType === "button" || inputType === "reset" ? el.value : "";
+    return clean(el.innerText || buttonValue || el.getAttribute("title") || el.getAttribute("alt") || el.getAttribute("name") || "", 200);
+  };
+  const selector = "a[href], button, input, select, textarea, [role=button], [role=link], [contenteditable=true]";
+  const elements = [];
+  for (const el of document.querySelectorAll(selector)) {
+    if (elements.length >= cap) break;
+    if (!visible(el)) continue;
+    const ref = "e" + (elements.length + 1);
+    el.setAttribute("data-blud-ref", ref);
+    const tag = el.tagName.toLowerCase();
+    const type = (el.getAttribute("type") || "").toLowerCase();
+    const item = { ref, tag, label: labelFor(el) };
+    if (type) item.type = type;
+    if (tag === "a" && el.href) item.href = String(el.href).slice(0, 500);
+    const placeholder = el.getAttribute("placeholder");
+    if (placeholder) item.placeholder = clean(placeholder, 200);
+    const autocomplete = (el.getAttribute("autocomplete") || "").toLowerCase();
+    if (type === "password" || autocomplete === "current-password" || autocomplete === "new-password") item.password = true;
+    if (el.disabled) item.disabled = true;
+    elements.push(item);
+  }
+  const text = document.body ? String(document.body.innerText || "") : "";
+  return {
+    url: location.href,
+    title: document.title || "",
+    text: text.slice(0, ${SNAPSHOT_TEXT_CAP}),
+    elements
+  };
+})()`;
+
+function inspectExpression(ref: string): string {
+  return `/*__bludInspect*/ (() => {
+    const el = document.querySelector('[data-blud-ref="' + ${JSON.stringify(ref)} + '"]');
+    if (!el) return { found: false };
+    return {
+      found: true,
+      tag: el.tagName.toLowerCase(),
+      type: (el.getAttribute("type") || "").toLowerCase(),
+      autocomplete: (el.getAttribute("autocomplete") || "").toLowerCase(),
+      name: el.getAttribute("name") || "",
+      id: el.id || "",
+      placeholder: el.getAttribute("placeholder") || "",
+      ariaLabel: el.getAttribute("aria-label") || "",
+      contentEditable: el.isContentEditable === true,
+      disabled: el.disabled === true,
+      readOnly: el.readOnly === true
+    };
+  })()`;
+}
+
+function clickExpression(ref: string): string {
+  return `/*__bludClick*/ (() => {
+    const el = document.querySelector('[data-blud-ref="' + ${JSON.stringify(ref)} + '"]');
+    if (!el) return { found: false };
+    el.scrollIntoView({ block: "center", inline: "center" });
+    if (typeof el.focus === "function") el.focus();
+    el.click();
+    return {
+      found: true,
+      tag: el.tagName.toLowerCase(),
+      label: String(el.innerText || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().slice(0, 200),
+      href: el.href ? String(el.href).slice(0, 500) : undefined
+    };
+  })()`;
+}
+
+function typeExpression(ref: string, text: string): string {
+  return `/*__bludType*/ (() => {
+    const el = document.querySelector('[data-blud-ref="' + ${JSON.stringify(ref)} + '"]');
+    if (!el) return { found: false };
+    const value = ${JSON.stringify(text)};
+    el.scrollIntoView({ block: "center", inline: "center" });
+    if (typeof el.focus === "function") el.focus();
+    if (el.tagName === "SELECT") {
+      const option = [...el.options].find((o) => o.value === value || o.text.trim() === value);
+      if (!option) return { found: true, ok: false, reason: "no matching option" };
+      el.value = option.value;
+    } else if (el.isContentEditable) {
+      el.textContent = value;
+    } else {
+      // Native setter so framework-controlled inputs (React etc.) see
+      // the change instead of reverting a plain el.value assignment.
+      let proto = Object.getPrototypeOf(el);
+      let setter;
+      while (proto && !setter) {
+        const descriptor = Object.getOwnPropertyDescriptor(proto, "value");
+        if (descriptor && descriptor.set) setter = descriptor.set;
+        proto = Object.getPrototypeOf(proto);
+      }
+      if (setter) setter.call(el, value); else el.value = value;
+    }
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return { found: true, ok: true, tag: el.tagName.toLowerCase(), valueLength: value.length };
+  })()`;
+}
+
+function normalizeSnapshot(raw: unknown): BrowserSnapshot {
+  const record = asRecord(raw) ?? {};
+  const elementsRaw = Array.isArray(record.elements) ? record.elements : [];
+  const elements: BrowserSnapshotElement[] = [];
+  for (const entry of elementsRaw.slice(0, SNAPSHOT_ELEMENT_CAP)) {
+    const item = asRecord(entry);
+    if (!item || typeof item.ref !== "string") continue;
+    const element: BrowserSnapshotElement = {
+      ref: item.ref,
+      tag: typeof item.tag === "string" ? item.tag.slice(0, 32) : "",
+      label: typeof item.label === "string" ? item.label.slice(0, 200) : ""
+    };
+    if (typeof item.type === "string" && item.type) element.type = item.type.slice(0, 32);
+    if (typeof item.href === "string" && item.href) element.href = item.href.slice(0, 500);
+    if (typeof item.placeholder === "string" && item.placeholder) {
+      element.placeholder = item.placeholder.slice(0, 200);
+    }
+    if (item.password === true) element.password = true;
+    if (item.disabled === true) element.disabled = true;
+    elements.push(element);
+  }
+  return {
+    url: typeof record.url === "string" ? record.url.slice(0, 2000) : "",
+    title: typeof record.title === "string" ? record.title.slice(0, 500) : "",
+    text: typeof record.text === "string" ? record.text.slice(0, SNAPSHOT_TEXT_CAP) : "",
+    elements
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Session                                                             */
+/* ------------------------------------------------------------------ */
+
+interface ProviderState {
+  uses: number;
+  failures: number;
+  consecutiveFailures: number;
+  cooldownUntil: number;
+  lastFailureAt: number;
+}
+
+export interface BrowserManagerOptions {
+  config?: unknown;
+  webSocketFactory?: BrowserWebSocketFactory;
+  spawnFn?: BrowserSpawnFn;
+  now?: () => number;
+  setTimeoutFn?: (callback: () => void, ms: number) => unknown;
+  clearTimeoutFn?: (handle: unknown) => void;
+  sleep?: (ms: number) => Promise<void>;
+  /** Process RSS in MB; injectable for the memory-guard tests. */
+  rssMb?: () => number;
+  /** DNS seam forwarded to assertPublicHttpUrl (tests). */
+  lookup?: LookupFn;
+  env?: Record<string, string | undefined>;
+  connectTimeoutMs?: number;
+  commandTimeoutMs?: number;
+  loadTimeoutMs?: number;
+}
+
+const BLOCKED_URL_PATTERNS = [
+  "*://localhost/*", "*://*.localhost/*", "*://*.local/*",
+  "*://metadata/*", "*://metadata.google.internal/*", "*://instance-data/*",
+  "*://127.*", "*://10.*", "*://192.168.*", "*://169.254.*", "*://0.*",
+  ...Array.from({ length: 16 }, (_unused, index) => "*://172." + (16 + index) + ".*")
+];
+
+const PASSWORD_REFUSAL =
+  "refusing to type into a password field: ask the user to sign in themselves " +
+  "(in their own browser, or by completing this step manually); never ask them to " +
+  "paste a password, one-time code, or card number into chat";
+const CARD_REFUSAL =
+  "refusing to type into a payment-card field: ask the user to complete payment " +
+  "themselves; never ask them to paste card details into chat";
+
+class BrowserSession {
+  lastUsedAt: number;
+  readonly createdAt: number;
+  idleTimer: unknown;
+  closed = false;
+
+  constructor(
+    readonly scope: string,
+    readonly provider: NormalizedProvider,
+    readonly client: CdpClient,
+    readonly sessionId: string | undefined,
+    readonly targetId: string | undefined,
+    private readonly local: LocalBrowser | undefined,
+    private readonly manager: BrowserManager
+  ) {
+    this.createdAt = manager.now();
+    this.lastUsedAt = this.createdAt;
+  }
+
+  touch(): void {
+    this.lastUsedAt = this.manager.now();
+    this.manager.armIdleTimer(this);
+  }
+
+  private async evaluateRaw(
+    expression: string,
+    timeoutMs?: number
+  ): Promise<Record<string, unknown>> {
+    const response = await this.client.send(
+      "Runtime.evaluate",
+      { expression, returnByValue: true, awaitPromise: true },
+      this.sessionId,
+      timeoutMs
+    );
+    const exception = asRecord(response.exceptionDetails);
+    if (exception) {
+      const detail =
+        (asRecord(exception.exception)?.description as string | undefined) ??
+        (exception.text as string | undefined) ??
+        "page evaluation failed";
+      throw new ToolError("browser: " + String(detail).split("\n")[0]?.slice(0, 300));
+    }
+    return asRecord(response.result) ?? {};
+  }
+
+  async navigate(url: URL): Promise<BrowserSnapshot> {
+    this.touch();
+    let loadResolve: (() => void) | undefined;
+    const loaded = new Promise<void>((resolve) => {
+      loadResolve = resolve;
+    });
+    const off = this.client.on("Page.loadEventFired", (_params, eventSessionId) => {
+      if (this.sessionId && eventSessionId && eventSessionId !== this.sessionId) return;
+      loadResolve?.();
+    });
+    try {
+      const result = await this.client.send(
+        "Page.navigate",
+        { url: url.toString() },
+        this.sessionId
+      );
+      if (typeof result.errorText === "string" && result.errorText !== "") {
+        throw new ToolError(
+          "browser_open: navigation failed: " + result.errorText.slice(0, 200)
+        );
+      }
+      // A page that never fires load (long-polling, hung subresource)
+      // should still snapshot what rendered; timeout is not failure.
+      await Promise.race([loaded, this.manager.sleep(this.manager.loadTimeoutMs)]);
+    } finally {
+      off();
+    }
+    return this.snapshot();
+  }
+
+  async snapshot(): Promise<BrowserSnapshot> {
+    this.touch();
+    const result = await this.evaluateRaw(SNAPSHOT_EXPRESSION);
+    return normalizeSnapshot(result.value);
+  }
+
+  private async snapshotAfterAction(): Promise<BrowserSnapshot | undefined> {
+    await this.manager.sleep(350);
+    try {
+      return await this.snapshot();
+    } catch {
+      // Mid-navigation evaluate can fail; one retry after a beat.
+      await this.manager.sleep(650);
+      try {
+        return await this.snapshot();
+      } catch {
+        return undefined;
+      }
+    }
+  }
+
+  async click(ref: string): Promise<Record<string, unknown>> {
+    this.touch();
+    const result = await this.evaluateRaw(clickExpression(ref));
+    const value = asRecord(result.value) ?? {};
+    if (value.found !== true) {
+      throw new ToolError(
+        "browser_click: element " + ref + " not found (refs go stale after navigation; " +
+          "call browser_snapshot again)"
+      );
+    }
+    const snapshot = await this.snapshotAfterAction();
+    return {
+      clicked: true,
+      ref,
+      tag: value.tag,
+      label: value.label,
+      ...(typeof value.href === "string" ? { href: value.href } : {}),
+      provider: this.provider.name,
+      ...(snapshot ? { snapshot } : { note: "page still loading; call browser_snapshot" })
+    };
+  }
+
+  async type(ref: string, text: string, submit: boolean): Promise<Record<string, unknown>> {
+    this.touch();
+    const inspected = asRecord((await this.evaluateRaw(inspectExpression(ref))).value) ?? {};
+    if (inspected.found !== true) {
+      throw new ToolError(
+        "browser_type: element " + ref + " not found (refs go stale after navigation; " +
+          "call browser_snapshot again)"
+      );
+    }
+    const type = String(inspected.type ?? "").toLowerCase();
+    const autocomplete = String(inspected.autocomplete ?? "").toLowerCase();
+    if (type === "password" || autocomplete === "current-password" || autocomplete === "new-password") {
+      throw new ToolError("browser_type: " + PASSWORD_REFUSAL);
+    }
+    const identity = [autocomplete, inspected.name, inspected.id, inspected.placeholder, inspected.ariaLabel]
+      .map((part) => String(part ?? "").toLowerCase())
+      .join(" ");
+    if (
+      autocomplete.startsWith("cc-") ||
+      /\b(cvv|cvc|cid|card[-_ ]?number|cc[-_ ]?number|credit[-_ ]?card|debit[-_ ]?card)\b/.test(identity)
+    ) {
+      throw new ToolError("browser_type: " + CARD_REFUSAL);
+    }
+    if (inspected.disabled === true || inspected.readOnly === true) {
+      throw new ToolError("browser_type: element " + ref + " is disabled or read-only");
+    }
+    const tag = String(inspected.tag ?? "");
+    const TEXT_INPUT_TYPES = new Set([
+      "", "text", "search", "email", "url", "tel", "number",
+      "date", "time", "datetime-local", "month", "week"
+    ]);
+    if (tag === "input" && !TEXT_INPUT_TYPES.has(type)) {
+      throw new ToolError(
+        "browser_type: element " + ref + " is a " + type +
+          " input, not a text field (use browser_click for buttons/checkboxes; file uploads are not supported)"
+      );
+    }
+    if (tag !== "input" && tag !== "textarea" && tag !== "select" && inspected.contentEditable !== true) {
+      throw new ToolError("browser_type: element " + ref + " is a <" + tag + ">, not a text field");
+    }
+    const result = asRecord((await this.evaluateRaw(typeExpression(ref, text))).value) ?? {};
+    if (result.found !== true) {
+      throw new ToolError("browser_type: element " + ref + " disappeared; call browser_snapshot again");
+    }
+    if (result.ok !== true) {
+      throw new ToolError(
+        "browser_type: could not set value (" + String(result.reason ?? "unknown") + ")"
+      );
+    }
+    if (submit) {
+      const enter = {
+        key: "Enter",
+        code: "Enter",
+        windowsVirtualKeyCode: 13,
+        nativeVirtualKeyCode: 13
+      };
+      await this.client.send(
+        "Input.dispatchKeyEvent",
+        { type: "keyDown", ...enter },
+        this.sessionId
+      );
+      await this.client.send("Input.dispatchKeyEvent", { type: "keyUp", ...enter }, this.sessionId);
+    }
+    const snapshot = await this.snapshotAfterAction();
+    return {
+      typed: true,
+      ref,
+      submitted: submit,
+      provider: this.provider.name,
+      ...(snapshot ? { snapshot } : { note: "page still loading; call browser_snapshot" })
+    };
+  }
+
+  async screenshot(): Promise<{ data: Buffer; bytes: number }> {
+    this.touch();
+    const result = await this.client.send(
+      "Page.captureScreenshot",
+      { format: "png", captureBeyondViewport: false },
+      this.sessionId
+    );
+    const base64 = typeof result.data === "string" ? result.data : "";
+    if (base64 === "") throw new ToolError("browser_screenshot: provider returned no image data");
+    // Reject on encoded size before decoding a huge payload into RAM
+    // (512MB instance; screenshots must stay a rounding error).
+    if (base64.length > Math.ceil(SCREENSHOT_MAX_BYTES / 3) * 4 + 4) {
+      throw new ToolError("browser_screenshot: image exceeds the 5MB cap; not saved");
+    }
+    const data = Buffer.from(base64, "base64");
+    if (data.length > SCREENSHOT_MAX_BYTES) {
+      throw new ToolError("browser_screenshot: image exceeds the 5MB cap; not saved");
+    }
+    return { data, bytes: data.length };
+  }
+
+  async evaluate(expression: string): Promise<unknown> {
+    this.touch();
+    assertSafeEvalExpression(expression);
+    const result = await this.evaluateRaw(
+      "(() => { return (" + expression + "); })()",
+      5_000
+    );
+    if (result.subtype === "error" || result.type === "undefined") {
+      return result.type === "undefined" ? null : truncateEvalResult(result.description);
+    }
+    return truncateEvalResult(result.value);
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    if (this.idleTimer !== undefined) {
+      this.manager.clearIdleTimer(this);
+    }
+    if (!this.client.closed) {
+      if (this.targetId) {
+        await this.client
+          .send("Target.closeTarget", { targetId: this.targetId }, undefined, 3_000)
+          .catch(() => undefined);
+      }
+      this.client.close();
+    }
+    if (this.local) {
+      try {
+        this.local.child.kill("SIGTERM");
+      } catch {
+        /* already gone */
+      }
+      await rm(this.local.userDataDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Manager: provider chain, sessions, caps                             */
+/* ------------------------------------------------------------------ */
+
+export class BrowserManager {
+  private config: NormalizedBrowserConfig;
+  private readonly sessions = new Map<string, BrowserSession>();
+  private readonly providerState = new Map<string, ProviderState>();
+  private cursor = 0;
+  private readonly webSocketFactory: BrowserWebSocketFactory;
+  private readonly spawnFn: BrowserSpawnFn;
+  readonly now: () => number;
+  private readonly setTimeoutFn: (callback: () => void, ms: number) => unknown;
+  private readonly clearTimeoutFn: (handle: unknown) => void;
+  readonly sleep: (ms: number) => Promise<void>;
+  private readonly rssMb: () => number;
+  private readonly lookup?: LookupFn;
+  private readonly env: Record<string, string | undefined>;
+  private readonly connectTimeoutMs: number;
+  private readonly commandTimeoutMs: number;
+  readonly loadTimeoutMs: number;
+
+  constructor(options: BrowserManagerOptions = {}) {
+    this.config = normalizeBrowserConfig(options.config, options.env ?? process.env);
+    this.webSocketFactory = options.webSocketFactory ?? defaultWebSocketFactory;
+    this.spawnFn = options.spawnFn ?? defaultSpawn;
+    this.now = options.now ?? (() => Date.now());
+    this.setTimeoutFn =
+      options.setTimeoutFn ??
+      ((callback, ms) => {
+        const timer = setTimeout(callback, ms);
+        timer.unref?.();
+        return timer;
+      });
+    this.clearTimeoutFn =
+      options.clearTimeoutFn ??
+      ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+    this.sleep =
+      options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.rssMb = options.rssMb ?? (() => process.memoryUsage().rss / (1024 * 1024));
+    this.lookup = options.lookup;
+    this.env = options.env ?? process.env;
+    this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
+    this.commandTimeoutMs = options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
+    this.loadTimeoutMs = options.loadTimeoutMs ?? 15_000;
+  }
+
+  /** Re-read config (per tool call) without losing sessions/cooldowns. */
+  configure(config: unknown): void {
+    this.config = normalizeBrowserConfig(config, this.env);
+  }
+
+  private stateFor(provider: NormalizedProvider): ProviderState {
+    const key = provider.name + "\n" + provider.endpoint + "\n" + provider.chromiumPath;
+    let state = this.providerState.get(key);
+    if (!state) {
+      state = { uses: 0, failures: 0, consecutiveFailures: 0, cooldownUntil: 0, lastFailureAt: 0 };
+      this.providerState.set(key, state);
+    }
+    return state;
+  }
+
+  status(): BrowserStatus {
+    const now = this.now();
+    const providers = this.config.providers.map((provider) => {
+      const state = this.stateFor(provider);
+      let sessions = 0;
+      for (const session of this.sessions.values()) {
+        if (session.provider.name === provider.name && !session.closed) sessions += 1;
+      }
+      return {
+        name: provider.name,
+        kind: provider.kind,
+        configured: provider.configured,
+        cooldownRemainingMs: Math.max(0, state.cooldownUntil - now),
+        sessions,
+        uses: state.uses,
+        failures: state.failures
+      };
+    });
+    return {
+      configured: providers.some((provider) => provider.configured),
+      providers,
+      sessions: [...this.sessions.values()].filter((session) => !session.closed).length,
+      maxSessions: this.config.maxSessions,
+      idleMs: this.config.idleMs
+    };
+  }
+
+  armIdleTimer(session: BrowserSession): void {
+    this.clearIdleTimer(session);
+    if (this.config.idleMs <= 0) return;
+    session.idleTimer = this.setTimeoutFn(() => {
+      void this.closeSession(session.scope, session);
+    }, this.config.idleMs);
+  }
+
+  clearIdleTimer(session: BrowserSession): void {
+    if (session.idleTimer !== undefined) {
+      this.clearTimeoutFn(session.idleTimer);
+      session.idleTimer = undefined;
+    }
+  }
+
+  /** Close sessions idle past the limit (timer backstop; testable). */
+  async sweepIdle(): Promise<number> {
+    if (this.config.idleMs <= 0) return 0;
+    const cutoff = this.now() - this.config.idleMs;
+    let closed = 0;
+    for (const session of [...this.sessions.values()]) {
+      if (session.lastUsedAt <= cutoff) {
+        await this.closeSession(session.scope, session);
+        closed += 1;
+      }
+    }
+    return closed;
+  }
+
+  private existing(scope: string): BrowserSession | undefined {
+    const session = this.sessions.get(scope);
+    if (!session) return undefined;
+    if (session.closed || session.client.closed) {
+      this.sessions.delete(scope);
+      return undefined;
+    }
+    return session;
+  }
+
+  private requireSession(scope: string): BrowserSession {
+    const session = this.existing(scope);
+    if (!session) {
+      throw new ToolError("no browser session is open; call browser_open with a URL first");
+    }
+    return session;
+  }
+
+  private async connectProvider(
+    provider: NormalizedProvider,
+    scope: string
+  ): Promise<BrowserSession> {
+    let local: LocalBrowser | undefined;
+    let endpoint = provider.endpoint;
+    if (provider.kind === "local") {
+      local = await spawnLocalChromium(
+        provider.chromiumPath,
+        this.spawnFn,
+        this.env,
+        this.connectTimeoutMs
+      );
+      endpoint = local.endpoint;
+    } else if (provider.token !== "") {
+      const url = new URL(endpoint);
+      url.searchParams.set(provider.tokenParam, provider.token);
+      endpoint = url.toString();
+    }
+    let client: CdpClient | undefined;
+    try {
+      client = await CdpClient.connect(
+        endpoint,
+        this.webSocketFactory,
+        this.connectTimeoutMs,
+        this.commandTimeoutMs
+      );
+      const pageLevel = new URL(endpoint).pathname.includes("/devtools/page/");
+      let sessionId: string | undefined;
+      let targetId: string | undefined;
+      if (!pageLevel) {
+        const created = await client.send("Target.createTarget", { url: "about:blank" });
+        targetId = typeof created.targetId === "string" ? created.targetId : undefined;
+        if (!targetId) throw new BrowserConnectionError("provider did not create a page target");
+        const attached = await client.send("Target.attachToTarget", {
+          targetId,
+          flatten: true
+        });
+        sessionId = typeof attached.sessionId === "string" ? attached.sessionId : undefined;
+        if (!sessionId) throw new BrowserConnectionError("provider did not attach to the page");
+        // Downloads: deny outright (best effort; some providers reject
+        // browser-level commands). Files the user needs come back via
+        // screenshot/artifacts, not page-triggered downloads.
+        await client
+          .send("Browser.setDownloadBehavior", { behavior: "deny" }, undefined, 5_000)
+          .catch(() => undefined);
+      }
+      const session = new BrowserSession(scope, provider, client, sessionId, targetId, local, this);
+      this.wireSessionEvents(session);
+      await client.send("Page.enable", {}, sessionId);
+      await client.send("Runtime.enable", {}, sessionId);
+      await client.send("Network.enable", {}, sessionId).catch(() => undefined);
+      // Belt-and-braces for request types Fetch interception misses
+      // (websockets): block private-host URL patterns at network level.
+      await client
+        .send("Network.setBlockedURLs", { urls: BLOCKED_URL_PATTERNS }, sessionId, 5_000)
+        .catch(() => undefined);
+      await client.send(
+        "Fetch.enable",
+        { patterns: [{ urlPattern: "*", requestStage: "Request" }] },
+        sessionId
+      );
+      await client
+        .send(
+          "Emulation.setDeviceMetricsOverride",
+          { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false },
+          sessionId,
+          5_000
+        )
+        .catch(() => undefined);
+      client.onClose(() => {
+        if (this.sessions.get(scope) === session) this.sessions.delete(scope);
+        session.closed = true;
+      });
+      session.touch();
+      return session;
+    } catch (error) {
+      client?.close();
+      if (local) {
+        try {
+          local.child.kill("SIGTERM");
+        } catch {
+          /* already gone */
+        }
+        await rm(local.userDataDir, { recursive: true, force: true }).catch(() => undefined);
+      }
+      throw error;
+    }
+  }
+
+  private wireSessionEvents(session: BrowserSession): void {
+    const { client, sessionId } = session;
+    client.on("Fetch.requestPaused", (params, eventSessionId) => {
+      if (sessionId && eventSessionId && eventSessionId !== sessionId) return;
+      const requestId = typeof params.requestId === "string" ? params.requestId : "";
+      if (!requestId) return;
+      const request = asRecord(params.request);
+      const url = typeof request?.url === "string" ? request.url : "";
+      if (isBlockedBrowserRequestUrl(url)) {
+        void client
+          .send(
+            "Fetch.failRequest",
+            { requestId, errorReason: "BlockedByClient" },
+            sessionId,
+            5_000
+          )
+          .catch(() => undefined);
+      } else {
+        void client
+          .send("Fetch.continueRequest", { requestId }, sessionId, 5_000)
+          .catch(() => undefined);
+      }
+    });
+    client.on("Page.javascriptDialogOpening", (_params, eventSessionId) => {
+      if (sessionId && eventSessionId && eventSessionId !== sessionId) return;
+      void client
+        .send("Page.handleJavaScriptDialog", { accept: false }, sessionId, 5_000)
+        .catch(() => undefined);
+    });
+  }
+
+  private sanitizeReason(error: unknown, provider: NormalizedProvider): string {
+    let message = error instanceof Error ? error.message : String(error);
+    if (provider.token !== "") message = message.split(provider.token).join("[redacted]");
+    // Strip any query string that might carry a token.
+    message = message.replace(/([?&][^=\s&]+)=[^\s&]+/g, "$1=[redacted]");
+    return message.slice(0, 200);
+  }
+
+  private createQueue: Promise<unknown> = Promise.resolve();
+
+  private createSession(scope: string): Promise<BrowserSession> {
+    // Serialized: concurrent opens must not both pass the session cap
+    // or create two sessions for one scope (leaking the overwritten).
+    const run = () => this.doCreateSession(scope);
+    const result = this.createQueue.then(run, run);
+    this.createQueue = result.catch(() => undefined);
+    return result;
+  }
+
+  private async doCreateSession(scope: string): Promise<BrowserSession> {
+    const already = this.existing(scope);
+    if (already) return already;
+    const configured = this.config.providers.filter((provider) => provider.configured);
+    if (configured.length === 0) throw new ToolError(BROWSER_NOT_CONFIGURED);
+    const active = [...this.sessions.values()].filter((session) => !session.closed).length;
+    if (active >= this.config.maxSessions) {
+      throw new ToolError(
+        "browser session limit reached (" + this.config.maxSessions +
+          " concurrent); close a session with browser_close or wait for idle timeout"
+      );
+    }
+    if (this.config.memorySoftLimitMb > 0) {
+      const rss = this.rssMb();
+      if (rss > this.config.memorySoftLimitMb) {
+        throw new ToolError(
+          "refusing a new browser session: process memory is " + Math.round(rss) +
+            "MB, above the " + this.config.memorySoftLimitMb +
+            "MB soft limit (512MB instance); try again shortly"
+        );
+      }
+    }
+    const now = this.now();
+    // Round-robin starting point, skipping providers in cooldown;
+    // least-recently-failed first among the available ones is the
+    // tie-break the cursor rotation approximates over time.
+    const ordered: NormalizedProvider[] = [];
+    for (let offset = 0; offset < configured.length; offset += 1) {
+      ordered.push(configured[(this.cursor + offset) % configured.length] as NormalizedProvider);
+    }
+    const available = ordered.filter(
+      (provider) => this.stateFor(provider).cooldownUntil <= now
+    );
+    if (available.length === 0) {
+      const soonest = Math.min(
+        ...configured.map((provider) => this.stateFor(provider).cooldownUntil)
+      );
+      throw new ToolError(
+        "all browser providers are cooling down after failures; retry in about " +
+          Math.max(1, Math.ceil((soonest - now) / 1000)) + "s"
+      );
+    }
+    const reasons: string[] = [];
+    for (const provider of available) {
+      try {
+        const session = await this.connectProvider(provider, scope);
+        const state = this.stateFor(provider);
+        state.uses += 1;
+        state.consecutiveFailures = 0;
+        state.cooldownUntil = 0;
+        this.cursor = (configured.indexOf(provider) + 1) % configured.length;
+        this.sessions.set(scope, session);
+        return session;
+      } catch (error) {
+        const state = this.stateFor(provider);
+        state.failures += 1;
+        state.consecutiveFailures += 1;
+        state.lastFailureAt = this.now();
+        const cooldown = Math.min(
+          COOLDOWN_MAX_MS,
+          COOLDOWN_BASE_MS * 2 ** (state.consecutiveFailures - 1)
+        );
+        state.cooldownUntil = this.now() + cooldown;
+        reasons.push(provider.name + ": " + this.sanitizeReason(error, provider));
+      }
+    }
+    throw new ToolError(
+      "could not start a browser session (" + reasons.join("; ") +
+        "); providers enter cooldown and the next attempt fails over"
+    );
+  }
+
+  async open(scope: string, rawUrl: string): Promise<Record<string, unknown>> {
+    const url = await assertBrowserNavigationUrl(rawUrl, this.lookup);
+    let session = this.existing(scope);
+    if (session) {
+      try {
+        const snapshot = await session.navigate(url);
+        return { provider: session.provider.name, url: snapshot.url, title: snapshot.title, snapshot };
+      } catch (error) {
+        if (!(error instanceof BrowserConnectionError)) throw error;
+        await this.closeSession(scope, session);
+        session = undefined;
+      }
+    }
+    session = await this.createSession(scope);
+    try {
+      const snapshot = await session.navigate(url);
+      return { provider: session.provider.name, url: snapshot.url, title: snapshot.title, snapshot };
+    } catch (error) {
+      if (error instanceof BrowserConnectionError) {
+        await this.closeSession(scope, session);
+      }
+      throw error;
+    }
+  }
+
+  async snapshot(scope: string): Promise<BrowserSnapshot> {
+    return this.requireSession(scope).snapshot();
+  }
+
+  async click(scope: string, ref: string): Promise<Record<string, unknown>> {
+    return this.requireSession(scope).click(ref);
+  }
+
+  async type(
+    scope: string,
+    ref: string,
+    text: string,
+    submit: boolean
+  ): Promise<Record<string, unknown>> {
+    return this.requireSession(scope).type(ref, text, submit);
+  }
+
+  async screenshot(scope: string): Promise<{ data: Buffer; bytes: number; provider: string }> {
+    const session = this.requireSession(scope);
+    const shot = await session.screenshot();
+    return { ...shot, provider: session.provider.name };
+  }
+
+  async evaluate(scope: string, expression: string): Promise<unknown> {
+    return this.requireSession(scope).evaluate(expression);
+  }
+
+  async closeSession(scope: string, only?: BrowserSession): Promise<boolean> {
+    const session = this.sessions.get(scope);
+    if (!session || (only && session !== only)) return false;
+    this.sessions.delete(scope);
+    await session.close();
+    return true;
+  }
+
+  async closeAll(): Promise<void> {
+    const sessions = [...this.sessions.values()];
+    this.sessions.clear();
+    await Promise.all(sessions.map((session) => session.close().catch(() => undefined)));
+  }
+}
+
+/** Process-wide singleton the tools use; health reads its status. */
+export const browserManager = new BrowserManager();
+
+export function getBrowserManager(): BrowserManager {
+  return browserManager;
+}
+
+/** For /health-style reporting: provider lanes without any tokens. */
+export function browserStatus(config?: unknown): BrowserStatus {
+  if (config !== undefined) browserManager.configure(config);
+  return browserManager.status();
+}
+
+export async function closeAllBrowserSessions(): Promise<void> {
+  await browserManager.closeAll();
+}

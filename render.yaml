@@ -140,3 +140,42 @@ services:
         sync: false
       - key: BLUD_BACKUP_KEY
         sync: false
+      # Optional: browser tools via a REMOTE headless-Chromium CDP
+      # failover chain. Local Chromium does not fit in 512 MB next
+      # to the runtime, so on Render the browser lives with a
+      # provider; free lanes rotate like the model chain. Format:
+      # name|wss://endpoint|TOKEN_ENV[|tokenParam], comma-separated;
+      # entries whose token variable is unset are skipped, so list
+      # every lane and set only the tokens you have. Example:
+      # browserless|wss://production-sfo.browserless.io|BROWSERLESS_TOKEN,kernel|wss://<kernel-cdp-endpoint>|KERNEL_TOKEN,cloudflare|wss://api.cloudflare.com/client/v4/accounts/<account-id>/browser-rendering/devtools/browser|CLOUDFLARE_API_TOKEN,hyperbrowser|wss://<hyperbrowser-cdp-endpoint>|HYPERBROWSER_API_KEY,steel|wss://connect.steel.dev|STEEL_API_KEY|apiKey
+      # Free lanes at time of writing: Browserless 1,000 units/mo
+      # (~8 browser-hours, no card), Kernel $5/mo credits (no
+      # card), Cloudflare Browser Rendering 10 min/day,
+      # Hyperbrowser 5,000 credits one-time, Steel $30 credits
+      # one-time. Setup + quotas: docs/FREE-DEPLOY.md "Browser
+      # tools". NOTE: existing services must add these in the
+      # dashboard manually — blueprint changes do not sync env
+      # into a live service. BLUD_CHROMIUM_PATH is deliberately
+      # absent: never set it on Render free (see deploy/oracle.md
+      # for the 12 GB local-Chromium deployment).
+      - key: BLUD_BROWSER_CHAIN
+        sync: false
+      - key: BROWSERLESS_TOKEN
+        sync: false
+      - key: KERNEL_TOKEN
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
+      - key: HYPERBROWSER_API_KEY
+        sync: false
+      - key: STEEL_API_KEY
+        sync: false
+      # Optional browser/memory bounds. Defaults suit 512 MB
+      # (idle 300000 ms, 4 sessions, dev-server/browser starts
+      # refused past 420 MiB RSS); leave blank unless tuning.
+      - key: BLUD_BROWSER_IDLE_MS
+        sync: false
+      - key: BLUD_BROWSER_MAX_SESSIONS
+        sync: false
+      - key: BLUD_MEMORY_SOFT_LIMIT_MB
+        sync: false

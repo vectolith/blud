@@ -31,6 +31,8 @@ import { registerMediaTools } from "@blud/core/tools/media.js";
 import { registerAppTools } from "@blud/core/tools/apps.js";
 import { registerDataTools } from "@blud/core/tools/data.js";
 import { registerCodeTools } from "@blud/core/tools/code.js";
+import { registerBrowserTools } from "@blud/core/tools/browser.js";
+import { browserStatus, closeAllBrowserSessions } from "@blud/core/browser.js";
 import { registerToolSearchTool } from "@blud/core/tools.js";
 import { Connections } from "./connections.js";
 import { Accounts } from "./accounts.js";
@@ -275,6 +277,10 @@ async function main(): Promise<void> {
   registerAppTools(tools);
   registerDataTools(tools);
   registerCodeTools(tools);
+  // Headless-Chromium browser tools (lazy "browser" group): remote
+  // provider chain / local Chromium, sessions per account. Tools
+  // answer honestly when no provider is configured.
+  registerBrowserTools(tools);
   registerToolSearchTool(tools);
 
   const scheduler = new Scheduler({
@@ -870,6 +876,18 @@ async function main(): Promise<void> {
       ...(socketTransport ? { slackSocket: socketTransport.health() } : {}),
       modelUsage: meter.summary(),
       ...(chain ? { modelChain: chain.status() } : {}),
+      browser: browserStatus(config),
+      memory: (() => {
+        const usage = process.memoryUsage();
+        const mib = (bytes: number) => Math.round((bytes / 1048576) * 10) / 10;
+        return {
+          rssMb: mib(usage.rss),
+          heapUsedMb: mib(usage.heapUsed),
+          heapTotalMb: mib(usage.heapTotal),
+          externalMb: mib(usage.external),
+          softLimitMb: config.browser.memorySoftLimitMb
+        };
+      })(),
       backup: backup.status()
     }),
     backupStatus: () => {
@@ -1093,6 +1111,7 @@ async function main(): Promise<void> {
     for (const timer of reminderTimers.values()) clearTimeout(timer);
     reminderTimers.clear();
     backup.stop();
+    void closeAllBrowserSessions().catch(() => undefined);
     server.close(async () => {
       await Promise.race([
         server.drainWebhooks(),

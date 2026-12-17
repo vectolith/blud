@@ -39,6 +39,7 @@ import { lstat, mkdtemp, readdir, readFile, rm, utimes } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { applySqliteMemoryPragmas } from "@blud/core/store_sqlite.js";
 
 export interface BackupConfig {
   enabled: boolean;
@@ -167,14 +168,30 @@ export function parseBackupConfig(env: Record<string, string | undefined>): Back
   return { ...base, enabled: true, repo, token, key };
 }
 
-/** AES-256-GCM encrypt: magic | version | iv | tag | ciphertext. Header is AAD. */
+/**
+ * AES-256-GCM encrypt: magic | version | iv | tag | ciphertext. Header
+ * is AAD. Written into one preallocated output in 1 MiB chunks: a
+ * snapshot bundle can be ~20 MB, and the naive
+ * concat(update, final) + concat(header, tag, ciphertext) held three
+ * full copies at once on a 512 MB host.
+ */
 export function encryptSnapshot(plain: Buffer, key: Buffer): Buffer {
   const iv = randomBytes(IV_BYTES);
   const header = Buffer.concat([MAGIC, Buffer.from([VERSION]), iv]);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
   cipher.setAAD(header);
-  const ciphertext = Buffer.concat([cipher.update(plain), cipher.final()]);
-  return Buffer.concat([header, cipher.getAuthTag(), ciphertext]);
+  const out = Buffer.alloc(HEADER_BYTES + plain.length);
+  header.copy(out, 0);
+  let offset = HEADER_BYTES;
+  for (let at = 0; at < plain.length; at += 1024 * 1024) {
+    const piece = cipher.update(plain.subarray(at, at + 1024 * 1024));
+    piece.copy(out, offset);
+    offset += piece.length;
+  }
+  const tail = cipher.final();
+  tail.copy(out, offset);
+  cipher.getAuthTag().copy(out, MAGIC.length + 1 + IV_BYTES);
+  return out;
 }
 
 /** Inverse of encryptSnapshot. Throws on tamper, wrong key, or bad format. */
@@ -192,8 +209,19 @@ export function decryptSnapshot(blob: Buffer, key: Buffer): Buffer {
   decipher.setAAD(header);
   decipher.setAuthTag(tag);
   // final() throws on auth failure: tampered or wrong-key snapshots
-  // never yield partial plaintext.
-  return Buffer.concat([decipher.update(blob.subarray(HEADER_BYTES)), decipher.final()]);
+  // never yield partial plaintext. Chunked into one preallocated
+  // buffer for the same peak-RAM reason as encryptSnapshot.
+  const body = blob.subarray(HEADER_BYTES);
+  const out = Buffer.alloc(body.length);
+  let offset = 0;
+  for (let at = 0; at < body.length; at += 1024 * 1024) {
+    const piece = decipher.update(body.subarray(at, at + 1024 * 1024));
+    piece.copy(out, offset);
+    offset += piece.length;
+  }
+  const tail = decipher.final();
+  tail.copy(out, offset);
+  return out.subarray(0, offset + tail.length);
 }
 
 interface BundleManifest {
@@ -318,7 +346,9 @@ export function unpackBundle(bundle: Buffer): {
     if (data.subarray(0, SQLITE_HEADER.length).toString("latin1") !== SQLITE_HEADER) {
       throw new Error("backup member " + entry.name + " is not a SQLite database");
     }
-    files.set(entry.name, Buffer.from(data));
+    // View, not copy: the bundle buffer stays alive through these
+    // references either way, so copying would only double the peak.
+    files.set(entry.name, data);
     offset += entry.size;
   }
   // v2 workspace files (absent on v1 bundles). Paths are validated
@@ -347,7 +377,7 @@ export function unpackBundle(bundle: Buffer): {
       throw new Error("backup bundle checksum mismatch for " + entry.path);
     }
     workspaceFiles.set(entry.path, {
-      data: Buffer.from(data),
+      data,
       ...(typeof entry.mtimeMs === "number" ? { mtimeMs: entry.mtimeMs } : {})
     });
     offset += entry.size;
@@ -698,6 +728,7 @@ export class GithubBackup {
         if (!existsSync(file.path)) continue;
         const target = join(dir, file.name);
         const db = new DatabaseSync(file.path);
+        applySqliteMemoryPragmas(db);
         try {
           db.exec("vacuum into '" + target.replace(/'/g, "''") + "'");
         } finally {
@@ -738,17 +769,29 @@ export class GithubBackup {
         const createdAt = new Date(this.now()).toISOString();
         const present = new Set(databases.map((db) => db.name));
         const absentFiles = this.files.map((file) => file.name).filter((name) => !present.has(name));
-        const blob = encryptSnapshot(
-          packBundle(databases, createdAt, workspaceFiles, absentFiles),
-          config.key as Buffer
-        );
+        const databaseCount = databases.length;
+        const workspaceFileCount = workspaceFiles.length;
+        const workspaceBytes = workspaceFiles.reduce((sum, file) => sum + file.data.length, 0);
+        // Peak-RAM discipline (512 MB host, ~20 MB bundle): packBundle
+        // copies every file into the bundle, so drop the per-file
+        // buffers before encrypting, and build the base64 JSON body
+        // once — the sha-retry below reuses it instead of re-encoding
+        // (each encode is another ~27 MB string at the cap).
+        let plain: Buffer | null = packBundle(databases, createdAt, workspaceFiles, absentFiles);
+        databases.length = 0;
+        workspaceFiles = [];
+        let blob: Buffer | null = encryptSnapshot(plain, config.key as Buffer);
+        plain = null;
+        const blobLength = blob.length;
+        const contentBase64 = blob.toString("base64");
+        blob = null;
         const put = async (sha: string | undefined): Promise<Response> =>
           this.fetchFn(this.apiUrl(), {
             method: "PUT",
             headers: { ...this.headers("application/vnd.github+json"), "content-type": "application/json" },
             body: JSON.stringify({
               message: "blud snapshot " + createdAt,
-              content: blob.toString("base64"),
+              content: contentBase64,
               ...(sha ? { sha } : {})
             }),
             signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
@@ -763,11 +806,11 @@ export class GithubBackup {
         this.lastBackupMs = this.now();
         this.lastBackupAt = createdAt;
         this.lastError = undefined;
-        this.lastWorkspaceFiles = workspaceFiles.length;
-        this.lastWorkspaceBytes = workspaceFiles.reduce((sum, file) => sum + file.data.length, 0);
+        this.lastWorkspaceFiles = workspaceFileCount;
+        this.lastWorkspaceBytes = workspaceBytes;
         this.log(
-          "backup: snapshot uploaded (" + blob.length + " bytes, " + databases.length +
-            " database(s), " + workspaceFiles.length + " workspace file(s) " +
+          "backup: snapshot uploaded (" + blobLength + " bytes, " + databaseCount +
+            " database(s), " + workspaceFileCount + " workspace file(s) " +
             this.lastWorkspaceBytes + " bytes) to " + config.repo + "/" + config.path
         );
         return true;

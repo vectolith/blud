@@ -160,6 +160,13 @@ interface WallClock {
 }
 
 const WEEKDAY_INDEX: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+/**
+ * Intl formatters are heavyweight (ICU data per zone) and the zone
+ * string can be caller-influenced, so the cache is a small LRU:
+ * at most 32 zones, oldest evicted. blud runs one configured zone
+ * in practice; this only bounds abuse/mistakes.
+ */
+const FORMATTER_CACHE_MAX = 32;
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 function wallClock(date: Date, timeZone?: string): WallClock {
@@ -174,7 +181,14 @@ function wallClock(date: Date, timeZone?: string): WallClock {
     };
   }
   let formatter = formatters.get(timeZone);
-  if (!formatter) {
+  if (formatter) {
+    // LRU refresh: re-insert so eviction drops the stalest zone.
+    formatters.delete(timeZone);
+    formatters.set(timeZone, formatter);
+    while (formatters.size > FORMATTER_CACHE_MAX) {
+      formatters.delete(formatters.keys().next().value as string);
+    }
+  } else {
     // Throws RangeError on an unknown zone; callers validate at boot.
     formatter = new Intl.DateTimeFormat("en-US", {
       timeZone,
@@ -187,6 +201,9 @@ function wallClock(date: Date, timeZone?: string): WallClock {
       hourCycle: "h23"
     });
     formatters.set(timeZone, formatter);
+    while (formatters.size > FORMATTER_CACHE_MAX) {
+      formatters.delete(formatters.keys().next().value as string);
+    }
   }
   const parts: Record<string, string> = {};
   for (const part of formatter.formatToParts(date)) parts[part.type] = part.value;

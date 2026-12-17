@@ -111,15 +111,27 @@ sleeping free service mostly costs a slow sign-in, not slow replies.
      workspace files (within the snapshot caps) from the last
      snapshot on boot; without it, nothing survives.
 - **512 MB RAM.** Fine for the Node runtime plus a remote model
-  (the image caps the V8 heap at 384 MB so the container GCs
-  instead of being OOM-killed); the bubblewrap jail for
-  exec/run_code may be unavailable under Render's container policy,
-  in which case the runtime logs that it fell back to the weaker
-  isolation. The blueprint sets `BLUD_EXEC_NETWORK=1` so Code-mode
-  terminal/exec can `npm install` and `git fetch`; delete it (or
-  set `0`) for a fully offline exec — `run_code` never gets
-  network either way. Dev servers started in Code mode die when
-  the service sleeps and share the 512 MB with everything else.
+  and a remote browser; not fine for a local Chromium (200-500 MB
+  per browser) or a local model. The image caps the V8 heap at
+  384 MB so the container GCs instead of being OOM-killed, SQLite
+  page caches are small (512 KiB/connection, WAL capped), caches
+  and upload/attachment sizes are bounded, and dev-server/browser
+  starts are refused past a 420 MB RSS soft limit
+  (`BLUD_MEMORY_SOFT_LIMIT_MB`, 0 disables) with an honest error
+  rather than an OOM kill. Idle RSS is ~82 MB (~86 MB after a
+  chat turn, echo provider); turns, uploads,
+  snapshots and jailed subprocesses spend the rest. The
+  bubblewrap jail for exec/run_code may be unavailable under
+  Render's container policy, in which case the runtime logs that
+  it fell back to the weaker isolation. The blueprint sets
+  `BLUD_EXEC_NETWORK=1` so Code-mode terminal/exec can
+  `npm install` and `git fetch`; delete it (or set `0`) for a
+  fully offline exec — `run_code` never gets network either way.
+  Dev servers started in Code mode die when the service sleeps
+  and share the 512 MB with everything else. If you can pass a
+  card verification, Oracle Always Free (12 GB, always on, local
+  Chromium, real disk) removes this whole class of limit for $0:
+  see `deploy/oracle.md`.
 - **Groq free quotas are per model** — each model gets roughly
   8,000 tokens/minute (7,000 input observed), 10 requests/minute,
   100 requests/day and 200k tokens/day. One model alone 413s
@@ -308,6 +320,67 @@ unless you specifically need Gemini's larger context, and tell your
 users if you switch. Free-tier Gemini quotas are also per-model and
 change often; check AI Studio for current limits.
 
+## Browser tools on 512 MB: the remote CDP chain
+
+Chromium does not fit in this deployment's RAM, so the 7 browser
+tools (`browser_open/snapshot/click/type/screenshot/eval/close`)
+drive a **remote** headless Chromium over CDP. Configure a
+failover chain, mirroring the model chain:
+
+```
+BLUD_BROWSER_CHAIN=browserless|wss://production-sfo.browserless.io|BROWSERLESS_TOKEN,kernel|wss://<kernel-cdp-endpoint>|KERNEL_TOKEN,cloudflare|wss://api.cloudflare.com/client/v4/accounts/<account-id>/browser-rendering/devtools/browser|CLOUDFLARE_API_TOKEN,hyperbrowser|wss://<hyperbrowser-cdp-endpoint>|HYPERBROWSER_API_KEY,steel|wss://connect.steel.dev|STEEL_API_KEY|apiKey
+```
+
+Format: `name|wss://endpoint|TOKEN_ENV[|tokenParam]`,
+comma-separated, tried in order. The endpoint is the provider's
+CDP websocket URL — copy it from their dashboard/docs, account
+and session parts included; the token rides as a query parameter
+(default `token`, fourth field overrides, e.g. Steel's `apiKey`)
+added only at connect time, never in the chain string or logs.
+Entries whose token variable is unset are skipped, so list every
+lane and set only the tokens you have. A chain where *every*
+entry is skipped fails at boot instead of silently having no
+browser. The blueprint prompts for `BLUD_BROWSER_CHAIN` and the
+five token variables (all `sync: false`); existing services must
+add them in the dashboard manually.
+
+Free lanes at time of writing — verify current terms, quotas are
+per account and change:
+
+| Lane | Free allowance | Card? |
+|---|---|---|
+| Browserless | 1,000 units/month (~8 browser-hours) | no |
+| Kernel | $5/month of credits | no |
+| Cloudflare Browser Rendering | 10 minutes/day | no (Cloudflare account) |
+| Hyperbrowser | 5,000 credits, one-time | no |
+| Steel | $30 of credits, one-time | no |
+
+Rotating lanes multiplies the total like the model chain does.
+Sessions are fresh-profile (no logged-in sites, no checkout),
+idle sessions close after `BLUD_BROWSER_IDLE_MS` (default
+300000), and concurrency is capped by `BLUD_BROWSER_MAX_SESSIONS`
+(default 4). When every lane is exhausted or down, the tools
+fail honestly and say so. Privacy note: pages the browser opens
+are fetched by the lane provider's infrastructure — do not send
+it pages you would not show that provider.
+
+On a host with RAM (Oracle Always Free, a VPS, your own box) skip
+the lanes: build with `BLUD_INSTALL_CHROMIUM=1` and set
+`BLUD_CHROMIUM_PATH=/usr/bin/chromium` for a local browser with
+no quotas. Never set that on Render free.
+
+## Alternative host: Oracle Always Free (12 GB, card verification)
+
+The biggest free upgrade available: an Ampere A1 instance with
+2 OCPU / 12 GB RAM, a persistent disk and no sleep, for $0 —
+with a payment-card verification hold at signup (no card = stay
+on Render). Local Chromium, dev servers that stay up, and
+heartbeat/cron that fire on time. Full step-by-step, including
+capacity-retry tips and the two-firewall port setup:
+[deploy/oracle.md](../deploy/oracle.md). Migrating keeps your
+accounts: carry the `BLUD_BACKUP_*` trio over and the first boot
+restores the last Render snapshot into the empty volumes.
+
 ## Alternative host: Railway
 
 Railway (<https://railway.app>) gives a small monthly usage credit on
@@ -347,3 +420,5 @@ Render's blueprint is the maintained path; Railway is a fallback.
       decision made (blueprint default: on, for Code mode)
 - [ ] SMTP all-or-none set, or users told to use Google sign-in
 - [ ] Users told: slow first load after idle, shared free model quotas
+- [ ] (Optional) Browser chain set: `BLUD_BROWSER_CHAIN` + at least
+      one lane token in Render; existing services add them manually

@@ -7,6 +7,7 @@
  */
 import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { applySqliteMemoryPragmas } from "@blud/core/store_sqlite.js";
 
 export interface Account {
   id: string;
@@ -133,6 +134,11 @@ export class Accounts {
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
+    // WAL + small page cache (see store_sqlite.ts): this file is
+    // opened twice per process, so per-connection RAM matters.
+    // synchronous stays at the FULL default — auth writes are rare
+    // and worth the fsync.
+    applySqliteMemoryPragmas(this.db);
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS accounts (" +
         "id TEXT PRIMARY KEY, email TEXT UNIQUE COLLATE NOCASE NOT NULL, " +

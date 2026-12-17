@@ -793,6 +793,8 @@ export interface OpenAIModelOptions {
   fetchFn?: typeof fetch;
 }
 
+/** Hard cap on one model response/stream accumulation (chars). */
+const MAX_MODEL_RESPONSE_CHARS = 4 * 1024 * 1024;
 const RETRYABLE_STATUS = new Set([408, 409, 425, 429, 500, 502, 503, 504, 529]);
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -1099,6 +1101,12 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
       if (done) break;
       attempt.poke();
       text += decoder.decode(value, { stream: true });
+      // A completion is bounded by max_tokens; anything past a few
+      // MB is a broken/hostile endpoint, and accumulating it would
+      // OOM the 512 MB host. Fail the attempt instead.
+      if (text.length > MAX_MODEL_RESPONSE_CHARS) {
+        throw new ModelResponseError("model response exceeded " + MAX_MODEL_RESPONSE_CHARS + " chars");
+      }
     }
     text += decoder.decode();
     return text;
@@ -1205,6 +1213,9 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
         : delta?.content;
       if (deltaText) {
         content += deltaText;
+        if (content.length > MAX_MODEL_RESPONSE_CHARS) {
+          throw new ModelResponseError("model stream exceeded " + MAX_MODEL_RESPONSE_CHARS + " chars");
+        }
         const visible = stripToolCallMarkupStreaming(stripReasoningStreaming(content));
         if (visible.length > 0 && visible !== emitted) {
           emitted = visible;
@@ -1233,7 +1244,15 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
             existing.name += nameFragment;
           }
         }
-        if (fragment.function?.arguments) existing.arguments += fragment.function.arguments;
+        if (fragment.function?.arguments) {
+          existing.arguments += fragment.function.arguments;
+          // Tool arguments are capped at 256k chars at invoke time;
+          // stop accumulating far past that instead of buffering a
+          // runaway stream into RAM.
+          if (existing.arguments.length > 1024 * 1024) {
+            throw new ModelResponseError("model tool-call arguments exceeded 1M chars");
+          }
+        }
         calls.set(key, existing);
       }
     };
@@ -1253,6 +1272,9 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
       if (done) break;
       attempt.poke();
       buffer += decoder.decode(value, { stream: true });
+      if (buffer.length > MAX_MODEL_RESPONSE_CHARS) {
+        throw new ModelResponseError("model stream frame exceeded " + MAX_MODEL_RESPONSE_CHARS + " chars");
+      }
       let boundary: RegExpExecArray | null;
       while ((boundary = /\r\n\r\n|\n\n|\r\r/.exec(buffer)) !== null) {
         const frame = buffer.slice(0, boundary.index);
