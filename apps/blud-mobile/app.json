@@ -41,7 +41,8 @@
           }
         }
       ],
-      "./plugins/withAndroidReleaseSigning.js",
+          "./plugins/withAndroidReleaseSigning.js",
+          "./plugins/withAndroidSize.js",
       "expo-web-browser",
       "llama.rn"
     ],
