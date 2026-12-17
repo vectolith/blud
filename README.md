@@ -52,13 +52,6 @@ starter topics on the home screen. Your recent chats are one tap away.
 - The full policy is in [PRIVACY.md](./PRIVACY.md) and at `/privacy.html` on your
   blud server.
 
-## For developers
-
-blud also ships its own assistant runtime — build, run and architecture
-notes are in [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md), and the
-mascot, app icon and rules for using them are in
-[assets/branding/README.md](./assets/branding/README.md).
-
 ## License
 
 [MIT](./LICENSE) © 2026 vectolith
