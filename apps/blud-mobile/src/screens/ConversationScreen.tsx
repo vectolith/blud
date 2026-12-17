@@ -25,8 +25,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Composer } from "../components/Composer";
 import { MascotBlink } from "../components/MascotBlink";
+import { readCachedSession, writeCachedSession } from "../lib/cache";
 import { API_CHANNEL, cancelStream } from "../lib/client";
-import { describeError, formatError, isAbort, type DescribedError } from "../lib/errors";
+import { describeError, formatError, isAbort, isOffline, type DescribedError } from "../lib/errors";
 import { useRuntime } from "../lib/runtime";
 import { layout, radii, spacing, typography } from "../theme/tokens";
 import { useTheme } from "../theme/theme";
@@ -82,40 +83,69 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
   const [streamText, setStreamText] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<DescribedError | null>(null);
-  const [stopped, setStopped] = useState(false);
-  const draftSent = useRef(false);
+      const [error, setError] = useState<DescribedError | null>(null);
+      const [stopped, setStopped] = useState(false);
+      const [offline, setOffline] = useState(false);
+      const draftSent = useRef(false);
 
-  // An existing session is read from the runtime once; the transcript is its own.
-  useEffect(() => {
-    if (!client || !sessionId) return;
-    let cancelled = false;
-    setLoading(true);
-    client
-      .getSession(sessionId)
-      .then((session) => {
-        if (cancelled) return;
-        setTurns(turnsOf(session));
-      })
-      .catch((caught) => {
-        if (!cancelled) setError(describeError(caught));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [client, sessionId]);
+      // An existing session is read from the runtime once. The copy saved on this
+      // device is shown first, so the conversation opens offline; the runtime's
+      // answer then replaces it and overwrites the saved copy.
+      useEffect(() => {
+        if (!client || !sessionId) return;
+        let cancelled = false;
+        setLoading(true);
+        setOffline(false);
+        setError(null);
+        void (async () => {
+          const cached = await readCachedSession(sessionId);
+          if (cancelled) return;
+          if (cached) {
+            setTurns(turnsOf(cached));
+            setLoading(false);
+          }
+          try {
+            const session = await client.getSession(sessionId);
+            if (cancelled) return;
+            setTurns(turnsOf(session));
+            void writeCachedSession(session);
+          } catch (caught) {
+            if (cancelled) return;
+            if (isOffline(caught)) setOffline(true);
+            else setError(describeError(caught));
+          } finally {
+            if (!cancelled) setLoading(false);
+          }
+        })();
+        return () => {
+          cancelled = true;
+        };
+      }, [client, sessionId]);
+
+      // After every completed turn the transcript is saved on this device.
+      useEffect(() => {
+        if (!id || turns.length === 0) return;
+        const now = new Date().toISOString();
+        void writeCachedSession({
+          id,
+          channel: API_CHANNEL,
+          skills: [],
+          createdAt: now,
+          updatedAt: now,
+          messages: turns.map((turn) => ({ role: turn.role, content: turn.text }))
+        });
+      }, [id, turns]);
 
   const send = useCallback(
-    async (text: string) => {
-      if (!client) return;
-      setTurns((current) => [...current, { id: "local-" + current.length, role: "user", text }]);
-      setBusy(true);
-      setError(null);
-      setStopped(false);
-      setStreamText("");
+        async (text: string) => {
+          if (!client) return;
+          const localId = "local-" + Date.now();
+          setTurns((current) => [...current, { id: localId, role: "user", text }]);
+          setBusy(true);
+          setError(null);
+          setStopped(false);
+          setOffline(false);
+          setStreamText("");
 
       let buffer = "";
       try {
@@ -140,17 +170,23 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
       } catch (caught) {
         // A BludError carries the runtime's own status, code and message; a
         // stopped request is not an error and says so instead.
-        if (isAbort(caught)) {
-          if (buffer.length > 0) {
-            setTurns((current) => [
-              ...current,
-              { id: "assistant-" + current.length, role: "assistant", text: buffer }
-            ]);
-          }
-          setStopped(true);
-        } else {
-          setError(describeError(caught));
-        }
+            if (isAbort(caught)) {
+              if (buffer.length > 0) {
+                setTurns((current) => [
+                  ...current,
+                  { id: "assistant-" + current.length, role: "assistant", text: buffer }
+                ]);
+              }
+              setStopped(true);
+            } else if (isOffline(caught)) {
+              // The message never left the phone: take the bubble back and put the
+              // text in the composer so it can be sent once the connection is back.
+              setTurns((current) => current.filter((turn) => turn.id !== localId));
+              setInput((current) => (current.length > 0 ? current : text));
+              setOffline(true);
+            } else {
+              setError(describeError(caught));
+            }
       } finally {
         setStreamText("");
         setBusy(false);
@@ -224,9 +260,13 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
           keyboardShouldPersistTaps="handled"
           ListEmptyComponent={
             loading ? undefined : (
-              <Text style={[typography.body, styles.emptyText, { color: palette.onSurfaceMuted }]}>
-                {draft ? "Sending your first message…" : "Nothing in this session yet."}
-              </Text>
+                  <Text style={[typography.body, styles.emptyText, { color: palette.onSurfaceMuted }]}>
+                    {draft
+                      ? "Sending your first message…"
+                      : offline
+                        ? "No connection to Blud."
+                        : "Nothing in this session yet."}
+                  </Text>
             )
           }
           ListFooterComponent={
@@ -248,11 +288,19 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
         />
       )}
 
-      {stopped ? (
-        <Text style={[typography.caption, styles.note, { color: palette.onSurfaceMuted }]}>
-          Stopped. What arrived is kept above.
-        </Text>
-      ) : null}
+          {stopped ? (
+            <Text style={[typography.caption, styles.note, { color: palette.onSurfaceMuted }]}>
+              Stopped. What arrived is kept above.
+            </Text>
+          ) : null}
+
+          {offline && !busy ? (
+            <Text style={[typography.caption, styles.note, { color: palette.onSurfaceMuted }]}>
+              {turns.length > 0
+                ? "Offline — showing the copy saved on this device. Reconnect to send a message."
+                : "Offline — no connection to Blud."}
+            </Text>
+          ) : null}
 
       {error ? (
         <View style={[styles.errorCard, { backgroundColor: palette.surfaceRaised, borderColor: palette.accent }]}>

@@ -23,8 +23,9 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Composer } from "../components/Composer";
+import { readCachedSessions, writeCachedSessions } from "../lib/cache";
 import { fetchHealth } from "../lib/client";
-import { describeError, formatError, type DescribedError } from "../lib/errors";
+import { describeError, formatError, isOffline, type DescribedError } from "../lib/errors";
 import { useRuntime } from "../lib/runtime";
 import { relativeTime } from "../lib/time";
 import { layout, radii, spacing, typography } from "../theme/tokens";
@@ -55,26 +56,37 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
   const [skills, setSkills] = useState<SkillSummary[] | null>(null);
   const [model, setModel] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
-  const [error, setError] = useState<DescribedError | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [draft, setDraft] = useState("");
+      const [error, setError] = useState<DescribedError | null>(null);
+      const [refreshing, setRefreshing] = useState(false);
+      const [draft, setDraft] = useState("");
+      const [offline, setOffline] = useState(false);
 
-  const load = useCallback(async () => {
-    if (!client) {
-      setSkills(null);
-      setSessions(null);
-      setError(null);
-      return;
-    }
-    setError(null);
-    try {
-      const [nextSkills, nextSessions] = await Promise.all([client.listSkills(), client.listSessions()]);
-      setSkills(nextSkills);
-      setSessions(nextSessions);
-    } catch (caught) {
-      setError(describeError(caught));
-    }
-  }, [client]);
+      const load = useCallback(async () => {
+        if (!client) {
+          setSkills(null);
+          setSessions(null);
+          setError(null);
+          return;
+        }
+        setError(null);
+        try {
+          const [nextSkills, nextSessions] = await Promise.all([client.listSkills(), client.listSessions()]);
+          setSkills(nextSkills);
+          setSessions(nextSessions);
+          setOffline(false);
+          void writeCachedSessions(nextSessions);
+        } catch (caught) {
+          if (isOffline(caught)) {
+            // No connection: show the conversations last seen on this device.
+            const cached = await readCachedSessions();
+            setOffline(true);
+            setSkills((current) => current ?? []);
+            setSessions(cached ?? []);
+          } else {
+            setError(describeError(caught));
+          }
+        }
+      }, [client]);
 
       useEffect(() => {
         void load();
@@ -157,8 +169,10 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
             <Text style={[typography.caption, styles.section, { color: palette.onSurfaceMuted }]}>POPULAR TOPICS</Text>
             {skills === null ? (
               <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>Loading…</Text>
-            ) : skills.length === 0 ? (
-              <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>This runtime lists no skills yet.</Text>
+                ) : skills.length === 0 ? (
+                  <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>
+                    {offline ? "Topics need a connection." : "This runtime lists no skills yet."}
+                  </Text>
             ) : (
               <View style={styles.grid}>
                 {skills.slice(0, 4).map((skill) => (
@@ -180,11 +194,15 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
               </View>
             )}
 
-            <Text style={[typography.caption, styles.section, { color: palette.onSurfaceMuted }]}>RECENT ACTIVITY</Text>
+                <Text style={[typography.caption, styles.section, { color: palette.onSurfaceMuted }]}>
+                  {offline ? "RECENT ACTIVITY · OFFLINE" : "RECENT ACTIVITY"}
+                </Text>
             {sessions === null ? (
               <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>Loading…</Text>
-            ) : sessions.length === 0 ? (
-              <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>No sessions on this runtime yet.</Text>
+                ) : sessions.length === 0 ? (
+                  <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>
+                    {offline ? "No saved conversations on this device yet." : "No sessions on this runtime yet."}
+                  </Text>
             ) : (
               sessions.slice(0, 8).map((session) => (
                 <Pressable

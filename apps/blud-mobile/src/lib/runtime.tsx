@@ -17,6 +17,7 @@ import {
 } from "react";
 
 import appConfig from "../../app.json";
+import { clearCache } from "./cache";
 import { baseUrlProblem, createClient, type RuntimeConfig } from "./client";
 import { clearSession, readSession, writeSession, type StoredSession } from "./session";
 
@@ -123,10 +124,11 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     setSession(next);
   }, []);
 
-  const signOut = useCallback(async () => {
-    setSession(null);
-    await clearSession();
-  }, []);
+      const signOut = useCallback(async () => {
+        setSession(null);
+        await clearSession();
+        await clearCache();
+      }, []);
 
   const client = useMemo(() => {
     if (!session) return null;

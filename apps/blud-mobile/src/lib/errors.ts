@@ -36,3 +36,14 @@ export function isAbort(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   return error.name === "AbortError" || /abort/i.test(error.message);
 }
+
+/**
+ * True when the request never reached the runtime: a BludError means the server
+ * answered (so the connection is there), anything else thrown by fetch means it
+ * did not (no network, DNS failure, the request's own timeout).
+ */
+export function isOffline(error: unknown): boolean {
+  if (error instanceof BludError) return false;
+  if (isAbort(error)) return false;
+  return true;
+}
