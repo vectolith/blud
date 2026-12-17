@@ -30,6 +30,7 @@ import { registerPersonalTools } from "@blud/core/tools/personal.js";
 import { registerMediaTools } from "@blud/core/tools/media.js";
 import { registerAppTools } from "@blud/core/tools/apps.js";
 import { registerDataTools } from "@blud/core/tools/data.js";
+import { registerCodeTools } from "@blud/core/tools/code.js";
 import { registerToolSearchTool } from "@blud/core/tools.js";
 import { Connections } from "./connections.js";
 import { Accounts } from "./accounts.js";
@@ -194,6 +195,7 @@ async function main(): Promise<void> {
   registerMediaTools(tools);
   registerAppTools(tools);
   registerDataTools(tools);
+  registerCodeTools(tools);
   registerToolSearchTool(tools);
 
   const scheduler = new Scheduler({

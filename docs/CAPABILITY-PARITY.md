@@ -113,7 +113,7 @@ chat rename/pin/archive/search/export/regenerate/edit+resend +
 timestamps; projects + custom instructions/persona + memory
 auto-injection + memory/todos/goals/people panels; deep-research
 mode with citations; full-screen voice mode; web push (VAPID) +
-heartbeat; CSV data analysis (`data_analyze`, 64 tools); polish
+heartbeat; CSV data analysis (`data_analyze`, 74 tools); polish
 (shortcuts, slash commands, follow-ups, usage meter, onboarding,
 offline queue, drag-drop/paste). Tool calls stay hidden by default;
 no model name in the UI. Tests 298 → 320, `npm run check` green.
@@ -163,3 +163,25 @@ Mobile server-chat with tools; public share links; import; local
 TF-IDF/embeddings for semantic memory; PDF export; email-send tool
 (to self / allowlisted recipients via Brevo); generic webhooks;
 per-session artifact index; editable artifacts.
+
+
+## Coding environment (full-stack developer)
+
+Code mode in the console: file explorer, multi-tab highlighted editor
+(find/replace, dirty state, Cmd+S), jailed streaming terminal with
+history/stop, dev-server start/stop/restart/logs with sandboxed
+preview proxy (signed preview cookie; no WebSocket/HMR proxying —
+full reload), workspace search, git clone/status/diff/commit/log and
+push behind explicit confirmation (per-request token, never stored),
+per-project env vars encrypted at rest and injected into
+terminal/dev-server only. Agent coding tools (`code` group):
+`repo_map`, `code_search`, `symbol_search`, `file_edit` (multi-file,
+diff-returning), `diagnostics`, `test_run`, `git_status/diff/commit/log`
+(no agent push). Workspace files are included in the encrypted
+snapshot (v2, size-capped, newest-first, restore-only-if-missing).
+Honest limits: Render free 512MB + sleep (dev servers die on sleep,
+no always-on), terminal network off unless `BLUD_EXEC_NETWORK=1`
+(npm install needs that opt-in), dev-server/git-clone share host
+network namespace, no CPU/memory ulimits beyond timeout/output caps,
+clone DNS-rebinding not checked, preview apps need relative asset
+paths.

@@ -69,7 +69,7 @@ The two are the same assistant in two shapes:
 
 ## What blud can do
 
-64 tools, loaded lazily by group so tool schemas don't eat the
+74 tools, loaded lazily by group so tool schemas don't eat the
 context budget (`tool_search` activates more mid-turn). The full
 ledger — including what blud *cannot* do and why — is
 [docs/CAPABILITY-PARITY.md](./docs/CAPABILITY-PARITY.md).
@@ -115,11 +115,20 @@ ledger — including what blud *cannot* do and why — is
 - **Documents & media** — create documents (md/html/txt/csv/json),
   spreadsheets, SVG charts, QR codes and images, with authenticated
   per-account file downloads.
-- **Full-stack apps** — `app_create` scaffolds a complete runnable
-  web app (frontend, zero-dependency Node API, SQLite persistence,
-  tests, Dockerfile + Render blueprint); blud iterates on it, runs
-  its smoke test, and delivers a zip (`app_files`) with free-deploy
-  instructions.
+- **Coding environment (Code mode)** — a full-stack developer
+  workspace in the console: file explorer, multi-tab editor with
+  syntax highlighting/find-replace, jailed terminal with streaming
+  output, dev-server management with a sandboxed live preview,
+  workspace search, git panel (clone/status/diff/commit/push with
+  confirmation), and per-project env vars (values never displayed).
+  As a developer, blud maps the repo (`repo_map`), searches code and
+  symbols, edits multiple files with reviewable diffs
+  (accept/reject in Code mode), runs diagnostics and tests, reads
+  the errors, and iterates until green. Workspace files ride the
+  encrypted snapshot backup, so code survives redeploys. For a
+  brand-new app, `app_create` can still scaffold a runnable starter
+  (frontend, zero-dependency Node API, SQLite, Dockerfile + Render
+  blueprint) to then develop in Code mode.
 - **Computer** — a workspace with files, shell (`exec`, jailed with
   bubblewrap where available, network off by default) and sandboxed
   code runs.

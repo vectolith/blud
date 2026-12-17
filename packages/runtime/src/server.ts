@@ -73,6 +73,7 @@ import {
   type SettingsRecord,
   type UploadRecord
 } from "./user-data.js";
+import { WorkspaceApi, WORKSPACE_ENV_TABLE } from "./workspace.js"; // workspace coding-environment wiring
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
@@ -381,6 +382,15 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   };
   const deviceFlows = new DeviceFlowStore();
   const channelAllowlist = deps.channelAllowlist ?? parseChannelAllowlist(config.env);
+
+  // ---- workspace coding environment (workspace.ts) ----
+  const workspaceApi = new WorkspaceApi({
+    store,
+    workspaceDirFor: (accountId) => agent.workspaceDirFor(accountId),
+    env: config.env,
+    apiKey: config.apiKey,
+    log: deps.log
+  });
 
   // Abuse/cost limits (env-tunable; see docs/DEVELOPMENT.md). Windows
   // persist in the runtime store (attached below), so a restart does
@@ -1552,6 +1562,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               PROJECTS_TABLE,
               SESSION_META_TABLE,
               PUSH_SUBSCRIPTIONS_TABLE,
+              WORKSPACE_ENV_TABLE,
               "todos",
               "goals",
               "tracking",
@@ -1722,7 +1733,17 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           // (the console's bootstrap, holds no secrets) and channel
           // webhooks, whose providers cannot present our credentials and
           // are authenticated by the adapter's own verify() instead.
-          const who = principal(req);
+          let who = principal(req);
+          // Preview iframes authenticate with the signed preview cookie
+          // (issued by POST /v1/workspace/preview-token); it is honored
+          // ONLY for the preview proxy path, nothing else.
+          if (
+            who.kind === "anonymous" &&
+            (path === "/v1/workspace/preview" || path.startsWith("/v1/workspace/preview/"))
+          ) {
+            const previewWho = workspaceApi.principalForPreviewCookie(req.headers.cookie);
+            if (previewWho) who = previewWho;
+          }
           const channelMatch = /^\/v1\/channels\/([a-z0-9-]+)$/.exec(path);
           const webhookMatch = /^\/v1\/webhooks\/([a-z0-9-]+)$/.exec(path);
           const webhookChannel = webhookMatch ? webhookMatch[1] : slackAlias ? "slack" : undefined;
@@ -1745,6 +1766,14 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             json(res, 403, { error: "operator api key required" });
             return;
           }
+
+      // ---- workspace coding environment: files/terminal/devserver/git/env ----
+      // Behind the principal gate above (anonymous already 401'd);
+      // workspace.ts scopes every route to the caller's workspace.
+      if ((path === "/v1/workspace" || path.startsWith("/v1/workspace/")) && who.kind !== "anonymous") {
+        await workspaceApi.handle(req, res, url, path, who);
+        return;
+      }
 
       /* ---- channels */
 
@@ -3482,6 +3511,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   runtimeServer.close = ((callback?: (error?: Error) => void) => {
     void (async () => {
       clearInterval(idempotencyTimer);
+      workspaceApi.shutdown(); // workspace wiring: stop dev servers
       await Promise.allSettled([webhookDedupe.close(), limiter.close(), idempotencyWriter.flush()]);
       originalClose(callback);
     })();

@@ -534,6 +534,184 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
  .msgAttach img{max-width:160px;max-height:160px}
 }
 
+
+/* ===== Code mode ===== */
+:root{--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--ed-fs:13.5px;--ed-lh:1.55}
+.modeToggle{display:flex;gap:2px;padding:3px;border-radius:999px;background:var(--inset);border:1px solid var(--hairline);flex:none}
+.modeToggle button{min-height:34px;padding:0 14px;border:0;border-radius:999px;background:transparent;color:var(--muted);font-weight:600;font-size:13.5px;display:inline-flex;align-items:center;gap:6px}
+.modeToggle button .ic{width:15px;height:15px}
+.modeToggle button[aria-pressed="true"]{background:var(--grad);color:#fff}
+#drawerMode{margin:2px 10px 8px}
+#drawerMode button{flex:1;justify-content:center;min-height:40px}
+body.codeMode #drawer{display:none}
+body.codeMode #scrim{display:none!important}
+@media(min-width:900px){body.codeMode #topbar{display:flex}}
+#codeView{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+#codeMobileTabs{display:none}
+#codeMain{flex:1;display:flex;min-height:0;min-width:0}
+#codeSide{width:264px;flex:none;display:flex;border-right:1px solid var(--hairline);background:color-mix(in srgb,var(--inset) 55%,transparent);min-height:0}
+#codeRail{display:flex;flex-direction:column;gap:2px;padding:8px 4px;border-right:1px solid var(--hairline)}
+#codeRail button{width:40px;height:40px;border:0;border-radius:12px;background:transparent;color:var(--muted);display:flex;align-items:center;justify-content:center}
+#codeRail button[aria-pressed="true"]{background:var(--raised);color:var(--accent);border:1px solid var(--border)}
+#codeRail .ic{width:18px;height:18px}
+.codeSidePanel{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+.codeSideHead{display:flex;align-items:center;gap:2px;padding:6px 6px 6px 12px;min-height:48px}
+.codeSideHead h3{margin:0;flex:1;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.codeToolBtn{width:40px;height:40px;border:0;border-radius:10px;background:transparent;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;flex:none}
+.codeToolBtn:hover{background:var(--hover);color:var(--on)}
+.codeToolBtn:disabled{opacity:.4}
+.codeToolBtn .ic{width:16px;height:16px}
+.codeScroll{flex:1;overflow:auto;min-height:0;padding:0 6px calc(8px + env(safe-area-inset-bottom))}
+.codeHint{color:var(--muted);font-size:13px;line-height:1.5;padding:12px 8px}
+.codeErr{color:var(--danger);font-size:13px;line-height:1.5;padding:12px 8px;white-space:pre-wrap;overflow-wrap:anywhere}
+/* file tree */
+.treeRow{display:flex;align-items:center;gap:5px;width:100%;min-height:34px;padding:4px 8px;border:0;border-radius:9px;background:transparent;color:var(--on);text-align:left;font-size:13.5px}
+.treeRow:hover{background:var(--hover)}
+.treeRow.sel{background:var(--raised);box-shadow:inset 0 0 0 1px var(--border)}
+.treeRow .chev{width:14px;height:14px;color:var(--muted);flex:none;transition:transform .15s}
+.treeRow.open .chev{transform:rotate(90deg)}
+.treeRow .chev.spacer{visibility:hidden}
+.treeRow .tic{width:15px;height:15px;color:var(--muted);flex:none}
+.treeRow.dir .tic{color:var(--accent)}
+.treeRow .tname{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.treeRow .tdot{width:7px;height:7px;border-radius:99px;background:var(--warn);flex:none}
+.treeKids{margin-left:13px;border-left:1px solid var(--hairline);padding-left:3px}
+#treePrompt{display:flex;flex-direction:column;gap:6px;padding:8px;margin:0 2px 6px;border:1px solid var(--border);border-radius:12px;background:var(--raised)}
+#treePrompt label{font-size:12px;color:var(--muted);font-weight:600}
+.codeInput{width:100%;min-height:40px;padding:8px 11px;border:1px solid var(--border);border-radius:10px;background:var(--inset);color:var(--on);font:inherit;font-size:14px}
+.codeInput.mono{font-family:var(--mono);font-size:13px}
+.codeBtnRow{display:flex;gap:6px;flex-wrap:wrap}
+.codeBtn{min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--border);background:var(--raised);color:var(--on);font-weight:600;font-size:13.5px;display:inline-flex;align-items:center;gap:6px}
+.codeBtn.primary{background:var(--grad);color:#fff;border-color:transparent}
+.codeBtn.danger{color:var(--danger)}
+.codeBtn:disabled{opacity:.5}
+.codeBtn .ic{width:15px;height:15px}
+.codeForm{display:flex;flex-direction:column;gap:8px;padding:4px 6px 12px}
+.codeForm .fieldLabel{margin:4px 0 0}
+/* search / git / env lists */
+.hitRow{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--on);padding:8px;border-radius:10px;min-height:40px}
+.hitRow:hover{background:var(--hover)}
+.hitPath{font-family:var(--mono);font-size:12px;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hitText{font-family:var(--mono);font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.gitRow{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;background:transparent;color:var(--on);padding:7px 8px;border-radius:10px;min-height:40px;font-size:13px}
+.gitRow:hover{background:var(--hover)}
+.gitBadge{font-family:var(--mono);font-size:11px;font-weight:700;min-width:22px;text-align:center;padding:2px 4px;border-radius:6px;background:var(--inset);border:1px solid var(--border);flex:none}
+.gitBadge.mod{color:var(--warn)}.gitBadge.add{color:var(--ok)}.gitBadge.del{color:var(--danger)}
+.gitPath{flex:1;min-width:0;font-family:var(--mono);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.envRow{display:flex;align-items:center;gap:8px;padding:4px 8px;min-height:44px}
+.envRow code{flex:1;min-width:0;font-family:var(--mono);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.diffView{font-family:var(--mono);font-size:12.5px;line-height:1.55;white-space:pre;overflow:auto;padding:10px;border:1px solid var(--hairline);border-radius:12px;background:var(--code-bg);color:#E6F0F8;margin:6px 2px}
+.diffView .dl-add{color:#7EE2A0}.diffView .dl-del{color:#FF9D97}.diffView .dl-hunk{color:#8ECBFF}.diffView .dl-meta{color:#9fb3c8}
+.logLine{font-family:var(--mono);font-size:12px;color:var(--muted);padding:5px 8px;border-bottom:1px solid var(--hairline);white-space:pre-wrap;overflow-wrap:anywhere}
+/* editor column */
+#codeCenter{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+#edTabs{display:flex;gap:2px;overflow-x:auto;padding:6px 8px 0;scrollbar-width:none}
+#edTabs::-webkit-scrollbar{display:none}
+.edTab{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 6px 0 12px;border:1px solid transparent;border-bottom:0;border-radius:11px 11px 0 0;background:transparent;color:var(--muted);font-size:13px;white-space:nowrap;flex:none}
+.edTab.active{background:var(--raised);border-color:var(--hairline);color:var(--on);font-weight:600}
+.edTab .dirtyDot{width:8px;height:8px;border-radius:99px;background:var(--warn);flex:none}
+.edTab .tabX{width:28px;height:28px;border:0;border-radius:8px;background:transparent;color:inherit;display:inline-flex;align-items:center;justify-content:center}
+.edTab .tabX:hover{background:var(--hover)}
+.edTab .tabX .ic{width:13px;height:13px}
+#edCrumbs{display:flex;align-items:center;gap:2px;padding:2px 12px;min-height:30px;font-size:12.5px;color:var(--muted);overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--hairline);background:var(--raised)}
+#edCrumbs::-webkit-scrollbar{display:none}
+#edCrumbs button{border:0;background:none;color:var(--muted);padding:4px 5px;border-radius:7px;font:inherit;white-space:nowrap;min-height:28px}
+#edCrumbs button:hover{background:var(--hover);color:var(--on)}
+#edCrumbs .sep{opacity:.5}
+#edCrumbs .spacer{flex:1}
+#findBar{display:flex;gap:6px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--hairline);background:var(--raised);flex-wrap:wrap}
+#findBar .codeInput{flex:1 1 130px;min-height:40px}
+#findCount{font-size:12.5px;color:var(--muted);min-width:52px;text-align:center}
+#edWrap{flex:1;display:flex;min-height:0;position:relative;background:var(--surface)}
+#edGutter{flex:none;width:52px;overflow:hidden;border-right:1px solid var(--hairline);background:color-mix(in srgb,var(--inset) 45%,transparent);position:relative}
+#edLines{position:absolute;top:0;right:0;left:0;padding:12px 10px 40px 0;text-align:right;font-family:var(--mono);font-size:var(--ed-fs);line-height:var(--ed-lh);color:var(--muted);white-space:pre;user-select:none}
+#edLines .cur{color:var(--accent);font-weight:700}
+#edScroll{flex:1;position:relative;min-width:0;overflow:hidden}
+#edHi{position:absolute;top:0;left:0;margin:0;padding:12px 16px 40px;font-family:var(--mono);font-size:var(--ed-fs);line-height:var(--ed-lh);white-space:pre;tab-size:2;pointer-events:none;min-width:100%}
+#edHi code{font:inherit}
+#edText{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:12px 16px 40px;border:0;resize:none;background:transparent;color:transparent;caret-color:var(--accent);font-family:var(--mono);font-size:var(--ed-fs);line-height:var(--ed-lh);white-space:pre;overflow:auto;tab-size:2;outline:none}
+#edText::selection{background:color-mix(in srgb,var(--accent) 32%,transparent)}
+.tok-kw{color:#C792EA}.tok-str{color:#9ECE8A}.tok-num{color:#F2B56B}.tok-com{color:#7D8FA3;font-style:italic}
+.tok-fn{color:#6EC3F7}.tok-typ{color:#4FD6BE}.tok-prop{color:#8ECBFF}.tok-tag{color:#F78C9C}.tok-attr{color:#F2B56B}.tok-var{color:#FF9D97}
+:root[data-theme="light"] .tok-kw{color:#7C3AED}:root[data-theme="light"] .tok-str{color:#2E7D32}
+:root[data-theme="light"] .tok-num{color:#B45309}:root[data-theme="light"] .tok-com{color:#7A8794}
+:root[data-theme="light"] .tok-fn{color:#0B6FD0}:root[data-theme="light"] .tok-typ{color:#0F766E}
+:root[data-theme="light"] .tok-prop{color:#0369A1}:root[data-theme="light"] .tok-tag{color:#C62828}
+:root[data-theme="light"] .tok-attr{color:#B45309}:root[data-theme="light"] .tok-var{color:#C62828}
+#edEmpty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--muted);text-align:center;padding:24px}
+#edEmpty .ic{width:40px;height:40px;opacity:.5}
+#edStatus{display:flex;align-items:center;gap:14px;padding:5px 12px calc(5px + env(safe-area-inset-bottom));border-top:1px solid var(--hairline);background:var(--raised);font-size:12px;color:var(--muted);min-height:32px;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
+#edStatus::-webkit-scrollbar{display:none}
+#edStatus .stPath{font-family:var(--mono);color:var(--on)}
+#edStatus .stDirty{color:var(--warn);font-weight:700}
+#edStatus .stSaved{color:var(--ok)}
+/* bottom panel: terminal / preview */
+#codeBottom{flex:none;height:38%;min-height:190px;display:flex;flex-direction:column;border-top:1px solid var(--hairline);background:color-mix(in srgb,var(--inset) 40%,transparent)}
+#codeBottom.max{height:auto;flex:1}
+#codeCenter.bottomMax #edWrap,#codeCenter.bottomMax #edTabs,#codeCenter.bottomMax #edCrumbs,#codeCenter.bottomMax #findBar{display:none}
+#bottomTabs{display:flex;align-items:center;gap:2px;padding:4px 8px;border-bottom:1px solid var(--hairline)}
+#bottomTabs button[data-btab]{min-height:40px;padding:0 13px;border:0;border-radius:10px;background:transparent;color:var(--muted);font-weight:600;font-size:13px;display:inline-flex;align-items:center;gap:6px}
+#bottomTabs button[data-btab][aria-pressed="true"]{background:var(--raised);color:var(--on);border:1px solid var(--border)}
+#bottomTabs .spacer{flex:1}
+#termPane,#previewPane{flex:1;display:flex;flex-direction:column;min-height:0}
+#termOut{flex:1;overflow:auto;padding:10px 14px;font-family:var(--mono);font-size:12.5px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--code-bg);color:#E6F0F8}
+#termOut .tErr{color:#FF9D97}#termOut .tCmd{color:#8ECBFF;font-weight:700}#termOut .tMeta{color:#9fb3c8}
+#termBar{display:flex;align-items:center;gap:6px;padding:7px 10px calc(7px + env(safe-area-inset-bottom));border-top:1px solid var(--hairline)}
+#termCwd{font-family:var(--mono);font-size:12.5px;color:var(--accent);white-space:nowrap;max-width:38%;overflow:hidden;text-overflow:ellipsis}
+#termInput{flex:1;min-width:0;min-height:44px;padding:9px 12px;border:1px solid var(--border);border-radius:11px;background:var(--raised);color:var(--on);font-family:var(--mono);font-size:16px}
+#scriptRow{display:flex;gap:6px;flex-wrap:wrap;padding:7px 10px 0}
+#scriptRow:empty{display:none}
+.scriptBtn{min-height:40px;padding:0 13px;border-radius:999px;border:1px solid var(--border);background:var(--raised);color:var(--on);font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:6px}
+.scriptBtn .ic{width:14px;height:14px;color:var(--accent)}
+#previewBar{display:flex;align-items:center;gap:6px;padding:7px 10px;border-bottom:1px solid var(--hairline)}
+#previewPath{flex:1;min-width:0}
+#previewFrame{flex:1;width:100%;border:0;background:#fff;min-height:0}
+.devRow{display:flex;align-items:center;gap:8px;padding:8px 10px;flex-wrap:wrap}
+.devDot{width:9px;height:9px;border-radius:99px;background:var(--muted);flex:none}
+.devDot.on{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 22%,transparent)}
+#devLogs{max-height:180px}
+/* diff review overlay */
+#diffWrap{position:fixed;inset:0;z-index:96;background:rgba(0,0,0,.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:14px}
+#diffCard{background:var(--surface);border:1px solid var(--hairline);border-radius:20px;box-shadow:var(--shadow);width:100%;max-width:920px;max-height:92dvh;display:flex;flex-direction:column;animation:rise .25s var(--ease)}
+#diffHead{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--hairline)}
+#diffHead h2{margin:0;font-size:15px;flex:1;min-width:0;font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#diffBody{flex:1;overflow:auto;min-height:0;padding:10px 12px}
+#diffFoot{display:flex;gap:8px;padding:12px 14px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--hairline)}
+#diffFoot .codeBtn{flex:1;justify-content:center;min-height:48px}
+.diffTable{border-collapse:collapse;width:100%;font-family:var(--mono);font-size:12.5px;line-height:1.55}
+.diffTable td{padding:1px 8px;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere;width:50%}
+.diffTable td.ln{width:1%;white-space:nowrap;text-align:right;color:var(--muted);user-select:none}
+.diffTable tr.add td{background:color-mix(in srgb,var(--ok) 14%,transparent)}
+.diffTable tr.del td{background:color-mix(in srgb,var(--danger) 14%,transparent)}
+.diffInline{font-family:var(--mono);font-size:12.5px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.diffInline .dl{display:block;padding:1px 8px;border-radius:4px}
+.diffInline .dl.add{background:color-mix(in srgb,var(--ok) 15%,transparent)}
+.diffInline .dl.del{background:color-mix(in srgb,var(--danger) 15%,transparent)}
+.diffInline .dl .sign{user-select:none;opacity:.65;margin-right:6px}
+/* mobile: pane tabs */
+@media(max-width:899px){
+ :root{--ed-fs:16px}
+ #codeMobileTabs{display:flex;gap:2px;padding:6px 8px;border-bottom:1px solid var(--hairline);overflow-x:auto;scrollbar-width:none}
+ #codeMobileTabs::-webkit-scrollbar{display:none}
+ #codeMobileTabs button{flex:1;min-height:44px;padding:0 10px;border:0;border-radius:11px;background:transparent;color:var(--muted);font-weight:600;font-size:13px;white-space:nowrap}
+ #codeMobileTabs button[aria-pressed="true"]{background:var(--grad);color:#fff}
+ #codeSide{width:100%;border-right:0}
+ #codeView[data-pane="files"] #codeCenter,#codeView[data-pane="git"] #codeCenter{display:none}
+ #codeView[data-pane="editor"] #codeSide,#codeView[data-pane="terminal"] #codeSide,#codeView[data-pane="preview"] #codeSide{display:none}
+ #codeView[data-pane="editor"] #codeBottom{display:none}
+ #codeView[data-pane="terminal"] #edTabs,#codeView[data-pane="terminal"] #edCrumbs,#codeView[data-pane="terminal"] #findBar,#codeView[data-pane="terminal"] #edWrap,#codeView[data-pane="terminal"] #edStatus,
+ #codeView[data-pane="preview"] #edTabs,#codeView[data-pane="preview"] #edCrumbs,#codeView[data-pane="preview"] #findBar,#codeView[data-pane="preview"] #edWrap,#codeView[data-pane="preview"] #edStatus{display:none}
+ #codeView[data-pane="terminal"] #codeBottom,#codeView[data-pane="preview"] #codeBottom{height:auto;flex:1;border-top:0}
+ #codeView[data-pane="terminal"] #previewPane,#codeView[data-pane="preview"] #termPane{display:none}
+ #codeView[data-pane="terminal"] #bottomTabs,#codeView[data-pane="preview"] #bottomTabs{display:none}
+ .treeRow{min-height:44px}
+ .modeToggle button{min-height:40px;padding:0 11px}
+ body.codeMode #searchBtn,body.codeMode #artifactsBtn,body.codeMode #newChatTop{display:none}
+}
+@media(max-width:560px){
+ #brand .brandName{display:none}
+ #artifactsBtn{display:none}
+}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -650,6 +828,7 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
     <button id="menuBtn" class="iconbtn" type="button" aria-label="Conversations" title="Conversations"><svg class="ic"><use href="#i-menu"/></svg></button>
     <button id="settingsBack" class="iconbtn" type="button" hidden aria-label="Back" title="Back"><svg class="ic"><use href="#i-back"/></svg></button>
     <div id="brand"><img src="/mascot-blob.png" alt=""><span class="brandName">blud</span><span id="statusDot" class="statusDot" title="Checking connection" aria-label="Connection status"></span></div>
+    <div class="modeToggle" role="group" aria-label="Mode"><button type="button" data-mode-btn="chat" aria-pressed="true">Chat</button><button type="button" data-mode-btn="code" aria-pressed="false"><svg class="ic"><use href="#i-code"/></svg>Code</button></div>
     <button id="searchBtn" class="iconbtn" type="button" aria-label="Search chats" title="Search chats (⌘K)"><svg class="ic"><use href="#i-search"/></svg></button>
     <button id="artifactsBtn" class="iconbtn" type="button" aria-label="Artifacts" title="Artifacts"><svg class="ic"><use href="#i-layers"/></svg></button>
     <button id="newChatTop" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-compose"/></svg></button>
@@ -658,6 +837,7 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
   <div id="body">
     <aside id="drawer" aria-label="Sidebar">
       <div id="drawerHead"><span>blud</span><div class="headActions"><button id="drawerNew" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-compose"/></svg></button><button id="drawerClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic"><use href="#i-close"/></svg></button></div></div>
+      <div class="modeToggle" id="drawerMode" role="group" aria-label="Mode"><button type="button" data-mode-btn="chat" aria-pressed="true">Chat</button><button type="button" data-mode-btn="code" aria-pressed="false"><svg class="ic"><use href="#i-code"/></svg>Code</button></div>
           <div class="drawerSearch"><svg class="ic"><use href="#i-search"/></svg><input id="chatSearch" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off"></div>
           <button id="drawerNewChat" class="newChatBtn" type="button"><svg class="ic"><use href="#i-compose"/></svg><span>New chat</span></button>
           <div id="drawerBody">
@@ -722,6 +902,159 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
         </div>
       </form>
       <p id="composerHint">blud can make mistakes — check important info.</p>
+      </div>
+    </div>
+
+    <div id="codeView" data-pane="files" hidden aria-label="Code workspace">
+      <nav id="codeMobileTabs" aria-label="Code panes">
+        <button type="button" data-pane-btn="files" aria-pressed="true">Files</button>
+        <button type="button" data-pane-btn="editor" aria-pressed="false">Editor</button>
+        <button type="button" data-pane-btn="terminal" aria-pressed="false">Terminal</button>
+        <button type="button" data-pane-btn="preview" aria-pressed="false">Preview</button>
+        <button type="button" data-pane-btn="git" aria-pressed="false">Git</button>
+      </nav>
+      <div id="codeMain">
+        <aside id="codeSide" aria-label="Workspace panels">
+          <nav id="codeRail" aria-label="Panel">
+            <button type="button" data-side="files" aria-pressed="true" aria-label="Files" title="Files"><svg class="ic"><use href="#i-folder"/></svg></button>
+            <button type="button" data-side="search" aria-pressed="false" aria-label="Search workspace" title="Search workspace"><svg class="ic"><use href="#i-search"/></svg></button>
+            <button type="button" data-side="git" aria-pressed="false" aria-label="Git" title="Git"><svg class="ic"><use href="#i-github"/></svg></button>
+            <button type="button" data-side="env" aria-pressed="false" aria-label="Environment variables" title="Environment variables"><svg class="ic"><use href="#i-keyboard"/></svg></button>
+          </nav>
+          <section class="codeSidePanel" id="side-files" aria-label="File explorer">
+            <div class="codeSideHead"><h3>Files</h3>
+              <button id="treeNewFile" class="codeToolBtn" type="button" aria-label="New file" title="New file"><svg class="ic"><use href="#i-file"/></svg></button>
+              <button id="treeNewDir" class="codeToolBtn" type="button" aria-label="New folder" title="New folder"><svg class="ic"><use href="#i-folder"/></svg></button>
+              <button id="treeRename" class="codeToolBtn" type="button" aria-label="Rename selected" title="Rename selected"><svg class="ic"><use href="#i-pencil"/></svg></button>
+              <button id="treeDelete" class="codeToolBtn" type="button" aria-label="Delete selected" title="Delete selected"><svg class="ic"><use href="#i-trash"/></svg></button>
+              <button id="treeRefresh" class="codeToolBtn" type="button" aria-label="Refresh files" title="Refresh"><svg class="ic"><use href="#i-refresh"/></svg></button>
+            </div>
+            <form id="treePrompt" hidden>
+              <label id="treePromptLabel" for="treePromptInput">Name</label>
+              <input id="treePromptInput" class="codeInput mono" type="text" autocomplete="off" autocapitalize="none" spellcheck="false">
+              <div class="codeBtnRow">
+                <button id="treePromptOk" type="submit" class="codeBtn primary">Create</button>
+                <button id="treePromptCancel" type="button" class="codeBtn">Cancel</button>
+              </div>
+            </form>
+            <div id="treeBody" class="codeScroll" role="tree" aria-label="Workspace files"></div>
+          </section>
+          <section class="codeSidePanel" id="side-search" hidden aria-label="Workspace search">
+            <div class="codeSideHead"><h3>Search</h3></div>
+            <form id="wsSearchForm" class="codeForm">
+              <input id="wsSearchInput" class="codeInput" type="search" placeholder="Search in workspace…" aria-label="Search in workspace" autocomplete="off" autocapitalize="none">
+              <button type="submit" class="codeBtn primary"><svg class="ic"><use href="#i-search"/></svg>Search</button>
+            </form>
+            <div id="wsSearchResults" class="codeScroll"></div>
+          </section>
+          <section class="codeSidePanel" id="side-git" hidden aria-label="Git">
+            <div class="codeSideHead"><h3>Git</h3>
+              <button id="gitRefresh" class="codeToolBtn" type="button" aria-label="Refresh git status" title="Refresh status"><svg class="ic"><use href="#i-refresh"/></svg></button>
+            </div>
+            <div class="codeScroll" id="gitScroll">
+              <div id="gitStatus"></div>
+              <div id="gitDiff"></div>
+              <form id="gitCommitForm" class="codeForm">
+                <label class="fieldLabel" for="gitMessage">Commit message</label>
+                <input id="gitMessage" class="codeInput" type="text" placeholder="Describe the change" autocomplete="off">
+                <div class="codeBtnRow">
+                  <button id="gitCommit" type="submit" class="codeBtn primary">Commit</button>
+                  <button id="gitPush" type="button" class="codeBtn">Push…</button>
+                  <button id="gitLogBtn" type="button" class="codeBtn">Log</button>
+                </div>
+              </form>
+              <div id="gitLog"></div>
+              <form id="gitCloneForm" class="codeForm">
+                <label class="fieldLabel" for="gitCloneUrl">Clone a repository</label>
+                <input id="gitCloneUrl" class="codeInput mono" type="url" placeholder="https://github.com/owner/repo.git" autocomplete="off" autocapitalize="none">
+                <input id="gitCloneDir" class="codeInput mono" type="text" placeholder="Folder (optional)" autocomplete="off" autocapitalize="none" aria-label="Clone into folder (optional)">
+                <button id="gitClone" type="submit" class="codeBtn">Clone</button>
+              </form>
+            </div>
+          </section>
+          <section class="codeSidePanel" id="side-env" hidden aria-label="Environment variables">
+            <div class="codeSideHead"><h3>Env vars</h3>
+              <button id="envRefresh" class="codeToolBtn" type="button" aria-label="Refresh env vars" title="Refresh"><svg class="ic"><use href="#i-refresh"/></svg></button>
+            </div>
+            <div class="codeScroll">
+              <p class="codeHint">Values are write-only — only names are shown.</p>
+              <div id="envList"></div>
+              <form id="envForm" class="codeForm">
+                <label class="fieldLabel" for="envName">Name</label>
+                <input id="envName" class="codeInput mono" type="text" placeholder="API_KEY" autocomplete="off" autocapitalize="characters" spellcheck="false">
+                <label class="fieldLabel" for="envValue">Value</label>
+                <input id="envValue" class="codeInput mono" type="password" placeholder="Secret value" autocomplete="off">
+                <button type="submit" class="codeBtn primary">Set variable</button>
+              </form>
+            </div>
+          </section>
+        </aside>
+        <section id="codeCenter" aria-label="Editor">
+          <div id="edTabs" role="tablist" aria-label="Open files"></div>
+          <div id="edCrumbs" aria-label="File path"></div>
+          <div id="findBar" hidden>
+            <input id="findInput" class="codeInput mono" type="search" placeholder="Find" aria-label="Find" autocomplete="off" autocapitalize="none">
+            <span id="findCount" aria-live="polite"></span>
+            <button id="findPrev" class="codeToolBtn" type="button" aria-label="Previous match" title="Previous match"><svg class="ic"><use href="#i-back"/></svg></button>
+            <button id="findNext" class="codeToolBtn" type="button" aria-label="Next match" title="Next match"><svg class="ic"><use href="#i-chevD"/></svg></button>
+            <input id="replaceInput" class="codeInput mono" type="text" placeholder="Replace" aria-label="Replace with" autocomplete="off" autocapitalize="none">
+            <button id="replaceOne" class="codeBtn" type="button">Replace</button>
+            <button id="replaceAll" class="codeBtn" type="button">All</button>
+            <button id="findClose" class="codeToolBtn" type="button" aria-label="Close find" title="Close find"><svg class="ic"><use href="#i-close"/></svg></button>
+          </div>
+          <div id="edWrap">
+            <div id="edGutter" hidden><div id="edLines"></div></div>
+            <div id="edScroll" hidden>
+              <pre id="edHi" aria-hidden="true"><code id="edHiCode"></code></pre>
+              <textarea id="edText" aria-label="File editor" spellcheck="false" autocomplete="off" autocapitalize="none" wrap="off"></textarea>
+            </div>
+            <div id="edEmpty">
+              <svg class="ic"><use href="#i-code"/></svg>
+              <div>Open a file to start editing.</div>
+              <div>Ask blud in Chat to build something, then review it here.</div>
+            </div>
+          </div>
+          <div id="edStatus" aria-live="polite"></div>
+          <div id="codeBottom">
+            <div id="bottomTabs">
+              <button type="button" data-btab="terminal" aria-pressed="true">Terminal</button>
+              <button type="button" data-btab="preview" aria-pressed="false">Preview</button>
+              <span class="spacer"></span>
+              <button id="bottomMax" class="codeToolBtn" type="button" aria-label="Expand panel" title="Expand panel"><svg class="ic"><use href="#i-expand"/></svg></button>
+              <button id="bottomHide" class="codeToolBtn" type="button" aria-label="Hide panel" title="Hide panel"><svg class="ic"><use href="#i-close"/></svg></button>
+            </div>
+            <div id="termPane">
+              <div id="scriptRow" aria-label="Run scripts"></div>
+              <div id="termOut" role="log" aria-label="Terminal output"></div>
+              <form id="termBar">
+                <span id="termCwd" title="Working directory">~/</span>
+                <input id="termInput" type="text" placeholder="Run a command…" aria-label="Terminal command" autocomplete="off" autocapitalize="none" spellcheck="false">
+                <button id="termStop" class="codeBtn danger" type="button" hidden><svg class="ic"><use href="#i-stop"/></svg>Stop</button>
+                <button id="termClear" class="codeToolBtn" type="button" aria-label="Clear terminal" title="Clear"><svg class="ic"><use href="#i-trash"/></svg></button>
+                <button id="termRun" class="codeBtn primary" type="submit">Run</button>
+              </form>
+            </div>
+            <div id="previewPane" hidden>
+              <div class="devRow">
+                <span id="devDot" class="devDot" aria-hidden="true"></span>
+                <span id="devState">Dev server: unknown</span>
+                <input id="devCommand" class="codeInput mono" style="flex:1 1 150px" type="text" placeholder="npm run dev" aria-label="Dev server command" autocomplete="off" autocapitalize="none">
+                <input id="devPort" class="codeInput mono" style="flex:0 1 84px" type="number" min="1" max="65535" placeholder="Port" aria-label="Dev server port">
+                <button id="devStart" class="codeBtn primary" type="button">Start</button>
+                <button id="devRestart" class="codeBtn" type="button">Restart</button>
+                <button id="devStop" class="codeBtn" type="button">Stop</button>
+                <button id="devStatus" class="codeBtn" type="button">Status</button>
+              </div>
+              <div id="previewBar">
+                <input id="previewPath" class="codeInput mono" type="text" placeholder="/ (preview path)" aria-label="Preview path" autocomplete="off" autocapitalize="none">
+                <button id="previewReload" class="codeToolBtn" type="button" aria-label="Reload preview" title="Reload preview"><svg class="ic"><use href="#i-refresh"/></svg></button>
+                <button id="previewOpen" class="codeToolBtn" type="button" aria-label="Open preview in new tab" title="Open in new tab"><svg class="ic"><use href="#i-expand"/></svg></button>
+              </div>
+              <iframe id="previewFrame" title="App preview" sandbox="allow-scripts allow-forms allow-modals allow-popups"></iframe>
+              <div id="devLogs" class="codeScroll" aria-label="Dev server logs"></div>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
 
@@ -849,6 +1182,7 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
     </div>
     <button id="artCopy" class="iconbtn" type="button" hidden aria-label="Copy" title="Copy"><svg class="ic"><use href="#i-copy"/></svg></button>
     <button id="artDownload" class="iconbtn" type="button" hidden aria-label="Download" title="Download"><svg class="ic"><use href="#i-download"/></svg></button>
+    <button id="artCode" class="iconbtn" type="button" hidden aria-label="Open in Code" title="Open in Code"><svg class="ic"><use href="#i-code"/></svg></button>
     <button id="artFull" class="iconbtn" type="button" aria-label="Fullscreen" title="Fullscreen"><svg class="ic"><use href="#i-expand"/></svg></button>
     <button id="artClose" class="iconbtn" type="button" aria-label="Close artifacts" title="Close"><svg class="ic"><use href="#i-close"/></svg></button>
   </div>
@@ -895,6 +1229,23 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
   </div>
 </div>
 
+<div id="diffWrap" hidden role="dialog" aria-modal="true" aria-labelledby="diffTitle">
+  <div id="diffCard">
+    <div id="diffHead">
+      <h2 id="diffTitle">Review change</h2>
+      <div class="modeToggle" id="diffViewToggle" role="group" aria-label="Diff layout">
+        <button type="button" data-diffview="inline" aria-pressed="true">Inline</button>
+        <button type="button" data-diffview="split" aria-pressed="false">Side by side</button>
+      </div>
+      <button id="diffClose" class="iconbtn" type="button" aria-label="Close diff" title="Close"><svg class="ic"><use href="#i-close"/></svg></button>
+    </div>
+    <div id="diffBody"></div>
+    <div id="diffFoot">
+      <button id="diffReject" type="button" class="codeBtn danger">Reject</button>
+      <button id="diffAccept" type="button" class="codeBtn primary">Accept change</button>
+    </div>
+  </div>
+</div>
 <input id="fileInput" type="file" multiple hidden aria-hidden="true" tabindex="-1">
 <div id="toasts" aria-live="polite"></div>
 <div id="confirmWrap" hidden role="alertdialog" aria-modal="true" aria-labelledby="confirmText">
@@ -1048,7 +1399,7 @@ function show(screen) {
 }
 function setView(next) {
   settingsOpen = next === "settings";
-  $("view").hidden = settingsOpen;
+  $("view").hidden = settingsOpen || document.body.classList.contains("codeMode");
   $("view-settings").hidden = !settingsOpen;
   $("newChatTop").hidden = settingsOpen;
   $("settingsBtn").hidden = settingsOpen;
@@ -1780,6 +2131,7 @@ function renderRich(el, text) {
       const codeText = buf.join("\n");
       cp.onclick = () => copyText(codeText, cp);
       head.append(lab, cp);
+      if (window.bludCodeHooks) window.bludCodeHooks.decorateCodeBlock(head, lang, codeText);
       const pre = document.createElement("pre"); pre.textContent = codeText;
       wrap.append(head, pre); el.appendChild(wrap);
       continue;
@@ -2954,6 +3306,7 @@ async function showArtifactList() {
   $("artBack").hidden = true;
   $("artCopy").hidden = true;
   $("artDownload").hidden = true;
+  $("artCode").hidden = true;
   $("artNote").hidden = true;
   const body = $("artifactBody");
   body.replaceChildren(el("div", "dim", "Loading…"));
@@ -3025,6 +3378,7 @@ async function openArtifact(item) {
   currentArtifact.content = content;
   currentArtifact.mime = mime;
   $("artCopy").hidden = !content;
+  $("artCode").hidden = !(content && item.path);
   renderArtifactContent(body, { ...currentArtifact, content, mime });
 }
 function renderArtifactContent(body, art) {
@@ -3915,5 +4269,1489 @@ window.addEventListener("offline", syncOnline);
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
     renderDrawerConnections();
     syncDrawerA11y();
+
+/* =====================================================================
+   Code mode: workspace file explorer, editor, terminal, preview, git,
+   search, env vars, and agent-diff review. Talks to /v1/workspace/*
+   with the same bearer auth as the rest of the console (api()).
+   Responses are parsed tolerantly ({ok,...} wrappers or raw payloads)
+   while the workspace backend lands. All rendering is DOM nodes +
+   textContent; the preview iframe is sandboxed without same-origin.
+   Public API: window.bludOpenFile(path, line),
+   window.bludShowDiff({path, before, after, onAccept, onReject}),
+   window.bludSetMode("chat"|"code"), and CustomEvents
+   "blud:open-file" / "blud:show-diff" / "blud:open-code".
+   ===================================================================== */
+(function () {
+  "use strict";
+  const WS = "/v1/workspace";
+  let codeStarted = false;
+
+  /* ---------- tolerant response parsing ---------- */
+  function unwrap(body) {
+    if (body && typeof body === "object" && !Array.isArray(body) && "ok" in body) {
+      if (body.data !== undefined) return body.data;
+      if (body.result !== undefined) return body.result;
+    }
+    return body;
+  }
+  function errText(body, status) {
+    const b = unwrap(body);
+    if (b && typeof b === "object") {
+      const m = b.error || b.message || b.detail;
+      if (typeof m === "string" && m) return m;
+      if (m && typeof m.message === "string") return m.message;
+    }
+    if (status === 404) return "Workspace isn't available yet.";
+    return "Request failed" + (status ? " (" + status + ")" : "") + ".";
+  }
+  async function wsJson(path, opts) {
+    const res = await apiJson(path, opts);
+    return { ok: res.ok, status: res.status, body: unwrap(res.body), raw: res.body };
+  }
+  function pickArray(body, keys) {
+    const b = unwrap(body);
+    if (Array.isArray(b)) return b;
+    if (b && typeof b === "object") {
+      for (const k of keys) if (Array.isArray(b[k])) return b[k];
+    }
+    return null;
+  }
+  function pickText(body, keys) {
+    const b = unwrap(body);
+    if (typeof b === "string") return b;
+    if (b && typeof b === "object") {
+      for (const k of keys) if (typeof b[k] === "string") return b[k];
+    }
+    return null;
+  }
+  function normPath(p) {
+    return String(p || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\//, "").replace(/\/+$/, "");
+  }
+  function parentPath(p) { const i = normPath(p).lastIndexOf("/"); return i < 0 ? "" : normPath(p).slice(0, i); }
+  function joinPath(dir, name) { return dir ? dir + "/" + name : name; }
+  function validRelPath(p) {
+    const s = normPath(p);
+    return !!s && !s.split("/").some((seg) => seg === ".." || seg === "");
+  }
+
+  /* ---------- mode toggle / panes ---------- */
+  function isCodeMode() { return document.body.classList.contains("codeMode"); }
+  function setMode(next) {
+    const code = next === "code";
+    document.body.classList.toggle("codeMode", code);
+    for (const b of document.querySelectorAll("[data-mode-btn]")) {
+      b.setAttribute("aria-pressed", String(b.dataset.modeBtn === next));
+    }
+    $("codeView").hidden = !code;
+    if (!settingsOpen) $("view").hidden = code;
+    try { localStorage.setItem("blud.mode", next); } catch {}
+    if (code) startCode();
+  }
+  window.bludSetMode = setMode;
+  for (const b of document.querySelectorAll("[data-mode-btn]")) {
+    b.onclick = () => { setMode(b.dataset.modeBtn); closeDrawer(); };
+  }
+  // Picking a chat from the drawer returns to Chat mode.
+  $("drawer").addEventListener("click", (e) => {
+    if (e.target.closest(".sopen, #drawerNewChat, #drawerNew, #newProjectBtn")) setMode("chat");
+  });
+  function setPane(pane) {
+    $("codeView").dataset.pane = pane;
+    for (const b of document.querySelectorAll("[data-pane-btn]")) {
+      b.setAttribute("aria-pressed", String(b.dataset.paneBtn === pane));
+    }
+    if (pane === "git") setSide("git");
+    if (pane === "files" && $("side-git").hidden === false) setSide("files");
+    if (pane === "terminal") setBottomTab("terminal");
+    if (pane === "preview") { setBottomTab("preview"); loadPreview(false); }
+    if (pane === "editor") syncEditorScroll();
+  }
+  for (const b of document.querySelectorAll("[data-pane-btn]")) {
+    b.onclick = () => setPane(b.dataset.paneBtn);
+  }
+  function setSide(name) {
+    for (const b of document.querySelectorAll("[data-side]")) {
+      b.setAttribute("aria-pressed", String(b.dataset.side === name));
+    }
+    for (const n of ["files", "search", "git", "env"]) $("side-" + n).hidden = n !== name;
+    if (name === "git") loadGitStatus();
+    if (name === "env") loadEnv();
+    if (name === "search") setTimeout(() => $("wsSearchInput").focus(), 30);
+  }
+  for (const b of document.querySelectorAll("[data-side]")) {
+    b.onclick = () => setSide(b.dataset.side);
+  }
+  function setBottomTab(name) {
+    for (const b of document.querySelectorAll("[data-btab]")) {
+      b.setAttribute("aria-pressed", String(b.dataset.btab === name));
+    }
+    $("termPane").hidden = name !== "terminal";
+    $("previewPane").hidden = name !== "preview";
+    $("codeBottom").hidden = false;
+  }
+  for (const b of document.querySelectorAll("[data-btab]")) {
+    b.onclick = () => { setBottomTab(b.dataset.btab); if (b.dataset.btab === "preview") loadPreview(false); };
+  }
+  $("bottomHide").onclick = () => { $("codeBottom").hidden = true; };
+  $("bottomMax").onclick = () => {
+    const max = $("codeBottom").classList.toggle("max");
+    $("codeCenter").classList.toggle("bottomMax", max);
+    $("bottomMax").setAttribute("aria-label", max ? "Restore panel" : "Expand panel");
+  };
+  function startCode() {
+    renderEditor();
+    if (!token) return; // signed out: load once the user enters Code after sign-in
+    if (!treeLoaded) loadTree("");
+    if (!codeStarted) { codeStarted = true; devAction("status", true); }
+  }
+
+  /* ---------- file explorer ---------- */
+  const treeCache = new Map(); // dir path -> entries[]
+  const treeExpanded = new Set();
+  let treeSelected = ""; // path of selected file/dir, "" = root
+  let treeSelectedIsDir = true;
+  let treeLoaded = false;
+
+  function normEntry(raw, dir) {
+    if (!raw || typeof raw !== "object") return null;
+    const name = String(raw.name || baseName(raw.path || ""));
+    if (!name) return null;
+    const path = normPath(raw.path || joinPath(dir, name));
+    const type = String(raw.type || raw.kind || "").toLowerCase();
+    const isDir = raw.isDirectory === true || raw.isDir === true || raw.directory === true ||
+      type === "dir" || type === "directory" || type === "folder";
+    return { name, path, isDir, size: raw.size };
+  }
+  async function fetchTree(dir) {
+    const res = await wsJson(WS + "/tree?path=" + encodeURIComponent(dir));
+    if (!res.ok) throw new Error(errText(res.raw, res.status));
+    const list = pickArray(res.body, ["entries", "files", "tree", "children", "items"]) || [];
+    const entries = list.map((e) => normEntry(e, dir)).filter(Boolean);
+    entries.sort((a, b) => (b.isDir - a.isDir) || a.name.localeCompare(b.name));
+    treeCache.set(dir, entries);
+    return entries;
+  }
+  async function loadTree(dir) {
+    const body = $("treeBody");
+    if (!treeLoaded) body.replaceChildren(el("div", "codeHint", "Loading workspace…"));
+    try {
+      await fetchTree(dir);
+      treeLoaded = true;
+      renderTree();
+    } catch (err) {
+      treeLoaded = false;
+      body.replaceChildren(el("div", "codeErr", String(err.message || err)));
+      const retry = el("button", "codeBtn", "Retry");
+      retry.type = "button";
+      retry.onclick = () => loadTree("");
+      body.appendChild(retry);
+    }
+  }
+  function renderTree() {
+    const body = $("treeBody");
+    body.replaceChildren();
+    const root = treeCache.get("") || [];
+    if (!root.length) {
+      body.appendChild(el("div", "codeHint",
+        "This workspace is empty. Create a file, clone a repo from the Git panel, or ask blud in Chat to build something."));
+    }
+    body.appendChild(treeLevel("", 0));
+    syncTreeTools();
+  }
+  function treeLevel(dir, depth) {
+    const wrap = el("div", depth ? "treeKids" : "");
+    for (const entry of treeCache.get(dir) || []) {
+      const row = el("button", "treeRow" + (entry.isDir ? " dir" : "") +
+        (treeExpanded.has(entry.path) ? " open" : "") +
+        (treeSelected === entry.path ? " sel" : ""));
+      row.type = "button";
+      row.setAttribute("role", "treeitem");
+      row.title = entry.path;
+      const chev = iconEl("chevD");
+      chev.firstChild.classList.add("chev");
+      if (!entry.isDir) chev.firstChild.classList.add("spacer");
+      const tic = iconEl(entry.isDir ? "folder" : "file");
+      tic.firstChild.classList.add("tic");
+      row.append(chev, tic, el("span", "tname", entry.name));
+      if (openFiles.has(entry.path) && openFiles.get(entry.path).dirty) {
+        row.appendChild(el("span", "tdot"));
+      }
+      row.onclick = () => onTreeClick(entry);
+      row.ondblclick = () => { if (!entry.isDir) openFile(entry.path); };
+      wrap.appendChild(row);
+      if (entry.isDir && treeExpanded.has(entry.path)) {
+        if (treeCache.has(entry.path)) wrap.appendChild(treeLevel(entry.path, depth + 1));
+        else wrap.appendChild(el("div", "codeHint", "Loading…"));
+      }
+    }
+    return wrap;
+  }
+  async function onTreeClick(entry) {
+    treeSelected = entry.path;
+    treeSelectedIsDir = entry.isDir;
+    if (entry.isDir) {
+      if (treeExpanded.has(entry.path)) treeExpanded.delete(entry.path);
+      else {
+        treeExpanded.add(entry.path);
+        renderTree();
+        if (!treeCache.has(entry.path)) {
+          try { await fetchTree(entry.path); }
+          catch (err) { toast(String(err.message || err)); treeExpanded.delete(entry.path); }
+        }
+      }
+      renderTree();
+    } else {
+      renderTree();
+      openFile(entry.path);
+    }
+  }
+  function syncTreeTools() {
+    const has = !!treeSelected;
+    $("treeRename").disabled = !has;
+    $("treeDelete").disabled = !has;
+  }
+  async function refreshTree() {
+    const dirs = ["", ...treeExpanded];
+    try {
+      for (const d of dirs) await fetchTree(d);
+      treeLoaded = true;
+      renderTree();
+    } catch (err) { toast(String(err.message || err)); }
+  }
+  $("treeRefresh").onclick = refreshTree;
+
+  /* create / rename inline prompt */
+  let promptAction = null; // {kind: "file"|"dir"|"rename", dir}
+  function showTreePrompt(kind) {
+    const baseDir = treeSelectedIsDir ? treeSelected : parentPath(treeSelected);
+    promptAction = { kind, dir: baseDir };
+    const label = $("treePromptLabel");
+    const input = $("treePromptInput");
+    const ok = $("treePromptOk");
+    if (kind === "rename") {
+      label.textContent = "Rename " + treeSelected;
+      input.value = baseName(treeSelected);
+      ok.textContent = "Rename";
+    } else {
+      label.textContent = (kind === "dir" ? "New folder" : "New file") +
+        (baseDir ? " in " + baseDir + "/" : " in workspace root");
+      input.value = "";
+      input.placeholder = kind === "dir" ? "folder-name" : "path/to/file.js";
+      ok.textContent = "Create";
+    }
+    $("treePrompt").hidden = false;
+    input.focus();
+    input.select();
+  }
+  function hideTreePrompt() { $("treePrompt").hidden = true; promptAction = null; }
+  $("treeNewFile").onclick = () => showTreePrompt("file");
+  $("treeNewDir").onclick = () => showTreePrompt("dir");
+  $("treeRename").onclick = () => { if (treeSelected) showTreePrompt("rename"); };
+  $("treePromptCancel").onclick = hideTreePrompt;
+  $("treePrompt").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!promptAction) return;
+    const value = $("treePromptInput").value.trim();
+    const { kind, dir } = promptAction;
+    if (!value) return;
+    try {
+      if (kind === "rename") {
+        const to = joinPath(parentPath(treeSelected), normPath(value));
+        if (!validRelPath(to)) { toast("That name isn't valid."); return; }
+        const res = await wsJson(WS + "/rename", jsonOpts("POST", { from: treeSelected, to }));
+        if (!res.ok) throw new Error(errText(res.raw, res.status));
+        renameOpenTabs(treeSelected, to);
+        treeSelected = to;
+        toast("Renamed to " + to);
+      } else {
+        const path = joinPath(dir, normPath(value));
+        if (!validRelPath(path)) { toast("That path isn't valid."); return; }
+        if (kind === "dir") {
+          const res = await wsJson(WS + "/mkdir", jsonOpts("POST", { path }));
+          if (!res.ok) throw new Error(errText(res.raw, res.status));
+          treeExpanded.add(path);
+          toast("Folder created");
+        } else {
+          const res = await wsJson(WS + "/file", jsonOpts("PUT", { path, content: "" }));
+          if (!res.ok) throw new Error(errText(res.raw, res.status));
+          toast("File created");
+          hideTreePrompt();
+          await refreshTree();
+          openFile(path);
+          return;
+        }
+      }
+      hideTreePrompt();
+      await refreshTree();
+    } catch (err) { toast(String(err.message || err)); }
+  });
+  $("treeDelete").onclick = async () => {
+    if (!treeSelected) return;
+    const path = treeSelected;
+    const what = treeSelectedIsDir ? "folder “" + path + "” and everything in it" : "“" + path + "”";
+    if (!(await confirmDialog("Delete " + what + "? This cannot be undone.", "Delete"))) return;
+    const res = await wsJson(WS + "/file?path=" + encodeURIComponent(path) + "&recursive=1",
+      { method: "DELETE" });
+    if (!res.ok) { toast(errText(res.raw, res.status)); return; }
+    closeTabsUnder(path);
+    treeSelected = "";
+    treeSelectedIsDir = true;
+    treeExpanded.delete(path);
+    toast("Deleted " + path);
+    await refreshTree();
+  };
+
+  /* ---------- editor ---------- */
+  const openFiles = new Map(); // path -> {path, content, saved, dirty, scrollTop, scrollLeft, sel}
+  let activePath = null;
+  const edText = $("edText");
+
+  const LANGS = {
+    js: ["javascript", "JavaScript"], mjs: ["javascript", "JavaScript"], cjs: ["javascript", "JavaScript"],
+    jsx: ["javascript", "JavaScript (JSX)"], ts: ["typescript", "TypeScript"], tsx: ["typescript", "TypeScript (JSX)"],
+    py: ["python", "Python"], html: ["html", "HTML"], htm: ["html", "HTML"],
+    css: ["css", "CSS"], scss: ["css", "SCSS"], json: ["json", "JSON"],
+    md: ["markdown", "Markdown"], markdown: ["markdown", "Markdown"],
+    sh: ["shell", "Shell"], bash: ["shell", "Shell"], zsh: ["shell", "Shell"],
+    sql: ["sql", "SQL"], yml: ["yaml", "YAML"], yaml: ["yaml", "YAML"],
+    txt: ["text", "Text"], toml: ["toml", "TOML"], env: ["shell", "Env"]
+  };
+  function langOf(path) {
+    const name = baseName(path).toLowerCase();
+    if (name === "dockerfile") return ["shell", "Dockerfile"];
+    if (name.startsWith(".env")) return ["shell", "Env"];
+    return LANGS[extOf(name)] || ["text", extOf(name) ? extOf(name).toUpperCase() : "Text"];
+  }
+  function activeFile() { return activePath ? openFiles.get(activePath) : null; }
+
+  async function openFile(path, line) {
+    path = normPath(path);
+    if (!path) return;
+    setMode("code");
+    if (window.innerWidth < 900) setPane("editor");
+    if (openFiles.has(path)) { activateTab(path); if (line) gotoLine(line); return; }
+    const res = await wsJson(WS + "/file?path=" + encodeURIComponent(path));
+    if (!res.ok) { toast(errText(res.raw, res.status)); return; }
+    let content = pickText(res.body, ["content", "text", "data"]);
+    if (content === null && res.body && typeof res.body === "object" && res.body.file) {
+      content = pickText(res.body.file, ["content", "text", "data"]);
+    }
+    if (content === null) { toast("Couldn't read " + path + " as text."); return; }
+    openFiles.set(path, { path, content, saved: content, dirty: false, scrollTop: 0, scrollLeft: 0, sel: 0 });
+    activateTab(path);
+    if (line) gotoLine(line);
+  }
+  function activateTab(path) {
+    const cur = activeFile();
+    if (cur) {
+      cur.content = edText.value;
+      cur.scrollTop = edText.scrollTop;
+      cur.scrollLeft = edText.scrollLeft;
+      cur.sel = edText.selectionStart;
+    }
+    activePath = path;
+    treeSelected = path;
+    treeSelectedIsDir = false;
+    renderEditor();
+    const f = activeFile();
+    if (f) {
+      edText.scrollTop = f.scrollTop || 0;
+      edText.scrollLeft = f.scrollLeft || 0;
+      try { edText.setSelectionRange(f.sel || 0, f.sel || 0); } catch {}
+      syncEditorScroll();
+    }
+    renderTreeSelection();
+  }
+  function renderTreeSelection() { if (treeLoaded) renderTree(); }
+  async function closeTab(path) {
+    const f = openFiles.get(path);
+    if (!f) return;
+    if (f.dirty && !(await confirmDialog("Close “" + path + "” without saving?", "Close without saving"))) return;
+    openFiles.delete(path);
+    if (activePath === path) {
+      const rest = [...openFiles.keys()];
+      activePath = rest.length ? rest[rest.length - 1] : null;
+      if (activePath) { const nf = activeFile(); activePath = null; openFiles.set(nf.path, nf); activateTab(nf.path); }
+      else renderEditor();
+    } else renderTabs();
+    renderTreeSelection();
+  }
+  function closeTabsUnder(path) {
+    for (const p of [...openFiles.keys()]) {
+      if (p === path || p.startsWith(path + "/")) openFiles.delete(p);
+    }
+    if (activePath && !openFiles.has(activePath)) {
+      const rest = [...openFiles.keys()];
+      activePath = rest.length ? rest[rest.length - 1] : null;
+      if (activePath) { const p = activePath; activePath = null; activateTab(p); return; }
+    }
+    renderEditor();
+  }
+  function renameOpenTabs(from, to) {
+    for (const p of [...openFiles.keys()]) {
+      if (p === from || p.startsWith(from + "/")) {
+        const f = openFiles.get(p);
+        openFiles.delete(p);
+        f.path = to + p.slice(from.length);
+        openFiles.set(f.path, f);
+        if (activePath === p) activePath = f.path;
+      }
+    }
+    renderEditor();
+  }
+  function renderTabs() {
+    const bar = $("edTabs");
+    bar.replaceChildren();
+    for (const f of openFiles.values()) {
+      const tab = el("button", "edTab" + (f.path === activePath ? " active" : ""));
+      tab.type = "button";
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-selected", String(f.path === activePath));
+      tab.title = f.path;
+      if (f.dirty) tab.appendChild(el("span", "dirtyDot"));
+      tab.appendChild(el("span", "", baseName(f.path)));
+      const x = el("span", "tabX");
+      x.setAttribute("role", "button");
+      x.setAttribute("aria-label", "Close " + f.path);
+      x.innerHTML = '<svg class="ic"><use href="#i-close"/></svg>';
+      x.onclick = (e) => { e.stopPropagation(); closeTab(f.path); };
+      tab.appendChild(x);
+      tab.onclick = () => activateTab(f.path);
+      bar.appendChild(tab);
+    }
+  }
+  function renderCrumbs() {
+    const bar = $("edCrumbs");
+    bar.replaceChildren();
+    const f = activeFile();
+    if (!f) { bar.appendChild(el("span", "", "Workspace")); return; }
+    const parts = f.path.split("/");
+    const root = el("button", "", "workspace");
+    root.type = "button";
+    root.onclick = () => { treeSelected = ""; treeSelectedIsDir = true; setSide("files"); if (window.innerWidth < 900) setPane("files"); renderTree(); };
+    bar.appendChild(root);
+    let acc = "";
+    parts.forEach((part, i) => {
+      acc = acc ? acc + "/" + part : part;
+      const here = acc;
+      bar.appendChild(el("span", "sep", "›"));
+      const b = el("button", "", part);
+      b.type = "button";
+      b.onclick = () => {
+        if (i < parts.length - 1) {
+          treeSelected = here; treeSelectedIsDir = true;
+          treeExpanded.add(here);
+          if (!treeCache.has(here)) fetchTree(here).then(renderTree).catch(() => {});
+          setSide("files");
+          if (window.innerWidth < 900) setPane("files");
+          renderTree();
+        }
+      };
+      bar.appendChild(b);
+    });
+    bar.appendChild(el("span", "spacer"));
+    const save = el("button", "", f.dirty ? "Save" : "Saved");
+    save.type = "button";
+    save.title = "Save (Ctrl/Cmd+S)";
+    save.onclick = () => saveActive();
+    bar.appendChild(save);
+  }
+  function renderEditor() {
+    renderTabs();
+    renderCrumbs();
+    const f = activeFile();
+    $("edEmpty").hidden = !!f;
+    $("edGutter").hidden = !f;
+    $("edScroll").hidden = !f;
+    if (f && edText.value !== f.content) edText.value = f.content;
+    if (f) { paintHighlight(); paintGutter(); }
+    paintStatus();
+  }
+  function caretLineCol() {
+    const upto = edText.value.slice(0, edText.selectionStart);
+    const lines = upto.split("\n");
+    return { line: lines.length, col: lines[lines.length - 1].length + 1 };
+  }
+  function paintStatus() {
+    const bar = $("edStatus");
+    bar.replaceChildren();
+    const f = activeFile();
+    if (!f) { bar.appendChild(el("span", "", "No file open")); return; }
+    const lc = caretLineCol();
+    bar.append(
+      el("span", "stPath", f.path),
+      el("span", "", langOf(f.path)[1]),
+      el("span", "", "Ln " + lc.line + ", Col " + lc.col),
+      el("span", f.dirty ? "stDirty" : "stSaved", f.dirty ? "● Unsaved" : "Saved"),
+      el("span", "", f.content.split("\n").length + " lines")
+    );
+  }
+  let gutterKey = "";
+  function paintGutter() {
+    const f = activeFile();
+    if (!f) return;
+    const count = edText.value.split("\n").length;
+    const cur = caretLineCol().line;
+    const key = f.path + ":" + count + ":" + cur;
+    if (key === gutterKey) { syncEditorScroll(); return; }
+    gutterKey = key;
+    const box = $("edLines");
+    box.replaceChildren();
+    // One text node for all numbers except the current line marker:
+    // build with spans only around the current line to stay cheap.
+    const before = [];
+    for (let i = 1; i < cur; i += 1) before.push(i);
+    const after = [];
+    for (let i = cur + 1; i <= count; i += 1) after.push(i);
+    if (before.length) box.appendChild(document.createTextNode(before.join("\n") + "\n"));
+    const curSpan = el("span", "cur", String(cur));
+    box.appendChild(curSpan);
+    if (after.length) box.appendChild(document.createTextNode("\n" + after.join("\n")));
+    box.style.transform = "translateY(" + (-edText.scrollTop) + "px)";
+  }
+  function syncEditorScroll() {
+    $("edHi").style.transform =
+      "translate(" + (-edText.scrollLeft) + "px," + (-edText.scrollTop) + "px)";
+    $("edLines").style.transform = "translateY(" + (-edText.scrollTop) + "px)";
+  }
+  edText.addEventListener("scroll", syncEditorScroll, { passive: true });
+  let paintTimer = null;
+  edText.addEventListener("input", () => {
+    const f = activeFile();
+    if (!f) return;
+    f.content = edText.value;
+    const wasDirty = f.dirty;
+    f.dirty = f.content !== f.saved;
+    if (wasDirty !== f.dirty) { renderTabs(); renderCrumbs(); renderTreeSelection(); }
+    paintStatus();
+    clearTimeout(paintTimer);
+    paintTimer = setTimeout(() => { paintHighlight(); paintGutter(); }, 50);
+  });
+  for (const ev of ["keyup", "click", "select"]) {
+    edText.addEventListener(ev, () => { paintStatus(); paintGutter(); });
+  }
+  edText.addEventListener("keydown", (e) => {
+    if (e.key === "Tab") {
+      e.preventDefault();
+      const s = edText.selectionStart, en = edText.selectionEnd;
+      edText.setRangeText("  ", s, en, "end");
+      edText.dispatchEvent(new Event("input"));
+    }
+  });
+  async function saveActive() {
+    const f = activeFile();
+    if (!f) return true;
+    f.content = edText.value;
+    const res = await wsJson(WS + "/file", jsonOpts("PUT", { path: f.path, content: f.content }));
+    if (!res.ok) { toast("Save failed: " + errText(res.raw, res.status)); return false; }
+    f.saved = f.content;
+    f.dirty = false;
+    renderTabs(); renderCrumbs(); paintStatus(); renderTreeSelection();
+    toast("Saved " + f.path);
+    return true;
+  }
+  function gotoLine(line) {
+    const lines = edText.value.split("\n");
+    const target = Math.max(1, Math.min(line, lines.length));
+    let pos = 0;
+    for (let i = 0; i < target - 1; i += 1) pos += lines[i].length + 1;
+    edText.focus();
+    edText.setSelectionRange(pos, pos + (lines[target - 1] || "").length);
+    const lh = parseFloat(getComputedStyle(edText).lineHeight) || 21;
+    edText.scrollTop = Math.max(0, (target - 4) * lh);
+    syncEditorScroll();
+    paintStatus(); paintGutter();
+  }
+
+  /* ----- syntax highlighting (hand-rolled, zero deps) ----- */
+  const KW = {
+    javascript: "const let var function return if else for while do switch case break continue new class extends super this typeof instanceof in of await async yield try catch finally throw import from export default delete void null undefined true false",
+    typescript: "const let var function return if else for while do switch case break continue new class extends super this typeof instanceof in of await async yield try catch finally throw import from export default delete void null undefined true false interface type enum implements public private protected readonly abstract as keyof namespace declare is",
+    python: "def class return if elif else for while import from as with try except finally raise lambda pass break continue and or not in is None True False yield async await global nonlocal assert del print self",
+    shell: "if then else elif fi for while do done case esac function return local export echo cd set unset source shift exit in",
+    sql: "SELECT FROM WHERE INSERT INTO VALUES UPDATE SET DELETE CREATE TABLE DROP ALTER JOIN LEFT RIGHT INNER OUTER ON GROUP BY ORDER LIMIT OFFSET AS AND OR NOT NULL PRIMARY KEY INDEX VIEW UNION ALL DISTINCT HAVING COUNT",
+    css: "important media keyframes from to and or not only",
+    json: "true false null",
+    yaml: "true false null yes no on off",
+    toml: "true false"
+  };
+  function tokenPattern(lang) {
+    const kw = (KW[lang] || "").split(" ").filter(Boolean)
+      .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+    const parts = [];
+    if (lang === "html") {
+      parts.push("(?<com><!--[\\s\\S]*?-->)");
+      parts.push("(?<tag></?[A-Za-z][^\\s/>]*)");
+      parts.push("(?<attr>[A-Za-z-]+(?=\\s*=))");
+      parts.push("(?<str>\"[^\"]*\"|'[^']*')");
+      parts.push("(?<punct>\\/?>)");
+    } else if (lang === "css") {
+      parts.push("(?<com>/\\*[\\s\\S]*?\\*/)");
+      parts.push("(?<str>\"[^\"\\n]*\"|'[^'\\n]*')");
+      parts.push("(?<prop>[A-Za-z-]+(?=\\s*:))");
+      parts.push("(?<num>#[0-9A-Fa-f]{3,8}\\b|-?\\d+(?:\\.\\d+)?(?:px|em|rem|%|vh|vw|dvh|s|ms|fr|deg)?\\b)");
+      parts.push("(?<tag>[.#][A-Za-z][\\w-]*|@[A-Za-z-]+)");
+      if (kw) parts.push("(?<kw>\\b(?:" + kw + ")\\b)");
+    } else if (lang === "markdown") {
+      parts.push("(?<tag>^#{1,6}\\s.*$)");
+      parts.push("(?<com>^>.*$)");
+      parts.push("(?<str>`[^`\\n]+`)");
+      parts.push("(?<fn>\\[[^\\]\\n]+\\]\\([^)\\n]+\\))");
+      parts.push("(?<kw>\\*\\*[^*\\n]+\\*\\*)");
+    } else {
+      if (lang === "python" || lang === "shell" || lang === "yaml" || lang === "toml") {
+        parts.push("(?<com>#[^\\n]*)");
+      } else if (lang === "sql") {
+        parts.push("(?<com>--[^\\n]*|/\\*[\\s\\S]*?\\*/)");
+      } else {
+        parts.push("(?<com>//[^\\n]*|/\\*[\\s\\S]*?\\*/)");
+      }
+      if (lang === "python") parts.push("(?<str>\"\"\"[\\s\\S]*?\"\"\"|'''[\\s\\S]*?'''|\"[^\"\\n]*\"|'[^'\\n]*')");
+      else if (lang === "javascript" || lang === "typescript") parts.push("(?<str>`(?:\\\\.|[^`\\\\])*`|\"[^\"\\n]*\"|'[^'\\n]*')");
+      else parts.push("(?<str>\"[^\"\\n]*\"|'[^'\\n]*')");
+      if (lang === "json") parts.push("(?<prop>\"[^\"]+\"(?=\\s*:))");
+      if (lang === "shell") parts.push("(?<var>\\$\\{?[A-Za-z_][A-Za-z0-9_]*\\}?|\\$[@#?0-9])");
+      parts.push("(?<num>\\b0x[0-9A-Fa-f]+\\b|\\b\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?\\b)");
+      if (kw) parts.push("(?<kw>\\b(?:" + kw + ")\\b)");
+      parts.push("(?<fn>[A-Za-z_$][\\w$]*(?=\\s*\\())");
+      parts.push("(?<typ>\\b[A-Z][A-Za-z0-9_]*\\b)");
+    }
+    return new RegExp(parts.join("|"), lang === "markdown" ? "gm" : lang === "sql" ? "gi" : "g");
+  }
+  const patternCache = new Map();
+  function paintHighlight() {
+    const f = activeFile();
+    const code = $("edHiCode");
+    if (!f) { code.replaceChildren(); return; }
+    const text = edText.value;
+    const lang = langOf(f.path)[0];
+    if (lang === "text" || text.length > 300000) {
+      code.textContent = text + "\n";
+      return;
+    }
+    if (!patternCache.has(lang)) patternCache.set(lang, tokenPattern(lang));
+    const re = patternCache.get(lang);
+    re.lastIndex = 0;
+    const frag = document.createDocumentFragment();
+    let last = 0, m, guard = 0;
+    const cls = { kw: "tok-kw", str: "tok-str", num: "tok-num", com: "tok-com", fn: "tok-fn",
+      typ: "tok-typ", prop: "tok-prop", tag: "tok-tag", attr: "tok-attr", var: "tok-var", punct: "tok-tag" };
+    while ((m = re.exec(text)) !== null && guard < 20000) {
+      guard += 1;
+      if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+      let kind = null;
+      for (const k in cls) if (m.groups && m.groups[k] !== undefined) { kind = k; break; }
+      const span = el("span", kind ? cls[kind] : "", m[0]);
+      frag.appendChild(span);
+      last = m.index + m[0].length;
+      if (m[0].length === 0) re.lastIndex += 1;
+    }
+    if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+    frag.appendChild(document.createTextNode("\n"));
+    code.replaceChildren(frag);
+  }
+
+  /* ----- find / replace ----- */
+  let findMatches = [];
+  let findIdx = -1;
+  function openFind() {
+    if (!activeFile()) return;
+    $("findBar").hidden = false;
+    const sel = edText.value.slice(edText.selectionStart, edText.selectionEnd);
+    if (sel && !sel.includes("\n")) $("findInput").value = sel;
+    $("findInput").focus();
+    $("findInput").select();
+    runFind(false);
+  }
+  function closeFind() { $("findBar").hidden = true; edText.focus(); }
+  function runFind(jump) {
+    const q = $("findInput").value;
+    findMatches = [];
+    if (q) {
+      const hay = edText.value.toLowerCase();
+      const needle = q.toLowerCase();
+      let i = hay.indexOf(needle);
+      while (i !== -1 && findMatches.length < 5000) {
+        findMatches.push(i);
+        i = hay.indexOf(needle, i + Math.max(1, needle.length));
+      }
+    }
+    findIdx = findMatches.length ? 0 : -1;
+    $("findCount").textContent = q
+      ? (findMatches.length ? "1 / " + findMatches.length : "No matches") : "";
+    if (jump && findMatches.length) jumpToMatch(0);
+  }
+  function jumpToMatch(idx) {
+    if (!findMatches.length) return;
+    findIdx = ((idx % findMatches.length) + findMatches.length) % findMatches.length;
+    const pos = findMatches[findIdx];
+    const q = $("findInput").value;
+    edText.focus();
+    edText.setSelectionRange(pos, pos + q.length);
+    const line = edText.value.slice(0, pos).split("\n").length;
+    const lh = parseFloat(getComputedStyle(edText).lineHeight) || 21;
+    edText.scrollTop = Math.max(0, (line - 4) * lh);
+    syncEditorScroll();
+    $("findCount").textContent = (findIdx + 1) + " / " + findMatches.length;
+    paintStatus(); paintGutter();
+  }
+  $("findInput").addEventListener("input", () => runFind(false));
+  $("findInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); jumpToMatch(findIdx + (e.shiftKey ? -1 : 1)); }
+    if (e.key === "Escape") closeFind();
+  });
+  $("findNext").onclick = () => jumpToMatch(findIdx + 1);
+  $("findPrev").onclick = () => jumpToMatch(findIdx - 1);
+  $("findClose").onclick = closeFind;
+  $("replaceOne").onclick = () => {
+    const q = $("findInput").value;
+    if (!q || findIdx < 0) return;
+    const pos = findMatches[findIdx];
+    edText.setRangeText($("replaceInput").value, pos, pos + q.length, "end");
+    edText.dispatchEvent(new Event("input"));
+    runFind(false);
+    if (findMatches.length) jumpToMatch(Math.min(findIdx, findMatches.length - 1));
+  };
+  $("replaceAll").onclick = () => {
+    const q = $("findInput").value;
+    if (!q || !findMatches.length) return;
+    const parts = edText.value.split(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"));
+    const count = parts.length - 1;
+    edText.value = parts.join($("replaceInput").value);
+    edText.dispatchEvent(new Event("input"));
+    runFind(false);
+    toast("Replaced " + count + " occurrence" + (count === 1 ? "" : "s"));
+  };
+  document.addEventListener("keydown", (e) => {
+    if (!isCodeMode() || $("main").hidden) return;
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); saveActive(); return; }
+    if (mod && e.key.toLowerCase() === "f") {
+      const ae = document.activeElement;
+      const typingElsewhere = ae && /INPUT|TEXTAREA/.test(ae.tagName) && ae !== edText;
+      if (!typingElsewhere && activeFile()) { e.preventDefault(); openFind(); return; }
+    }
+    if (e.key === "Escape" && !$("findBar").hidden) closeFind();
+  });
+
+  /* ---------- terminal ---------- */
+  let termCwd = "";
+  let termAbort = null;
+  const termHistory = [];
+  let termHistIdx = -1;
+  function termPrint(text, cls) {
+    const out = $("termOut");
+    const span = el("span", cls || "", text);
+    out.appendChild(span);
+    out.scrollTop = out.scrollHeight;
+  }
+  function paintCwd() { $("termCwd").textContent = "~/" + (termCwd ? termCwd + "/" : ""); }
+  function resolveCwd(base, target) {
+    if (!target || target === "~") return "";
+    const raw = target.startsWith("/") ? target.slice(1)
+      : target.startsWith("~/") ? target.slice(2)
+      : (base ? base + "/" + target : target);
+    const segs = [];
+    for (const seg of raw.split("/")) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") segs.pop();
+      else segs.push(seg);
+    }
+    return segs.join("/");
+  }
+  async function runCommand(command) {
+    command = String(command || "").trim();
+    if (!command || termAbort) return;
+    termHistory.push(command);
+    termHistIdx = termHistory.length;
+    termPrint("$ " + command + "\n", "tCmd");
+    const cd = /^cd(?:\s+(.+))?$/.exec(command);
+    if (cd) {
+      termCwd = resolveCwd(termCwd, (cd[1] || "").trim().replace(/^["']|["']$/g, ""));
+      paintCwd();
+      return;
+    }
+    if (command === "clear") { $("termOut").replaceChildren(); return; }
+    termAbort = new AbortController();
+    $("termStop").hidden = false;
+    $("termRun").disabled = true;
+    try {
+      const r = await api(WS + "/terminal", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ command, cwd: termCwd, timeoutMs: 120000 }),
+        signal: termAbort.signal
+      });
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        termPrint(errText(body, r.status) + "\n", "tErr");
+        return;
+      }
+      if (!r.body || !r.body.getReader) {
+        termPrint(await r.text(), "");
+        return;
+      }
+      const reader = r.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      const handleLine = (line) => {
+        if (!line.trim()) return;
+        let msg = null;
+        try { msg = JSON.parse(line); } catch {}
+        if (!msg || typeof msg !== "object") { termPrint(line + "\n", ""); return; }
+        const data = typeof msg.data === "string" ? msg.data
+          : typeof msg.output === "string" ? msg.output
+          : typeof msg.text === "string" ? msg.text : "";
+        if (msg.type === "stderr") termPrint(data, "tErr");
+        else if (msg.type === "exit") {
+          const code = msg.code !== undefined ? msg.code : msg.exitCode;
+          if (code) termPrint("[exit " + code + "]\n", "tMeta");
+        } else if (msg.type === "cwd") {
+          termCwd = normPath(data || msg.cwd || termCwd);
+          paintCwd();
+        } else if (data) termPrint(data, "");
+      };
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) !== -1) {
+          handleLine(buf.slice(0, nl));
+          buf = buf.slice(nl + 1);
+        }
+      }
+      if (buf.trim()) handleLine(buf);
+    } catch (err) {
+      if (err && err.name === "AbortError") termPrint("[stopped]\n", "tMeta");
+      else termPrint(String((err && err.message) || err) + "\n", "tErr");
+    } finally {
+      termAbort = null;
+      $("termStop").hidden = true;
+      $("termRun").disabled = false;
+      refreshTree();
+    }
+  }
+  $("termBar").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = $("termInput");
+    const cmd = input.value;
+    input.value = "";
+    runCommand(cmd);
+  });
+  $("termInput").addEventListener("keydown", (e) => {
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (termHistIdx > 0) { termHistIdx -= 1; $("termInput").value = termHistory[termHistIdx] || ""; }
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (termHistIdx < termHistory.length) {
+        termHistIdx += 1;
+        $("termInput").value = termHistory[termHistIdx] || "";
+      }
+    }
+  });
+  $("termStop").onclick = () => { if (termAbort) termAbort.abort(); };
+  $("termClear").onclick = () => { $("termOut").replaceChildren(); $("termInput").focus(); };
+  paintCwd();
+  termPrint("Workspace terminal. Commands run in your workspace; try ls, npm test, or git status.\n", "tMeta");
+
+  /* ---------- dev server + preview ---------- */
+  let devState = { running: false, port: null, command: "", scripts: null };
+  let previewLoaded = false;
+  function previewUrl() {
+    const sub = normPath($("previewPath").value.trim());
+    return WS + "/preview/" + (sub ? sub.split("/").map(encodeURIComponent).join("/") : "");
+  }
+  async function loadPreview(force) {
+    if (previewLoaded && !force) return;
+    previewLoaded = true;
+    // Iframes can't send the bearer header: mint the signed preview
+    // cookie first (scoped to the preview path), then load.
+    try { await api(WS + "/preview-token", { method: "POST" }); } catch (e) { /* preview will show its error */ }
+    $("previewFrame").src = previewUrl();
+  }
+  $("previewReload").onclick = () => loadPreview(true);
+  $("previewPath").addEventListener("keydown", (e) => { if (e.key === "Enter") loadPreview(true); });
+  $("previewOpen").onclick = () => window.open(previewUrl(), "_blank", "noopener");
+  function renderScripts(scripts) {
+    const row = $("scriptRow");
+    row.replaceChildren();
+    let names = [];
+    if (Array.isArray(scripts)) names = scripts.map((s) => String(s && s.name ? s.name : s));
+    else if (scripts && typeof scripts === "object") names = Object.keys(scripts);
+    const preferred = ["dev", "test", "build", "start", "lint"];
+    names.sort((a, b) => {
+      const ia = preferred.indexOf(a), ib = preferred.indexOf(b);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || a.localeCompare(b);
+    });
+    for (const name of names.slice(0, 8)) {
+      const b = el("button", "scriptBtn");
+      b.type = "button";
+      b.innerHTML = '<svg class="ic"><use href="#i-send"/></svg>';
+      b.appendChild(el("span", "", "npm run " + name));
+      b.onclick = () => {
+        if (window.innerWidth < 900) setPane("terminal"); else setBottomTab("terminal");
+        runCommand("npm run " + name);
+      };
+      row.appendChild(b);
+    }
+  }
+  function renderDev(body) {
+    const b = unwrap(body) || {};
+    devState = {
+      running: !!(b.running || b.status === "running" || b.state === "running"),
+      port: b.port || null,
+      command: b.command || "",
+      scripts: b.scripts || devState.scripts
+    };
+    $("devDot").className = "devDot" + (devState.running ? " on" : "");
+    $("devState").textContent = "Dev server: " + (devState.running
+      ? "running" + (devState.port ? " on port " + devState.port : "")
+      : "stopped");
+    if (devState.command && !$("devCommand").value) $("devCommand").value = devState.command;
+    if (devState.port && !$("devPort").value) $("devPort").value = devState.port;
+    if (b.scripts) renderScripts(b.scripts);
+    const logs = pickArray(b, ["logs", "log"]) ||
+      (typeof b.logs === "string" ? b.logs.split("\n") : null);
+    if (logs) {
+      const box = $("devLogs");
+      box.replaceChildren();
+      for (const line of logs.slice(-200)) {
+        box.appendChild(el("div", "logLine",
+          typeof line === "string" ? line : String(line.line || line.text || line.message || "")));
+      }
+      box.scrollTop = box.scrollHeight;
+    }
+  }
+  async function devAction(action, quiet) {
+    const payload = { action, cwd: termCwd };
+    const cmd = $("devCommand").value.trim();
+    const port = parseInt($("devPort").value, 10);
+    if (cmd) payload.command = cmd;
+    if (port) payload.port = port;
+    const res = await wsJson(WS + "/devserver", jsonOpts("POST", payload));
+    if (!res.ok) {
+      if (!quiet) toast(errText(res.raw, res.status));
+      $("devState").textContent = "Dev server: unavailable";
+      return;
+    }
+    renderDev(res.body);
+    if (!quiet) toast("Dev server " + action + (devState.running ? " — running" : ""));
+    if ((action === "start" || action === "restart") && devState.running) {
+      setTimeout(() => loadPreview(true), 900);
+    }
+  }
+  $("devStart").onclick = () => devAction("start");
+  $("devStop").onclick = () => devAction("stop");
+  $("devRestart").onclick = () => devAction("restart");
+  $("devStatus").onclick = () => devAction("status");
+
+  /* ---------- workspace search ---------- */
+  $("wsSearchForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const query = $("wsSearchInput").value.trim();
+    const box = $("wsSearchResults");
+    if (!query) return;
+    box.replaceChildren(el("div", "codeHint", "Searching…"));
+    const res = await wsJson(WS + "/search", jsonOpts("POST", { query }));
+    if (!res.ok) { box.replaceChildren(el("div", "codeErr", errText(res.raw, res.status))); return; }
+    const raw = pickArray(res.body, ["results", "matches", "hits", "files"]) || [];
+    const hits = [];
+    for (const item of raw) {
+      if (!item || typeof item !== "object") continue;
+      if (Array.isArray(item.matches)) {
+        for (const m of item.matches) {
+          hits.push({ path: item.path || item.file, line: m.line || m.lineNumber,
+            text: m.text || m.preview || m.match || m.content || "" });
+        }
+      } else {
+        hits.push({ path: item.path || item.file, line: item.line || item.lineNumber,
+          text: item.text || item.preview || item.match || item.content || "" });
+      }
+    }
+    box.replaceChildren();
+    if (!hits.length) {
+      box.appendChild(el("div", "codeHint", "No matches for “" + query + "”."));
+      return;
+    }
+    box.appendChild(el("div", "codeHint", hits.length + " match" + (hits.length === 1 ? "" : "es")));
+    for (const hit of hits.slice(0, 200)) {
+      if (!hit.path) continue;
+      const row = el("button", "hitRow");
+      row.type = "button";
+      row.append(
+        el("div", "hitPath", normPath(hit.path) + (hit.line ? ":" + hit.line : "")),
+        el("div", "hitText", String(hit.text || "").trim())
+      );
+      row.onclick = () => openFile(hit.path, hit.line ? Number(hit.line) : undefined);
+      box.appendChild(row);
+    }
+  });
+
+  /* ---------- git ---------- */
+  async function gitCall(payload) {
+    return wsJson(WS + "/git", jsonOpts("POST", payload));
+  }
+  function gitStatusEntries(body) {
+    const b = unwrap(body) || {};
+    const entries = [];
+    const push = (path, status) => { if (path) entries.push({ path: normPath(path), status: String(status || "?") }); };
+    const list = pickArray(b, ["files", "changes", "entries", "status"]);
+    if (list) {
+      for (const f of list) {
+        if (typeof f === "string") push(f, "?");
+        else if (f && typeof f === "object") push(f.path || f.file, f.status || f.state || f.code);
+      }
+    }
+    for (const key of ["staged", "unstaged", "modified", "untracked", "added", "deleted"]) {
+      if (Array.isArray(b[key])) {
+        for (const f of b[key]) {
+          push(typeof f === "string" ? f : f && (f.path || f.file),
+            key === "untracked" ? "?" : key === "added" ? "A" : key === "deleted" ? "D" : "M");
+        }
+      }
+    }
+    if (!entries.length && typeof b === "string") {
+      for (const line of b.split("\n")) {
+        const m = /^(.{1,2})\s+(.+)$/.exec(line.trim());
+        if (m) push(m[2], m[1].trim());
+      }
+    }
+    if (!entries.length && typeof b.output === "string") return gitStatusEntries(b.output);
+    return { entries, branch: b.branch || b.currentBranch || "", clean: b.clean === true };
+  }
+  async function loadGitStatus() {
+    const box = $("gitStatus");
+    box.replaceChildren(el("div", "codeHint", "Loading git status…"));
+    const res = await gitCall({ action: "status" });
+    if (!res.ok) { box.replaceChildren(el("div", "codeErr", errText(res.raw, res.status))); return; }
+    const { entries, branch, clean } = gitStatusEntries(res.body);
+    box.replaceChildren();
+    box.appendChild(el("div", "codeHint",
+      (branch ? "Branch " + branch + " · " : "") +
+      (entries.length ? entries.length + " changed file" + (entries.length === 1 ? "" : "s")
+        : clean ? "Working tree clean." : "No changes reported.")));
+    for (const entry of entries) {
+      const row = el("button", "gitRow");
+      row.type = "button";
+      const badgeCls = /A|\?/.test(entry.status) ? "add" : /D/.test(entry.status) ? "del" : "mod";
+      row.append(el("span", "gitBadge " + badgeCls, entry.status.slice(0, 2)),
+        el("span", "gitPath", entry.path));
+      row.title = "View diff for " + entry.path;
+      row.onclick = () => loadGitDiff(entry.path);
+      box.appendChild(row);
+    }
+  }
+  function paintDiffText(container, text) {
+    const pre = el("div", "diffView");
+    for (const line of String(text).split("\n")) {
+      const cls = line.startsWith("+") && !line.startsWith("+++") ? "dl-add"
+        : line.startsWith("-") && !line.startsWith("---") ? "dl-del"
+        : line.startsWith("@@") ? "dl-hunk"
+        : /^(diff |index |---|\+\+\+)/.test(line) ? "dl-meta" : "";
+      pre.appendChild(el("div", cls, line || " "));
+    }
+    container.replaceChildren(pre);
+  }
+  async function loadGitDiff(path) {
+    const box = $("gitDiff");
+    box.replaceChildren(el("div", "codeHint", "Loading diff…"));
+    const res = await gitCall({ action: "diff", path });
+    if (!res.ok) { box.replaceChildren(el("div", "codeErr", errText(res.raw, res.status))); return; }
+    const text = pickText(res.body, ["diff", "output", "text", "patch"]) || "";
+    if (!text.trim()) { box.replaceChildren(el("div", "codeHint", "No diff for " + path + ".")); return; }
+    const head = el("div", "codeHint", path);
+    box.replaceChildren(head);
+    const holder = el("div");
+    box.appendChild(holder);
+    paintDiffText(holder, text);
+    const open = el("button", "codeBtn", "Open file");
+    open.type = "button";
+    open.onclick = () => openFile(path);
+    box.appendChild(open);
+  }
+  $("gitRefresh").onclick = loadGitStatus;
+  $("gitCommitForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const message = $("gitMessage").value.trim();
+    if (!message) { toast("Write a commit message first."); return; }
+    const res = await gitCall({ action: "commit", message });
+    if (!res.ok) { toast(errText(res.raw, res.status)); return; }
+    $("gitMessage").value = "";
+    toast(pickText(res.body, ["output", "message"]) || "Committed");
+    loadGitStatus();
+  });
+  $("gitPush").onclick = async () => {
+    if (!(await confirmDialog("Push commits to the remote? This publishes your changes.", "Push"))) return;
+    const res = await gitCall({ action: "push", confirm: true });
+    if (!res.ok) { toast(errText(res.raw, res.status)); return; }
+    toast(pickText(res.body, ["output", "message"]) || "Pushed");
+    loadGitStatus();
+  };
+  $("gitLogBtn").onclick = async () => {
+    const box = $("gitLog");
+    box.replaceChildren(el("div", "codeHint", "Loading log…"));
+    const res = await gitCall({ action: "log" });
+    if (!res.ok) { box.replaceChildren(el("div", "codeErr", errText(res.raw, res.status))); return; }
+    const list = pickArray(res.body, ["commits", "log", "entries"]);
+    box.replaceChildren();
+    if (list && list.length) {
+      for (const c of list.slice(0, 50)) {
+        if (typeof c === "string") { box.appendChild(el("div", "logLine", c)); continue; }
+        const hash = String(c.hash || c.sha || c.id || "").slice(0, 8);
+        const msg = c.message || c.subject || "";
+        const when = c.date || c.createdAt || c.time;
+        box.appendChild(el("div", "logLine",
+          [hash, msg, when ? relativeTime(when) : ""].filter(Boolean).join(" · ")));
+      }
+    } else {
+      const text = pickText(res.body, ["output", "log", "text"]) || "";
+      if (!text.trim()) box.appendChild(el("div", "codeHint", "No commits yet."));
+      else for (const line of text.split("\n").slice(0, 80)) {
+        if (line.trim()) box.appendChild(el("div", "logLine", line));
+      }
+    }
+  };
+  $("gitCloneForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const url = $("gitCloneUrl").value.trim();
+    if (!url) return;
+    const dir = normPath($("gitCloneDir").value.trim());
+    const btn = $("gitClone");
+    btn.disabled = true;
+    btn.textContent = "Cloning…";
+    const payload = { action: "clone", url };
+    if (dir) { payload.path = dir; payload.dir = dir; }
+    const res = await gitCall(payload);
+    btn.disabled = false;
+    btn.textContent = "Clone";
+    if (!res.ok) { toast(errText(res.raw, res.status)); return; }
+    toast("Cloned " + url);
+    $("gitCloneUrl").value = "";
+    $("gitCloneDir").value = "";
+    await refreshTree();
+    loadGitStatus();
+  });
+
+  /* ---------- env vars (names only) ---------- */
+  async function loadEnv() {
+    const box = $("envList");
+    box.replaceChildren(el("div", "codeHint", "Loading…"));
+    const res = await wsJson(WS + "/env");
+    if (!res.ok) { box.replaceChildren(el("div", "codeErr", errText(res.raw, res.status))); return; }
+    let names = [];
+    const list = pickArray(res.body, ["names", "vars", "variables", "env", "items"]);
+    if (list) {
+      names = list.map((v) => typeof v === "string" ? v : v && (v.name || v.key)).filter(Boolean);
+    } else if (res.body && typeof res.body === "object") {
+      const src = res.body.env && typeof res.body.env === "object" ? res.body.env : res.body;
+      names = Object.keys(src).filter((k) => k !== "ok");
+    }
+    box.replaceChildren();
+    if (!names.length) box.appendChild(el("div", "codeHint", "No environment variables set."));
+    for (const name of names.sort()) {
+      const row = el("div", "envRow");
+      row.appendChild(el("code", "", name));
+      const del = el("button", "codeToolBtn");
+      del.type = "button";
+      del.setAttribute("aria-label", "Delete " + name);
+      del.title = "Delete " + name;
+      del.innerHTML = '<svg class="ic"><use href="#i-trash"/></svg>';
+      del.onclick = async () => {
+        if (!(await confirmDialog("Delete environment variable " + name + "?", "Delete"))) return;
+        const r = await wsJson(WS + "/env?name=" + encodeURIComponent(name),
+          jsonOpts("DELETE", { name }));
+        if (!r.ok) { toast(errText(r.raw, r.status)); return; }
+        toast("Deleted " + name);
+        loadEnv();
+      };
+      row.appendChild(del);
+      box.appendChild(row);
+    }
+  }
+  $("envRefresh").onclick = loadEnv;
+  $("envForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("envName").value.trim();
+    const value = $("envValue").value;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) { toast("Names use letters, digits and underscores."); return; }
+    const res = await wsJson(WS + "/env", jsonOpts("PUT", { name, value }));
+    if (!res.ok) { toast(errText(res.raw, res.status)); return; }
+    $("envName").value = "";
+    $("envValue").value = "";
+    toast("Set " + name);
+    loadEnv();
+  });
+
+  /* ---------- agent diff review ---------- */
+  function diffLines(before, after) {
+    const a = String(before).split("\n");
+    const b = String(after).split("\n");
+    if (a.length > 1500 || b.length > 1500) {
+      return a.map((t) => ({ t: "del", text: t })).concat(b.map((t) => ({ t: "add", text: t })));
+    }
+    const dp = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
+    for (let i = a.length - 1; i >= 0; i -= 1) {
+      for (let j = b.length - 1; j >= 0; j -= 1) {
+        dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+    const ops = [];
+    let i = 0, j = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { ops.push({ t: "ctx", text: a[i] }); i += 1; j += 1; }
+      else if (dp[i + 1][j] >= dp[i][j + 1]) { ops.push({ t: "del", text: a[i] }); i += 1; }
+      else { ops.push({ t: "add", text: b[j] }); j += 1; }
+    }
+    while (i < a.length) { ops.push({ t: "del", text: a[i] }); i += 1; }
+    while (j < b.length) { ops.push({ t: "add", text: b[j] }); j += 1; }
+    return ops;
+  }
+  let diffState = null; // {path, before, after, onAccept, onReject, view}
+  function renderDiff() {
+    const body = $("diffBody");
+    body.replaceChildren();
+    if (!diffState) return;
+    const ops = diffLines(diffState.before, diffState.after);
+    const adds = ops.filter((o) => o.t === "add").length;
+    const dels = ops.filter((o) => o.t === "del").length;
+    $("diffTitle").textContent = diffState.path + "  (+" + adds + " −" + dels + ")";
+    if (!adds && !dels) {
+      body.appendChild(el("div", "codeHint", "No changes — the file already matches."));
+      return;
+    }
+    if (diffState.view === "split") {
+      const table = el("table", "diffTable");
+      let lnA = 0, lnB = 0, k = 0;
+      const row = (cls, la, ta, lb, tb) => {
+        const tr = el("tr", cls);
+        tr.append(el("td", "ln", la || ""), el("td", "", ta), el("td", "ln", lb || ""), el("td", "", tb));
+        table.appendChild(tr);
+      };
+      while (k < ops.length) {
+        if (ops[k].t === "ctx") {
+          lnA += 1; lnB += 1;
+          row("", lnA, ops[k].text, lnB, ops[k].text);
+          k += 1;
+        } else {
+          const delsRun = [], addsRun = [];
+          while (k < ops.length && ops[k].t === "del") { delsRun.push(ops[k].text); k += 1; }
+          while (k < ops.length && ops[k].t === "add") { addsRun.push(ops[k].text); k += 1; }
+          const n = Math.max(delsRun.length, addsRun.length);
+          for (let x = 0; x < n; x += 1) {
+            const hasDel = x < delsRun.length, hasAdd = x < addsRun.length;
+            if (hasDel) lnA += 1;
+            if (hasAdd) lnB += 1;
+            row(hasDel && hasAdd ? "del" : hasAdd ? "add" : "del",
+              hasDel ? lnA : "", hasDel ? delsRun[x] : "",
+              hasAdd ? lnB : "", hasAdd ? addsRun[x] : "");
+          }
+        }
+      }
+      body.appendChild(table);
+    } else {
+      const wrap = el("div", "diffInline");
+      for (const op of ops) {
+        const line = el("span", "dl " + (op.t === "ctx" ? "" : op.t));
+        line.append(el("span", "sign", op.t === "add" ? "+" : op.t === "del" ? "−" : " "),
+          document.createTextNode(op.text || " "));
+        wrap.appendChild(line);
+      }
+      body.appendChild(wrap);
+    }
+  }
+  function showDiff(opts) {
+    opts = opts || {};
+    diffState = {
+      path: normPath(opts.path || "file"),
+      before: String(opts.before ?? ""),
+      after: String(opts.after ?? ""),
+      onAccept: typeof opts.onAccept === "function" ? opts.onAccept : null,
+      onReject: typeof opts.onReject === "function" ? opts.onReject : null,
+      view: (diffState && diffState.view) || "inline"
+    };
+    for (const b of document.querySelectorAll("[data-diffview]")) {
+      b.setAttribute("aria-pressed", String(b.dataset.diffview === diffState.view));
+    }
+    $("diffWrap").hidden = false;
+    renderDiff();
+    $("diffAccept").focus();
+  }
+  function closeDiff() { $("diffWrap").hidden = true; diffState = null; }
+  for (const b of document.querySelectorAll("[data-diffview]")) {
+    b.onclick = () => {
+      if (!diffState) return;
+      diffState.view = b.dataset.diffview;
+      for (const x of document.querySelectorAll("[data-diffview]")) {
+        x.setAttribute("aria-pressed", String(x === b));
+      }
+      renderDiff();
+    };
+  }
+  $("diffClose").onclick = () => {
+    const s = diffState;
+    closeDiff();
+    if (s && s.onReject) s.onReject();
+  };
+  $("diffReject").onclick = () => {
+    const s = diffState;
+    closeDiff();
+    toast("Change rejected");
+    if (s && s.onReject) s.onReject();
+  };
+  $("diffAccept").onclick = async () => {
+    const s = diffState;
+    if (!s) return;
+    closeDiff();
+    if (s.onAccept) { s.onAccept(s.after); return; }
+    const res = await wsJson(WS + "/file", jsonOpts("PUT", { path: s.path, content: s.after }));
+    if (!res.ok) { toast("Couldn't apply change: " + errText(res.raw, res.status)); return; }
+    const open = openFiles.get(s.path);
+    if (open) {
+      open.content = s.after;
+      open.saved = s.after;
+      open.dirty = false;
+      if (activePath === s.path) renderEditor();
+      renderTabs();
+    }
+    toast("Applied to " + s.path);
+    refreshTree();
+    openFile(s.path);
+  };
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("diffWrap").hidden) $("diffClose").click();
+  });
+
+  /* Unified diffs pasted/emitted in chat: parse, apply to the current
+     file content, and offer per-file accept/reject. */
+  function parseUnifiedDiff(text) {
+    const files = [];
+    let cur = null;
+    for (const line of String(text).split("\n")) {
+      const git = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
+      if (git) { cur = { path: normPath(git[2]), hunks: [] }; files.push(cur); continue; }
+      const plus = /^\+\+\+ (?:b\/)?(.+)$/.exec(line);
+      if (plus && !line.startsWith("+++ /dev/null")) {
+        if (!cur || cur.hunks.length) { cur = { path: "", hunks: [] }; files.push(cur); }
+        cur.path = normPath(plus[1].trim());
+        continue;
+      }
+      if (/^--- /.test(line)) {
+        if (!cur || cur.hunks.length) { cur = { path: "", hunks: [] }; files.push(cur); }
+        continue;
+      }
+      const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      if (hunk && cur) { cur.hunks.push({ start: Number(hunk[1]), lines: [] }); continue; }
+      if (cur && cur.hunks.length && /^[ +\-\\]/.test(line)) {
+        cur.hunks[cur.hunks.length - 1].lines.push(line);
+      }
+    }
+    return files.filter((f) => f.path && f.hunks.length);
+  }
+  function applyUnifiedDiff(before, fileDiff) {
+    const lines = String(before).split("\n");
+    let offset = 0;
+    for (const hunk of fileDiff.hunks) {
+      const oldLines = hunk.lines.filter((l) => l[0] !== "+").map((l) => l.slice(1));
+      const newLines = hunk.lines.filter((l) => l[0] !== "-").map((l) => l.slice(1));
+      let at = Math.max(0, hunk.start - 1 + offset);
+      const matches = (idx) => oldLines.every((l, i) => lines[idx + i] === l);
+      if (!matches(at)) {
+        let found = -1;
+        for (let d = 1; d <= 40 && found === -1; d += 1) {
+          if (at - d >= 0 && matches(at - d)) found = at - d;
+          else if (matches(at + d)) found = at + d;
+        }
+        if (found === -1) return null;
+        at = found;
+      }
+      lines.splice(at, oldLines.length, ...newLines);
+      offset += newLines.length - oldLines.length;
+    }
+    return lines.join("\n");
+  }
+  async function reviewUnifiedDiff(text) {
+    const files = parseUnifiedDiff(text);
+    if (!files.length) { toast("No file changes found in that diff."); return; }
+    setMode("code");
+    let idx = 0;
+    const next = async () => {
+      if (idx >= files.length) { refreshTree(); return; }
+      const f = files[idx];
+      idx += 1;
+      const res = await wsJson(WS + "/file?path=" + encodeURIComponent(f.path));
+      const before = res.ok ? (pickText(res.body, ["content", "text", "data"]) || "") : "";
+      const after = applyUnifiedDiff(before, f);
+      if (after === null) {
+        toast("That change no longer applies cleanly to " + f.path + " — opening the file instead.");
+        openFile(f.path);
+        return;
+      }
+      showDiff({ path: f.path, before, after, onAccept: async (content) => {
+        const put = await wsJson(WS + "/file", jsonOpts("PUT", { path: f.path, content }));
+        toast(put.ok ? "Applied to " + f.path : "Couldn't apply: " + errText(put.raw, put.status));
+        next();
+      }, onReject: next });
+    };
+    next();
+  }
+  function looksLikeDiff(text, lang) {
+    if (/^(diff|patch)$/i.test(lang || "")) return true;
+    return /^diff --git /m.test(text) || (/^@@ -\d+/m.test(text) && /^\+\+\+ /m.test(text));
+  }
+
+  /* ---------- public API + events + chat/artifact hooks ---------- */
+  window.bludOpenFile = (path, line) => openFile(path, line);
+  window.bludShowDiff = showDiff;
+  window.bludCode = { openFile, showDiff, setMode, refreshTree, reviewUnifiedDiff };
+  window.bludCodeHooks = {
+    // Called by the markdown renderer for fenced code blocks.
+    decorateCodeBlock(head, lang, codeText) {
+      const info = String(lang || "").trim();
+      const fileMatch = /(?:^|\s)([\w./-]+\.[A-Za-z0-9]{1,8})$/.exec(info) ||
+        /^([\w./-]+\.[A-Za-z0-9]{1,8})$/.exec(info);
+      let btn = null;
+      if (looksLikeDiff(codeText, info)) {
+        btn = el("button", "codeCopy");
+        btn.type = "button";
+        btn.innerHTML = '<svg class="ic"><use href="#i-code"/></svg><span>Review in Code</span>';
+        btn.onclick = () => reviewUnifiedDiff(codeText);
+      } else if (fileMatch && fileMatch[1].includes("/")) {
+        const path = fileMatch[1];
+        btn = el("button", "codeCopy");
+        btn.type = "button";
+        btn.innerHTML = '<svg class="ic"><use href="#i-code"/></svg><span>Open in Code</span>';
+        btn.onclick = () => openFile(path);
+      }
+      if (btn) head.appendChild(btn);
+    }
+  };
+  window.addEventListener("blud:open-file", (e) => {
+    const d = (e && e.detail) || {};
+    if (d.path) openFile(d.path, d.line);
+  });
+  window.addEventListener("blud:show-diff", (e) => showDiff((e && e.detail) || {}));
+  window.addEventListener("blud:open-code", () => setMode("code"));
+  const artCodeBtn = $("artCode");
+  if (artCodeBtn) {
+    artCodeBtn.onclick = () => {
+      if (!currentArtifact) return;
+      const content = currentArtifact.content || "";
+      closeArtifactPanel();
+      if (content && looksLikeDiff(content, extOf(currentArtifact.path))) {
+        reviewUnifiedDiff(content);
+      } else if (currentArtifact.path) {
+        openFile(currentArtifact.path);
+      }
+    };
+  }
+  // Restore the last mode (tree loads lazily once signed in).
+  try {
+    if (localStorage.getItem("blud.mode") === "code") setMode("code");
+  } catch {}
+})();
+
     check();
 </script></body></html>
