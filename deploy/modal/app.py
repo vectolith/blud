@@ -48,7 +48,7 @@ import modal
 REPO = "https://github.com/vectolith/blud.git"
 # Includes Batches 1-5 (tenancy, channels, core, account lifecycle).
 # Bump to the Batch 6 head in a follow-up commit before deploying it.
-REPO_SHA = "5c4852b3f6059ace20d02be5e4d282371e2c8bc4"
+REPO_SHA = "5feaf86b0ee1afae7bfb7c5fecc4d6ef56f06d31"
 
 # CPU build (the runtime container is CPU-only). The Ubuntu binaries need glibc
 # 2.38+, hence the trixie-slim base image below (bookworm's 2.36 crashes on
