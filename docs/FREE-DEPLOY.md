@@ -101,9 +101,9 @@ sleeping free service mostly costs a slow sign-in, not slow replies.
      from Settings; the operator can run `scripts/backup.sh` against
      a local copy. On Render free there is no shell access to run it
      in place, so treat exports as the backup.
-  3. Future work: replicate SQLite off-box (Litestream to free object
-     storage, or a hosted libSQL/Turso free database) so state
-     survives the container. Not implemented yet — do not assume it.
+  3. Turn on the encrypted GitHub snapshot backup (next section).
+     With it, a wipe restores accounts/sessions/memories/jobs from
+     the last snapshot on boot; without it, nothing survives.
 - **512 MB RAM.** Fine for the Node runtime plus a remote model; the
   bubblewrap jail for exec/run_code may be unavailable under Render's
   container policy, in which case the runtime logs that it fell back
@@ -116,6 +116,85 @@ sleeping free service mostly costs a slow sign-in, not slow replies.
 - **Free hours:** 750 instance-hours/month per workspace. One service
   awake 24/7 would be ~730h, but sleep means real usage is far less.
   Running several free services shares the same pool.
+
+## Persistence: encrypted snapshots to a private GitHub repo
+
+The free disk wipes on every redeploy/restart. The runtime can
+snapshot its SQLite databases — `blud.db` (sessions, memories, jobs),
+`accounts.db` (accounts, sign-in sessions) and `connections.db`
+(linked-provider tokens) — encrypted with AES-256-GCM, to a **private**
+GitHub repo via the Contents API, and restore them on boot when the
+local files are missing. No new service, no card: GitHub is already
+where the code lives. Snapshots run every 5 minutes while awake, once
+shortly after boot, and best-effort on shutdown (so a redeploy usually
+loses nothing; a hard crash loses at most the last ~5 minutes).
+
+Activate it:
+
+1. Create a **private** repo, e.g. `blud-backups`. Private matters:
+   the snapshot is encrypted, but there is no reason to publish even
+   ciphertext of your account database.
+2. Create a fine-grained personal access token
+   (GitHub → Settings → Developer settings → Fine-grained tokens)
+   scoped to **only that repo**, with **Contents: Read and write**.
+   Nothing else.
+3. Generate the encryption key and keep a copy somewhere safe
+   (password manager). Losing it makes every snapshot unreadable;
+   there is no recovery.
+
+   ```sh
+   openssl rand -base64 32
+   ```
+
+4. In Render → your service → **Environment**, set all three:
+
+   - `BLUD_BACKUP_GITHUB_REPO` = `yourname/blud-backups`
+   - `BLUD_BACKUP_GITHUB_TOKEN` = the fine-grained token
+   - `BLUD_BACKUP_KEY` = the base64 key from step 3
+
+   Then redeploy (env changes restart the service; that restart is
+   also your first restore drill if accounts already existed — they
+   will be gone unless a snapshot was taken before, so enable this
+   before inviting anyone).
+5. Verify: logs show `backup: enabled -> …` at boot and
+   `backup: snapshot uploaded …` within ~30 seconds, and deep health
+   carries a backup check:
+
+   ```sh
+   curl -fsS "https://<your-service>.onrender.com/healthz?deep=1"
+   # checks.backup.ok == true, detail names the last snapshot time
+   ```
+
+   The private repo gains one file, `blud-snapshot.enc`, updated in
+   place each snapshot.
+
+Know the edges:
+
+- **Token + key together = full access** to every account, session
+  and linked token in the snapshot. The token alone gets only
+  ciphertext; the key alone gets nothing. Store the key like a
+  password, keep the token scoped to the one repo, and rotate both
+  if either leaks (rotating the key orphans old snapshots — the next
+  snapshot starts fresh under the new key).
+- **Not covered:** workspace files (`/app/workspace`) and
+  `data/training/shares.jsonl`. Chats/accounts/memories/jobs survive;
+  files the agent wrote in its workspace do not.
+- **Restore is all-or-nothing per boot and only into empty files.**
+  If a snapshot exists remotely but cannot be restored (wrong key,
+  revoked token), the runtime boots fresh, logs loudly, fails deep
+  health, and **blocks further snapshots** so the fresh empty
+  databases cannot overwrite your only good copy. Fix the env and
+  restart; the remote snapshot is untouched.
+- **Repo growth:** each snapshot is a commit, so history grows by
+  roughly the snapshot size every 5 awake-minutes. For a personal
+  deployment the database is small, but over months this adds up.
+  Prune by deleting and recreating the repo (or squashing its
+  history) during a quiet moment — the next snapshot recreates the
+  file. Contents API uploads also cap at 100 MB; a database that
+  large has outgrown this route.
+- Optional knobs: `BLUD_BACKUP_PATH` (default `blud-snapshot.enc`),
+  `BLUD_BACKUP_INTERVAL_MS` (default `300000`),
+  `BLUD_BACKUP_MIN_INTERVAL_MS` (throttle, default `60000`).
 
 ## Email (sign-up codes)
 

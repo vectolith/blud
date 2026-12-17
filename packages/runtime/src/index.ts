@@ -4,3 +4,14 @@ export { createMetricsCounters, countedRun, type MetricsCounters } from "./metri
 export { DedupeStore, type DedupeEntry } from "./dedupe.js";
 export { RateLimiter, TurnGate, type RateLimitEntry } from "./rate-limit.js";
 export { RUNTIME_STATE_TABLE } from "./persistent-state.js";
+export {
+  GithubBackup,
+  parseBackupConfig,
+  encryptSnapshot,
+  decryptSnapshot,
+  packBundle,
+  unpackBundle,
+  type BackupConfig,
+  type BackupFile,
+  type BackupStatus
+} from "./backup.js";

@@ -77,3 +77,13 @@ services:
         sync: false
       - key: BLUD_SUPABASE_JWT_SECRET
         sync: false
+      # Optional but strongly recommended: encrypted snapshot backup
+      # of the SQLite databases to a PRIVATE GitHub repo, restored on
+      # boot — this is what makes state survive the ephemeral disk.
+      # Setup: docs/FREE-DEPLOY.md "Persistence". All three or none.
+      - key: BLUD_BACKUP_GITHUB_REPO
+        sync: false
+      - key: BLUD_BACKUP_GITHUB_TOKEN
+        sync: false
+      - key: BLUD_BACKUP_KEY
+        sync: false

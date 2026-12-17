@@ -35,6 +35,7 @@ import { createRuntimeServer, runCronJob, JOBS, type CronJobDeps, type JobRecord
 import { DedupeStore } from "./dedupe.js";
 import { RateLimiter, TurnGate, envLimit } from "./rate-limit.js";
 import { countedRun, createMetricsCounters } from "./metrics.js";
+import { GithubBackup, parseBackupConfig } from "./backup.js";
 
 /** Minimal .env loader: KEY=value lines, # comments, optional quotes. */
 async function loadEnvFile(path: string): Promise<void> {
@@ -118,6 +119,26 @@ async function main(): Promise<void> {
 
   await mkdir(config.workspaceDir, { recursive: true });
   await mkdir(config.dataDir, { recursive: true });
+  // Encrypted snapshot backup to a private GitHub repo (free
+  // persistence on ephemeral-disk hosts). Restore MUST run before
+  // any store opens its file: it fills missing/empty databases from
+  // the last snapshot. All three runtime databases ride together —
+  // restoring chats without accounts would orphan them. File-store
+  // deployments have no SQLite files to snapshot, so backup is off.
+  const backupConfig =
+    config.store.kind === "sqlite"
+      ? parseBackupConfig(process.env)
+      : { ...parseBackupConfig({}), disabledReason: "BLUD_STORE=file (backup covers SQLite only)" };
+  const backup = new GithubBackup({
+    config: backupConfig,
+    files: [
+      { name: "blud.db", path: config.store.path },
+      { name: "accounts.db", path: join(config.dataDir, "accounts.db") },
+      { name: "connections.db", path: join(config.dataDir, "connections.db") }
+    ],
+    log
+  });
+  await backup.restoreIfEmpty();
   const store: Store =
     config.store.kind === "file"
       ? new FileStore(join(config.dataDir, "store"))
@@ -290,8 +311,13 @@ async function main(): Promise<void> {
     counters,
     health: () => ({
       ...(socketTransport ? { slackSocket: socketTransport.health() } : {}),
-      modelUsage: meter.summary()
-    })
+      modelUsage: meter.summary(),
+      backup: backup.status()
+    }),
+    backupStatus: () => {
+      const status = backup.status();
+      return { ok: status.ok, detail: status.detail };
+    }
   });
 
   // Any sender may talk on a channel with no allowlist (in their own
@@ -334,6 +360,7 @@ async function main(): Promise<void> {
   // same load inside the server).
   await server.ready();
   scheduler.start();
+  backup.start();
 
   // Socket mode: no inbound HTTP at all, so it rides the same agent loop
   // here rather than through /v1/webhooks. Started in the background
@@ -444,6 +471,7 @@ async function main(): Promise<void> {
     if (pumpTimer) clearInterval(pumpTimer);
     socketTransport?.close();
     scheduler.stop();
+    backup.stop();
     server.close(async () => {
       await Promise.race([
         server.drainWebhooks(),
@@ -452,10 +480,17 @@ async function main(): Promise<void> {
       // Land queued dedupe/rate/idempotency writes before closing the
       // store, so shutdown does not forget them.
       await server.flushState().catch(() => undefined);
+      // Final snapshot while the databases are still open, so a
+      // redeploy loses nothing since the last interval. Best-effort
+      // with a hard cap; a slow GitHub must not hang shutdown.
+      await Promise.race([
+        backup.snapshotNow(true),
+        new Promise((resolve) => setTimeout(resolve, 8000))
+      ]).catch(() => undefined);
       await store.close().catch((error) => log("store close failed: " + String(error)));
       process.exit(0);
     });
-    setTimeout(() => process.exit(0), 5000).unref();
+    setTimeout(() => process.exit(0), 15000).unref();
   };
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));

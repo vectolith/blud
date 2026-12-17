@@ -89,6 +89,12 @@ export interface ServerDeps {
   /** Extra /healthz fields (e.g. Slack socket state), read per request. */
   health?: () => Record<string, unknown>;
   /**
+   * Encrypted-snapshot backup status, read per deep-health request.
+   * Disabled backup reports ok; blocked/never-succeeded fails deep
+   * health so an operator monitor notices before the disk wipes.
+   */
+  backupStatus?: () => { ok: boolean; detail: string };
+  /**
    * Webhook dedupe store. main.ts shares one instance between the HTTP
    * webhooks and the Slack socket pump so an event delivered both ways
    * still runs once. The server attaches the durable store backend
@@ -702,13 +708,20 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             storeDetail = error instanceof Error ? error.message : String(error);
           }
           const model = await probeModel();
-          const ok = storeOk && model.ok;
+          let backup = { ok: true, detail: "not wired" };
+          try {
+            backup = deps.backupStatus?.() ?? backup;
+          } catch {
+            backup = { ok: false, detail: "backup status unavailable" };
+          }
+          const ok = storeOk && model.ok && backup.ok;
           json(res, ok ? 200 : 503, {
             ok,
             ...base,
             checks: {
               store: { ok: storeOk, detail: storeDetail },
-              model
+              model,
+              backup
             }
           });
           return;
