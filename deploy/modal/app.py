@@ -34,7 +34,7 @@ import urllib.request
 import modal
 
 REPO = "https://github.com/vectolith/blud.git"
-REPO_SHA = "8244904834b1f6193ea1a9b76f73bfc83e9041c2"
+REPO_SHA = "0107eee85ef93f63355600a0a1fcd41ba7c34440"
 
 # CPU build (the runtime container is CPU-only). The Ubuntu binaries need glibc
 # 2.38+, hence the trixie-slim base image below (bookworm's 2.36 crashes on
