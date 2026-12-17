@@ -1,5 +1,16 @@
 import { join, resolve } from "node:path";
 
+/** One BLUD_MODEL_CHAIN entry, key resolved from its named env var. */
+export interface ModelChainConfigEntry {
+  baseUrl: string;
+  model: string;
+  /** Name of the env var the key came from (never the key itself in logs). */
+  apiKeyEnv: string;
+  apiKey: string;
+  /** Input tokens/minute budget for routing; 0 = no local cap. */
+  tokensPerMinute: number;
+}
+
 export interface ModelConfig {
   provider: "openai" | "echo";
   baseUrl: string;
@@ -15,6 +26,13 @@ export interface ModelConfig {
   timeoutMs: number;
   /** Time to first response byte (headers), per attempt. Default 120s. */
   firstByteTimeoutMs: number;
+  /**
+   * Failover chain from BLUD_MODEL_CHAIN (empty = single-model
+   * behavior via baseUrl/model/apiKey above, unchanged). Entries
+   * whose key env var is unset are skipped at load, so optional
+   * providers (e.g. Gemini) join only when their key is present.
+   */
+  chain: ModelChainConfigEntry[];
 }
 
 export interface AgentConfig {
@@ -37,7 +55,9 @@ export interface AgentConfig {
    * multi-step tool turn can exceed it mid-turn even when every single
    * request fits the context budget, and the provider then 413s. When
    * set, model calls are paced against a rolling 60s ledger so the
-   * turn waits instead of erroring. 0 disables pacing.
+   * turn waits instead of erroring. 0 disables pacing. Ignored when
+   * BLUD_MODEL_CHAIN is set: the chain routes across per-model
+   * quotas instead of waiting on one.
    */
   inputTokensPerMinute: number;
   /**
@@ -140,6 +160,71 @@ const DEFAULT_IDENTITY = [
   "Markdown is fine when it helps (lists, links, images, code); keep it light on small screens."
 ].join("\n");
 
+/**
+ * BLUD_MODEL_CHAIN: comma-separated entries of
+ *   baseUrl|model|apiKeyEnv|tokensPerMinute
+ * e.g. https://api.groq.com/openai/v1|qwen/qwen3.8-27b|BLUD_MODEL_API_KEY|7000
+ * Free quotas are per model, so several entries sharing one key still
+ * multiply capacity. apiKeyEnv names the env var holding the key
+ * (keys never sit in the chain string itself); entries whose key is
+ * unset are skipped, which is how optional providers are expressed.
+ * tokensPerMinute may be empty/0 for no local cap.
+ */
+export function parseModelChain(
+  raw: string | undefined,
+  env: Record<string, string | undefined>
+): ModelChainConfigEntry[] {
+  if (raw === undefined || raw.trim() === "") return [];
+  const entries: ModelChainConfigEntry[] = [];
+  for (const part of raw.split(",")) {
+    const entry = part.trim();
+    if (!entry) continue;
+    const fields = entry.split("|").map((field) => field.trim());
+    if (fields.length < 3 || fields.length > 4 || !fields[0] || !fields[1] || !fields[2]) {
+      throw new Error(
+        "BLUD_MODEL_CHAIN entry must be baseUrl|model|apiKeyEnv|tokensPerMinute, got: " +
+          JSON.stringify(entry)
+      );
+    }
+    const [baseUrlRaw, model, apiKeyEnv, tpmRaw] = fields as [string, string, string, string?];
+    let parsed: URL;
+    try {
+      parsed = new URL(baseUrlRaw);
+    } catch {
+      throw new Error("BLUD_MODEL_CHAIN baseUrl is not a valid URL: " + JSON.stringify(baseUrlRaw));
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error("BLUD_MODEL_CHAIN baseUrl must be http(s): " + JSON.stringify(baseUrlRaw));
+    }
+    let tokensPerMinute = 0;
+    if (tpmRaw !== undefined && tpmRaw !== "") {
+      tokensPerMinute = Number(tpmRaw);
+      if (!Number.isInteger(tokensPerMinute) || tokensPerMinute < 0) {
+        throw new Error(
+          "BLUD_MODEL_CHAIN tokensPerMinute must be a non-negative integer, got: " +
+            JSON.stringify(tpmRaw)
+        );
+      }
+    }
+    const apiKey = str(env, apiKeyEnv) ?? "";
+    if (apiKey.length === 0 && !isLoopbackBaseUrl(baseUrlRaw)) continue; // optional provider, key absent
+    entries.push({
+      baseUrl: baseUrlRaw.replace(/\/+$/, ""),
+      model,
+      apiKeyEnv,
+      apiKey,
+      tokensPerMinute
+    });
+  }
+  if (entries.length === 0) {
+    throw new Error(
+      "BLUD_MODEL_CHAIN is set but every entry was skipped (missing API key env vars). " +
+        "Set the named key variables or unset BLUD_MODEL_CHAIN."
+    );
+  }
+  return entries;
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   // Invalid enum values fail at boot with a clear error instead of
   // silently switching behavior (a typo'd provider used to mean
@@ -199,7 +284,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         env,
         "BLUD_MODEL_FIRST_BYTE_TIMEOUT_MS",
         int(env, "BLUD_MODEL_TIMEOUT_MS", 120000)
-      )
+      ),
+      chain: parseModelChain(str(env, "BLUD_MODEL_CHAIN"), env)
     },
     agent: {
       identity: str(env, "BLUD_IDENTITY") ?? DEFAULT_IDENTITY,
@@ -251,6 +337,9 @@ function isLoopbackBaseUrl(baseUrl: string): boolean {
  */
 export function assertBootConfig(config: Config): void {
   if (config.model.provider === "echo") return;
+  // A configured chain carries its own keys (validated at parse);
+  // the single-model vars are then only a health-probe fallback.
+  if (config.model.chain.length > 0) return;
   let parsed: URL;
   try {
     parsed = new URL(config.model.baseUrl);

@@ -12,6 +12,7 @@ import { Agent } from "@blud/core/agent.js";
 import {
   CostMeter,
   EchoModel,
+  ModelChain,
   OpenAICompatibleModel,
   type ModelProvider,
   type PriceBook
@@ -240,17 +241,40 @@ async function main(): Promise<void> {
     }
   });
 
+  // Failover chain when configured: entries rotate/fail over across
+  // per-model free quotas instead of pacing against one ceiling.
+  // retries: 0 per entry — failover replaces same-endpoint backoff.
+  const chain =
+    config.model.provider !== "echo" && config.model.chain.length > 0
+      ? new ModelChain(
+          config.model.chain.map((entry) => ({
+            label: entry.model,
+            tokensPerMinute: entry.tokensPerMinute,
+            provider: new OpenAICompatibleModel({
+              baseUrl: entry.baseUrl,
+              apiKey: entry.apiKey,
+              model: entry.model,
+              maxTokens: config.model.maxTokens,
+              timeoutMs: config.model.timeoutMs,
+              firstByteTimeoutMs: config.model.firstByteTimeoutMs,
+              retries: 0
+            })
+          })),
+          { log }
+        )
+      : undefined;
   const provider: ModelProvider =
     config.model.provider === "echo"
       ? new EchoModel()
-      : new OpenAICompatibleModel({
+      : (chain ??
+        new OpenAICompatibleModel({
           baseUrl: config.model.baseUrl,
           apiKey: config.model.apiKey,
               model: config.model.model,
           maxTokens: config.model.maxTokens,
           timeoutMs: config.model.timeoutMs,
           firstByteTimeoutMs: config.model.firstByteTimeoutMs
-        });
+        }));
 
   // Process-wide usage/cost totals, surfaced on /healthz and at
   // shutdown. Prices are optional operator config (USD per million
@@ -698,6 +722,7 @@ async function main(): Promise<void> {
     health: () => ({
       ...(socketTransport ? { slackSocket: socketTransport.health() } : {}),
       modelUsage: meter.summary(),
+      ...(chain ? { modelChain: chain.status() } : {}),
       backup: backup.status()
     }),
     backupStatus: () => {
@@ -735,7 +760,14 @@ async function main(): Promise<void> {
   });
   log("blud runtime listening on http://" + config.host + ":" + config.port);
   log("store: " + (config.store.kind === "file" ? "file (" + config.dataDir + ")" : "sqlite (" + config.store.path + ")"));
-  log("model: " + provider.name + (provider.name === "echo" ? "" : " (" + config.model.model + ")"));
+  log(
+    "model: " + provider.name +
+      (chain
+        ? " (" + config.model.chain.map((entry) => entry.model).join(" -> ") + ")"
+        : provider.name === "echo"
+          ? ""
+          : " (" + config.model.model + ")")
+  );
   log("skills: " + skills.listSkills().map((skill) => skill.name).join(", "));
   log("tools: " + tools.names().join(", "));
   if (config.apiKey.length === 0) {

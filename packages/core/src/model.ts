@@ -45,6 +45,9 @@ export interface ModelRequest {
 
 export interface ModelProvider {
   readonly name: string;
+  /** True when the provider routes/paces rate limits itself (ModelChain):
+   * the agent must not also pace, or turns wait for no reason. */
+  readonly rateLimitManaged?: boolean;
   complete(request: ModelRequest): Promise<Completion>;
 }
 
@@ -943,5 +946,247 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
       model,
       finishReason
     });
+  }
+}
+
+/* ------------------------------------------------ model failover chain */
+
+/**
+ * One entry in a failover chain: an OpenAI-compatible endpoint + model
+ * with its own free-tier quota. Free quotas are PER MODEL (Groq free:
+ * each model gets its own tokens/minute, requests/day), so rotating
+ * across models/providers multiplies capacity instead of pacing
+ * against one model's ceiling.
+ */
+export interface ModelChainEntry {
+  /** Human label for logs/health, e.g. the model id. Never a secret. */
+  label: string;
+  provider: StreamingModelProvider;
+  /**
+   * Input tokens/minute this entry may be sent (rolling 60s ledger).
+   * 0/undefined = no local cap (provider still enforces its own).
+   */
+  tokensPerMinute?: number;
+}
+
+export interface ModelChainEntryStatus {
+  model: string;
+  tokensPerMinute: number;
+  usedLastMinute: number;
+  cooldownRemainingMs: number;
+  requests: number;
+  failures: number;
+}
+
+interface ChainState {
+  entry: ModelChainEntry;
+  ledger: { at: number; tokens: number }[];
+  cooldownUntil: number;
+  requests: number;
+  failures: number;
+}
+
+function isRateLimitError(error: unknown): boolean {
+  if (error instanceof ModelHttpError) return error.status === 429 || error.status === 413;
+  const message = error instanceof Error ? error.message : String(error);
+  return /\b429\b|\b413\b|rate.?limit|tokens per minute|request too large/i.test(message);
+}
+
+/** Fail over (not just rate limits): a dead/unauthorized model should not sink the turn. */
+function isFailoverError(error: unknown): boolean {
+  if (isRateLimitError(error)) return true;
+  if (error instanceof ModelHttpError) {
+    return [401, 403, 404, 408, 409, 425, 500, 502, 503, 504, 529].includes(error.status);
+  }
+  // Network/timeout errors: another endpoint may be reachable.
+  return error instanceof Error && !/aborted/i.test(error.message);
+}
+
+function retryAfterMsOf(error: unknown, now: number): number {
+  if (error instanceof ModelHttpError && error.retryAfter) {
+    const seconds = Number.parseFloat(error.retryAfter);
+    if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1000, 120000);
+    const when = Date.parse(error.retryAfter);
+    if (!Number.isNaN(when)) return Math.min(Math.max(when - now, 0), 120000);
+  }
+  return 60000; // TPM windows are a minute; assume the worst without a header.
+}
+
+/**
+ * Multi-model / multi-provider failover. Each entry keeps its own
+ * rolling input-token ledger and cooldown; a request goes to the
+ * least-used entry with budget for its estimated size, a rate-limit
+ * (or dead-endpoint) error fails over to the next entry immediately,
+ * and waiting happens only when EVERY entry is exhausted — then for
+ * the shortest time any entry needs. Streaming failover is only
+ * before the first delta, so visible text is never duplicated.
+ */
+export class ModelChain implements StreamingModelProvider {
+  readonly name = "model-chain";
+  /** Agent-level pacing must not also wait: routing here replaces it. */
+  readonly rateLimitManaged = true;
+  private readonly states: ChainState[];
+  private readonly now: () => number;
+  private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+  private readonly log?: (message: string) => void;
+  private cursor = 0;
+
+  constructor(
+    entries: ModelChainEntry[],
+    options: {
+      now?: () => number;
+      sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+      log?: (message: string) => void;
+    } = {}
+  ) {
+    if (entries.length === 0) throw new Error("ModelChain needs at least one entry");
+    this.states = entries.map((entry) => ({
+      entry,
+      ledger: [],
+      cooldownUntil: 0,
+      requests: 0,
+      failures: 0
+    }));
+    this.now = options.now ?? Date.now;
+    this.sleep = options.sleep ?? sleep;
+    this.log = options.log;
+  }
+
+  status(): ModelChainEntryStatus[] {
+    const now = this.now();
+    return this.states.map((state) => ({
+      model: state.entry.label,
+      tokensPerMinute: state.entry.tokensPerMinute ?? 0,
+      usedLastMinute: this.used(state, now),
+      cooldownRemainingMs: Math.max(0, state.cooldownUntil - now),
+      requests: state.requests,
+      failures: state.failures
+    }));
+  }
+
+  private used(state: ChainState, now: number): number {
+    state.ledger = state.ledger.filter((item) => item.at > now - 60000);
+    return state.ledger.reduce((sum, item) => sum + item.tokens, 0);
+  }
+
+  /** Least-used (by quota fraction) entry that can take this request now. */
+  private pick(estimatedTokens: number, exclude: Set<ChainState>): ChainState | undefined {
+    const now = this.now();
+    let best: ChainState | undefined;
+    let bestRatio = Infinity;
+    for (let offset = 0; offset < this.states.length; offset += 1) {
+      const state = this.states[(this.cursor + offset) % this.states.length] as ChainState;
+      if (exclude.has(state) || state.cooldownUntil > now) continue;
+      const cap = state.entry.tokensPerMinute ?? 0;
+      const used = this.used(state, now);
+      // A request larger than the cap can never fit the ledger; let it
+      // try an idle entry rather than wait forever (provider decides).
+      if (cap > 0 && used > 0 && used + estimatedTokens > cap) continue;
+      const ratio = cap > 0 ? used / cap : 0;
+      if (ratio < bestRatio) {
+        best = state;
+        bestRatio = ratio;
+      }
+    }
+    if (best) this.cursor = (this.states.indexOf(best) + 1) % this.states.length;
+    return best;
+  }
+
+  /** Shortest wait until some entry can take this request. */
+  private waitMs(estimatedTokens: number): number {
+    const now = this.now();
+    let shortest = Infinity;
+    for (const state of this.states) {
+      let wait = Math.max(0, state.cooldownUntil - now);
+      const cap = state.entry.tokensPerMinute ?? 0;
+      if (cap > 0) {
+        // Walk the ledger oldest-first until enough budget frees.
+        let used = this.used(state, now);
+        for (const item of state.ledger) {
+          if (used + estimatedTokens <= cap) break;
+          used -= item.tokens;
+          wait = Math.max(wait, item.at + 60000 - now);
+        }
+      }
+      shortest = Math.min(shortest, wait);
+    }
+    return Number.isFinite(shortest) ? Math.max(shortest, 250) : 1000;
+  }
+
+  private async run(
+    request: ModelRequest,
+    invoke: (provider: StreamingModelProvider, emitted: () => boolean) => Promise<Completion>,
+    emitted: () => boolean
+  ): Promise<Completion> {
+    const estimatedTokens =
+      estimateTokens(JSON.stringify(request.messages)) +
+      estimateTokens(JSON.stringify(request.tools));
+    let lastError: unknown;
+    // Bounded: each round tries every entry at most once; waiting
+    // rounds are capped so a permanently-dead chain errors honestly.
+    for (let round = 0; round < 4; round += 1) {
+      const tried = new Set<ChainState>();
+      for (;;) {
+        if (request.signal?.aborted) throw new Error("aborted");
+        const state = this.pick(estimatedTokens, tried);
+        if (!state) break;
+        tried.add(state);
+        state.requests += 1;
+        state.ledger.push({ at: this.now(), tokens: estimatedTokens });
+        try {
+          return await invoke(state.entry.provider, emitted);
+        } catch (error) {
+          lastError = error;
+          state.failures += 1;
+          if (request.signal?.aborted || emitted()) throw error;
+          if (isRateLimitError(error)) {
+            const cooldown = retryAfterMsOf(error, this.now());
+            state.cooldownUntil = this.now() + cooldown;
+            this.log?.(
+              "model chain: " + state.entry.label + " rate-limited, cooling down " +
+                Math.round(cooldown / 1000) + "s, failing over"
+            );
+          } else if (isFailoverError(error)) {
+            state.cooldownUntil = this.now() + 30000;
+            this.log?.(
+              "model chain: " + state.entry.label + " failed (" +
+                (error instanceof Error ? error.message.slice(0, 160) : String(error)) +
+                "), failing over"
+            );
+          } else {
+            throw error;
+          }
+          // Loop: pick() now excludes tried/cooled entries, so the
+          // next entry serves this request with no waiting.
+        }
+      }
+      // Every entry exhausted or cooling down: wait the shortest time
+      // any entry needs, then go again. This is the ONLY wait.
+      if (round === 3) break;
+      const wait = this.waitMs(estimatedTokens);
+      this.log?.("model chain: all entries exhausted, waiting " + Math.round(wait / 1000) + "s");
+      await this.sleep(wait, request.signal);
+    }
+    throw lastError ?? new Error("model chain exhausted");
+  }
+
+  async complete(request: ModelRequest): Promise<Completion> {
+    return this.run(request, (provider) => provider.complete(request), () => false);
+  }
+
+  async completeStreaming(
+    request: ModelRequest,
+    onDelta: (text: string) => void
+  ): Promise<Completion> {
+    let emittedAny = false;
+    return this.run(
+      request,
+      (provider) =>
+        provider.completeStreaming(request, (text) => {
+          emittedAny = true;
+          onDelta(text);
+        }),
+      () => emittedAny
+    );
   }
 }

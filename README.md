@@ -7,7 +7,7 @@
 
 <h1 align="center">blud</h1>
 
-<p align="center">Your personal AI assistant.<br>Open it, sign in, and chat.</p>
+<p align="center">Your personal AI assistant.<br>Open it, sign in, and chat — it can also act.</p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2563eb?style=for-the-badge"></a>
@@ -17,54 +17,247 @@
 
 ## What is blud
 
-blud is a personal AI assistant you talk to like a friend. Ask it anything — homework, a message you need to send, a recipe, a question about your phone — and it answers as it writes, a few words at a time.
+blud is a personal AI assistant you talk to like a friend — and one
+that does things, not just answers. Ask it a question and it replies
+as it writes; ask it to search the web, check the weather, remember
+something, set a reminder, write a document, run code, or look at
+your GitHub repos, and it uses tools to do that, showing each step as
+it goes.
 
-There is nothing to set up. No API key, no model to pick, no settings to learn. You open it, you sign in, and you chat.
-
-## How to use it
-
-1. **Open blud.** Use the web link below, or the phone app.
-2. **Sign in with your email.** The first time, this creates your account. New accounts confirm a six-digit code sent to that email before the session starts.
-3. **Type what you want and send.** The answer streams in as blud writes it, and you can stop it mid-reply.
-
-That's the whole app. The home screen has a few starter prompts and topic pills if you don't know what to ask — tapping one fills the message box, it doesn't send anything. Your recent chats are one tap away.
+There is nothing to set up as a user. No API key, no model to pick,
+no settings to learn. You open it, you sign in, and you chat.
 
 ## Get blud
 
-- **On the web:** <https://ganiyusail101--blud-ash-prime-serve.us-east.modal.run> — open it, sign in, chat. Add it to your Home Screen and it opens like a normal app.
-- **On your phone:** the iPhone and Android app lives in [apps/blud-mobile](./apps/blud-mobile), with the same sign-in and chat.
+- **On the web:** <https://blud-yzae.onrender.com> — open it, sign
+  in, chat. Add it to your Home Screen and it opens like a normal
+  app (it's an installable PWA). This is the live deployment: a free
+  Render service running this repo, so after ~15 minutes idle the
+  first load can take up to a minute while it wakes (see
+  [free-tier limits](#free-tier-limits-honestly)).
+- **On your phone:** the iPhone and Android app lives in
+  [apps/blud-mobile](./apps/blud-mobile), pointed at the same server
+  for sign-in.
 
-Both are the same assistant in two shapes:
+The two are the same assistant in two shapes:
 
-- **The web console** is a thin client: every reply streams from the runtime you signed in to. Sign-in also supports Google.
-- **The phone app** runs the model on the device. It asks before downloading the model once (Qwen3-1.7B Q6_K, about 1.4 GB from Hugging Face, pinned to an immutable revision); after that replies are generated locally, token by token, and work offline. Transcripts stay on the phone and are never sent to the server — the runtime is only used for your account (and an empty session record associating each chat with it), so chatting costs the server nothing per message.
+- **The web console** is a compact, mobile-first client: every reply
+  streams from the runtime you signed in to, with the full tool set
+  below. Sign-in supports email + password and Google.
+- **The phone app** runs a model on the device. It asks before
+  downloading the model once (Qwen3-1.7B Q6_K, about 1.4 GB from
+  Hugging Face, pinned to an immutable revision); after that replies
+  are generated locally, token by token, and work offline.
+  Transcripts stay on the phone and are never sent to the server —
+  the runtime is only used for your account (and an empty session
+  record associating each chat with it). The app does not have the
+  web console's tools yet; that gap is tracked in
+  [docs/CAPABILITY-PARITY.md](./docs/CAPABILITY-PARITY.md).
 
-## What's in the app
+## Sign-in
 
-- **Chat** — streamed replies, a list of your conversations, delete, and a stop control while blud is writing.
-- **Settings** — account and data (password, sessions, export, account deletion), the chat-sharing switch (below), the on-device model, and the server URL for self-hosting.
-- **Connections** — a GitHub connection. Connecting uses GitHub's device flow: blud shows a short code, you approve it on github.com, and no token is ever typed in. Once connected, blud can act on your repos, issues and pull requests. Disconnect removes the connection.
-- **Tools** — the web console sidebar lists the tools blud can use in web chats.
-- **Appearance** — system, light or dark theme.
-- **Popular topics and starters** — shortcuts on the home screen that fill the composer.
+- **Email + password.** Registering sends a six-digit verification
+  code to your email (the live deployment sends via Brevo's free
+  SMTP tier; freemail senders can't do DKIM/DMARC, so a code may
+  occasionally land in spam). Forgot-password uses the same route.
+- **Continue with Google**, via Supabase Auth.
+- **GitHub** is a connection, not a sign-in: once signed in, connect
+  GitHub from Settings using the device flow (blud shows a short
+  code, you approve it on github.com, no token is typed in) and blud
+  can act on your repos, issues and pull requests. Disconnect
+  removes it.
 
-## Your data
+## What blud can do
 
-- No ads, no analytics, no trackers. The third parties involved are the ones you choose: Hugging Face for the one-time phone model download, Supabase/Google for Google sign-in, and GitHub if you connect it.
-- Web conversations are kept on the blud server you signed in to. Phone-app replies and transcripts live on the device and are never sent to the server.
-- Your sign-in is kept in the iOS Keychain or the Android Keystore (the browser's localStorage on web). Your password is never stored on the device. Signing out revokes the session token and deletes local data (on the phone, that includes transcripts).
-- **Share my web chats to help improve blud** is opt-in (off by default for new accounts; older accounts keep their setting and see a one-time notice). It affects web chats only — phone chats are never shared. Turning it off deletes your previously shared turns. Shared turns store the prompt, the answer, a random id, a time, and your account id (for deletion; excluded from training exports, and your email is never stored).
-- The full policy is in [PRIVACY.md](./PRIVACY.md) and at `/privacy.html` on your blud server.
+61 tools, loaded lazily by group so tool schemas don't eat the
+context budget (`tool_search` activates more mid-turn). The full
+ledger — including what blud *cannot* do and why — is
+[docs/CAPABILITY-PARITY.md](./docs/CAPABILITY-PARITY.md).
+
+- **Chat** — streamed replies with markdown (code blocks with copy,
+  tables, images), visible tool-call chips, stop mid-reply, retry on
+  error, dictation and read-aloud where the browser supports them,
+  conversation list with search, light/dark themes.
+- **Web & world** — web search and page reading, weather, places,
+  news, translation, currency conversion, a safe calculator,
+  date/time, and reading a calendar from an ICS URL/file.
+- **Memory & personal** — durable memory (save/search/list/forget),
+  notes, todos, goals, tracking (commitments, bookings, plans),
+  people notes, and searching your past conversations. All
+  per-account isolated.
+- **Scheduling** — one-shot reminders and recurring cron schedules;
+  results are emailed to you when they run.
+- **Delegation** — blud can spawn child agents (`delegate`, up to 4
+  in parallel) for sub-tasks.
+- **Documents & media** — create documents (md/html/txt/csv/json),
+  spreadsheets, SVG charts, QR codes and images, with authenticated
+  per-account file downloads.
+- **Computer** — a workspace with files, shell (`exec`, jailed with
+  bubblewrap where available, network off by default) and sandboxed
+  code runs.
+- **GitHub** — 11 tools over your connected account (repos, issues,
+  pull requests, search).
+- **Channels** — optional bot-style adapters (Slack, Telegram,
+  WhatsApp, Discord, Google Chat, Teams, Twilio SMS, Linear,
+  iMessage) with per-sender allowlists and isolated scopes;
+  scheduling/delegation are withheld on channel turns.
+
+What it cannot do on the current free route, honestly: hosted
+browser automation with your logins/checkout, wallet payments or
+booking, phone calls, proprietary connectors (Gmail/Calendar/Drive
+need a Google OAuth app), vision/file upload (next code gap), and
+always-on proactivity while the free host sleeps. Details and the
+exact next step for each: the parity doc.
+
+## How the live deployment runs (free, no card)
+
+- **Host:** Render free Docker web service (512 MB RAM, sleeps after
+  ~15 min idle, ephemeral disk), deployed from this repo's
+  `render.yaml` blueprint on every push to `main`.
+- **Model: a failover chain, not one model.** Free quotas are *per
+  model*, so the chain rotates across three Groq free models
+  (`qwen/qwen3.8-27b`, `openai/gpt-oss-120b`, `openai/gpt-oss-20b`)
+  sharing one API key — roughly 21k input tokens/minute and 300
+  requests/day combined instead of one model's ~7k/minute and
+  100/day. Requests route to the least-used model with budget for
+  their size; a rate-limit error fails over to the next model
+  immediately; waiting happens only if every model is exhausted.
+  An optional Gemini free-tier entry joins the chain when
+  `GEMINI_API_KEY` is set (much larger quota, but Google's free
+  tier may use prompts to improve its products — see
+  [docs/FREE-DEPLOY.md](./docs/FREE-DEPLOY.md) before enabling).
+  Any OpenAI-compatible endpoint can be a chain entry.
+- **Persistence:** the free disk wipes on redeploy/restart, so the
+  runtime snapshots its SQLite databases (accounts, sessions,
+  memories, jobs, connections), encrypted with AES-256-GCM, to a
+  **private** GitHub repo every 5 minutes and on shutdown, and
+  restores them on boot. A hard crash loses at most ~5 minutes;
+  workspace files are not covered. If a snapshot exists but can't
+  be restored, snapshots block rather than overwrite the good copy.
+- **Email:** Brevo free SMTP (300/day) for verification/reset codes
+  and scheduled-work results.
+- **Health:** `GET /healthz` (liveness) and `/healthz?deep=1`
+  (store + model endpoint + backup checks, per-model chain usage
+  and cooldown state; no secrets).
+
+## Security & tenancy
+
+- Per-account isolation throughout: sessions, memory, todos/goals,
+  files and downloads are scoped to the owning account; the
+  operator cannot read account files. Channel senders get isolated
+  synthetic scopes, never account access.
+- Fail-closed auth: no API key configured means operator endpoints
+  are disabled, not open. Registration is enumeration-safe;
+  sign-in and chat are rate-limited.
+- Tools are allowlisted per session/skill and enforced at invoke
+  time, not just hidden from the model. `exec`/`run_code` run in a
+  bubblewrap jail where available (workspace-only filesystem, no
+  network for `run_code`, exec network off by default), with
+  secrets scrubbed from the environment. Outbound fetches are
+  SSRF-guarded with DNS pinning.
+- No ads, no analytics, no trackers. Third parties are the ones you
+  choose: the model provider, Supabase/Google for Google sign-in,
+  GitHub if you connect it, Hugging Face for the phone model
+  download, and the free public endpoints behind some tools
+  (DuckDuckGo, Open-Meteo, Nominatim, Google News RSS, MyMemory,
+  Frankfurter/CoinGecko, Pollinations) — they can rate-limit, and
+  tools fail honestly instead of inventing results.
+- **Share my web chats to help improve blud** is opt-in (off by
+  default for new accounts). Web chats only; phone chats are never
+  shared. Turning it off deletes previously shared turns. The full
+  policy is in [PRIVACY.md](./PRIVACY.md) and at `/privacy.html` on
+  your blud server. Account export and deletion are in Settings;
+  signing out revokes the session token.
+
+## Free-tier limits, honestly
+
+- **Sleep:** first load after idle can take ~a minute. Reminders
+  and crons only fire while awake (overdue reminders fire once,
+  late, on wake).
+- **Model quotas:** the chain's ~300 requests/day and per-minute
+  caps are shared by everyone using the deployment. Tool-heavy
+  turns use several requests each. This is a personal/small-group
+  ceiling, not a public product tier.
+- **Context:** 5,500-token budget per request on the live
+  deployment (schemas counted); long conversations are compacted
+  into summaries.
+- **Disk:** ephemeral; state survives via the encrypted snapshots
+  above, workspace files do not.
+- **512 MB RAM:** fine for the runtime plus a remote model; no
+  local large model, no headless Chromium.
+
+## Run it yourself
+
+Requirements: Node ≥ 26. No third-party runtime dependencies — the
+runtime is hand-rolled on Node built-ins (HTTP/SSE/auth/SQLite/
+scheduler/adapters) across npm workspace packages.
+
+```sh
+git clone https://github.com/vectolith/blud.git
+cd blud
+npm ci --ignore-scripts   # plain ci can fail on the mobile app's native tarball
+cp .env.example .env      # set at least BLUD_API_KEY and a model (below)
+npm run build
+npm start                 # console + API on http://127.0.0.1:8080
+```
+
+Model options, simplest first:
+
+- **Echo** (no model, for smoke-testing): `BLUD_MODEL_PROVIDER=echo`.
+- **Any OpenAI-compatible API:** `BLUD_MODEL_BASE_URL`,
+  `BLUD_MODEL`, `BLUD_MODEL_API_KEY` (required unless the base URL
+  is loopback, e.g. a local llama.cpp server).
+- **Failover chain** (recommended on free tiers):
+  `BLUD_MODEL_CHAIN=baseUrl|model|apiKeyEnv|tokensPerMinute,...` —
+  see `.env.example` for the Groq + optional Gemini example.
+  Entries whose key variable is unset are skipped.
+
+Deploying the free route (Render blueprint + Groq chain + Brevo +
+backup snapshots) is walked through in
+[docs/FREE-DEPLOY.md](./docs/FREE-DEPLOY.md); the full production
+runbook is [docs/GO-LIVE.md](./docs/GO-LIVE.md), development notes
+are in [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md), and
+`deploy/modal/` still works if you have a Modal account with a
+payment method (it can also run a local model in-container).
+
+Verify your build:
+
+```sh
+npm run check   # typecheck + build + tests + dependency rules + console parse
+```
+
+## Configuration
+
+The ones that matter most; `.env.example` is the complete list.
+
+| Variable | Purpose |
+|---|---|
+| `BLUD_API_KEY` | Operator/admin credential. Empty disables operator endpoints. |
+| `BLUD_HOST` / `BLUD_PORT` (`PORT` fallback) | Bind address/port. PaaS hosts inject `PORT`. |
+| `BLUD_MODEL_PROVIDER` | `openai` (any OpenAI-compatible API) or `echo`. |
+| `BLUD_MODEL_BASE_URL` / `BLUD_MODEL` / `BLUD_MODEL_API_KEY` | Single-model endpoint. |
+| `BLUD_MODEL_CHAIN` | Failover chain: `baseUrl\|model\|apiKeyEnv\|tpm` entries, comma-separated. |
+| `GEMINI_API_KEY` | Optional; activates the chain's Gemini entry. |
+| `BLUD_MAX_CONTEXT_TOKENS` | Per-request context budget, schemas counted (live: 5500). |
+| `BLUD_MODEL_MAX_TOKENS` | Max reply tokens (live: 1000). |
+| `BLUD_INPUT_TOKENS_PER_MINUTE` | Single-model pacing cap; ignored when a chain is set. |
+| `BLUD_SMTP_HOST/PORT/USER/PASS/FROM` | Outgoing mail: sign-up/reset codes, scheduled results. |
+| `BLUD_SUPABASE_URL` / `BLUD_SUPABASE_JWT_SECRET` | Google sign-in token verification. |
+| `GITHUB_CLIENT_ID` | GitHub device-flow connection (OAuth app). |
+| `BLUD_BACKUP_GITHUB_REPO/TOKEN/KEY` | Encrypted snapshot backup to a private repo (all three or none). |
+| `BLUD_DATA_DIR` / `BLUD_WORKSPACE_DIR` | SQLite databases / agent workspace. |
+| `BLUD_CHANNEL_ALLOWLIST` | Per-channel sender allowlists, e.g. `slack:U123;whatsapp:+1555…`. |
+| `BLUD_EXEC_NETWORK=1` | Let jailed `exec` use the network (default off). |
+| `BLUD_TZ` | IANA timezone cron expressions are evaluated in. |
+| `BLUD_LOG_FORMAT=json` | Structured logs. |
 
 ## Support and releases
 
 blud is pre-release (version 0.0.0, no tagged releases yet); the web
 deployment above is the current build. Questions and bug reports go
 through the [GitHub repository](https://github.com/vectolith/blud) —
-check `CHANGELOG.md` for what changed and `docs/RELEASING.md` for how
-releases will be cut. Self-hosters: `docs/GO-LIVE.md` is the runbook,
-and `docs/FREE-DEPLOY.md` covers deploying on free, no-card hosting
-(Render + Groq) via the `render.yaml` blueprint.
+check `CHANGELOG.md` for what changed and `docs/RELEASING.md` for
+how releases will be cut.
 
 ## License
 

@@ -24,29 +24,35 @@ services:
         value: 0.0.0.0
       - key: BLUD_TRUST_PROXY
         value: "1"
-      # Model: Groq's free OpenAI-compatible API (no card). Swap the
-      # three BLUD_MODEL* values for Gemini or any OpenAI-compatible
-      # endpoint — see docs/FREE-DEPLOY.md.
+      # Model: Groq's free OpenAI-compatible API (no card), as a
+      # FAILOVER CHAIN. Groq free quotas are PER MODEL (~8,000
+      # tokens/min, 10 req/min, 100 req/day, 200k tokens/day each),
+      # so three models sharing one key triple the capacity: requests
+      # route to the least-used model and fail over instantly on
+      # 429/413 instead of waiting. The optional Gemini entry joins
+      # only when GEMINI_API_KEY is set (below). Format:
+      # baseUrl|model|apiKeyEnv|tokensPerMinute, comma-separated.
+      # NOTE: existing services must set BLUD_MODEL_CHAIN (and the
+      # budget values below) in the Render dashboard manually —
+      # blueprint changes do not sync env into a live service.
       - key: BLUD_MODEL_PROVIDER
         value: openai
       - key: BLUD_MODEL_BASE_URL
         value: https://api.groq.com/openai/v1
       - key: BLUD_MODEL
         value: qwen/qwen3.8-27b
-      # Groq free caps INPUT at 7,000 tokens/minute (ITPM) for this
-      # model, CUMULATIVE across requests: a multi-step tool turn
-      # 413s mid-turn even when each request fits. Context is capped
-      # at 3,000 (schemas counted), replies at 800, and model calls
-      # are paced against the 7,000/min ledger (turns wait instead
-      # of erroring). NOTE: existing services must add
-      # BLUD_INPUT_TOKENS_PER_MINUTE=7000 in the Render dashboard —
-      # blueprint changes do not sync env into a live service.
+      - key: BLUD_MODEL_CHAIN
+        value: >-
+          https://api.groq.com/openai/v1|qwen/qwen3.8-27b|BLUD_MODEL_API_KEY|7000,https://api.groq.com/openai/v1|openai/gpt-oss-120b|BLUD_MODEL_API_KEY|7000,https://api.groq.com/openai/v1|openai/gpt-oss-20b|BLUD_MODEL_API_KEY|7000,https://generativelanguage.googleapis.com/v1beta/openai/|gemini-2.5-flash-lite|GEMINI_API_KEY|200000
+      # Context budget 5,500 (schemas counted, full request
+      # hard-fitted with a 10% estimator margin => ~4,950 estimated
+      # tokens sent, safely under one model's 7,000 ITPM even when
+      # the chars/4 estimator undercounts). Rotation across the
+      # chain handles the cumulative per-minute cap.
       - key: BLUD_MAX_CONTEXT_TOKENS
-        value: "3000"
-      - key: BLUD_INPUT_TOKENS_PER_MINUTE
-        value: "7000"
+        value: "5500"
       - key: BLUD_MODEL_MAX_TOKENS
-        value: "800"
+        value: "1000"
       - key: BLUD_LOG_FORMAT
         value: json
       # Ephemeral on the free plan: wiped on redeploy/restart. Paths
@@ -64,6 +70,12 @@ services:
       # Secrets the operator supplies at blueprint creation (or later
       # in the dashboard). sync: false = prompt, never commit.
       - key: BLUD_MODEL_API_KEY
+        sync: false
+      # Optional: Gemini free key (AI Studio, no card). Setting it
+      # activates the chain's Gemini entry — much larger free quota,
+      # but Google's free tier may use prompts to improve products;
+      # see docs/FREE-DEPLOY.md before enabling.
+      - key: GEMINI_API_KEY
         sync: false
       # Optional: outgoing mail for sign-up verification codes.
       # Without SMTP, email sign-up codes cannot be delivered.

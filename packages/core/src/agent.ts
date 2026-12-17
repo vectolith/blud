@@ -699,6 +699,7 @@ export class Agent {
   private paceChain: Promise<unknown> = Promise.resolve();
 
   private async paceInput(estimatedTokens: number, signal: AbortSignal): Promise<void> {
+    if (this.deps.provider.rateLimitManaged) return;
     const capPerMinute = this.deps.config.agent.inputTokensPerMinute;
     if (!capPerMinute || capPerMinute <= 0) return;
     const run = async (): Promise<void> => {

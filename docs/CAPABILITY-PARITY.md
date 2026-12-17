@@ -38,10 +38,10 @@ offered cannot run.
 |---|---|---|---|---|
 | Chat (web) | streaming, multi-chat | streaming console, sessions | + compact mobile UI, markdown images, dictation, read-aloud | Rename/pin/search UI still missing (session_search tool exists) |
 | Mobile app | native, full agent | Expo app, on-device Qwen3-1.7B only, no tools | unchanged | Server-model chat + tools in app = code gap, next |
-| Model | large proprietary | Groq Qwen3.8-27B free / on-device 1.7B | unchanged | Quality gap is platform/paid; free route caps context+rate |
+| Model | large proprietary | Groq Qwen3.8-27B free / on-device 1.7B | failover chain: 3 Groq free models rotating (~21k in-tok/min, 300 req/day) + optional Gemini entry | Quality gap is platform/paid; free route caps context+rate, chain multiplies rate only |
 | Memory | curated long-term, people/groups, search, forget | memory_save/search only | + memory_list, memory_forget, people_*, note_* | No embeddings/auto-injection; token search only |
 | Todos / goals / tracking | yes | none | todo_*, goal_*, tracking_* tools | No UI tab; chat/tool only |
-| Subagents / parallelism | spawn child agents | none | delegate, delegate_parallel (≤4, no recursion) | Children share the 7k/min Groq budget — parallel calls can 429 |
+| Subagents / parallelism | spawn child agents | none | delegate, delegate_parallel (≤4, no recursion) | Children share the chain's per-model quotas — rotation absorbs most parallel bursts |
 | Scheduling / reminders | crons, one-shot, hooks | cron only, results undelivered | + reminder_create (one-shot, boot-safe), schedule_list/delete, results emailed to owner via SMTP | No event hooks; delivery is email only (no push yet) |
 | Proactive / heartbeat / feed | heartbeat, feed, nudges | none | cron+email is the approximation | True proactivity needs push + a heartbeat loop; code gap, next |
 | Web search | yes | none (http_fetch only) | web_search (DuckDuckGo HTML, free, no key) | DDG can rate-limit/block datacenter IPs; no keyed fallback yet |
@@ -117,8 +117,10 @@ depcruise, console parse).
 - **Phone calls / voice notes as the user** — telephony is paid.
 - **Proprietary connectors** (Meta social, Spotify catalog, etc.) —
   each needs its own developer app, review and often paid tiers.
-- **Model quality/context** — Groq free is 7k input tokens/min,
-  1k req/day. A bigger brain needs a paid API or self-hosting
+- **Model quality/context** — Groq free is ~7k input tokens/min and
+  100 req/day *per model*; the failover chain (3 models + optional
+  Gemini) multiplies rate, not quality or context. A bigger brain
+  needs a paid API or self-hosting
   (ash-prime needs ~7 GB RAM — no free host offers that).
 - **Always-on proactivity** — Render free sleeps after 15 min idle;
   crons/reminders only fire while awake (overdue reminders fire once,

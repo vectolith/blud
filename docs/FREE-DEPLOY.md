@@ -6,9 +6,10 @@ file**. Everything below is free and requires no payment method:
 - **Host:** Render's free web service (Docker, 512 MB RAM, sleeps after
   ~15 minutes idle, ~750 free instance-hours/month — enough for one
   always-available-when-awake service).
-- **Model:** Groq's free API tier (OpenAI-compatible, ~1,000
-  requests/day, ~8k tokens/minute, no card). Gemini's free tier is the
-  alternative, with a data-use caveat below.
+- **Model:** Groq's free API tier (OpenAI-compatible, no card), used
+  as a **failover chain of three models** — free quotas are per
+  model, so rotation triples capacity (see "Model chain" below).
+  Gemini's free tier can join the chain too, with a data-use caveat.
 
 Read the limits section before you rely on this. It works, and people
 can sign in and chat, but it is not the same as a paid always-on host
@@ -22,11 +23,12 @@ with a persistent disk.
    (`gsk_…`). You will paste it into Render in the next step; it is not
    committed anywhere.
 
-The blueprint defaults to model `qwen/qwen3.8-27b` at
-`https://api.groq.com/openai/v1`. If Groq renames or retires that
-model, pick a current one from the Groq console's model list and change
-`BLUD_MODEL` in Render's Environment tab — no redeploy of code needed,
-just an env edit and restart.
+The blueprint's chain defaults to `qwen/qwen3.8-27b`,
+`openai/gpt-oss-120b` and `openai/gpt-oss-20b` at
+`https://api.groq.com/openai/v1`, all on the one key. If Groq renames
+or retires a model, pick a current one from the Groq console's model
+list and edit `BLUD_MODEL_CHAIN` in Render's Environment tab — no
+redeploy of code needed, just an env edit and restart.
 
 ## 2. Deploy on Render from this repo
 
@@ -75,8 +77,8 @@ If deep health is 503, check the Render **Logs** tab: boot failures
 ## 4. Point the phone app at it
 
 The mobile app's default server is baked into
-`apps/blud-mobile/app.json` as `extra.bludBaseUrl` (currently the old
-Modal URL). Change it to your Render URL and rebuild the app, or set
+`apps/blud-mobile/app.json` as `extra.bludBaseUrl` (currently the
+live Render URL). Change it to your Render URL and rebuild the app, or set
 `EXPO_PUBLIC_BLUD_BASE_URL=https://<your-service>.onrender.com` at
 build time, or just enter the URL in the app's Settings. Note the app
 chats on-device; the server is only used for account/sign-in, so a
@@ -108,22 +110,31 @@ sleeping free service mostly costs a slow sign-in, not slow replies.
   bubblewrap jail for exec/run_code may be unavailable under Render's
   container policy, in which case the runtime logs that it fell back
   to the weaker isolation. Exec network is off by default either way.
-- **Groq free quotas:** ~1,000 requests/day and, the binding one,
-  **7,000 input tokens/minute (ITPM)** for the default model —
-  cumulative across requests, so a multi-step tool turn can 413
-  mid-turn even when every single request fits. The blueprint caps
-  context at 3,000 tokens (tool schemas counted, full request
-  hard-fitted before each step) and replies at 800, and sets
-  `BLUD_INPUT_TOKENS_PER_MINUTE=7000` so model calls pace against a
-  rolling ledger — tool-heavy turns wait for the window instead of
-  erroring (expect a step every ~20s on long tool runs). Existing
-  services must add that env var in the Render dashboard manually;
-  blueprint edits don't sync into a live service. If a request still
-  comes back too large, blud retries smaller (half, then quarter
-  budget, schemas pruned) and shows a plain-language error instead
-  of the provider's JSON if that also fails. Several users
-  chatting at once share the same per-minute pool and will hit
-  limits sooner. This is a personal/small-group ceiling.
+- **Groq free quotas are per model** — each model gets roughly
+  8,000 tokens/minute (7,000 input observed), 10 requests/minute,
+  100 requests/day and 200k tokens/day. One model alone 413s
+  mid-turn on tool-heavy work (the per-minute cap is cumulative
+  across requests). The blueprint therefore runs a **failover
+  chain** (`BLUD_MODEL_CHAIN`): three Groq models sharing the one
+  key ≈ 21k input tokens/minute and 300 requests/day combined.
+  Requests route to the least-used model with budget for their
+  size; a 429/413 fails over to the next model instantly; waiting
+  happens only if every model is exhausted, and then only for the
+  shortest cooldown. Context is capped at 5,500 tokens (schemas
+  counted, full request hard-fitted with a 10% estimator margin,
+  so ~4,950 estimated tokens are sent — safely under one model's
+  7,000 ITPM) and replies at 1,000. Existing services must set
+  `BLUD_MODEL_CHAIN`, `BLUD_MAX_CONTEXT_TOKENS=5500` and
+  `BLUD_MODEL_MAX_TOKENS=1000` in the Render dashboard manually;
+  blueprint edits don't sync into a live service. (Single-model
+  deployments without a chain can still pace with
+  `BLUD_INPUT_TOKENS_PER_MINUTE=7000`.) If a request still comes
+  back too large everywhere, blud retries smaller (half, then
+  quarter budget, schemas pruned) and shows a plain-language error
+  instead of the provider's JSON if that also fails. Several users
+  chatting at once share the same pools and hit limits sooner;
+  daily caps (300 req/day across the chain) are the real ceiling
+  for a busy deployment. This is a personal/small-group setup.
 - **Free hours:** 750 instance-hours/month per workspace. One service
   awake 24/7 would be ~730h, but sleep means real usage is far less.
   Running several free services shares the same pool.
@@ -214,19 +225,28 @@ Email registration sends a six-digit code over SMTP. Without
 complete. Free/no-card SMTP options exist (e.g. Brevo's free tier,
 which the Modal deployment used), but they need their own sign-up and
 sender verification, and deliverability (SPF/DKIM/DMARC) is on you —
-see docs/GO-LIVE.md. Google sign-in (Supabase) avoids SMTP entirely.
+see docs/GO-LIVE.md. (The live deployment uses Brevo's free tier
+with a verified Gmail sender; freemail senders can't do DKIM/DMARC,
+so codes may land in spam.) Google sign-in (Supabase) avoids SMTP
+entirely.
 
-## Alternative model: Gemini free tier
+## Model chain and the optional Gemini entry
 
-Google AI Studio (<https://aistudio.google.com>) issues free API keys
-with a Google login, no card. Gemini exposes an OpenAI-compatible
-endpoint, so only env values change in Render:
+`BLUD_MODEL_CHAIN` is a comma-separated list of
+`baseUrl|model|apiKeyEnv|tokensPerMinute` entries. Keys are named,
+not embedded, so secrets stay in their own env vars; entries whose
+key variable is unset are skipped. Any OpenAI-compatible free tier
+can join (OpenRouter `:free` models, Cloudflare Workers AI, NVIDIA
+build endpoints — check each one's current free terms and model ids
+before adding). `/healthz` reports per-entry usage and cooldown
+state as `modelChain` (no keys).
 
-```
-BLUD_MODEL_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
-BLUD_MODEL=<a current Gemini flash model id from AI Studio>
-BLUD_MODEL_API_KEY=<your AI Studio key>
-```
+Google AI Studio (<https://aistudio.google.com>) issues free Gemini
+keys with a Google login, no card; the blueprint already carries a
+Gemini entry (`gemini-2.5-flash-lite`, ~250k tokens/minute and
+~500 requests/day free at time of writing) that activates when you
+set `GEMINI_API_KEY` in Render. That single entry roughly ten-xes
+the chain's per-minute capacity — read the warning first.
 
 **Warning:** on Google's free tier, your prompts and responses may be
 used to improve Google's products — i.e. chat content is not private
@@ -262,9 +282,12 @@ Render's blueprint is the maintained path; Railway is a fallback.
 ## Checklist
 
 - [ ] Groq key created, pasted as `BLUD_MODEL_API_KEY` in Render
+- [ ] (Existing service) `BLUD_MODEL_CHAIN` + 5500/1000 budgets set in
+      the dashboard; `/healthz` shows `modelChain` with 3+ entries
 - [ ] Blueprint applied, service `blud` on the free plan
 - [ ] `/healthz` and `/healthz?deep=1` both 200
 - [ ] Console loads, register/sign-in works, a chat reply streams
 - [ ] `BLUD_API_KEY` copied from Render's Environment tab to a safe place
 - [ ] Mobile `extra.bludBaseUrl` (or Settings URL) points at Render
-- [ ] Users told: slow first load after idle, accounts reset on redeploy
+- [ ] Backup snapshot env set (or users told accounts reset on redeploy)
+- [ ] Users told: slow first load after idle, shared free model quotas
