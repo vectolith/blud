@@ -41,7 +41,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
     const [ghLogin, setGhLogin] = useState<string | null>(null);
     const [ghBusy, setGhBusy] = useState(false);
     const [ghError, setGhError] = useState("");
-    const [ghDevice, setGhDevice] = useState<{ userCode: string; verificationUri: string; deviceCode: string } | null>(null);
+    const [ghDevice, setGhDevice] = useState<{ userCode: string; verificationUri: string; flowId: string } | null>(null);
     const ghPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const loadConnection = useCallback(async () => {
@@ -71,14 +71,14 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
       setGhError("");
       try {
         const started = await client.startGitHubDevice();
-        setGhDevice({ userCode: started.userCode, verificationUri: started.verificationUri, deviceCode: started.deviceCode });
+        setGhDevice({ userCode: started.userCode, verificationUri: started.verificationUri, flowId: started.flowId });
         void WebBrowser.openBrowserAsync(started.verificationUri).catch(() => undefined);
         stopGhPoll();
         const interval = Math.max(5, Number(started.interval) || 5) * 1000;
         ghPollRef.current = setInterval(async () => {
           try {
             if (!client) return;
-            const polled = await client.pollGitHubDevice(started.deviceCode);
+            const polled = await client.pollGitHubDevice(started.flowId);
             if (polled.state === "connected") {
               stopGhPoll();
               setGhDevice(null);
@@ -90,8 +90,16 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
               setGhError(polled.state === "denied" ? "GitHub authorization was denied." : "GitHub code expired — try again.");
               setGhBusy(false);
             }
-          } catch {
-            // keep polling until the user finishes or the code expires
+          } catch (error) {
+            // A 400 means the server-side flow is gone (expired/consumed):
+            // stop instead of polling a dead flow forever. Transient
+            // network errors keep polling until the code expires.
+            if ((error as { status?: number }).status === 400) {
+              stopGhPoll();
+              setGhDevice(null);
+              setGhError("GitHub code expired — try again.");
+              setGhBusy(false);
+            }
           }
         }, interval);
       } catch (error) {

@@ -60,8 +60,8 @@ test("Sendblue normalises inbound user messages and ignores callbacks", async ()
 
   assert.equal(messages.length, 1);
   assert.deepEqual(messages[0], {
-    channel: "+14155550123",
-    externalId: "sb-message-1",
+    channel: "sendblue",
+    externalId: "sendblue:+14155550123",
     replyTo: "+14155550123",
     userId: "+14155550123",
     text: "Hello from iMessage",

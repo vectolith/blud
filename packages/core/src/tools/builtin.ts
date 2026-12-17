@@ -19,7 +19,12 @@ export function registerComputerTools(registry: ToolRegistry): void {
     },
     async run(args, ctx) {
       const command = stringArg(args, "command");
-      const timeoutMs = Math.min(Math.max(numberArg(args, "timeout_ms", ctx.config.exec.timeoutMs), 1), 600000);
+      // Timeouts are clamped to the operator's ceiling (default 120s,
+      // BLUD_EXEC_MAX_TIMEOUT_MS) — model-chosen and configured alike.
+      const timeoutMs = Math.min(
+        Math.max(numberArg(args, "timeout_ms", ctx.config.exec.timeoutMs), 1),
+        ctx.config.exec.maxTimeoutMs
+      );
       await mkdir(ctx.workspaceDir, { recursive: true });
       const result = await execCommand(command, {
         cwd: ctx.workspaceDir,

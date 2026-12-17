@@ -72,9 +72,35 @@ function verifyPassword(password: string, stored: string): boolean {
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
-function codeHash(email: string, code: string): string {
-  return sha256(email + ":" + code);
+/**
+ * Verification codes are stored as "salt:hash" with a per-code random
+ * salt, so a leaked accounts.db cannot be brute-forced over the 1M-code
+ * space with one precomputed table (the old format was sha256(email:code);
+ * verifyCode still accepts it for codes issued before this change, which
+ * expire within 15 minutes anyway).
+ */
+function codeHash(salt: string, email: string, code: string): string {
+  return salt + ":" + sha256(salt + ":" + email + ":" + code);
 }
+
+function codeMatches(stored: string, email: string, code: string): boolean {
+  const [salt, hash] = stored.split(":");
+  const expectedHex = hash ? hash : stored;
+  const actualHex = hash ? sha256(salt + ":" + email + ":" + code) : sha256(email + ":" + code);
+  const expected = Buffer.from(expectedHex, "hex");
+  const actual = Buffer.from(actualHex, "hex");
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+/**
+ * A syntactically valid password hash that matches nothing. Login runs
+ * scrypt against it for unknown emails and Google-only accounts, so
+ * response timing does not reveal which emails have password accounts.
+ */
+const DUMMY_PASSWORD_HASH =
+  "00000000000000000000000000000000:" +
+  "0000000000000000000000000000000000000000000000000000000000000000" +
+  "0000000000000000000000000000000000000000000000000000000000000000";
 
 export function accountInputProblem(email: string, password: string): string | null {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return "enter a valid email address";
@@ -93,7 +119,7 @@ export class Accounts {
         "password_hash TEXT NOT NULL, created_at TEXT NOT NULL, " +
         "email_verified INTEGER NOT NULL DEFAULT 0, verify_code_hash TEXT, " +
         "verify_expires_at TEXT, verify_sent_at TEXT, " +
-        "sharing INTEGER NOT NULL DEFAULT 1);" +
+        "sharing INTEGER NOT NULL DEFAULT 1, google_sub TEXT);" +
         "CREATE TABLE IF NOT EXISTS sessions (" +
         "token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL, " +
         "created_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT)"
@@ -108,9 +134,14 @@ export class Accounts {
     if (!columns.has("verify_expires_at")) added.push("verify_expires_at TEXT");
     if (!columns.has("verify_sent_at")) added.push("verify_sent_at TEXT");
     if (!columns.has("sharing")) added.push("sharing INTEGER NOT NULL DEFAULT 1");
+    if (!columns.has("google_sub")) added.push("google_sub TEXT");
     for (const definition of added) {
         this.db.exec("ALTER TABLE accounts ADD COLUMN " + definition);
       }
+    // One Google identity binds to at most one account.
+    this.db.exec(
+      "CREATE UNIQUE INDEX IF NOT EXISTS accounts_google_sub ON accounts(google_sub) WHERE google_sub IS NOT NULL"
+    );
       // Accounts that existed before email verification was introduced are trusted.
       if (added.some((definition) => definition.startsWith("email_verified"))) {
         this.db.exec("UPDATE accounts SET email_verified = 1");
@@ -151,7 +182,7 @@ export class Accounts {
         "UPDATE accounts SET verify_code_hash = ?, verify_expires_at = ?, verify_sent_at = ? WHERE id = ?"
       )
       .run(
-        codeHash(email, code),
+        codeHash(randomBytes(16).toString("hex"), email, code),
         new Date(now.getTime() + CODE_TTL_MS).toISOString(),
         now.toISOString(),
         row.id
@@ -171,9 +202,7 @@ export class Accounts {
       return { ok: false, reason: "invalid" };
     }
     if (Date.parse(row.verify_expires_at) <= Date.now()) return { ok: false, reason: "invalid" };
-    const expected = Buffer.from(row.verify_code_hash, "hex");
-    const actual = Buffer.from(codeHash(row.email, code), "hex");
-    if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
+    if (!codeMatches(row.verify_code_hash, row.email, code)) {
       return { ok: false, reason: "invalid" };
     }
     this.db
@@ -184,18 +213,56 @@ export class Accounts {
     return { ok: true, session: this.createSession({ id: row.id, email: row.email }) };
   }
 
-  /** A verified account for an email Google has confirmed (via Supabase); no password needed. */
-  signInWithGoogle(email: string): AuthSession {
+  /**
+   * A verified account for an identity Google has confirmed (via
+   * Supabase); no password needed. Identity binds to the Google `sub`
+   * when present, not just the email.
+   *
+   * Pre-hijacking guard: if the email belongs to an UNVERIFIED password
+   * account, whoever registered it never proved they own the mailbox, so
+   * Google sign-in must not bless their password. The password is wiped
+   * (account becomes Google-only until a reset flow exists) and any
+   * pending verification code is cleared. A verified password account
+   * keeps its password and gains the Google binding. Returns null when
+   * the email is already bound to a different Google identity.
+   */
+  signInWithGoogle(email: string, sub?: string): AuthSession | null {
     const normalised = email.trim().toLowerCase();
-    const row = this.db.prepare("SELECT id, email FROM accounts WHERE email = ?").get(normalised) as unknown as Account | undefined;
+    const boundSub = sub && sub.length > 0 ? sub : null;
+    if (boundSub) {
+      const bySub = this.db
+        .prepare("SELECT id, email FROM accounts WHERE google_sub = ?")
+        .get(boundSub) as unknown as Account | undefined;
+      if (bySub) return this.createSession({ id: bySub.id, email: bySub.email });
+    }
+    const row = this.db
+      .prepare("SELECT id, email, email_verified, google_sub FROM accounts WHERE email = ?")
+      .get(normalised) as unknown as
+      | { id: string; email: string; email_verified: number; google_sub: string | null }
+      | undefined;
     if (row) {
-      this.db.prepare("UPDATE accounts SET email_verified = 1 WHERE id = ?").run(row.id);
+      if (row.google_sub && boundSub && row.google_sub !== boundSub) return null;
+      if (!row.email_verified) {
+        this.db
+          .prepare(
+            "UPDATE accounts SET email_verified = 1, password_hash = '!google', " +
+              "verify_code_hash = NULL, verify_expires_at = NULL, verify_sent_at = NULL, " +
+              "google_sub = COALESCE(google_sub, ?) WHERE id = ?"
+          )
+          .run(boundSub, row.id);
+      } else {
+        this.db
+          .prepare("UPDATE accounts SET google_sub = COALESCE(google_sub, ?) WHERE id = ?")
+          .run(boundSub, row.id);
+      }
       return this.createSession({ id: row.id, email: row.email });
     }
     const id = randomBytes(16).toString("hex");
     this.db
-      .prepare("INSERT INTO accounts (id, email, password_hash, created_at, email_verified) VALUES (?, ?, ?, ?, 1)")
-      .run(id, normalised, "!google", new Date().toISOString());
+      .prepare(
+        "INSERT INTO accounts (id, email, password_hash, created_at, email_verified, google_sub) VALUES (?, ?, ?, ?, 1, ?)"
+      )
+      .run(id, normalised, "!google", new Date().toISOString(), boundSub);
     return this.createSession({ id, email: normalised });
   }
 
@@ -203,7 +270,12 @@ export class Accounts {
     const row = this.db
       .prepare("SELECT id, email, password_hash, email_verified FROM accounts WHERE email = ?")
       .get(email) as unknown as AccountRow | undefined;
-    if (!row || !verifyPassword(password, row.password_hash)) return { ok: false, reason: "invalid" };
+    // Always pay the scrypt cost — against a dummy hash for unknown
+    // emails and Google-only accounts — so timing cannot enumerate
+    // which emails have password accounts.
+    const stored = row && row.password_hash.includes(":") ? row.password_hash : DUMMY_PASSWORD_HASH;
+    const passwordOk = verifyPassword(password, stored) && Boolean(row?.password_hash.includes(":"));
+    if (!row || !passwordOk) return { ok: false, reason: "invalid" };
     if (!row.email_verified) return { ok: false, reason: "unverified" };
     return { ok: true, session: this.createSession({ id: row.id, email: row.email }) };
   }

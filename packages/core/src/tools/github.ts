@@ -11,6 +11,14 @@ import { ToolError, numberArg, stringArg, type ToolRegistry } from "../tools.js"
 
 const API = "https://api.github.com";
 
+/**
+ * Paths github_api must never write to: token/credential management,
+ * app installations, org/team membership and invitations, and repo
+ * transfer. Reads stay allowed so the model can still inspect state.
+ */
+const GITHUB_BLOCKED_WRITE_PATH =
+  /^\/(applications|authorizations|credentials|installation|user\/installations|user\/keys|user\/gpg_keys|user\/ssh_signing_keys|user\/memberships|user\/invitations|orgs\/[^/]+\/(members|memberships|invitations|teams)|teams\/|repos\/[^/]+\/[^/]+\/(transfer|collaborators|invitations|keys|hooks))(\/|$|\?)/;
+
 interface GitHubFailure {
   message?: string;
   documentation_url?: string;
@@ -385,11 +393,11 @@ export function registerGitHubTools(registry: ToolRegistry): void {
 
   registry.register({
     name: "github_api",
-    description: "Call any GitHub REST API endpoint as the connected user (method + path, e.g. GET /repos/owner/name/branches). Use for anything the named github_* tools do not cover.",
+    description: "Call a GitHub REST API endpoint as the connected user (method + path, e.g. GET /repos/owner/name/branches). Use for anything the named github_* tools do not cover. DELETE is refused: deletions need the user to do them on GitHub.",
     parameters: {
       type: "object",
       properties: {
-        method: { type: "string", enum: ["GET", "POST", "PUT", "PATCH", "DELETE"] },
+        method: { type: "string", enum: ["GET", "POST", "PUT", "PATCH"] },
         path: { type: "string", description: "API path starting with /, e.g. /repos/owner/name/releases" },
         body: { type: "object", description: "Optional JSON request body." }
       },
@@ -398,8 +406,17 @@ export function registerGitHubTools(registry: ToolRegistry): void {
     async run(args, ctx) {
       const token = await tokenOf(ctx);
       const method = stringArg(args, "method", "GET").toUpperCase();
-      if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method)) throw new ToolError("method must be GET, POST, PUT, PATCH or DELETE");
+      // No confirmation UI exists in a chat turn, so destructive and
+      // credential-managing calls are refused outright rather than
+      // trusted to model judgement (or to text the model just read).
+      if (method === "DELETE") {
+        throw new ToolError("github_api refuses DELETE: deletions must be done by the user on GitHub");
+      }
+      if (!["GET", "POST", "PUT", "PATCH"].includes(method)) throw new ToolError("method must be GET, POST, PUT or PATCH");
       const path = stringArg(args, "path");
+      if (method !== "GET" && GITHUB_BLOCKED_WRITE_PATH.test(path)) {
+        throw new ToolError("github_api refuses writes to credential/membership endpoints: " + path);
+      }
       const body = args.body && typeof args.body === "object" ? args.body : undefined;
       const result = await ghRaw(token, method, path, body);
       let parsed: unknown = result.text;

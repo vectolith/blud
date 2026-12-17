@@ -132,7 +132,10 @@ function discordAdapter(env: Env): ChannelAdapter {
           externalId: "discord:" + channelId,
           replyTo: channelId,
           text: prompt,
-          ...(payload.member?.user?.id ? { userId: payload.member.user.id } : {})
+          // Guild interactions carry member.user; DMs carry user.
+          ...((payload.member?.user?.id ?? payload.user?.id)
+            ? { userId: payload.member?.user?.id ?? payload.user?.id }
+            : {})
         }
       ];
     },
@@ -398,18 +401,30 @@ function linearAdapter(env: Env): ChannelAdapter {
       const payload = JSON.parse(rawBody) as {
         action?: string;
         type?: string;
-        data?: { id?: string; identifier?: string; title?: string; description?: string };
+        actor?: { id?: string };
+        data?: {
+          id?: string;
+          identifier?: string;
+          title?: string;
+          description?: string;
+          creatorId?: string;
+          userId?: string;
+        };
       };
       const data = payload.data;
       if (!data?.id) return [];
       const text = [data.identifier, data.title, data.description].filter(Boolean).join(" — ");
       if (!text) return [];
+      // The actor is who caused the event; creator/user ids are fallbacks
+      // for payload shapes that omit it. No id means no allowlist pass.
+      const sender = payload.actor?.id ?? data.creatorId ?? data.userId;
       return [
         {
           channel: "linear",
           externalId: "linear:" + data.id,
           replyTo: data.id,
-          text: "Linear " + (payload.action ?? "event") + ": " + text
+          text: "Linear " + (payload.action ?? "event") + ": " + text,
+          ...(sender ? { userId: sender } : {})
         }
       ];
     },

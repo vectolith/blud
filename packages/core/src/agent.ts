@@ -14,9 +14,12 @@ export interface SessionRecord {
   channel: string;
   externalId?: string;
   /**
-   * Account that owns this session. Absent on operator, legacy (pre-tenancy)
-   * and channel-originated sessions: those are operator-only and must never
-   * be visible to, or reusable by, a signed-in account.
+   * Account that owns this session. Absent on operator and legacy
+   * (pre-tenancy) sessions. Channel-originated sessions carry a synthetic
+   * "channel:<channel>:<senderId>" scope instead of an account id, so
+   * their workspace/memories are isolated per sender without granting
+   * account privileges. Neither kind is ever visible to, or reusable by,
+   * a signed-in account.
    */
   accountId?: string;
   skills: string[];
@@ -201,7 +204,12 @@ export class Agent {
     sessionId: string,
     text: string,
     emit: (event: AgentEvent) => void,
-    options: { signal?: AbortSignal; connectionToken?: (provider: string) => Promise<string | undefined> } = {}
+    options: {
+      signal?: AbortSignal;
+      connectionToken?: (provider: string) => Promise<string | undefined>;
+      /** Tools withheld from this turn entirely (e.g. schedule_create on channel turns). */
+      excludeTools?: string[];
+    } = {}
   ): Promise<AgentEvent[]> {
     const session = await this.getSession(sessionId);
     if (!session) throw new Error("unknown session: " + sessionId);
@@ -239,8 +247,10 @@ export class Agent {
         githubConnected = false;
       }
     }
+    const excluded = new Set(options.excludeTools ?? []);
     const specs = this.deps.tools
       .specs()
+      .filter((spec) => !excluded.has(spec.name))
       .filter((spec) => !spec.name.startsWith("github_") || githubConnected);
 
     // A tool already called in this turn is not called again: a repeat gets a
@@ -294,7 +304,10 @@ export class Agent {
             continue;
           }
           send({ type: "tool_call", sessionId, id: call.id, name: call.name, arguments: call.arguments });
-          const outcome = await this.invokeTool(call, ctx);
+          // Withheld tools stay withheld even if the model names one anyway.
+          const outcome = excluded.has(call.name)
+            ? { ok: false, text: "tool " + call.name + " is not available in this conversation" }
+            : await this.invokeTool(call, ctx);
           seenCalls.set(key, outcome.text);
           send({
             type: "tool_result",

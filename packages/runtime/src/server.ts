@@ -12,7 +12,24 @@ import type { ChannelAdapter } from "@blud/transport";
 import type { ChannelRegistry } from "./channel-registry.js";
 import { newId, nowIso } from "@blud/core/ids.js";
 import { Accounts, accountInputProblem, type Account } from "./accounts.js";
-import { Connections, pollGitHubDeviceFlow, startGitHubDeviceFlow, verifyGitHubToken } from "./connections.js";
+import {
+  Connections,
+  DeviceFlowStore,
+  GITHUB_DEFAULT_SCOPE,
+  pollGitHubDeviceFlow,
+  startGitHubDeviceFlow,
+  verifyGitHubToken,
+  type DevicePollResult,
+  type DeviceStart,
+  type GitHubUser
+} from "./connections.js";
+import {
+  channelScopeId,
+  parseChannelAllowlist,
+  senderAllowed,
+  type ChannelAllowlist
+} from "./channel-trust.js";
+import { RateLimiter, TurnGate, envLimit } from "./rate-limit.js";
 import { SUPABASE_URL_DEFAULT, verifySupabaseToken } from "./supabase.js";
 import { sendMail } from "./smtp.js";
 
@@ -54,6 +71,14 @@ export interface ServerDeps {
    * store the server writes to. Defaults to a fresh store beside the data.
    */
   connections?: Connections;
+  /** Sender allowlists per channel. Defaults to BLUD_CHANNEL_ALLOWLIST. */
+  channelAllowlist?: ChannelAllowlist;
+  /** GitHub API seams, injectable for tests. Defaults to the real API. */
+  github?: {
+    startDeviceFlow(clientId: string, scope: string): Promise<DeviceStart>;
+    pollDeviceFlow(clientId: string, deviceCode: string): Promise<DevicePollResult>;
+    verifyToken(token: string): Promise<GitHubUser | null>;
+  };
 }
 
 export interface CronJobDeps {
@@ -130,14 +155,25 @@ const MIME: Record<string, string> = {
   ".json": "application/json"
 };
 
-function json(res: ServerResponse, status: number, body: unknown): void {
+function json(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {}
+): void {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "content-length": Buffer.byteLength(payload),
-    "cache-control": "no-store"
+    "cache-control": "no-store",
+    ...headers
   });
   res.end(payload);
+}
+
+/** 429 with a Retry-After header (seconds, rounded up, at least 1). */
+function tooMany(res: ServerResponse, retryAfterMs: number, error: string): void {
+  json(res, 429, { error }, { "retry-after": String(Math.max(1, Math.ceil(retryAfterMs / 1000))) });
 }
 
 async function readBody(req: IncomingMessage): Promise<string> {
@@ -172,10 +208,50 @@ export function createRuntimeServer(deps: ServerDeps): Server {
     log: deps.log,
     connectionTokenForAccount: (accountId) => async (provider) => connections.token(accountId, provider)
   };
-  const githubClientId = (process.env.GITHUB_CLIENT_ID ?? "").trim();
-  const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+  const githubClientId = (config.env.GITHUB_CLIENT_ID ?? "").trim();
+  const githubScope = (config.env.GITHUB_OAUTH_SCOPE ?? "").trim() || GITHUB_DEFAULT_SCOPE;
+  const github = deps.github ?? {
+    startDeviceFlow: startGitHubDeviceFlow,
+    pollDeviceFlow: pollGitHubDeviceFlow,
+    verifyToken: verifyGitHubToken
+  };
+  const deviceFlows = new DeviceFlowStore();
+  const channelAllowlist = deps.channelAllowlist ?? parseChannelAllowlist(config.env);
+
+  // Abuse/cost limits (env-tunable; see docs/DEVELOPMENT.md). In-memory
+  // and per-process: a restart resets counters, which is fine for abuse
+  // control. Defaults are set so normal console/mobile use never trips.
+  const limiter = new RateLimiter();
+  const limits = {
+    chatPerMinute: envLimit(config.env, "BLUD_RATE_CHAT_PER_MINUTE", 30),
+    chatIpPerMinute: envLimit(config.env, "BLUD_RATE_CHAT_IP_PER_MINUTE", 120),
+    registerPerHour: envLimit(config.env, "BLUD_RATE_REGISTER_PER_HOUR", 5),
+    resendPerDay: envLimit(config.env, "BLUD_RATE_RESEND_PER_DAY", 5),
+    resendIpPerDay: envLimit(config.env, "BLUD_RATE_RESEND_IP_PER_DAY", 20),
+    googlePer15Minutes: envLimit(config.env, "BLUD_RATE_GOOGLE_PER_15_MINUTES", 20)
+  };
+  const turnGate = new TurnGate(
+    envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS", 8),
+    envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS_PER_ACCOUNT", 2)
+  );
   const LOGIN_WINDOW_MS = 15 * 60 * 1000;
   const LOGIN_MAX_ATTEMPTS = 10;
+
+  /**
+   * Client IP for rate limiting. X-Forwarded-For is only honoured when
+   * BLUD_TRUST_PROXY=1: without a trusted proxy in front, the header is
+   * attacker-controlled and would defeat per-IP limits. Behind Modal
+   * (or any proxy) without it, remoteAddress is the proxy, so per-IP
+   * buckets are effectively global — the per-account limits still bind.
+   */
+  const clientIp = (req: IncomingMessage): string => {
+    if (config.env.BLUD_TRUST_PROXY === "1") {
+      const forwarded = req.headers["x-forwarded-for"];
+      const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim();
+      if (first) return first;
+    }
+    return req.socket.remoteAddress ?? "unknown";
+  };
 
   const sendVerificationCode =
     deps.sendVerificationCode ??
@@ -241,6 +317,42 @@ export function createRuntimeServer(deps: ServerDeps): Server {
     return { connectionToken: async (provider: string) => connections.token(account.id, provider) };
   };
 
+  /**
+   * Admission control for one agent turn: per-caller and per-IP rate
+   * limits plus the concurrent-turn gate. Returns a release function
+   * and an AbortSignal that fires when the client disconnects (so a
+   * closed tab stops burning model/tool time), or null after answering
+   * 429. `callerKey` is the account id, "operator", or a channel scope.
+   */
+  const acquireTurn = (
+    req: IncomingMessage,
+    res: ServerResponse,
+    callerKey: string
+  ): { release: () => void; signal: AbortSignal } | null => {
+    const byCaller = limiter.check("chat|" + callerKey, limits.chatPerMinute);
+    if (!byCaller.allowed) {
+      tooMany(res, byCaller.retryAfterMs, "too many messages, slow down a little");
+      return null;
+    }
+    const byIp = limiter.check("chat-ip|" + clientIp(req), limits.chatIpPerMinute);
+    if (!byIp.allowed) {
+      tooMany(res, byIp.retryAfterMs, "too many messages, slow down a little");
+      return null;
+    }
+    const release = turnGate.acquire(callerKey);
+    if (!release) {
+      tooMany(res, 5000, "too many conversations running at once, try again in a moment");
+      return null;
+    }
+    limiter.record("chat|" + callerKey, 60 * 1000);
+    limiter.record("chat-ip|" + clientIp(req), 60 * 1000);
+    const controller = new AbortController();
+    res.on("close", () => {
+      if (!res.writableEnded) controller.abort();
+    });
+    return { release, signal: controller.signal };
+  };
+
   const serveStatic = (res: ServerResponse, pathname: string): boolean => {
     const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
     if (relative.includes("..")) return false;
@@ -302,6 +414,16 @@ export function createRuntimeServer(deps: ServerDeps): Server {
               json(res, 400, { error: problem });
               return;
             }
+            // Registration costs a scrypt hash and an email; cap it per IP.
+            const registerLimit = limiter.hit(
+              "register|" + clientIp(req),
+              limits.registerPerHour,
+              60 * 60 * 1000
+            );
+            if (!registerLimit.allowed) {
+              tooMany(res, registerLimit.retryAfterMs, "too many accounts created from here, try again later");
+              return;
+            }
             const account = accounts.register(email, password);
             if (!account) {
               json(res, 409, { error: "that email is already registered" });
@@ -345,22 +467,19 @@ export function createRuntimeServer(deps: ServerDeps): Server {
               json(res, 400, { error: "enter the 6-digit code from the email" });
               return;
             }
-            const ip = req.socket.remoteAddress ?? "unknown";
-            const key = "verify|" + email + "|" + ip;
-            const now = Date.now();
-            const attempt = loginAttempts.get(key);
-            if (attempt && attempt.resetAt > now && attempt.count >= LOGIN_MAX_ATTEMPTS) {
-              json(res, 429, { error: "too many attempts, try again later" });
+            const key = "verify|" + email + "|" + clientIp(req);
+            const attempt = limiter.check(key, LOGIN_MAX_ATTEMPTS);
+            if (!attempt.allowed) {
+              tooMany(res, attempt.retryAfterMs, "too many attempts, try again later");
               return;
             }
             const result = accounts.verifyCode(email, code);
             if (!result.ok) {
-              if (!attempt || attempt.resetAt <= now) loginAttempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
-              else attempt.count += 1;
+              limiter.record(key, LOGIN_WINDOW_MS);
               json(res, 400, { error: "the code is wrong or has expired" });
               return;
             }
-            loginAttempts.delete(key);
+            limiter.clear(key);
             json(res, 200, result.session);
             return;
           }
@@ -378,7 +497,24 @@ export function createRuntimeServer(deps: ServerDeps): Server {
               json(res, 400, { error: "enter a valid email address" });
               return;
             }
+            // Daily caps on top of the 60s cooldown, so a mailbox cannot
+            // be bombed with codes. The per-account cap answers with the
+            // same generic body as unknown emails (no probing oracle).
+            const resendIp = limiter.hit(
+              "resend-ip|" + clientIp(req),
+              limits.resendIpPerDay,
+              24 * 60 * 60 * 1000
+            );
+            if (!resendIp.allowed) {
+              tooMany(res, resendIp.retryAfterMs, "too many codes requested, try again later");
+              return;
+            }
+            if (!limiter.check("resend|" + email, limits.resendPerDay).allowed) {
+              json(res, 200, { pending: true, message: "if that account needs verification, a new code is on its way" });
+              return;
+            }
             const started = accounts.startVerification(email);
+            if (started.ok) limiter.record("resend|" + email, 24 * 60 * 60 * 1000);
             if (!started.ok) {
               if (started.reason === "cooldown") {
                 json(res, 429, { error: "wait a minute before requesting another code" });
@@ -410,12 +546,10 @@ export function createRuntimeServer(deps: ServerDeps): Server {
             }
             const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
             const password = typeof body.password === "string" ? body.password : "";
-            const ip = req.socket.remoteAddress ?? "unknown";
-            const key = email + "|" + ip;
-            const now = Date.now();
-            const attempt = loginAttempts.get(key);
-            if (attempt && attempt.resetAt > now && attempt.count >= LOGIN_MAX_ATTEMPTS) {
-              json(res, 429, { error: "too many attempts, try again later" });
+            const key = "login|" + email + "|" + clientIp(req);
+            const attempt = limiter.check(key, LOGIN_MAX_ATTEMPTS);
+            if (!attempt.allowed) {
+              tooMany(res, attempt.retryAfterMs, "too many attempts, try again later");
               return;
             }
             const result = accounts.login(email, password);
@@ -427,12 +561,11 @@ export function createRuntimeServer(deps: ServerDeps): Server {
                 });
                 return;
               }
-              if (!attempt || attempt.resetAt <= now) loginAttempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
-              else attempt.count += 1;
+              limiter.record(key, LOGIN_WINDOW_MS);
               json(res, 401, { error: "email or password is wrong" });
               return;
             }
-            loginAttempts.delete(key);
+            limiter.clear(key);
             json(res, 200, result.session);
             return;
           }
@@ -450,13 +583,27 @@ export function createRuntimeServer(deps: ServerDeps): Server {
               json(res, 400, { error: "missing access token" });
               return;
             }
-            const supabaseUrl = (process.env.BLUD_SUPABASE_URL ?? SUPABASE_URL_DEFAULT).trim();
-            const identity = await verifySupabaseToken(accessToken, supabaseUrl, process.env.BLUD_SUPABASE_JWT_SECRET);
+            const googleLimit = limiter.hit(
+              "google|" + clientIp(req),
+              limits.googlePer15Minutes,
+              LOGIN_WINDOW_MS
+            );
+            if (!googleLimit.allowed) {
+              tooMany(res, googleLimit.retryAfterMs, "too many attempts, try again later");
+              return;
+            }
+            const supabaseUrl = (config.env.BLUD_SUPABASE_URL ?? SUPABASE_URL_DEFAULT).trim();
+            const identity = await verifySupabaseToken(accessToken, supabaseUrl, config.env.BLUD_SUPABASE_JWT_SECRET);
             if (!identity) {
               json(res, 401, { error: "could not verify the google sign-in" });
               return;
             }
-            json(res, 200, accounts.signInWithGoogle(identity.email));
+            const session = accounts.signInWithGoogle(identity.email, identity.sub);
+            if (!session) {
+              json(res, 409, { error: "that email is linked to a different Google account" });
+              return;
+            }
+            json(res, 200, session);
             return;
           }
 
@@ -532,12 +679,12 @@ export function createRuntimeServer(deps: ServerDeps): Server {
               json(res, 400, { error: "token is required" });
               return;
             }
-            const user = await verifyGitHubToken(token);
+            const user = await github.verifyToken(token);
             if (!user) {
               json(res, 400, { error: "GitHub rejected that token" });
               return;
             }
-            const connection = connections.set(account.id, "github", token, user.login);
+            const connection = connections.set(account.id, "github", token, user.login, user.scopes);
             json(res, 200, { provider: "github", connected: true, login: connection.login });
             return;
           }
@@ -553,8 +700,17 @@ export function createRuntimeServer(deps: ServerDeps): Server {
               return;
             }
             try {
-              const started = await startGitHubDeviceFlow(githubClientId);
-              json(res, 200, started);
+              const started = await github.startDeviceFlow(githubClientId, githubScope);
+              // The device_code stays server-side, bound to this account;
+              // the client polls with the opaque flow id only.
+              const flowId = deviceFlows.create(account.id, started.deviceCode, started.expiresIn);
+              json(res, 200, {
+                flowId,
+                userCode: started.userCode,
+                verificationUri: started.verificationUri,
+                expiresIn: started.expiresIn,
+                interval: started.interval
+              });
             } catch (error) {
               json(res, 502, { error: error instanceof Error ? error.message : String(error) });
             }
@@ -571,30 +727,40 @@ export function createRuntimeServer(deps: ServerDeps): Server {
               json(res, 400, { error: "GitHub sign-in is not configured on this server" });
               return;
             }
-            let body: { deviceCode?: unknown };
+            let body: { flowId?: unknown };
             try {
-              body = JSON.parse(await readBody(req)) as { deviceCode?: unknown };
+              body = JSON.parse(await readBody(req)) as { flowId?: unknown };
             } catch {
               json(res, 400, { error: "invalid JSON body" });
               return;
             }
-            const deviceCode = typeof body.deviceCode === "string" ? body.deviceCode : "";
+            const flowId = typeof body.flowId === "string" ? body.flowId : "";
+            if (!flowId) {
+              json(res, 400, { error: "flowId is required" });
+              return;
+            }
+            // Only the account that started the flow may poll it; unknown,
+            // expired and other accounts' flows answer identically.
+            const deviceCode = deviceFlows.lookup(flowId, account.id);
             if (!deviceCode) {
-              json(res, 400, { error: "deviceCode is required" });
+              json(res, 400, { error: "that GitHub sign-in flow has expired, start again" });
               return;
             }
             try {
-              const polled = await pollGitHubDeviceFlow(githubClientId, deviceCode);
+              const polled = await github.pollDeviceFlow(githubClientId, deviceCode);
               if (polled.state !== "connected") {
+                if (polled.state === "expired" || polled.state === "denied") deviceFlows.consume(flowId);
                 json(res, 200, { state: polled.state });
                 return;
               }
-              const user = await verifyGitHubToken(polled.token);
+              deviceFlows.consume(flowId);
+              const user = await github.verifyToken(polled.token);
               if (!user) {
                 json(res, 502, { error: "GitHub returned a token that could not be verified" });
                 return;
               }
-              const connection = connections.set(account.id, "github", polled.token, user.login);
+              const scopes = polled.scopes.length > 0 ? polled.scopes : user.scopes;
+              const connection = connections.set(account.id, "github", polled.token, user.login, scopes);
               json(res, 200, { state: "connected", provider: "github", connected: true, login: connection.login });
             } catch (error) {
               json(res, 502, { error: error instanceof Error ? error.message : String(error) });
@@ -784,14 +950,23 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           json(res, 400, { error: "text is required" });
           return;
         }
+        const turn = acquireTurn(req, res, who.kind === "account" ? who.account.id : "operator");
+        if (!turn) return;
         const wantsStream = (req.headers.accept ?? "").includes("text/event-stream");
         if (!wantsStream) {
-          const events: AgentEvent[] = await agent.run(sessionId, body.text, () => undefined, runOptionsFor(req, session));
-          const lastReply = [...events].reverse().find(
-            (event): event is Extract<AgentEvent, { type: "message" }> => event.type === "message" && event.message.role === "assistant"
-          );
-          shareTurn(req, body.text, lastReply ? lastReply.message.content : "");
-          json(res, 200, { events });
+          try {
+            const events: AgentEvent[] = await agent.run(sessionId, body.text, () => undefined, {
+              ...runOptionsFor(req, session),
+              signal: turn.signal
+            });
+            const lastReply = [...events].reverse().find(
+              (event): event is Extract<AgentEvent, { type: "message" }> => event.type === "message" && event.message.role === "assistant"
+            );
+            shareTurn(req, body.text, lastReply ? lastReply.message.content : "");
+            json(res, 200, { events });
+          } finally {
+            turn.release();
+          }
           return;
         }
 
@@ -816,13 +991,19 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           if (!res.writableEnded) res.write(":ping\n\n");
         }, 5000);
         try {
-          await agent.run(sessionId, body.text, send, runOptionsFor(req, session));
+          await agent.run(sessionId, body.text, send, {
+            ...runOptionsFor(req, session),
+            signal: turn.signal
+          });
           shareTurn(req, body.text, reply);
-          res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
+          if (!res.writableEnded) res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
         } catch (error) {
-          res.write("event: error\ndata: " + JSON.stringify({ error: String(error) }) + "\n\n");
+          if (!res.writableEnded) {
+            res.write("event: error\ndata: " + JSON.stringify({ error: String(error) }) + "\n\n");
+          }
         } finally {
           clearInterval(heartbeat);
+          turn.release();
         }
         res.end();
         return;
@@ -836,6 +1017,8 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           json(res, 400, { error: "text is required" });
           return;
         }
+        const turn = acquireTurn(req, res, who.kind === "account" ? who.account.id : "operator");
+        if (!turn) return;
         const session = body.sessionId
           ? await agent.getSession(body.sessionId)
           : await agent.createSession(
@@ -845,6 +1028,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
               who.kind === "account" ? who.account.id : undefined
             );
         if (!session || !sessionVisible(who, session)) {
+          turn.release();
           json(res, 404, { error: "unknown session" });
           return;
         }
@@ -867,28 +1051,38 @@ export function createRuntimeServer(deps: ServerDeps): Server {
                   if (res.writableEnded) return;
                   res.write("event: " + event.type + "\n");
                   res.write("data: " + JSON.stringify(event) + "\n\n");
-                }, runOptionsFor(req, session));
+                }, { ...runOptionsFor(req, session), signal: turn.signal });
                 shareTurn(req, body.text, reply);
-                res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
+                if (!res.writableEnded) res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
               } catch (error) {
-            res.write("event: error\ndata: " + JSON.stringify({ error: String(error) }) + "\n\n");
+            if (!res.writableEnded) {
+              res.write("event: error\ndata: " + JSON.stringify({ error: String(error) }) + "\n\n");
+            }
           } finally {
             clearInterval(heartbeat);
+            turn.release();
           }
           res.end();
           return;
         }
 
-        const events: AgentEvent[] = await agent.run(session.id, body.text, () => undefined, runOptionsFor(req, session));
-        const replies = events.filter((event): event is Extract<AgentEvent, { type: "message" }> => event.type === "message");
-        const last = [...replies].reverse().find((event) => event.message.role === "assistant");
-        shareTurn(req, body.text, last ? last.message.content : "");
-        json(res, 200, {
-          sessionId: session.id,
-          reply: last ? last.message.content : "",
-          toolCalls: events.filter((event) => event.type === "tool_result").length,
-          events: events.length
-        });
+        try {
+          const events: AgentEvent[] = await agent.run(session.id, body.text, () => undefined, {
+            ...runOptionsFor(req, session),
+            signal: turn.signal
+          });
+          const replies = events.filter((event): event is Extract<AgentEvent, { type: "message" }> => event.type === "message");
+          const last = [...replies].reverse().find((event) => event.message.role === "assistant");
+          shareTurn(req, body.text, last ? last.message.content : "");
+          json(res, 200, {
+            sessionId: session.id,
+            reply: last ? last.message.content : "",
+            toolCalls: events.filter((event) => event.type === "tool_result").length,
+            events: events.length
+          });
+        } finally {
+          turn.release();
+        }
         return;
       }
 
@@ -978,25 +1172,67 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           return;
         }
 
-        if (JSON.parse(raw || "{}").type === "url_verification") {
-          const challenge = (JSON.parse(raw) as { challenge?: string }).challenge ?? "";
-          json(res, 200, { challenge });
+        // Slack url_verification is JSON; other providers (Twilio) post
+        // form bodies, so a non-JSON body simply is not a handshake.
+        let parsedRaw: { type?: string; challenge?: string } = {};
+        try {
+          parsedRaw = JSON.parse(raw || "{}") as { type?: string; challenge?: string };
+        } catch {
+          /* not JSON: no handshake */
+        }
+        if (parsedRaw.type === "url_verification") {
+          json(res, 200, { challenge: parsedRaw.challenge ?? "" });
           return;
         }
 
         const inbound = await adapter.parse(headers, raw);
+        let accepted = 0;
+        let dropped = 0;
         for (const message of inbound) {
-          // Channel-originated sessions are operator-owned (no accountId)
-          // and the turn gets no connection token: a channel sender must
-          // never act with some account's GitHub credentials.
-          const session = await agent.sessionFor(message.channel, message.externalId, ["computer"]);
-          let reply = "";
-          await agent.run(session.id, message.text, (event) => {
-            if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
-          });
-          if (reply.trim().length > 0) await adapter.send(message.replyTo, reply, message.channel);
+          // Sender trust: with an allowlist configured for this channel,
+          // unlisted senders are dropped silently — logged, no reply, so
+          // the configuration is not leaked to them.
+          if (!senderAllowed(channelAllowlist, channelId, message.userId)) {
+            dropped += 1;
+            deps.log(
+              "channel " + channelId + ": dropped message from unlisted sender " + (message.userId ?? "(unknown)")
+            );
+            continue;
+          }
+          // Each sender runs in their own scope: isolated workspace and
+          // memories, no account privileges, no connection token, and no
+          // schedule_create (unattended recurring turns are not a channel
+          // sender's to create).
+          const scope = channelScopeId(channelId, message.userId, message.externalId);
+          if (!limiter.hit("chat|" + scope, limits.chatPerMinute, 60 * 1000).allowed) {
+            dropped += 1;
+            deps.log("channel " + channelId + ": dropped message from " + scope + " (rate limit)");
+            continue;
+          }
+          const release = turnGate.acquire(scope);
+          if (!release) {
+            // Busy: 429 lets the provider retry instead of losing it.
+            tooMany(res, 5000, "busy");
+            return;
+          }
+          try {
+            const session = await agent.sessionFor(channelId, message.externalId, ["computer"], scope);
+            let reply = "";
+            await agent.run(
+              session.id,
+              message.text,
+              (event) => {
+                if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
+              },
+              { excludeTools: ["schedule_create"] }
+            );
+            if (reply.trim().length > 0) await adapter.send(message.replyTo, reply, channelId);
+            accepted += 1;
+          } finally {
+            release();
+          }
         }
-        json(res, 200, { accepted: inbound.length });
+        json(res, 200, { accepted, dropped });
         return;
       }
 

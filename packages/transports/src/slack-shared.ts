@@ -47,7 +47,7 @@ export function normaliseSlackEvent(envelope: SlackEnvelope, options: SlackNorma
       channel: "slack",
       externalId: event.channel,
       replyTo: event.thread_ts ?? event.channel,
-      userId: event.user,
+      ...(event.user ? { userId: event.user } : {}),
       text,
       raw: envelope
     }

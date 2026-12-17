@@ -18,6 +18,8 @@ export interface AgentConfig {
 
 export interface ExecConfig {
   timeoutMs: number;
+  /** Hard ceiling on a model-chosen exec timeout (BLUD_EXEC_MAX_TIMEOUT_MS). */
+  maxTimeoutMs: number;
   maxBytes: number;
 }
 
@@ -105,6 +107,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     },
     exec: {
       timeoutMs: int(env.BLUD_EXEC_TIMEOUT_MS, 60000),
+      maxTimeoutMs: int(env.BLUD_EXEC_MAX_TIMEOUT_MS, 120000),
       maxBytes: int(env.BLUD_EXEC_MAX_BYTES, 262144)
     },
     fetch: {

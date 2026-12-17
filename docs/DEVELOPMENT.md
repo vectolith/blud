@@ -118,6 +118,65 @@ whose `?password=` (or `x-bluebubbles-password` header) does not match are rejec
 With no Mac, set the `SENDBLUE_*` variables instead: Sendblue is a hosted relay
 that registers as the separate `sendblue` channel and needs no Apple hardware.
 
+### Sender trust: allowlists and per-sender scope
+
+A channel sender is not an account: no account privileges, no connection
+tokens, no `schedule_create`. Each sender runs in a synthetic scope
+`channel:<channel>:<senderId>` that owns their sessions, workspace and
+memories, so senders cannot read or poison each other's (or the operator's,
+or any account's) state. Two senders in the same group thread get separate
+sessions. Sender ids are what each adapter reports: Slack/Discord/Telegram
+user ids, Google Chat `users/<id>`, Teams `from.id`, WhatsApp/Twilio/Sendblue
+phone numbers, iMessage handle address, Linear actor id.
+
+Restrict who may talk at all with `BLUD_CHANNEL_ALLOWLIST`:
+
+```
+BLUD_CHANNEL_ALLOWLIST="slack:U123,U456;whatsapp:+15551234567;twilio:+15551234567"
+```
+
+Groups are `;`-separated, sender ids comma-separated (ids may contain `:`,
+e.g. Teams). With an allowlist for a channel, unlisted senders are dropped
+silently (logged, no reply). Without one, any sender gets a turn in their
+own scope and startup logs a warning per enabled channel. The legacy
+`SLACK_OWNER_USER_ID` acts as a one-person Slack allowlist when the variable
+has no `slack` group.
+
+### Abuse and cost limits
+
+In-memory, per-process, env-tunable; a restart resets counters.
+
+| Variable | Default | Applies to |
+| --- | --- | --- |
+| `BLUD_RATE_CHAT_PER_MINUTE` | 30 | chat/message turns per account (channel turns: per sender scope) |
+| `BLUD_RATE_CHAT_IP_PER_MINUTE` | 120 | chat/message turns per client IP |
+| `BLUD_MAX_CONCURRENT_TURNS_PER_ACCOUNT` | 2 | simultaneous turns per account/scope |
+| `BLUD_MAX_CONCURRENT_TURNS` | 8 | simultaneous turns overall |
+| `BLUD_RATE_REGISTER_PER_HOUR` | 5 | registrations per IP |
+| `BLUD_RATE_RESEND_PER_DAY` | 5 | verification-code resends per account (plus 60s cooldown) |
+| `BLUD_RATE_RESEND_IP_PER_DAY` | 20 | resends per IP |
+| `BLUD_RATE_GOOGLE_PER_15_MINUTES` | 20 | Google sign-in attempts per IP |
+| `BLUD_EXEC_MAX_TIMEOUT_MS` | 120000 | hard ceiling on exec timeouts, model-chosen or configured |
+
+Client IP is the socket address unless `BLUD_TRUST_PROXY=1`, in which case
+the first `X-Forwarded-For` hop is used — only set that behind a proxy you
+control that overwrites the header (e.g. Modal), or per-IP limits are
+attacker-controlled. Without it behind a proxy, per-IP buckets are
+effectively global; per-account limits still bind. Disconnecting an SSE
+stream aborts the in-flight turn. Cron turns are not gated.
+
+### GitHub connections
+
+Device flow is bound server-side: `device/start` returns an opaque `flowId`
+(the device code never leaves the runtime) and only the account that
+started the flow may poll it; flows are consumed on success/denial/expiry.
+Requested scope defaults to `repo read:user` — classic OAuth has no narrower
+scope that still writes private repos — and can be overridden with
+`GITHUB_OAUTH_SCOPE`. Granted scopes are recorded for both device-flow and
+personal-access-token connections. The `github_api` tool refuses `DELETE`
+and writes to credential/membership/installation endpoints; deletions are
+the user's to do on GitHub.
+
 Brand assets and their rules: [assets/branding/README.md](../assets/branding/README.md).
 
 Licensed under the [MIT License](../LICENSE).

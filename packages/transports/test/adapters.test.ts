@@ -50,3 +50,51 @@ test("linear signature verification fails closed without a secret", async () => 
   await assert.rejects(adapter.verify(new Headers(), body, "http://localhost/v1/webhooks/linear"));
   await adapter.verify(new Headers({ "linear-signature": good }), body, "http://localhost/v1/webhooks/linear");
 });
+
+test("adapters report a stable sender id for allowlists", async () => {
+  const adapters = buildAdapters({
+    DISCORD_PUBLIC_KEY: "p",
+    DISCORD_BOT_TOKEN: "t",
+    LINEAR_WEBHOOK_SECRET: "s",
+    LINEAR_API_KEY: "k"
+  });
+
+  // Discord DM interactions carry user, guild ones member.user.
+  const discord = adapters.get("discord");
+  assert.ok(discord);
+  const dm = await discord.parse(
+    new Headers(),
+    JSON.stringify({
+      type: 2,
+      channel_id: "c1",
+      user: { id: "dm-user" },
+      data: { name: "ask", options: [{ name: "prompt", value: "hi" }] }
+    })
+  );
+  assert.equal(dm[0]?.userId, "dm-user");
+  const guild = await discord.parse(
+    new Headers(),
+    JSON.stringify({
+      type: 2,
+      channel_id: "c1",
+      guild_id: "g1",
+      member: { user: { id: "guild-user" } },
+      data: { name: "ask", options: [{ name: "prompt", value: "hi" }] }
+    })
+  );
+  assert.equal(guild[0]?.userId, "guild-user");
+
+  // Linear sender is the actor who caused the event.
+  const linear = adapters.get("linear");
+  assert.ok(linear);
+  const issue = await linear.parse(
+    new Headers(),
+    JSON.stringify({
+      action: "create",
+      type: "Issue",
+      actor: { id: "actor-1" },
+      data: { id: "issue-1", identifier: "ENG-1", title: "Broken" }
+    })
+  );
+  assert.equal(issue[0]?.userId, "actor-1");
+});

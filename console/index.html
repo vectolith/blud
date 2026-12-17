@@ -1143,7 +1143,7 @@ $("settingsBack").onclick = () => { setView("chat"); renderTurns(); loadSessions
             const interval = Math.max(5, Number(started.interval) || 5) * 1000;
             ghPollTimer = setInterval(async () => {
               try {
-                const pr = await api("/v1/connections/github/device/poll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deviceCode: started.deviceCode }) });
+                const pr = await api("/v1/connections/github/device/poll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ flowId: started.flowId }) });
                 const polled = await pr.json().catch(() => ({}));
                 if (!pr.ok) throw new Error(polled.error || "GitHub sign-in failed");
                 if (polled.state === "connected") {

@@ -27,15 +27,25 @@ export class DevHttpTransport implements Transport {
   }
 
   async parse(_headers: Headers, rawBody: string): Promise<InboundMessage[]> {
-    let body: { text?: unknown; threadId?: unknown };
+    let body: { text?: unknown; threadId?: unknown; userId?: unknown };
     try {
-      body = JSON.parse(rawBody) as { text?: unknown; threadId?: unknown };
+      body = JSON.parse(rawBody) as { text?: unknown; threadId?: unknown; userId?: unknown };
     } catch {
       throw new Error("dev: body must be JSON");
     }
     if (typeof body.text !== "string" || body.text.trim().length === 0) return [];
     const threadId = typeof body.threadId === "string" && body.threadId.length > 0 ? body.threadId : "dev-thread";
-    return [{ channel: this.id, externalId: threadId, replyTo: threadId, text: body.text, raw: body }];
+    const userId = typeof body.userId === "string" && body.userId.length > 0 ? body.userId : undefined;
+    return [
+      {
+        channel: this.id,
+        externalId: threadId,
+        replyTo: threadId,
+        ...(userId ? { userId } : {}),
+        text: body.text,
+        raw: body
+      }
+    ];
   }
 
   async send(replyTo: string, text: string): Promise<void> {

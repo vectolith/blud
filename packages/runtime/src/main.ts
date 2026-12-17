@@ -6,7 +6,7 @@ import { loadConfig } from "@blud/core/config.js";
 import { FileStore, type Store } from "@blud/core/store.js";
 import { SqliteStore } from "@blud/core/store_sqlite.js";
 import { SkillRegistry } from "@blud/skills";
-import { ToolRegistry, stringArg } from "@blud/core/tools.js";
+import { ToolError, ToolRegistry, stringArg } from "@blud/core/tools.js";
 import { Scheduler } from "@blud/core/scheduler.js";
 import { Agent } from "@blud/core/agent.js";
 import { EchoModel, OpenAICompatibleModel, type ModelProvider } from "@blud/core/model.js";
@@ -19,6 +19,12 @@ import { registerMemoryTools } from "@blud/core/tools/memory.js";
 import { registerSkillTools } from "@blud/core/tools/skills-tools.js";
 import { registerGitHubTools } from "@blud/core/tools/github.js";
 import { Connections } from "./connections.js";
+import {
+  channelScopeId,
+  isChannelScope,
+  parseChannelAllowlist,
+  senderAllowed
+} from "./channel-trust.js";
 import { createRuntimeServer, runCronJob, JOBS, type CronJobDeps, type JobRecord } from "./server.js";
 
 /** Minimal .env loader: KEY=value lines, # comments, optional quotes. */
@@ -117,6 +123,11 @@ async function main(): Promise<void> {
       required: ["expression", "prompt"]
     },
     async run(args, ctx) {
+      // Defense in depth: channel turns never get this tool offered, and
+      // a channel scope must not create unattended recurring turns.
+      if (isChannelScope(ctx.accountId)) {
+        throw new ToolError("schedule_create is not available in channel conversations");
+      }
       const expression = stringArg(args, "expression");
       const prompt = stringArg(args, "prompt");
       const job: JobRecord = {
@@ -156,6 +167,7 @@ async function main(): Promise<void> {
   };
   const channels = new ChannelRegistry(store);
   const adapters = buildAdapters(process.env);
+  const channelAllowlist = parseChannelAllowlist(process.env);
 
   for (const job of await store.list<JobRecord>(JOBS)) {
     if (!job.enabled) continue;
@@ -178,8 +190,24 @@ async function main(): Promise<void> {
     scheduler,
     consoleDir: join(root, "console"),
     log,
-    connections
+    connections,
+    channelAllowlist
   });
+
+  // Any sender may talk on a channel with no allowlist (in their own
+  // isolated scope). Say so loudly at startup, per enabled channel, so
+  // it is a decision rather than a surprise.
+  const warnUnlistedChannels = async (extra: string[] = []): Promise<void> => {
+    const ids = new Set([...adapters.keys(), ...extra]);
+    for (const id of ids) {
+      if (channelAllowlist.has(id)) continue;
+      if (!(await channels.isEnabled(id))) continue;
+      log(
+        "warning: channel " + id + " has no sender allowlist; any sender gets a turn " +
+          "(isolated scope, no account access). Set BLUD_CHANNEL_ALLOWLIST to restrict it."
+      );
+    }
+  };
 
   // Socket mode: no inbound HTTP at all, so it rides the same agent loop here
   // rather than through /v1/webhooks. Drained on a timer, one turn at a time.
@@ -204,11 +232,23 @@ async function main(): Promise<void> {
       try {
         for (const message of socket.drain()) {
           try {
-            const session = await agent.sessionFor(message.channel, message.externalId, ["computer"]);
+            // Same sender trust as webhooks: allowlist drop, per-sender
+            // scope, no schedule_create, no connection token.
+            if (!senderAllowed(channelAllowlist, "slack", message.userId)) {
+              log("channel slack: dropped message from unlisted sender " + (message.userId ?? "(unknown)"));
+              continue;
+            }
+            const scope = channelScopeId("slack", message.userId, message.externalId);
+            const session = await agent.sessionFor("slack", message.externalId, ["computer"], scope);
             let reply = "";
-            await agent.run(session.id, message.text, (event) => {
-              if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
-            });
+            await agent.run(
+              session.id,
+              message.text,
+              (event) => {
+                if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
+              },
+              { excludeTools: ["schedule_create"] }
+            );
             if (reply.trim().length > 0) await socket.send(message.replyTo, reply);
             else log("slack: empty reply for " + message.externalId);
           } catch (error) {
@@ -224,6 +264,7 @@ async function main(): Promise<void> {
     pumpTimer = setInterval(() => void pump(), 250);
     log("slack socket mode active (ack then run)");
   }
+  await warnUnlistedChannels(socketTransport ? ["slack"] : []);
 
   server.listen(config.port, config.host, () => {
     log("blud runtime listening on http://" + config.host + ":" + config.port);

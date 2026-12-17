@@ -52,7 +52,8 @@ export interface ConnectionsResult {
 }
 
 export interface GitHubDeviceStart {
-  deviceCode: string;
+  /** Opaque server-side flow id; the device code itself never leaves the runtime. */
+  flowId: string;
   userCode: string;
   verificationUri: string;
   expiresIn: number;
@@ -351,10 +352,10 @@ export class BludClient {
   }
 
   /** Poll the device flow; state is "connected" (with login) or pending/slow_down/expired/denied. */
-  async pollGitHubDevice(deviceCode: string): Promise<{ state: string; login?: string }> {
+  async pollGitHubDevice(flowId: string): Promise<{ state: string; login?: string }> {
     return this.json<{ state: string; login?: string }>("/v1/connections/github/device/poll", {
       method: "POST",
-      body: JSON.stringify({ deviceCode })
+      body: JSON.stringify({ flowId })
     });
   }
 

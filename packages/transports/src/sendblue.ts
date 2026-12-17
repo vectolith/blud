@@ -90,8 +90,10 @@ export class SendblueTransport implements Transport {
 
     return [
       {
-        channel: phone,
-        externalId: messageId,
+        // Channel is the transport id (allowlists key on it); the thread
+        // is the sender, so a conversation keeps one session/memory.
+        channel: this.id,
+        externalId: "sendblue:" + phone,
         replyTo: phone,
         userId: phone,
         text,

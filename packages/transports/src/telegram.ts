@@ -46,7 +46,7 @@ export class TelegramTransport implements Transport {
         channel: this.id,
         externalId: String(message.chat.id),
         replyTo: String(message.chat.id),
-        userId: message.from ? String(message.from.id) : undefined,
+        ...(message.from ? { userId: String(message.from.id) } : {}),
         text: message.text,
         raw: update
       }
