@@ -102,7 +102,10 @@ test("active skill restricts offered tools to declared + always-allowed core", a
       "memory_search",
       "recall",
       "run_code",
-      "stash"
+      "stash",
+      // tool_search is always-allowed so skill-scoped sessions can still
+      // discover (but not invoke beyond scope) other capabilities.
+      "tool_search"
     ]);
   } finally {
     await ctx.cleanup();

@@ -6,7 +6,7 @@ import { assertBootConfig, loadConfig } from "@blud/core/config.js";
 import { FileStore, type Store } from "@blud/core/store.js";
 import { SqliteStore } from "@blud/core/store_sqlite.js";
 import { SkillRegistry } from "@blud/skills";
-import { ToolError, ToolRegistry, stringArg } from "@blud/core/tools.js";
+import { ToolError, ToolRegistry, stringArg, type ToolContext } from "@blud/core/tools.js";
 import { Scheduler } from "@blud/core/scheduler.js";
 import { Agent } from "@blud/core/agent.js";
 import {
@@ -24,7 +24,13 @@ import { registerComputerTools } from "@blud/core/tools/builtin.js";
 import { registerMemoryTools } from "@blud/core/tools/memory.js";
 import { registerSkillTools } from "@blud/core/tools/skills-tools.js";
 import { registerGitHubTools } from "@blud/core/tools/github.js";
+import { registerWebTools } from "@blud/core/tools/web.js";
+import { registerPersonalTools } from "@blud/core/tools/personal.js";
+import { registerMediaTools } from "@blud/core/tools/media.js";
+import { registerToolSearchTool } from "@blud/core/tools.js";
 import { Connections } from "./connections.js";
+import { Accounts } from "./accounts.js";
+import { sendMail } from "./smtp.js";
 import {
   channelScopeId,
   isChannelScope,
@@ -36,6 +42,30 @@ import { DedupeStore } from "./dedupe.js";
 import { RateLimiter, TurnGate, envLimit } from "./rate-limit.js";
 import { countedRun, createMetricsCounters } from "./metrics.js";
 import { GithubBackup, parseBackupConfig } from "./backup.js";
+import {
+  DELEGATE_EXCLUDED_TOOLS,
+  DELEGATE_PARALLEL_RESULT_CAP,
+  DELEGATE_RESULT_CAP,
+  bootReminderAction,
+  capText,
+  delegatePrompt,
+  isOwnJob,
+  isReminderJob,
+  parseDelegateTasks,
+  parseReminderRunAt,
+  summarizeJob,
+  timerChunkMs,
+  type JobLike
+} from "./delegate.js";
+
+/**
+ * A stored job as main.ts writes it: server.ts's JobRecord plus the
+ * one-shot fields. Reminders persist in the same JOBS table with
+ * expression "" and runAt set, so runCronJob (fresh owner-scoped
+ * session per fire) runs them unchanged; the extra fields ride
+ * through its lastRunAt re-put untouched.
+ */
+type StoredJob = JobRecord & Pick<JobLike, "kind" | "runAt">;
 
 /** Minimal .env loader: KEY=value lines, # comments, optional quotes. */
 async function loadEnvFile(path: string): Promise<void> {
@@ -151,6 +181,13 @@ async function main(): Promise<void> {
   registerMemoryTools(tools);
   registerSkillTools(tools, skills);
   registerGitHubTools(tools);
+  // Capability-parity tool groups (lazy-loaded by keyword/tool_search so
+  // schema tokens stay bounded): web/world info, personal organization
+  // (todo/goals/tracking/people/notes), documents/media.
+  registerWebTools(tools);
+  registerPersonalTools(tools);
+  registerMediaTools(tools);
+  registerToolSearchTool(tools);
 
   const scheduler = new Scheduler({
     onError: (id, error) => log("scheduler " + id + " failed: " + String(error)),
@@ -163,6 +200,8 @@ async function main(): Promise<void> {
 
   tools.register({
     name: "schedule_create",
+    group: "scheduling",
+    keywords: ["schedule", "cron", "recurring", "every day", "daily", "weekly", "every morning", "automate"],
     description: "Create a recurring cron job that runs a prompt on this agent. 5-field cron expression.",
     parameters: {
       type: "object",
@@ -181,11 +220,12 @@ async function main(): Promise<void> {
       }
       const expression = stringArg(args, "expression");
       const prompt = stringArg(args, "prompt");
-      const job: JobRecord = {
+      const job: StoredJob = {
         id: newId("job"),
         // The job belongs to whoever's turn created it; its cron runs get
         // that account's workspace, memories and GitHub token, nobody else's.
         ...(ctx.accountId ? { accountId: ctx.accountId } : {}),
+        kind: "cron",
         name: stringArg(args, "name", "job"),
         expression,
         prompt,
@@ -250,18 +290,364 @@ async function main(): Promise<void> {
   // the server, cron turns via cronDeps, Slack-socket turns via the
   // pump below — /v1/metrics reads the same totals for all of them.
   const counters = createMetricsCounters();
+  const jobOwnerAccounts = new Accounts(join(config.dataDir, "accounts.db"));
   const cronDeps: CronJobDeps = {
     store,
     agent,
     log,
     counters,
-    connectionTokenForAccount: (accountId) => async (provider) => connections.token(accountId, provider)
+    connectionTokenForAccount: (accountId) => async (provider) => connections.token(accountId, provider),
+    // Proactive delivery: cron/reminder results are emailed to the job
+    // owner via the configured SMTP (Brevo free tier in production), so
+    // scheduled work reaches the user instead of sitting in a transcript
+    // nobody opens. No SMTP configured or operator job: no-op.
+    deliverResult: async (job, resultText) => {
+      if (!job.accountId || !config.mail.host || !config.mail.from) return;
+      const owner = jobOwnerAccounts.details(job.accountId);
+      if (!owner?.email) return;
+      await sendMail(
+        {
+          host: config.mail.host,
+          port: config.mail.port,
+          user: config.mail.user,
+          pass: config.mail.pass,
+          from: config.mail.from
+        },
+        {
+          to: owner.email,
+          subject: "blud: " + job.name,
+          text: resultText + "\n\n— scheduled task \"" + job.name + "\" run by blud."
+        }
+      );
+    }
   };
+  // Delegate + one-shot reminder + schedule management tools. These
+  // need the agent/scheduler/store/connections, so they register here
+  // rather than beside schedule_create (which predates the agent).
+  //
+  // Channel turns are refused inside every one of them, like
+  // schedule_create: channel sessions are skill-scoped and run in an
+  // isolated sender scope, and a delegate child (unscoped session,
+  // same accountId) or an unattended reminder must not widen that.
+  // The server/socket excludeTools lists name only schedule_create,
+  // so this in-tool check is the binding guard for the new tools.
+  const assertNotChannelScope = (tool: string, ctx: ToolContext): void => {
+    if (isChannelScope(ctx.accountId)) {
+      throw new ToolError(tool + " is not available in channel conversations");
+    }
+  };
+  // Depth safety beyond excludeTools: a turn already running in a
+  // delegate (or cron) session cannot spawn delegates, even if some
+  // future path offers it the tool. One cheap session lookup.
+  const assertCanDelegate = async (tool: string, ctx: ToolContext): Promise<void> => {
+    assertNotChannelScope(tool, ctx);
+    if (ctx.sessionId) {
+      const parent = await agent.getSession(ctx.sessionId).catch(() => undefined);
+      if (parent && (parent.channel === "delegate" || parent.channel === "cron")) {
+        throw new ToolError(tool + " is not available inside a " + parent.channel + " session");
+      }
+    }
+  };
+  const assertNotDelegateSession = async (tool: string, ctx: ToolContext): Promise<void> => {
+    assertNotChannelScope(tool, ctx);
+    if (ctx.sessionId) {
+      const parent = await agent.getSession(ctx.sessionId).catch(() => undefined);
+      if (parent && parent.channel === "delegate") {
+        throw new ToolError(tool + " is not available inside a delegate session");
+      }
+    }
+  };
+
+  interface DelegateOutcome {
+    sessionId: string;
+    result?: string;
+    error?: string;
+  }
+  const runDelegate = async (
+    task: string,
+    context: string | undefined,
+    ctx: ToolContext,
+    resultCap: number
+  ): Promise<DelegateOutcome> => {
+    // Child session owned by the same account, so workspace, memories
+    // and the connection token below are the caller's, nobody else's.
+    // No skills: unscoped like a plain chat turn (grouped tools still
+    // lazy-load by keyword/tool_search), minus the excluded set.
+    const session = await agent.createSession("delegate", undefined, [], ctx.accountId);
+    let result = "";
+    let error: string | undefined;
+    const connectionToken = ctx.accountId
+      ? async (provider: string) => connections.token(ctx.accountId as string, provider)
+      : undefined;
+    try {
+      // countedRun is agent.run with metrics interception, as for
+      // cron/socket turns. ctx.signal carries the parent turn's
+      // deadline/abort into the child; the child also gets its own
+      // turn timeout inside run().
+      await countedRun(
+        counters,
+        agent,
+        session.id,
+        delegatePrompt(task, context),
+        (event) => {
+          if (event.type === "message" && event.message.role === "assistant" && event.message.content.trim()) {
+            result = event.message.content;
+          }
+          if (event.type === "error") error = event.message;
+        },
+        {
+          excludeTools: [...DELEGATE_EXCLUDED_TOOLS],
+          ...(ctx.signal ? { signal: ctx.signal } : {}),
+          ...(connectionToken ? { connectionToken } : {})
+        }
+      );
+    } catch (runError) {
+      // agent.run reports turn failures as error events; a throw here
+      // is infrastructure (store/lock), surfaced the same way.
+      error = runError instanceof Error ? runError.message : String(runError);
+    }
+    if (error) return { sessionId: session.id, error };
+    if (!result.trim()) return { sessionId: session.id, error: "delegate returned no text" };
+    return { sessionId: session.id, result: capText(result, resultCap) };
+  };
+
+  tools.register({
+    name: "delegate",
+    group: "agents",
+    keywords: ["subagent", "delegate", "parallel", "research in background", "background research", "child agent", "spawn an agent"],
+    description:
+      "Delegate a self-contained subtask to a child agent session and return its final answer. The child cannot see this conversation: put everything it needs in task/context. It cannot delegate further or schedule work.",
+    parameters: {
+      type: "object",
+      properties: {
+        task: { type: "string", description: "The full, self-contained subtask." },
+        context: { type: "string", description: "Optional background the child needs." }
+      },
+      required: ["task"]
+    },
+    async run(args, ctx) {
+      await assertCanDelegate("delegate", ctx);
+      const task = stringArg(args, "task");
+      if (!task.trim()) throw new ToolError("task must not be empty");
+      const context = typeof args.context === "string" ? args.context : undefined;
+      const outcome = await runDelegate(task, context, ctx, DELEGATE_RESULT_CAP);
+      if (outcome.error) {
+        throw new ToolError("delegate failed (session " + outcome.sessionId + "): " + outcome.error);
+      }
+      return { sessionId: outcome.sessionId, result: outcome.result };
+    }
+  });
+
+  tools.register({
+    name: "delegate_parallel",
+    group: "agents",
+    keywords: ["subagent", "delegate", "parallel", "in parallel", "multiple agents", "research in background"],
+    description:
+      "Delegate up to 4 independent subtasks to child agents running in parallel; returns one result (or error) per task, in order. Children cannot see this conversation, delegate further, or schedule work.",
+    parameters: {
+      type: "object",
+      properties: {
+        tasks: {
+          type: "array",
+          maxItems: 4,
+          items: {
+            type: "object",
+            properties: {
+              task: { type: "string" },
+              context: { type: "string" }
+            },
+            required: ["task"]
+          },
+          description: "1-4 self-contained subtasks (plain strings also accepted)."
+        }
+      },
+      required: ["tasks"]
+    },
+    async run(args, ctx) {
+      await assertCanDelegate("delegate_parallel", ctx);
+      let tasks: ReturnType<typeof parseDelegateTasks>;
+      try {
+        tasks = parseDelegateTasks(args);
+      } catch (error) {
+        throw new ToolError(error instanceof Error ? error.message : String(error));
+      }
+      // One child's failure is reported in its slot; it never sinks
+      // the others (runDelegate already converts failures to outcomes).
+      const outcomes = await Promise.all(
+        tasks.map((entry) => runDelegate(entry.task, entry.context, ctx, DELEGATE_PARALLEL_RESULT_CAP))
+      );
+      return {
+        results: outcomes.map((outcome) =>
+          outcome.error
+            ? { ok: false, sessionId: outcome.sessionId, error: outcome.error }
+            : { ok: true, sessionId: outcome.sessionId, result: outcome.result }
+        )
+      };
+    }
+  });
+
+  // One-shot reminders: same JOBS table and runCronJob fire path as
+  // cron, armed with chunked setTimeout instead of the Scheduler
+  // (which only speaks cron expressions). Timers are per-process;
+  // the persisted runAt is what boot reload re-arms from.
+  const reminderTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const clearReminderTimer = (id: string): void => {
+    const timer = reminderTimers.get(id);
+    if (timer) clearTimeout(timer);
+    reminderTimers.delete(id);
+  };
+  const fireReminder = async (id: string): Promise<void> => {
+    clearReminderTimer(id);
+    const job = await store.get<StoredJob>(JOBS, id).catch(() => undefined);
+    if (!job || !job.enabled || !isReminderJob(job)) return;
+    log("reminder firing " + job.name + " (runAt " + (job.runAt ?? "?") + ")");
+    try {
+      // Same path as a cron fire: fresh owner-scoped session, owner's
+      // connection token, counted in metrics. It stamps lastRunAt.
+      await runCronJob(cronDeps, id);
+    } catch (error) {
+      log("reminder " + id + " failed: " + String(error));
+    } finally {
+      // One-shot: remove after firing, success or failure. Removing
+      // after (not before) the run means a crash mid-turn refires on
+      // next boot — at-least-once, the safer side for a reminder.
+      await store.remove(JOBS, id).catch((error: unknown) =>
+        log("reminder " + id + " cleanup failed: " + String(error))
+      );
+    }
+  };
+  const armReminder = (job: StoredJob): void => {
+    clearReminderTimer(job.id);
+    const runAtMs = Date.parse(job.runAt ?? "");
+    if (Number.isNaN(runAtMs)) return;
+    const chunk = timerChunkMs(runAtMs, Date.now());
+    const timer = setTimeout(() => {
+      void (async () => {
+        // Re-read on wake: the job may have been deleted/disabled, or
+        // this was only a chunk boundary on the way to a far date.
+        const current = await store.get<StoredJob>(JOBS, job.id).catch(() => undefined);
+        if (!current || !current.enabled || !isReminderJob(current)) {
+          clearReminderTimer(job.id);
+          return;
+        }
+        if (timerChunkMs(Date.parse(current.runAt ?? ""), Date.now()) > 0) {
+          armReminder(current);
+          return;
+        }
+        await fireReminder(job.id);
+      })().catch((error: unknown) => log("reminder " + job.id + " timer failed: " + String(error)));
+    }, chunk);
+    timer.unref?.();
+    reminderTimers.set(job.id, timer);
+  };
+
+  tools.register({
+    name: "reminder_create",
+    group: "scheduling",
+    keywords: ["remind", "reminder", "set a reminder", "one-shot", "one shot"],
+    description:
+      "Create a one-shot reminder: at the given time a fresh session runs the prompt (it cannot see this conversation, so make it stand alone). Give exactly one of at (ISO datetime with timezone, e.g. 2026-12-18T09:00:00Z) or in_minutes. Max one year out.",
+    parameters: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "What to do/say when it fires. (text also accepted.)" },
+        text: { type: "string" },
+        name: { type: "string" },
+        at: { type: "string", description: "ISO datetime with timezone offset or Z." },
+        in_minutes: { type: "number", description: "Minutes from now." }
+      },
+      // No required list: prompt/text are aliases, validated in run().
+      required: []
+    },
+    async run(args, ctx) {
+      await assertNotDelegateSession("reminder_create", ctx);
+      const prompt =
+        typeof args.prompt === "string" ? args.prompt : typeof args.text === "string" ? args.text : "";
+      if (!prompt.trim()) throw new ToolError("prompt (or text) must be a non-empty string");
+      let runAtMs: number;
+      try {
+        runAtMs = parseReminderRunAt(args, Date.now());
+      } catch (error) {
+        throw new ToolError(error instanceof Error ? error.message : String(error));
+      }
+      const job: StoredJob = {
+        id: newId("job"),
+        ...(ctx.accountId ? { accountId: ctx.accountId } : {}),
+        kind: "reminder",
+        name: stringArg(args, "name", "reminder"),
+        expression: "",
+        runAt: new Date(runAtMs).toISOString(),
+        prompt,
+        enabled: true,
+        createdAt: nowIso()
+      };
+      // Persist before arming: a timer for an unstored job would fire
+      // into runCronJob's missing-job no-op and lose the reminder.
+      await store.put(JOBS, job);
+      armReminder(job);
+      return { jobId: job.id, runAt: job.runAt };
+    }
+  });
+
+  tools.register({
+    name: "schedule_list",
+    group: "scheduling",
+    keywords: ["list jobs", "scheduled jobs", "my reminders", "list reminders", "cron jobs", "schedules"],
+    description: "List your scheduled jobs: recurring cron jobs and one-shot reminders, with ids for schedule_delete.",
+    parameters: { type: "object", properties: {} },
+    async run(_args, ctx) {
+      await assertNotDelegateSession("schedule_list", ctx);
+      const jobs = (await store.list<StoredJob>(JOBS))
+        .filter((job) => isOwnJob(job, ctx.accountId))
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      return { jobs: jobs.slice(0, 100).map(summarizeJob) };
+    }
+  });
+
+  tools.register({
+    name: "schedule_delete",
+    group: "scheduling",
+    keywords: ["delete job", "cancel reminder", "remove schedule", "delete schedule", "cancel job", "unschedule"],
+    description: "Delete one of your scheduled jobs (cron or reminder) by id, from schedule_list.",
+    parameters: {
+      type: "object",
+      properties: { id: { type: "string" } },
+      required: ["id"]
+    },
+    async run(args, ctx) {
+      await assertNotDelegateSession("schedule_delete", ctx);
+      const id = stringArg(args, "id");
+      const job = await store.get<StoredJob>(JOBS, id);
+      // Same answer for missing and someone else's: existence of
+      // another account's job is not the caller's to learn.
+      if (!job || !isOwnJob(job, ctx.accountId)) throw new ToolError("no such job: " + id);
+      scheduler.unschedule(id);
+      clearReminderTimer(id);
+      await store.remove(JOBS, id);
+      return { deleted: summarizeJob(job) };
+    }
+  });
+
   const channels = new ChannelRegistry(store);
   const adapters = buildAdapters(process.env);
   const channelAllowlist = parseChannelAllowlist(process.env);
 
-  for (const job of await store.list<JobRecord>(JOBS)) {
+  for (const job of await store.list<StoredJob>(JOBS)) {
+    // One-shot reminders re-arm from their persisted runAt; overdue
+    // ones fire once (late beats lost), unparseable ones are dropped.
+    // Disabled reminders stay stored for schedule_list/delete.
+    const reminderAction = bootReminderAction(job, Date.now());
+    if (reminderAction !== "skip" || isReminderJob(job)) {
+      if (reminderAction === "schedule") armReminder(job);
+      else if (reminderAction === "fire-now") {
+        log("reminder " + job.id + " overdue (runAt " + (job.runAt ?? "?") + "), firing once");
+        armReminder(job);
+      } else if (reminderAction === "drop") {
+        log("dropping reminder " + job.id + " with invalid runAt " + JSON.stringify(job.runAt));
+        await store.remove(JOBS, job.id).catch(() => undefined);
+      }
+      continue;
+    }
     if (!job.enabled) continue;
     try {
       scheduler.schedule(job.id, job.expression, () => runCronJob(cronDeps, job.id), {
@@ -430,7 +816,7 @@ async function main(): Promise<void> {
                   if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
                   if (event.type === "error") turnError = event.message;
                 },
-                { excludeTools: ["schedule_create"] }
+                { excludeTools: ["schedule_create", "reminder_create", "schedule_list", "schedule_delete", "delegate", "delegate_parallel"] }
               );
               if (turnError) throw new Error(turnError);
               if (reply.trim().length > 0) await socket.send(message.replyTo, reply, message.threadId);
@@ -471,6 +857,8 @@ async function main(): Promise<void> {
     if (pumpTimer) clearInterval(pumpTimer);
     socketTransport?.close();
     scheduler.stop();
+    for (const timer of reminderTimers.values()) clearTimeout(timer);
+    reminderTimers.clear();
     backup.stop();
     server.close(async () => {
       await Promise.race([

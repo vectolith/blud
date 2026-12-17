@@ -19,12 +19,23 @@ export interface ToolContext {
    * (see the runtime's Connections store). Undefined when not connected.
    */
   connectionToken?(provider: string): Promise<string | undefined>;
+  /** Lazy tool groups: activate named tools for the rest of this turn. */
+  activateTools?(names: string[]): string[];
 }
 
 export interface Tool {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
+  /**
+   * Lazy-loading group. Ungrouped (or "core") tools are always offered;
+   * grouped tools are offered only when the user's message matches their
+   * keywords, they were used recently in the session, or tool_search
+   * activates them. Keeps schema tokens bounded on small-context models
+   * (Groq free tier: 7k input tokens/minute) as the toolset grows.
+   */
+  group?: string;
+  keywords?: string[];
   run(args: Record<string, unknown>, ctx: ToolContext): Promise<unknown>;
 }
 
@@ -40,6 +51,33 @@ export class ToolRegistry {
 
   get(name: string): Tool | undefined {
     return this.tools.get(name);
+  }
+
+  /** Rank tools by query match over name, group, keywords, description. */
+  search(query: string, limit = 8): Tool[] {
+    const terms = query.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    if (terms.length === 0) return [];
+    return [...this.tools.values()]
+      .map((tool) => {
+        const hay = {
+          name: tool.name.replace(/_/g, " "),
+          group: tool.group ?? "",
+          keywords: (tool.keywords ?? []).join(" "),
+          description: tool.description.toLocaleLowerCase()
+        };
+        let score = 0;
+        for (const term of terms) {
+          if (hay.name.includes(term)) score += 4;
+          if (hay.group.includes(term)) score += 3;
+          if (hay.keywords.toLocaleLowerCase().includes(term)) score += 3;
+          if (hay.description.includes(term)) score += 1;
+        }
+        return { tool, score };
+      })
+      .filter(({ score }) => score > 0)
+      .sort((a, b) => b.score - a.score || a.tool.name.localeCompare(b.tool.name))
+      .slice(0, Math.max(1, limit))
+      .map(({ tool }) => tool);
   }
 
   names(): string[] {
@@ -83,4 +121,37 @@ export function numberArg(args: Record<string, unknown>, key: string, fallback: 
     if (Number.isFinite(parsed)) return parsed;
   }
   return fallback;
+}
+
+/**
+ * Meta-tool for lazy groups: search the full tool catalogue and activate
+ * matches for the rest of the turn. Always offered (core group).
+ */
+export function registerToolSearchTool(registry: ToolRegistry): void {
+  registry.register({
+    name: "tool_search",
+    description:
+      "Search for additional tools by capability (e.g. 'weather', 'todo', 'places', 'image') and activate them for this conversation. Use when the tools you can see do not cover the request.",
+    parameters: {
+      type: "object",
+      properties: { query: { type: "string", description: "Capability to find, in plain words." } },
+      required: ["query"]
+    },
+    async run(args, ctx) {
+      const found = registry.search(stringArg(args, "query"));
+      const activated = ctx.activateTools ? ctx.activateTools(found.map((tool) => tool.name)) : [];
+      return {
+        activated,
+        tools: found.map((tool) => ({
+          name: tool.name,
+          group: tool.group ?? "core",
+          description: tool.description,
+          active: activated.includes(tool.name)
+        })),
+        note: activated.length
+          ? "Activated tools are available from your next step."
+          : "No matching tools could be activated in this conversation."
+      };
+    }
+  });
 }

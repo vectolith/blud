@@ -206,6 +206,8 @@ export function registerGitHubTools(registry: ToolRegistry): void {
 
   registry.register({
     name: "github_whoami",
+    group: "github",
+    keywords: ["github", "repo", "repository", "issue", "pull request", "pr", "code review"],
     description: "Check which GitHub account is connected and return its profile (login, name, public repo count).",
     parameters: { type: "object", properties: {}, required: [] },
     async run(_args, ctx) {
@@ -217,6 +219,8 @@ export function registerGitHubTools(registry: ToolRegistry): void {
 
   registry.register({
     name: "github_list_repos",
+    group: "github",
+    keywords: ["github", "repo", "repository", "issue", "pull request", "pr", "code review"],
     description: "List repositories the connected GitHub account can access, most recently updated first.",
     parameters: {
       type: "object",
@@ -256,6 +260,8 @@ export function registerGitHubTools(registry: ToolRegistry): void {
 
   registry.register({
     name: "github_search_repos",
+    group: "github",
+    keywords: ["github", "repo", "repository", "issue", "pull request", "pr", "code review"],
     description: "Search GitHub repositories by query (e.g. 'llm quantization language:rust').",
     parameters: {
       type: "object",
@@ -290,6 +296,8 @@ export function registerGitHubTools(registry: ToolRegistry): void {
 
   registry.register({
     name: "github_list_issues",
+    group: "github",
+    keywords: ["github", "repo", "repository", "issue", "pull request", "pr", "code review"],
     description: "List issues in a repository. Set include_pull_requests true to include pull requests.",
     parameters: {
       type: "object",
@@ -325,6 +333,8 @@ export function registerGitHubTools(registry: ToolRegistry): void {
 
   registry.register({
     name: "github_get_issue",
+    group: "github",
+    keywords: ["github", "repo", "repository", "issue", "pull request", "pr", "code review"],
     description: "Read one issue or pull request, including its body and the latest comments.",
     parameters: {
       type: "object",
@@ -369,6 +379,8 @@ export function registerGitHubTools(registry: ToolRegistry): void {
 
   registry.register({
     name: "github_create_issue",
+    group: "github",
+    keywords: ["github", "repo", "repository", "issue", "pull request", "pr", "code review"],
     description: "Open a new issue in a repository.",
     parameters: {
       type: "object",
@@ -394,6 +406,8 @@ export function registerGitHubTools(registry: ToolRegistry): void {
 
   registry.register({
     name: "github_add_comment",
+    group: "github",
+    keywords: ["github", "repo", "repository", "issue", "pull request", "pr", "code review"],
     description: "Comment on an issue or pull request.",
     parameters: {
       type: "object",
@@ -417,6 +431,8 @@ export function registerGitHubTools(registry: ToolRegistry): void {
 
   registry.register({
     name: "github_list_pull_requests",
+    group: "github",
+    keywords: ["github", "repo", "repository", "issue", "pull request", "pr", "code review"],
     description: "List pull requests in a repository.",
     parameters: {
       type: "object",
@@ -458,6 +474,8 @@ export function registerGitHubTools(registry: ToolRegistry): void {
 
   registry.register({
     name: "github_create_pull_request",
+    group: "github",
+    keywords: ["github", "repo", "repository", "issue", "pull request", "pr", "code review"],
     description: "Open a pull request from a head branch into a base branch.",
     parameters: {
       type: "object",
@@ -484,6 +502,8 @@ export function registerGitHubTools(registry: ToolRegistry): void {
 
   registry.register({
     name: "github_create_or_update_file",
+    group: "github",
+    keywords: ["github", "repo", "repository", "issue", "pull request", "pr", "code review"],
     description: "Create or update a file in a repository via the Contents API (commits straight to the given branch).",
     parameters: {
       type: "object",
@@ -520,6 +540,8 @@ export function registerGitHubTools(registry: ToolRegistry): void {
 
   registry.register({
     name: "github_api",
+    group: "github",
+    keywords: ["github", "repo", "repository", "issue", "pull request", "pr", "code review"],
     description: "Call a GitHub REST API endpoint as the connected user (method + path, e.g. GET /repos/owner/name/branches). Use for anything the named github_* tools do not cover. DELETE is refused: deletions need the user to do them on GitHub.",
     parameters: {
       type: "object",

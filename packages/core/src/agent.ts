@@ -93,7 +93,28 @@ const READ_ONLY_TOOLS = new Set([
   "github_search_repos",
   "github_list_issues",
   "github_get_issue",
-  "github_list_pull_requests"
+  "github_list_pull_requests",
+  "tool_search",
+  "web_search",
+  "web_read",
+  "weather",
+  "places_search",
+  "news",
+  "translate",
+  "currency_convert",
+  "calculate",
+  "datetime",
+  "calendar_read",
+  "todo_list",
+  "goal_list",
+  "people_search",
+  "memory_list",
+  "session_search",
+  "schedule_list",
+  "tracking_list",
+  "people_list",
+  "note_list",
+  "note_read"
 ]);
 
 /**
@@ -103,6 +124,7 @@ const READ_ONLY_TOOLS = new Set([
  * active skill's front-matter `tools:` to be offered (or invoked).
  */
 export const ALWAYS_ALLOWED_TOOLS = [
+  "tool_search",
   "memory_save",
   "memory_search",
   "stash",
@@ -692,12 +714,48 @@ export class Agent {
       // offered those skills' declared tools plus the core set.
       // excludeTools and the GitHub-connection gate narrow further.
       const allowed = this.allowedTools(session);
-      const specs = this.deps.tools
+      const eligible = this.deps.tools
         .specs()
         .filter((spec) => allowed === null || allowed.has(spec.name))
         .filter((spec) => !excluded.has(spec.name))
         .filter((spec) => !spec.name.startsWith("github_") || githubConnected);
+      // Lazy tool groups (unscoped sessions only; skill-scoped sessions
+      // already get an explicit set): core/ungrouped tools always ride
+      // along, grouped tools only when the message matches their
+      // keywords or they were used recently in this session. tool_search
+      // can activate more mid-turn. Without this, schema tokens alone
+      // would blow small free-tier context budgets as parity tools land.
+      const recentlyUsed = new Set(
+        session.messages.slice(-40).flatMap((message) => [
+          ...(message.name ? [message.name] : []),
+          ...(message.toolCalls ?? []).map((call) => call.name)
+        ])
+      );
+      const messageText = text.toLocaleLowerCase();
+      const keywordHit = (name: string): boolean => {
+        const tool = this.deps.tools.get(name);
+        const phrases = [...(tool?.keywords ?? []), tool?.group ?? "", name.replace(/_/g, " ")];
+        return phrases.some((phrase) => phrase && messageText.includes(phrase.toLocaleLowerCase()));
+      };
+      const specs =
+        allowed !== null
+          ? eligible
+          : eligible.filter((spec) => {
+              const group = this.deps.tools.get(spec.name)?.group;
+              return !group || group === "core" || recentlyUsed.has(spec.name) || keywordHit(spec.name);
+            });
       const offered = new Set(specs.map((spec) => spec.name));
+      ctx.activateTools = (names: string[]): string[] => {
+        const activated: string[] = [];
+        for (const spec of eligible) {
+          if (names.includes(spec.name) && !offered.has(spec.name)) {
+            specs.push(spec);
+            offered.add(spec.name);
+            activated.push(spec.name);
+          }
+        }
+        return activated;
+      };
 
       // Dedupe: only identical SUCCESSFUL calls are served from cache,
       // with the cached result actually returned. Failed calls may be

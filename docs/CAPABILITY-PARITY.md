@@ -1,0 +1,148 @@
+# Capability parity: blud vs Muse
+
+Goal (user, 2026-12-17): blud should have the same capabilities as Muse
+(Meta's personal AI agent), no exceptions. This document is the honest
+ledger: what blud has, what was implemented in the parity pass, what is
+impossible on the current free route (Render free 512 MB, Groq free
+`qwen/qwen3.8-27b`, 7,000 input tokens/minute, no payment method), and
+what needs accounts/keys/infrastructure the user does not yet have.
+
+"Parity" splits into three kinds of gap:
+
+1. **Code gaps** — implementable now, free. Closed in this pass.
+2. **Service gaps** — need third-party accounts, OAuth apps, API keys or
+   paid tiers. Listed with the exact next step.
+3. **Platform gaps** — Muse runs on Meta infrastructure (hosted browser
+   with the user's logins, wallet payments, phone calls, proprietary
+   connectors, a much larger model). No code in this repo closes these;
+   the closest free approximation is noted.
+
+## Tool budget note (why lazy tool groups)
+
+Groq free tier caps input at 7,000 tokens/minute. All 61 tool schemas
+together are ~5,400 tokens — offering everything every turn would leave
+almost no room for conversation (this is exactly what caused the live
+413 error). Tools therefore carry a `group` + `keywords`: core tools
+(exec/files/http/memory/run_code/stash/recall/tool_search, ~600 schema
+tokens) are always offered; grouped tools (web, weather, places,
+personal, documents, github, scheduling, agents, …) load when the
+user's message matches their keywords, when used recently in the
+session, or when the model calls `tool_search` to activate them
+mid-turn. Skill-scoped sessions (cron, channels) keep their explicit
+declared set. Invoke-time enforcement is unchanged: a tool that was not
+offered cannot run.
+
+## Parity table
+
+| Capability | Muse | blud before | blud now | Gap / feasibility |
+|---|---|---|---|---|
+| Chat (web) | streaming, multi-chat | streaming console, sessions | + compact mobile UI, markdown images, dictation, read-aloud | Rename/pin/search UI still missing (session_search tool exists) |
+| Mobile app | native, full agent | Expo app, on-device Qwen3-1.7B only, no tools | unchanged | Server-model chat + tools in app = code gap, next |
+| Model | large proprietary | Groq Qwen3.8-27B free / on-device 1.7B | unchanged | Quality gap is platform/paid; free route caps context+rate |
+| Memory | curated long-term, people/groups, search, forget | memory_save/search only | + memory_list, memory_forget, people_*, note_* | No embeddings/auto-injection; token search only |
+| Todos / goals / tracking | yes | none | todo_*, goal_*, tracking_* tools | No UI tab; chat/tool only |
+| Subagents / parallelism | spawn child agents | none | delegate, delegate_parallel (≤4, no recursion) | Children share the 7k/min Groq budget — parallel calls can 429 |
+| Scheduling / reminders | crons, one-shot, hooks | cron only, results undelivered | + reminder_create (one-shot, boot-safe), schedule_list/delete, results emailed to owner via SMTP | No event hooks; delivery is email only (no push yet) |
+| Proactive / heartbeat / feed | heartbeat, feed, nudges | none | cron+email is the approximation | True proactivity needs push + a heartbeat loop; code gap, next |
+| Web search | yes | none (http_fetch only) | web_search (DuckDuckGo HTML, free, no key) | DDG can rate-limit/block datacenter IPs; no keyed fallback yet |
+| Read URL / research | browser + fetch | http_fetch raw | web_read (readability-style extraction) | No JS rendering; JS-heavy pages read poorly |
+| Browser automation / logged-in sites / checkout | hosted Chromium, sign-in, forms, purchases | none | none | **Platform gap.** Headless Chromium on Render free 512 MB is not viable; needs a paid host or a user-run browser bridge |
+| Code execution | shell, files | jailed exec (bubblewrap, no network), fs_*, run_code sandbox | unchanged | Parity (arguably stricter) |
+| GitHub | connector | 11 tools, device flow + PAT | unchanged (now lazy-loaded) | Parity |
+| Email | Gmail read/send/search | auth codes only (Brevo SMTP) | cron results emailed; calendar_read (ICS) | Gmail/Calendar/Drive need Google OAuth app + verification — service gap |
+| Calendar | Google Calendar | none | calendar_read (ICS URL/file) | Write access needs CalDAV/Google OAuth |
+| Weather | yes | none | weather (Open-Meteo, free) | Parity |
+| Maps / places | places search, maps, directions | none | places_search (Nominatim/OSM) | No directions/traffic/reviews; Nominatim usage policy = light use only |
+| News | search/news verticals | none | news (Google News RSS) | Parity-ish |
+| Translation / currency / math / time | yes | model-only | translate (MyMemory), currency_convert (Frankfurter + CoinGecko), calculate (safe evaluator), datetime (IANA tz) | Free-tier caps (MyMemory 500 chars/call) |
+| Documents / spreadsheets / charts | artifacts, docs, sheets, decks | fs_write only | document_create (md/html/txt/csv/json), spreadsheet_create (CSV), chart_create (SVG), authenticated download endpoint | No PDF/deck generation, no live editable artifacts/spaces |
+| Image generation | yes | none | image_generate (Pollinations free URL, renders in console) | Free public service: variable quality/reliability, no editing |
+| Image/video understanding | vision, media library | none (text-only messages) | none | Needs multimodal message plumbing + a vision model (Groq vision models exist — code gap, next) |
+| Video generation | yes | none | none | Paid/platform |
+| Voice in | dictation, voice notes, calls | none | console dictation (Web Speech, where browser supports) | iOS Safari support varies; no voice notes/calls (paid/telephony) |
+| Voice out | TTS, calls | none | console read-aloud (speechSynthesis) | Browser voices only |
+| File upload / attachments | yes | none | download side done | Upload + attachment plumbing = code gap, next |
+| Shopping / flights / hotels / restaurants / tickets | search, compare, book, pay | none (web_search only) | web_search/web_read research only | Booking+payment = platform/paid (wallet, merchant integrations) |
+| Payments / wallet | Shop Pay, Stripe Link, PayPal | none | none | **Platform/paid.** Never add without explicit user setup |
+| Connectors | Gmail, Calendar, Drive, Spotify, Notion, Slack, social, … | GitHub only (+ channel adapters) | unchanged | Each is an OAuth app + review; service gap per connector |
+| Channels / messaging | WhatsApp/Messenger/Slack/etc. as user | Slack, Telegram, WhatsApp, Twilio, Discord, Google Chat, Teams, Linear, iMessage (bot-style, allowlisted) | unchanged; scheduling/delegation withheld on channel turns | Acting *as the user* on personal accounts = platform/ToS gap |
+| Notifications | push | none | email delivery for scheduled work | Web push (VAPID) is a code gap, next; mobile push needs Expo/APNs setup |
+| Identity / persona | SOUL/IDENTITY/USER files, evolving | env identity string | parity-aware default identity (tool_search, memory/tracking habits, honest limits) | No per-user persona files/UI yet |
+| Sharing / collaboration | share links, side chats | training-data opt-in only | unchanged | Share links = code gap |
+| Export / import | yes | account JSON export, delete | unchanged (+ file downloads) | Import = code gap |
+| Secure vault / credentials | vault, 1Password | env secrets, connection tokens in DB | unchanged | Per-user credential vault = code gap (encryption at rest) |
+| Devices / home | paired phone, home control | none | none | Needs device pairing + home integrations; platform |
+| Social search | Instagram/Facebook/Threads search | none | web_search only | Proprietary connectors |
+| Auth | Meta account, 2FA | email/password + Google (Supabase) | unchanged | Passkeys/2FA = code gap |
+| Backup / persistence | managed | encrypted snapshots to private GitHub repo, restore-on-boot | unchanged; new tool data lives in same SQLite store, so it rides the backup | Workspace files still not backed up |
+| Multi-tenancy / security | per-user | per-account isolation, channel scopes, SSRF guards, exec jail | all new tools account-scoped; download endpoint confined per account (operator cannot read account files) | — |
+
+## Implemented in the parity pass (2026-12-17)
+
+New tools (61 total registered, was 23): `tool_search`; web group
+(`web_search`, `web_read`, `weather`, `places_search`, `news`,
+`translate`, `currency_convert`, `calculate`, `datetime`,
+`calendar_read`); personal group (`todo_add/list/update`,
+`goal_add/list/update`, `tracking_add/list/update`,
+`people_save/search/list`, `memory_list`, `memory_forget`,
+`session_search`, `note_save/list/read`); documents/media
+(`document_create`, `spreadsheet_create`, `chart_create`,
+`image_generate`, `qr_code`); agents (`delegate`,
+`delegate_parallel`); scheduling (`reminder_create`, `schedule_list`,
+`schedule_delete`). Plus: lazy tool groups in the agent loop,
+`GET /v1/files/download` (authenticated, per-account confined),
+cron/reminder result delivery by email, cron sessions get
+web/personal/documents skills, new skill docs (`web`, `personal`,
+`documents`, `agents`), parity-aware default identity, and a console
+density pass (15px base, 760px content, compact header/composer,
+safe-area, no iOS text inflation) with dictation, read-aloud and
+markdown-image rendering.
+
+All free, no new keys: DuckDuckGo HTML, Open-Meteo, Nominatim,
+Google News RSS, MyMemory, Frankfurter, CoinGecko public, Pollinations,
+qrserver. These are public free endpoints — they can rate-limit or
+change; tools fail honestly instead of inventing results.
+
+Tests: 223 → 273, `npm run check` green (typecheck, build, tests,
+depcruise, console parse).
+
+## Truly impossible / paid on the current route
+
+- **Hosted browser with logins + checkout** — needs a real Chromium
+  host with persistent profiles; Render free (512 MB, sleeps) cannot.
+  Options: paid host, or a browser bridge running on the user's own
+  machine/phone (new component).
+- **Wallet payments / booking** — regulated; needs payment provider
+  onboarding and a payment method the user does not have.
+- **Phone calls / voice notes as the user** — telephony is paid.
+- **Proprietary connectors** (Meta social, Spotify catalog, etc.) —
+  each needs its own developer app, review and often paid tiers.
+- **Model quality/context** — Groq free is 7k input tokens/min,
+  1k req/day. A bigger brain needs a paid API or self-hosting
+  (ash-prime needs ~7 GB RAM — no free host offers that).
+- **Always-on proactivity** — Render free sleeps after 15 min idle;
+  crons/reminders only fire while awake (overdue reminders fire once,
+  late, on wake; cron minutes are skipped, not caught up).
+
+## Next steps needing the user (accounts/keys/decisions)
+
+1. **Google OAuth app** (Gmail/Calendar/Drive read+write): create in
+   Google Cloud Console, add redirect URI; sensitive scopes need
+   Google verification for public use. Free for personal use.
+2. **Web push**: generate VAPID keys (free, self-hosted) — code next,
+   no account needed. Mobile push needs Expo + Apple/Google creds.
+3. **Vision**: pick a Groq vision model (free tier) + attachment
+   upload plumbing — code next, no new account.
+4. **Keyed search fallback** (Brave/Tavily free tiers) if DuckDuckGo
+   blocks Render's IP — free account, API key in Render env.
+5. **Paid decisions only if wanted**: host upgrade (always-on, more
+   RAM → browser automation, ash-prime), model API tier, telephony.
+
+## Next code gaps (no accounts needed, in value order)
+
+Vision + file upload; web push notifications; heartbeat/proactive
+loop with email/push delivery; mobile server-chat with tools;
+console search/rename/pin + jobs/todos/goals UI; share links;
+import; per-user persona/memory files + auto-injection; local
+TF-IDF/embeddings for semantic memory; PDF export; email-send tool
+(to self / allowlisted recipients via Brevo); generic webhooks.

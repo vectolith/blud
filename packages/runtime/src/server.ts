@@ -1,8 +1,9 @@
 import { timingSafeEqual } from "node:crypto";
 import { createReadStream, existsSync, statSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { realpath, rm, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { extname, join, resolve } from "node:path";
+import { basename, extname, join, relative, resolve, sep } from "node:path";
+import { PathGuardError, resolveWithinReal } from "@blud/computer/fs.js";
 import type { Agent, AgentEvent, SessionRecord } from "@blud/core/agent.js";
 import type { Config } from "@blud/core/config.js";
 import type { Entity, Store } from "@blud/core/store.js";
@@ -128,6 +129,12 @@ export interface CronJobDeps {
   connectionTokenForAccount?: (
     accountId: string
   ) => (provider: string) => Promise<string | undefined>;
+  /**
+   * Deliver a finished job's result to its owner (e.g. by email).
+   * Optional; failures are logged by runCronJob and never fail the job.
+   * Without it, results live only in the cron session transcript.
+   */
+  deliverResult?: (job: JobRecord, resultText: string) => Promise<void>;
 }
 
 /**
@@ -146,21 +153,33 @@ export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void
   const session = await deps.agent.createSession(
     "cron",
     job.id + ":" + nowIso(),
-    ["computer", "scheduling", "github"],
+    ["computer", "scheduling", "github", "web", "personal", "documents"],
     job.accountId
   );
   const connectionToken =
     job.accountId && deps.connectionTokenForAccount
       ? deps.connectionTokenForAccount(job.accountId)
       : undefined;
+  let resultText = "";
   await countedRun(
     deps.counters,
     deps.agent,
     session.id,
     job.prompt,
-    () => undefined,
+    (event) => {
+      if (event.type === "message" && event.message.role === "assistant" && event.message.content) {
+        resultText = event.message.content;
+      }
+    },
     connectionToken ? { connectionToken } : {}
   );
+  if (deps.deliverResult && resultText) {
+    try {
+      await deps.deliverResult(job, resultText);
+    } catch (error) {
+      deps.log("cron result delivery failed for " + job.name + ": " + String(error));
+    }
+  }
   // Only stamp lastRunAt if the job still exists: a delete during the run
   // must not resurrect it.
   const current = await deps.store.get<JobRecord>(JOBS, jobId);
@@ -1626,6 +1645,82 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         return;
       }
 
+      /* ---- workspace file download (documents the media tools created) */
+
+      // Authenticated exactly like the session routes above: the principal
+      // gate already turned anonymous callers away with 401. An account can
+      // only ever reach its own workspace; the operator (API key) reaches
+      // the operator-scope workspace, never an account's files under it.
+      if (path === "/v1/files/download" && method === "GET") {
+        const requested = url.searchParams.get("path") ?? "";
+        if (requested.length === 0) {
+          json(res, 400, { error: "path is required" });
+          return;
+        }
+        const root = agent.workspaceDirFor(who.kind === "account" ? who.account.id : undefined);
+        // 404, not 403, for escapes and misses alike: what lives outside
+        // (or in another account's workspace) must not be enumerable.
+        let target: string;
+        try {
+          target = await resolveWithinReal(root, requested);
+        } catch (error) {
+          if (error instanceof PathGuardError) {
+            json(res, 404, { error: "unknown file" });
+            return;
+          }
+          throw error;
+        }
+        const info = await stat(target).catch(() => undefined);
+        if (!info?.isFile()) {
+          json(res, 404, { error: "unknown file" });
+          return;
+        }
+        if (who.kind === "operator") {
+          // Account workspaces live under <root>/accounts; a symlink in the
+          // operator workspace must not become a route into one either, so
+          // compare real paths, not the requested string.
+          const [realRoot, realTarget] = await Promise.all([
+            realpath(root).catch(() => resolve(root)),
+            realpath(target).catch(() => target)
+          ]);
+          const rel = relative(realRoot, realTarget);
+          if (rel === "accounts" || rel.startsWith("accounts" + sep)) {
+            json(res, 404, { error: "unknown file" });
+            return;
+          }
+        }
+        const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
+        if (info.size > MAX_DOWNLOAD_BYTES) {
+          json(res, 413, { error: "file is too large to download" });
+          return;
+        }
+        const DOWNLOAD_MIME: Record<string, string> = {
+          ".md": "text/markdown; charset=utf-8",
+          ".txt": "text/plain; charset=utf-8",
+          ".html": "text/html; charset=utf-8",
+          ".csv": "text/csv; charset=utf-8",
+          ".json": "application/json",
+          ".svg": "image/svg+xml",
+          ".png": "image/png",
+          ".jpg": "image/jpeg",
+          ".jpeg": "image/jpeg",
+          ".pdf": "application/pdf"
+        };
+        const filename = basename(target).replace(/["\\\r\n]/g, "_") || "download";
+        res.writeHead(200, {
+          "content-type": DOWNLOAD_MIME[extname(target).toLocaleLowerCase()] ?? "application/octet-stream",
+          "content-length": info.size,
+          "content-disposition":
+            'attachment; filename="' + filename + '"; filename*=UTF-8\'\'' + encodeURIComponent(filename),
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff"
+        });
+        const stream = createReadStream(target);
+        stream.on("error", () => res.destroy());
+        stream.pipe(res);
+        return;
+      }
+
       /* ---- operator data export and deletion */
 
       if (path === "/v1/data/export" && method === "GET") {
@@ -2148,7 +2243,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                 // throws; either way the user gets a failure notice.
                 if (event.type === "error") turnError = event.message;
               },
-              { excludeTools: ["schedule_create"] }
+              { excludeTools: ["schedule_create", "reminder_create", "schedule_list", "schedule_delete", "delegate", "delegate_parallel"] }
             );
             if (turnError) throw new Error(turnError);
             if (reply.trim().length > 0) await adapter.send(message.replyTo, reply, message.threadId);
