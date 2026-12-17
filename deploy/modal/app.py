@@ -3,7 +3,7 @@ Blud runtime + Ash Prime on Modal: one container, one public URL.
 
 The container runs two processes:
 
-  llama-server  127.0.0.1:8081  serving ash-prime-Q4_K_M with llama.cpp
+  llama-server  127.0.0.1:8081  serving ash-prime-Q6_K with llama.cpp on a T4 GPU
   node          0.0.0.0:8080    packages/runtime/dist/src/main.js (the HTTP/SSE API)
 
 Modal routes the public *.modal.run URL to port 8080. The model is baked into the
@@ -33,16 +33,22 @@ import modal
 REPO = "https://github.com/vectolith/blud.git"
 REPO_SHA = "ff71906cc679da5f71de81488b7a9cedc2749d16"
 
+# CUDA 12.8 build plus its bundled CUDA runtime libraries (libggml and friends
+# sit beside llama-server in /opt/llama, found through its $ORIGIN rpath).
 LLAMA_URL = (
     "https://github.com/ggml-org/llama.cpp/releases/download/"
-    "b13373/llama-b13373-bin-ubuntu-x64.tar.gz"
+    "b13373/llama-b13373-bin-ubuntu-cuda-12.8-x64.tar.gz"
+)
+CUDART_URL = (
+    "https://github.com/ggml-org/llama.cpp/releases/download/"
+    "b13373/cudart-llama-b13373-bin-ubuntu-cuda-12.8-x64.tar.gz"
 )
 MODEL_URL = (
     "https://huggingface.co/vectolith/ash-prime-GGUF/resolve/main/"
-    "ash-prime-Q4_K_M.gguf"
+    "ash-prime-Q6_K.gguf"
 )
-MODEL_PATH = "/models/ash-prime-Q4_K_M.gguf"
-MODEL_ALIAS = "ash-prime-Q4_K_M"
+MODEL_PATH = "/models/ash-prime-Q6_K.gguf"
+MODEL_ALIAS = "ash-prime-Q6_K"
 
 app = modal.App("blud-ash-prime")
 
@@ -57,6 +63,7 @@ image = (
         f"git clone {REPO} /app && cd /app && git checkout {REPO_SHA}",
         "cd /app && npm ci --no-audit --no-fund && npm run build",
         f"curl -fsSL {LLAMA_URL} | tar xz -C /opt/llama --strip-components=1",
+        f"curl -fsSL {CUDART_URL} | tar xz -C /opt/llama --strip-components=1",
         f"curl -fsSL -o {MODEL_PATH} {MODEL_URL}",
     )
 )
@@ -90,6 +97,7 @@ def _commit_loop() -> None:
 
 @app.function(
     image=image,
+    gpu="T4",
     cpu=2.0,
     memory=12288,
     volumes={"/data": volume},
@@ -99,7 +107,7 @@ def _commit_loop() -> None:
     ],
     timeout=3600,
     scaledown_window=60,
-    max_containers=2,
+    max_containers=1,
 )
 @modal.concurrent(max_inputs=4)
 @modal.web_server(8080, startup_timeout=600)
@@ -118,7 +126,6 @@ def serve() -> None:
             "BLUD_MODEL_BASE_URL": "http://127.0.0.1:8081/v1",
             "BLUD_MODEL_API_KEY": "",
             "BLUD_MODEL": MODEL_ALIAS,
-            # CPU inference is slow; the default 120s would cut replies off.
             "BLUD_MODEL_TIMEOUT_MS": "300000",
         }
     )
@@ -129,10 +136,16 @@ def serve() -> None:
             "/opt/llama/llama-server",
             "-m",
             MODEL_PATH,
-                "-c",
-                "16384",
-                "-np",
-                "4",
+            # Every layer on the T4; the rest is a CPU fallback.
+            "-ngl",
+            "99",
+            # 16384 shared across 4 slots (4096 each): 6.73 GB of Q6_K weights
+            # plus ~2.4 GB of KV cache fits a 16 GB T4 with room for the graph.
+            "-c",
+            "16384",
+            "-np",
+            "4",
+            "--cont-batching",
             "-t",
             threads,
             "-rea",
