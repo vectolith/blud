@@ -102,6 +102,7 @@ def _commit_loop() -> None:
     secrets=[
         modal.Secret.from_name("blud-ash-prime"),
         modal.Secret.from_name("blud-smtp"),
+        modal.Secret.from_name("blud-github"),
         # BLUD_MODEL_BASE_URL: the loopback URL means the local llama-server;
         # a tunnel URL means serve the model from Kaggle's free T4 instead.
         modal.Secret.from_name("blud-model-url"),

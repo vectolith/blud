@@ -6,9 +6,10 @@
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import { useCallback, useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import * as WebBrowser from "expo-web-browser";
 
 import appConfig from "../../app.json";
 import { Icon, type IconName } from "../components/Icon";
@@ -36,11 +37,12 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const [sharing, setSharing] = useState(true);
   const [sharingBusy, setSharingBusy] = useState(false);
 
-  // GitHub connection: which login is connected, the token being entered, and status.
-  const [ghLogin, setGhLogin] = useState<string | null>(null);
-  const [ghToken, setGhToken] = useState("");
-  const [ghBusy, setGhBusy] = useState(false);
-  const [ghError, setGhError] = useState("");
+    // GitHub connection: OAuth device flow (authorize on github.com, no token to paste).
+    const [ghLogin, setGhLogin] = useState<string | null>(null);
+    const [ghBusy, setGhBusy] = useState(false);
+    const [ghError, setGhError] = useState("");
+    const [ghDevice, setGhDevice] = useState<{ userCode: string; verificationUri: string; deviceCode: string } | null>(null);
+    const ghPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const loadConnection = useCallback(async () => {
     if (!client) return;
@@ -57,21 +59,46 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
     void loadConnection();
   }, [loadConnection]);
 
-  const connectGithub = useCallback(async () => {
-    if (!client || ghBusy) return;
-    const token = ghToken.trim();
-    if (!token) return;
-    setGhBusy(true);
-    setGhError("");
-    try {
-      setGhLogin(await client.connectGitHubToken(token));
-      setGhToken("");
-    } catch (error) {
-      setGhError(error instanceof Error ? error.message : "Could not connect GitHub");
-    } finally {
-      setGhBusy(false);
-    }
-  }, [client, ghToken, ghBusy]);
+    const stopGhPoll = useCallback(() => {
+      if (ghPollRef.current) { clearInterval(ghPollRef.current); ghPollRef.current = null; }
+    }, []);
+
+    useEffect(() => stopGhPoll, [stopGhPoll]);
+
+    const connectGithub = useCallback(async () => {
+      if (!client || ghBusy) return;
+      setGhBusy(true);
+      setGhError("");
+      try {
+        const started = await client.startGitHubDevice();
+        setGhDevice({ userCode: started.userCode, verificationUri: started.verificationUri, deviceCode: started.deviceCode });
+        void WebBrowser.openBrowserAsync(started.verificationUri).catch(() => undefined);
+        stopGhPoll();
+        const interval = Math.max(5, Number(started.interval) || 5) * 1000;
+        ghPollRef.current = setInterval(async () => {
+          try {
+            if (!client) return;
+            const polled = await client.pollGitHubDevice(started.deviceCode);
+            if (polled.state === "connected") {
+              stopGhPoll();
+              setGhDevice(null);
+              setGhLogin(polled.login ?? null);
+              setGhBusy(false);
+            } else if (polled.state === "expired" || polled.state === "denied") {
+              stopGhPoll();
+              setGhDevice(null);
+              setGhError(polled.state === "denied" ? "GitHub authorization was denied." : "GitHub code expired — try again.");
+              setGhBusy(false);
+            }
+          } catch {
+            // keep polling until the user finishes or the code expires
+          }
+        }, interval);
+      } catch (error) {
+        setGhError(error instanceof Error ? error.message : "Could not start GitHub sign-in");
+        setGhBusy(false);
+      }
+    }, [client, ghBusy, stopGhPoll]);
 
   const disconnectGithub = useCallback(async () => {
     if (!client) return;
@@ -200,35 +227,34 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                   </Pressable>
                 ) : null}
               </View>
-              {ghLogin ? null : (
-                <View style={styles.tokenRow}>
-                  <TextInput
-                    value={ghToken}
-                    onChangeText={setGhToken}
-                    placeholder="Personal access token"
-                    placeholderTextColor={palette.onSurfaceMuted}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    secureTextEntry
-                    editable={!ghBusy}
-                    style={[
-                      typography.body,
-                      styles.tokenInput,
-                      { color: palette.onSurface, borderColor: palette.border, backgroundColor: palette.surfaceInset }
-                    ]}
-                    accessibilityLabel="GitHub personal access token"
-                  />
-                  <Pressable
-                    onPress={() => void connectGithub()}
-                    disabled={ghBusy}
-                    accessibilityRole="button"
-                    accessibilityLabel="Connect GitHub"
-                    style={[styles.iconButton, { backgroundColor: palette.accent, borderColor: palette.accent }]}
-                  >
-                    <Icon name="plug" size={20} color={palette.accentContrast} />
-                  </Pressable>
-                </View>
-              )}
+                  {ghLogin ? null : ghDevice ? (
+                    <View style={styles.tokenRow}>
+                      <Text style={[typography.body, styles.deviceCode, { color: palette.onSurface }]}>{ghDevice.userCode}</Text>
+                      <Pressable
+                        onPress={() => void WebBrowser.openBrowserAsync(ghDevice.verificationUri).catch(() => undefined)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Open GitHub to authorize"
+                        style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+                      >
+                        <Icon name="login" size={20} />
+                      </Pressable>
+                    </View>
+                  ) : (
+                    <View style={styles.tokenRow}>
+                      <Text style={[typography.caption, styles.deviceHint, { color: palette.onSurfaceMuted }]}>
+                        Authorize blud with GitHub
+                      </Text>
+                      <Pressable
+                        onPress={() => void connectGithub()}
+                        disabled={ghBusy}
+                        accessibilityRole="button"
+                        accessibilityLabel="Connect GitHub"
+                        style={[styles.iconButton, { backgroundColor: palette.accent, borderColor: palette.accent }]}
+                      >
+                        <Icon name="plug" size={20} color={palette.accentContrast} />
+                      </Pressable>
+                    </View>
+                  )}
               {ghError.length > 0 ? (
                 <Text style={[typography.caption, styles.connError, { color: palette.accent }]}>{ghError}</Text>
               ) : null}
@@ -339,6 +365,8 @@ const styles = StyleSheet.create({
       connectRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
       connectText: { flex: 1, gap: 2 },
       tokenRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+      deviceCode: { letterSpacing: 2, fontWeight: "600" },
+      deviceHint: { flex: 1 },
       tokenInput: {
         flex: 1,
         borderWidth: 1,

@@ -294,8 +294,12 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
             <div class="box">
               <div class="rowkv"><span>GitHub</span><span id="ghStatus">Not connected</span></div>
               <div class="connRow" id="ghConnect">
-                <input id="ghToken" type="password" placeholder="Personal access token (github.com/settings/tokens)" autocomplete="off" autocapitalize="none">
+                <span id="ghDeviceHint" style="opacity:.7;font-size:13px">Authorize blud with GitHub</span>
                 <button id="ghConnectBtn" class="iconbtn primary" type="button" aria-label="Connect GitHub" title="Connect GitHub"><svg class="ic"><use href="#i-plug"/></svg></button>
+              </div>
+              <div class="connRow" id="ghDevice" hidden>
+                <span id="ghCode" style="font-size:20px;letter-spacing:3px;font-weight:600"></span>
+                <button id="ghOpenBtn" class="iconbtn outlineBtn" type="button" aria-label="Open GitHub to authorize" title="Open GitHub to authorize"><svg class="ic"><use href="#i-login"/></svg></button>
               </div>
               <div class="connRow" id="ghDisconnect" hidden>
                 <span style="opacity:.7;font-size:13px">Blud can act on this GitHub account (repos, issues, pull requests).</span>
@@ -976,47 +980,74 @@ $("settingsBack").onclick = () => { setView("chat"); renderTurns(); loadSessions
       }
     };
 
-    async function loadConnections() {
-      try {
-        const r = await api("/v1/connections");
-        if (!r.ok) return;
-        const data = await r.json();
-        const gh = (data.providers || []).find((p) => p.provider === "github");
-        const connected = !!(gh && gh.connected);
-        $("ghStatus").textContent = connected ? ("@" + gh.login) : "Not connected";
-        $("ghConnect").hidden = connected;
-        $("ghDisconnect").hidden = !connected;
-      } catch {}
-    }
+        let ghPollTimer = null;
+        function stopGhPoll() { if (ghPollTimer) { clearInterval(ghPollTimer); ghPollTimer = null; } }
 
-    $("ghConnectBtn").onclick = async () => {
-      const input = $("ghToken");
-      const value = input.value.trim();
-      if (!value) { input.focus(); return; }
-      $("ghConnectBtn").disabled = true;
-      try {
-        const r = await api("/v1/connections/github/token", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ token: value })
-        });
-        if (!r.ok) {
-          const b = await r.json().catch(() => ({}));
-          throw new Error(b.error || "GitHub rejected that token");
+        async function loadConnections() {
+          try {
+            const r = await api("/v1/connections");
+            if (!r.ok) return;
+            const data = await r.json();
+            const gh = (data.providers || []).find((p) => p.provider === "github");
+            const connected = !!(gh && gh.connected);
+            $("ghStatus").textContent = connected ? ("@" + gh.login) : "Not connected";
+            $("ghConnect").hidden = connected;
+            $("ghDisconnect").hidden = !connected;
+            if (connected) { stopGhPoll(); $("ghDevice").hidden = true; $("ghDeviceHint").hidden = false; }
+          } catch {}
         }
-        input.value = "";
-        await loadConnections();
-      } catch (err) {
-        $("ghStatus").textContent = err && err.message ? err.message : "Could not connect GitHub";
-      } finally {
-        $("ghConnectBtn").disabled = false;
-      }
-    };
 
-    $("ghDisconnectBtn").onclick = async () => {
-      try { await api("/v1/connections/github", { method: "DELETE" }); } catch {}
-      await loadConnections();
-    };
+        $("ghConnectBtn").onclick = async () => {
+          stopGhPoll();
+          $("ghConnectBtn").disabled = true;
+          $("ghStatus").textContent = "Starting GitHub sign-in…";
+          try {
+            const r = await api("/v1/connections/github/device/start", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+            const started = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(started.error || "Could not start GitHub sign-in");
+            $("ghStatus").textContent = "Waiting for GitHub authorization…";
+            $("ghDeviceHint").hidden = true;
+            $("ghDevice").hidden = false;
+            $("ghCode").textContent = started.userCode;
+            $("ghOpenBtn").onclick = () => window.open(started.verificationUri, "_blank", "noopener");
+            try { await navigator.clipboard.writeText(started.userCode); } catch {}
+            const interval = Math.max(5, Number(started.interval) || 5) * 1000;
+            ghPollTimer = setInterval(async () => {
+              try {
+                const pr = await api("/v1/connections/github/device/poll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deviceCode: started.deviceCode }) });
+                const polled = await pr.json().catch(() => ({}));
+                if (!pr.ok) throw new Error(polled.error || "GitHub sign-in failed");
+                if (polled.state === "connected") {
+                  stopGhPoll();
+                  $("ghDevice").hidden = true;
+                  $("ghDeviceHint").hidden = false;
+                  $("ghConnectBtn").disabled = false;
+                  await loadConnections();
+                } else if (polled.state === "expired" || polled.state === "denied") {
+                  stopGhPoll();
+                  $("ghDevice").hidden = true;
+                  $("ghDeviceHint").hidden = false;
+                  $("ghConnectBtn").disabled = false;
+                  $("ghStatus").textContent = polled.state === "denied" ? "GitHub authorization was denied" : "GitHub code expired — try again";
+                }
+              } catch (err) {
+                stopGhPoll();
+                $("ghDevice").hidden = true;
+                $("ghDeviceHint").hidden = false;
+                $("ghConnectBtn").disabled = false;
+                $("ghStatus").textContent = err && err.message ? err.message : "GitHub sign-in failed";
+              }
+            }, interval);
+          } catch (err) {
+            $("ghStatus").textContent = err && err.message ? err.message : "Could not start GitHub sign-in";
+            $("ghConnectBtn").disabled = false;
+          }
+        };
+
+        $("ghDisconnectBtn").onclick = async () => {
+          try { await api("/v1/connections/github", { method: "DELETE" }); } catch {}
+          await loadConnections();
+        };
 
     function enterApp(addr) {
       email = addr || email || "";
