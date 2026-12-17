@@ -24,6 +24,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Composer } from "../components/Composer";
+import { Icon } from "../components/Icon";
 import { MascotBlink } from "../components/MascotBlink";
 import { readCachedSession, writeCachedSession } from "../lib/cache";
 import { API_CHANNEL, cancelStream } from "../lib/client";
@@ -229,16 +230,26 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <View style={styles.header}>
-        <Pressable onPress={onBack} accessibilityRole="button" accessibilityLabel="Back">
-          <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>Back</Text>
+        <Pressable
+          onPress={onBack}
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+          style={styles.headerButton}
+        >
+          <Icon name="back" size={22} color={palette.onSurface} />
         </Pressable>
         <Text style={[typography.title, { color: palette.onSurface }]}>Conversation</Text>
         {busy ? (
-          <Pressable onPress={() => cancelStream()} accessibilityRole="button" accessibilityLabel="Stop">
-            <Text style={[typography.caption, { color: palette.accent }]}>Stop</Text>
+          <Pressable
+            onPress={() => cancelStream()}
+            accessibilityRole="button"
+            accessibilityLabel="Stop"
+            style={styles.headerButton}
+          >
+            <Icon name="stop" size={20} color={palette.accent} />
           </Pressable>
         ) : (
-          <View style={styles.spacer} />
+          <View style={styles.headerButton} />
         )}
       </View>
 
@@ -247,8 +258,13 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
           <Text style={[typography.body, styles.emptyText, { color: palette.onSurfaceMuted }]}>
             No runtime connected.
           </Text>
-          <Pressable onPress={onOpenSettings} accessibilityRole="button">
-            <Text style={[typography.caption, { color: palette.accent }]}>Open Settings</Text>
+          <Pressable
+            onPress={onOpenSettings}
+            accessibilityRole="button"
+            accessibilityLabel="Settings"
+            style={[styles.headerButton, { borderWidth: 1, borderColor: palette.border }]}
+          >
+            <Icon name="settings" size={22} color={palette.onSurface} />
           </Pressable>
         </View>
       ) : (
@@ -331,7 +347,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.gutter,
     paddingVertical: spacing.md
   },
-  spacer: { width: 40 },
+  headerButton: {
+    width: 40,
+    height: 40,
+    borderRadius: radii.md,
+    alignItems: "center",
+    justifyContent: "center"
+  },
   list: { paddingHorizontal: layout.gutter, paddingVertical: spacing.md, gap: spacing.md },
   bubble: { maxWidth: "88%", padding: spacing.md, borderRadius: radii.md },
   userBubble: { alignSelf: "flex-end" },

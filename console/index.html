@@ -46,24 +46,34 @@ button { font: inherit; cursor: pointer; }
 #signin h1, #verify h1 { margin: 0 0 4px; font-size: 22px; }
 .mascot { width: 96px; height: 96px; display: block; margin: 0 auto 4px; }
 #signin p, #verify p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.4; }
-#signin form, #verify form { flex-direction: column; border: 0; padding: 0; }
+#signin form, #verify form { display: flex; flex-direction: column; gap: 10px; border: 0; padding: 0; }
+.authActions { display: flex; justify-content: center; align-items: center; gap: 10px; margin-top: 2px; }
+.authActions .iconbtn { width: 48px; height: 48px; border-radius: 12px; }
+.authActions .outlineBtn { background: var(--inset); }
+.legal { margin: 0; text-align: center; font-size: 12px; }
+.legal a { color: var(--muted); }
 input[type=email], input[type=password], input[type=text] { width: 100%; padding: 11px; border-radius: 10px; border: 1px solid var(--border); background: var(--inset); color: var(--on); font-size: 16px; min-width: 0; }
 input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-#mode, #resend, #back { background: none; color: var(--accent); font-weight: 500; padding: 6px 0; text-align: left; border: 0; }
 #msg, #vmsg { min-height: 18px; font-size: 13px; color: var(--danger); }
 #vmsg.ok { color: var(--muted); }
 #code { letter-spacing: 6px; text-align: center; font-size: 20px; }
 .primary { padding: 11px 16px; border-radius: 10px; border: 0; background: var(--accent); color: var(--accentContrast); font-weight: 600; }
 .primary:disabled { opacity: .6; }
+.round { border-radius: 999px; }
 
 /* shell */
 #main { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
 #topbar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
 #brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 17px; flex: 1; min-width: 0; }
 #brand img { width: 28px; height: 28px; }
-.iconbtn { background: none; border: 0; color: var(--on); font-size: 20px; line-height: 1; padding: 6px 8px; border-radius: 8px; }
-.ghost { background: none; border: 0; color: var(--accent); font-weight: 500; padding: 6px 8px; font-size: 13px; border-radius: 8px; }
-.ghost:active, .iconbtn:active { background: var(--raised); }
+.ic { width: 20px; height: 20px; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ic.g { stroke: none; }
+.iconbtn { background: none; border: 0; color: var(--on); width: 40px; height: 40px; padding: 0; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.iconbtn:active { background: var(--raised); }
+.iconbtn:disabled { opacity: .5; }
+.iconbtn.outlineBtn { border: 1px solid var(--border); background: var(--raised); }
+.iconbtn.primary { background: var(--accent); color: var(--accentContrast); }
+.iconbtn.active { background: var(--accent); color: var(--accentContrast); }
 
 #body { flex: 1; display: flex; min-height: 0; position: relative; }
 #view { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -72,17 +82,18 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 #scrim { position: absolute; inset: 0; background: rgba(0,0,0,.5); z-index: 20; }
 #drawer { position: absolute; top: 0; left: 0; bottom: 0; width: min(320px, 86vw); background: var(--surface); border-right: 1px solid var(--border); z-index: 21; display: flex; flex-direction: column; transform: translateX(-102%); transition: transform .18s ease; }
 #drawer.open { transform: none; box-shadow: 0 0 40px rgba(0,0,0,.45); }
-#drawerHead { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--border); font-weight: 600; }
+#drawerHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--border); font-weight: 600; }
+.headActions { display: flex; align-items: center; gap: 2px; }
 #drawerList { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
-.drawerNew { margin: 10px 12px 4px; padding: 10px; border-radius: 10px; border: 0; background: var(--accent); color: var(--accentContrast); font-weight: 600; }
 .srow { display: flex; align-items: center; gap: 6px; border-radius: 10px; }
 .srow:hover { background: var(--raised); }
 .srow.active { background: var(--raised); }
 .sopen { flex: 1; min-width: 0; background: none; border: 0; color: var(--on); text-align: left; padding: 9px 8px; display: flex; flex-direction: column; gap: 2px; }
 .sopen .t { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sopen .m { font-size: 11px; color: var(--muted); }
-.sdel { background: none; border: 0; color: var(--muted); font-size: 12px; padding: 8px; border-radius: 8px; }
-.sdel.confirm { color: var(--danger); font-weight: 600; }
+.sdel { width: 32px; height: 32px; border-radius: 8px; color: var(--muted); }
+.sdel .ic { width: 16px; height: 16px; }
+.sdel.confirm { color: var(--danger); background: var(--raised); }
 .dim { color: var(--muted); font-size: 13px; padding: 12px; line-height: 1.4; }
 
 /* chat view */
@@ -91,8 +102,8 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 #empty .mascot { width: 110px; height: 110px; }
 #empty h2 { margin: 0; font-size: 24px; }
 #empty .model { color: var(--muted); font-size: 12px; margin-top: -6px; }
-.chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 520px; }
-.chip { padding: 8px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--raised); color: var(--on); font-size: 13px; }
+.chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: 520px; }
+.chip { width: 44px; height: 44px; padding: 0; border-radius: 999px; border: 1px solid var(--border); background: var(--raised); color: var(--on); display: inline-flex; align-items: center; justify-content: center; }
 .sectionLabel { font-size: 11px; letter-spacing: .06em; color: var(--muted); margin: 10px 0 0; text-transform: uppercase; }
 .m { max-width: 82%; padding: 9px 12px; border-radius: 16px; white-space: pre-wrap; line-height: 1.4; font-size: 15px; word-break: break-word; }
 .u { align-self: flex-end; background: var(--raised); border: 1px solid var(--border); border-bottom-right-radius: 6px; }
@@ -106,9 +117,8 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 /* composer */
 #composer { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--border); padding-bottom: max(10px, env(safe-area-inset-bottom)); align-items: flex-end; }
 #q { flex: 1; resize: none; max-height: 140px; padding: 11px; border-radius: 12px; border: 1px solid var(--border); background: var(--inset); color: var(--on); font-size: 16px; line-height: 1.35; min-width: 0; font-family: inherit; }
-#send { padding: 11px 16px; border-radius: 12px; border: 0; background: var(--accent); color: var(--accentContrast); font-weight: 600; }
-#stop { padding: 11px 14px; border-radius: 12px; border: 1px solid var(--border); background: transparent; color: var(--on); font-weight: 600; }
-#send:disabled { opacity: .5; }
+#composer .iconbtn { width: 44px; height: 44px; border-radius: 12px; }
+#stop { color: var(--accent); }
 
 /* settings view */
 #view-settings { flex: 1; display: flex; flex-direction: column; min-height: 0; }
@@ -117,12 +127,41 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 .box { background: var(--raised); border: 1px solid var(--border); border-radius: 12px; padding: 12px; font-size: 14px; }
 .outline { padding: 11px 14px; border-radius: 12px; border: 1px solid var(--border); background: transparent; color: var(--on); font-weight: 600; width: 100%; text-align: center; }
 .seg { display: flex; gap: 8px; }
-.seg button { flex: 1; padding: 10px; border-radius: 10px; border: 1px solid var(--border); background: transparent; color: var(--muted); font-size: 13px; font-weight: 500; }
+.seg button { flex: 1; height: 44px; padding: 0; border-radius: 10px; border: 1px solid var(--border); background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; }
 .seg button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accentContrast); }
 .rowkv { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; font-size: 13px; }
 .rowkv span:first-child { color: var(--muted); }
 </style></head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+<symbol id="i-back" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2.4" fill="currentColor" stroke="none"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2.4" fill="currentColor" stroke="none"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="17" r="2.4" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-compose" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></symbol>
+<symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20l1-4.2L16.8 4a2.12 2.12 0 0 1 3 3L8 18.8z"/><line x1="14.5" y1="6.5" x2="17.5" y2="9.5"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></symbol>
+<symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></symbol>
+<symbol id="i-login" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></symbol>
+<symbol id="i-userPlus" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="16" y1="11" x2="22" y2="11"/></symbol>
+<symbol id="i-swap" viewBox="0 0 24 24"><line x1="4" y1="8" x2="20" y2="8"/><polyline points="16 4 20 8 16 12"/><line x1="20" y1="16" x2="4" y2="16"/><polyline points="8 12 4 16 8 20"/></symbol>
+<symbol id="i-google" viewBox="0 0 24 24"><path fill="#4285F4" stroke="none" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/><path fill="#34A853" stroke="none" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/><path fill="#FBBC05" stroke="none" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/><path fill="#EA4335" stroke="none" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="5.6" y1="5.6" x2="7" y2="7"/><line x1="17" y1="17" x2="18.4" y2="18.4"/><line x1="18.4" y1="5.6" x2="17" y2="7"/><line x1="7" y1="17" x2="5.6" y2="18.4"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></symbol>
+<symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>
+<symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="16" y1="3" x2="16" y2="7"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="3" y1="10" x2="21" y2="10"/></symbol>
+<symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></symbol>
+<symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="8" y1="20" x2="16" y2="20"/><line x1="12" y1="16" x2="12" y2="20"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></symbol>
+</defs></svg>
+
 <section id="signin" hidden>
   <img class="mascot" src="/mascot.png" alt="" width="96" height="96">
   <h1>blud</h1>
@@ -130,35 +169,40 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
   <form id="sf">
     <input id="email" type="email" placeholder="email" autocomplete="email" autocapitalize="none" required>
     <input id="pw" type="password" placeholder="password (8+ characters)" autocomplete="current-password" required>
-    <button id="go" class="primary">Sign in</button>
+    <div class="authActions">
+      <button id="mode" type="button" class="iconbtn outlineBtn round" aria-label="Create an account" title="Create an account"><svg class="ic"><use href="#i-swap"/></svg></button>
+      <button id="google" type="button" class="iconbtn outlineBtn round" aria-label="Continue with Google" title="Continue with Google"><svg class="ic g"><use href="#i-google"/></svg></button>
+      <button id="go" type="submit" class="iconbtn primary round" aria-label="Sign in" title="Sign in"><svg class="ic"><use href="#i-login"/></svg></button>
+    </div>
   </form>
   <p id="msg"></p>
-  <button id="mode" type="button">New here? Create an account</button>
+  <p class="legal"><a href="/privacy.html">Privacy policy</a></p>
 </section>
 <section id="verify" hidden>
   <h1>Check your email</h1>
   <p>Enter the 6-digit code we sent to <span id="vemail"></span>.</p>
   <form id="vf">
     <input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" autocapitalize="none" required>
-    <button id="vgo" class="primary">Verify</button>
+    <div class="authActions">
+      <button id="back" type="button" class="iconbtn outlineBtn round" aria-label="Use a different email" title="Use a different email"><svg class="ic"><use href="#i-back"/></svg></button>
+      <button id="resend" type="button" class="iconbtn outlineBtn round" aria-label="Send a new code" title="Send a new code"><svg class="ic"><use href="#i-refresh"/></svg></button>
+      <button id="vgo" type="submit" class="iconbtn primary round" aria-label="Verify" title="Verify"><svg class="ic"><use href="#i-check"/></svg></button>
+    </div>
   </form>
   <p id="vmsg"></p>
-  <button id="resend" type="button">Send a new code</button>
-  <button id="back" type="button">Use a different email</button>
 </section>
 
 <section id="main" hidden>
   <header id="topbar">
-    <button id="menuBtn" class="iconbtn" type="button" aria-label="Conversations">☰</button>
-    <button id="settingsBack" class="ghost" type="button" hidden>Back</button>
+    <button id="menuBtn" class="iconbtn" type="button" aria-label="Conversations" title="Conversations"><svg class="ic"><use href="#i-menu"/></svg></button>
+    <button id="settingsBack" class="iconbtn" type="button" hidden aria-label="Back" title="Back"><svg class="ic"><use href="#i-back"/></svg></button>
     <div id="brand"><img src="/mascot.png" alt=""><span>blud</span></div>
-    <button id="newChatTop" class="ghost" type="button">New chat</button>
-    <button id="settingsBtn" class="ghost" type="button">Settings</button>
+    <button id="newChatTop" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-compose"/></svg></button>
+    <button id="settingsBtn" class="iconbtn" type="button" aria-label="Settings" title="Settings"><svg class="ic"><use href="#i-settings"/></svg></button>
   </header>
   <div id="body">
     <aside id="drawer" aria-label="Conversations">
-      <div id="drawerHead"><span>Conversations</span><button id="drawerClose" class="iconbtn" type="button" aria-label="Close">×</button></div>
-      <button id="drawerNew" class="drawerNew" type="button">New chat</button>
+      <div id="drawerHead"><span>Conversations</span><div class="headActions"><button id="drawerNew" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-compose"/></svg></button><button id="drawerClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic"><use href="#i-close"/></svg></button></div></div>
       <div id="drawerList"></div>
     </aside>
     <div id="scrim" hidden></div>
@@ -177,8 +221,8 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
       <div id="log"></div>
       <form id="composer">
         <textarea id="q" rows="1" placeholder="Ask anything" autocomplete="off" autocapitalize="sentences"></textarea>
-        <button id="stop" type="button" hidden>Stop</button>
-        <button id="send" type="submit">Send</button>
+        <button id="stop" class="iconbtn outlineBtn" type="button" hidden aria-label="Stop" title="Stop"><svg class="ic"><use href="#i-stop"/></svg></button>
+        <button id="send" class="iconbtn primary" type="submit" aria-label="Send" title="Send"><svg class="ic"><use href="#i-send"/></svg></button>
       </form>
     </div>
 
@@ -190,13 +234,13 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
               <span>Share my chats to help improve blud<br><small style="opacity:.7">On by default. Your prompt and blud's answer are added to a training dataset that makes blud better. Turn it off any time.</small></span>
               <input id="shareChats" type="checkbox" style="margin-top:3px">
             </label>
-            <button id="signOutBtn" class="outline" type="button" style="margin-top:8px">Sign out</button>
+            <button id="signOutBtn" class="iconbtn outlineBtn" type="button" aria-label="Sign out" title="Sign out"><svg class="ic"><use href="#i-logout"/></svg></button>
 
         <p class="sectionLabel">Appearance</p>
         <div class="seg" id="themeSeg">
-          <button type="button" data-mode="system">System</button>
-          <button type="button" data-mode="light">Light</button>
-          <button type="button" data-mode="dark">Dark</button>
+          <button type="button" data-mode="system" aria-label="System theme" title="System theme"><svg class="ic"><use href="#i-auto"/></svg></button>
+          <button type="button" data-mode="light" aria-label="Light theme" title="Light theme"><svg class="ic"><use href="#i-sun"/></svg></button>
+          <button type="button" data-mode="dark" aria-label="Dark theme" title="Dark theme"><svg class="ic"><use href="#i-moon"/></svg></button>
         </div>
 
         <p class="sectionLabel">Model</p>
@@ -215,7 +259,56 @@ const $ = (id) => document.getElementById(id);
 const TOKEN_STORE = "blud.session";
 const ACTIVE_STORE = "blud.activeSession";
 const THEME_STORE = "blud.theme";
+const SESSION_PREFIX = "blud.cache.session.";
+const SESSIONS_KEY = "blud.cache.sessions";
+const PKCE_STORE = "blud.pkce";
+/* The Blud Supabase project (public values, the same the phone app uses for Google sign-in). */
+const SUPABASE_URL = "https://ayckgdgzmpdxeyygirzc.supabase.co";
+const SUPABASE_KEY = "sb_publishable_2qgsJin2gVk40_7u8RJBzA_JmF8OmG1";
 let token = localStorage.getItem(TOKEN_STORE) || "";
+
+/* ---------- local cache: what the runtime already sent ----------
+   The console is a thin client: every reply streams from the runtime. This
+   cache only lets saved conversations open when the browser is offline, the
+   way the phone app does. A conversation opened online is re-read from the
+   runtime and the cache is overwritten with its answer. */
+function readCachedSession(id) {
+  try {
+    const raw = localStorage.getItem(SESSION_PREFIX + id);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && parsed.id === id && Array.isArray(parsed.messages) ? parsed : null;
+  } catch { return null; }
+}
+function writeCachedSession(session) {
+  try { localStorage.setItem(SESSION_PREFIX + session.id, JSON.stringify(session)); } catch { /* full or blocked store: the cache is a convenience */ }
+}
+function readCachedSessions() {
+  try {
+    const raw = localStorage.getItem(SESSIONS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch { return null; }
+}
+function writeCachedSessions(list) {
+  try { localStorage.setItem(SESSIONS_KEY, JSON.stringify(list)); } catch { /* same as above */ }
+}
+function clearCache() {
+  try {
+    const drop = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key && (key.startsWith(SESSION_PREFIX) || key === SESSIONS_KEY)) drop.push(key);
+    }
+    for (const key of drop) localStorage.removeItem(key);
+  } catch { /* nothing to clear is fine */ }
+}
+function turnsOfSession(session) {
+  return ((session && session.messages) || [])
+    .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.length > 0)
+    .map((m) => ({ role: m.role, text: m.content }));
+}
 let mode = "login";
 let pendingEmail = "";
 let email = "";
@@ -299,17 +392,91 @@ $("vf").onsubmit = async (e) => {
 };
 function setMode(next) {
   mode = next;
-  $("go").textContent = mode === "login" ? "Sign in" : "Create account";
-  $("pw").autocomplete = mode === "login" ? "current-password" : "new-password";
-  $("mode").textContent = mode === "login" ? "New here? Create an account" : "Already have an account? Sign in";
+  const login = mode === "login";
+  const goLabel = login ? "Sign in" : "Create account";
+  $("go").setAttribute("aria-label", goLabel);
+  $("go").title = goLabel;
+  $("go").innerHTML = '<svg class="ic"><use href="#i-' + (login ? "login" : "userPlus") + '"/></svg>';
+  $("pw").autocomplete = login ? "current-password" : "new-password";
+  const toggleLabel = login ? "Create an account" : "Sign in instead";
+  $("mode").setAttribute("aria-label", toggleLabel);
+  $("mode").title = toggleLabel;
   $("msg").textContent = "";
 }
-$("mode").onclick = () => setMode(mode === "login" ? "register" : "login");
-$("sf").onsubmit = async (e) => {
-  e.preventDefault();
-  const addr = $("email").value.trim();
-  const password = $("pw").value;
-  $("msg").textContent = "";
+    $("mode").onclick = () => setMode(mode === "login" ? "register" : "login");
+
+    /* ---------- google sign-in: Supabase PKCE, the same flow as the app ---------- */
+    function b64url(bytes) {
+      let s = "";
+      for (const b of bytes) s += String.fromCharCode(b);
+      return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+    $("google").onclick = async () => {
+      $("msg").textContent = "";
+      try {
+        const random = new Uint8Array(48);
+        crypto.getRandomValues(random);
+        const verifier = b64url(random);
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+        const challenge = b64url(new Uint8Array(digest));
+        sessionStorage.setItem(PKCE_STORE, verifier);
+        location.href =
+          SUPABASE_URL + "/auth/v1/authorize?provider=google" +
+          "&redirect_to=" + encodeURIComponent(location.origin + "/") +
+          "&code_challenge=" + encodeURIComponent(challenge) +
+          "&code_challenge_method=s256";
+      } catch {
+        $("msg").textContent = "Could not start Google sign-in.";
+      }
+    };
+    async function finishGoogle(code, errorDescription) {
+      const verifier = sessionStorage.getItem(PKCE_STORE) || "";
+      sessionStorage.removeItem(PKCE_STORE);
+      if (!code) {
+        setMode("login"); show("signin");
+        $("msg").textContent = errorDescription || "Google did not complete the sign-in.";
+        return;
+      }
+      if (!verifier) {
+        setMode("login"); show("signin");
+        $("msg").textContent = "Sign-in expired - try Google again.";
+        return;
+      }
+      try {
+        const tr = await fetch(SUPABASE_URL + "/auth/v1/token?grant_type=pkce", {
+          method: "POST",
+          headers: { "content-type": "application/json", apikey: SUPABASE_KEY },
+          body: JSON.stringify({ auth_code: code, code_verifier: verifier })
+        });
+        const tb = await tr.json().catch(() => ({}));
+        if (!tr.ok) throw new Error(tb.error_description || tb.msg || "Google sign-in failed");
+        const accessToken = tb.access_token || "";
+        if (!accessToken) throw new Error("Google sign-in failed");
+        const r = await fetch("/v1/auth/google", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ accessToken })
+        });
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(body.error || "Google sign-in failed");
+        token = body.token;
+        localStorage.setItem(TOKEN_STORE, token);
+        enterApp(body.account && body.account.email);
+      } catch (caught) {
+        setMode("login"); show("signin");
+        $("msg").textContent = caught && caught.message ? caught.message : "Google sign-in failed";
+      }
+    }
+
+    $("sf").onsubmit = async (e) => {
+      e.preventDefault();
+      const addr = $("email").value.trim().toLowerCase();
+      const password = $("pw").value;
+      $("msg").textContent = "";
+      if (mode === "register" && password.length < 8) {
+        $("msg").textContent = "Password must be at least 8 characters.";
+        return;
+      }
   $("go").disabled = true;
   try {
     const r = await fetch("/v1/auth/" + mode, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: addr, password }) });
@@ -324,10 +491,11 @@ $("sf").onsubmit = async (e) => {
   } catch { $("msg").textContent = "network error - try again"; }
   finally { $("go").disabled = false; }
 };
-function signedOut(text) {
-  token = "";
-  localStorage.removeItem(TOKEN_STORE);
-  log.replaceChildren();
+    function signedOut(text) {
+      token = "";
+      localStorage.removeItem(TOKEN_STORE);
+      clearCache();
+      log.replaceChildren();
   clearTurns();
   sessions = [];
   setMode("login");
@@ -396,20 +564,30 @@ async function loadSkills() {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "chip";
-      b.textContent = skill.name;
-      b.title = skill.description || "";
+      const icon = SKILL_ICONS[skill.name] || "book";
+      b.setAttribute("aria-label", skill.name + (skill.description ? ": " + skill.description : ""));
+      b.title = skill.name + (skill.description ? " — " + skill.description : "");
+      b.innerHTML = '<svg class="ic"><use href="#i-' + icon + '"/></svg>';
       b.onclick = () => { setInput(skill.name + ": "); };
       box.appendChild(b);
     }
   } catch { /* ignore */ }
 }
-const STARTERS = ["Summarize a thread", "Draft a reply", "Plan my week", "Explain a failure"];
+const SKILL_ICONS = { computer: "monitor", files: "folder", memory: "bookmark", scheduling: "calendar" };
+const STARTERS = [
+  { label: "Summarize a thread", icon: "sparkle" },
+  { label: "Draft a reply", icon: "pencil" },
+  { label: "Plan my week", icon: "calendar" },
+  { label: "Explain a failure", icon: "alert" }
+];
 for (const s of STARTERS) {
   const b = document.createElement("button");
   b.type = "button";
   b.className = "chip";
-  b.textContent = s;
-  b.onclick = () => setInput(s);
+  b.setAttribute("aria-label", s.label);
+  b.title = s.label;
+  b.innerHTML = '<svg class="ic"><use href="#i-' + s.icon + '"/></svg>';
+  b.onclick = () => setInput(s.label);
   $("starters").appendChild(b);
 }
 
@@ -422,22 +600,34 @@ $("scrim").onclick = closeDrawer;
 $("drawerNew").onclick = () => { newChat(); closeDrawer(); };
 $("newChatTop").onclick = () => newChat();
 
+let sessionsOffline = false;
 async function loadSessions() {
   try {
     const r = await api("/v1/sessions");
     if (!r.ok) return;
     const body = await r.json();
     sessions = body.sessions || [];
+    sessionsOffline = false;
+    writeCachedSessions(sessions);
     renderSessions();
-  } catch { /* ignore */ }
+  } catch (e) {
+    if (String(e.message) === "unauthorized") return;
+    // No connection: show the conversations last seen in this browser.
+    const cached = readCachedSessions();
+    if (cached) sessions = cached;
+    sessionsOffline = true;
+    renderSessions();
+  }
 }
 function renderSessions() {
   const box = $("drawerList");
   box.replaceChildren();
+  const head = document.querySelector("#drawerHead span");
+  if (head) head.textContent = sessionsOffline ? "Conversations · offline" : "Conversations";
   if (sessions.length === 0) {
     const p = document.createElement("div");
     p.className = "dim";
-    p.textContent = "No conversations yet.";
+    p.textContent = sessionsOffline ? "No saved conversations on this device yet." : "No conversations yet.";
     box.appendChild(p);
     return;
   }
@@ -458,7 +648,10 @@ function renderSessions() {
     const del = document.createElement("button");
     del.type = "button";
     del.className = "sdel" + (confirmDeleteId === s.id ? " confirm" : "");
-    del.textContent = confirmDeleteId === s.id ? "Delete?" : "Remove";
+    const delLabel = confirmDeleteId === s.id ? "Confirm delete" : "Delete conversation";
+    del.setAttribute("aria-label", delLabel);
+    del.title = delLabel;
+    del.innerHTML = '<svg class="ic"><use href="#i-trash"/></svg>';
     del.onclick = async (e) => {
       e.stopPropagation();
       if (confirmDeleteId !== s.id) { confirmDeleteId = s.id; renderSessions(); return; }
@@ -477,10 +670,11 @@ function renderSessions() {
 }
 
 /* ---------- chat ---------- */
-const log = $("log");
-let turns = []; // {role:"user"|"assistant"|"err", text, note}
-
-function clearTurns() { turns = []; renderTurns(); }
+    const log = $("log");
+    let turns = []; // {role:"user"|"assistant"|"err", text, note}
+    let offlineNote = ""; // shown above a transcript that came from the local cache
+    
+    function clearTurns() { turns = []; offlineNote = ""; renderTurns(); }
 function setInput(text) { $("q").value = text; autoGrow(); $("q").focus(); }
 function autoGrow() { const q = $("q"); q.style.height = "auto"; q.style.height = Math.min(q.scrollHeight, 140) + "px"; }
 $("q").addEventListener("input", autoGrow);
@@ -499,12 +693,18 @@ $("q").addEventListener("input", autoGrow);
       blinkTimer = setTimeout(step, delays[0]);
     }
 
-    function renderTurns(streamText) {
-      log.replaceChildren();
-  const showEmpty = turns.length === 0 && streamText === undefined && !busy;
-  $("empty").hidden = !showEmpty;
-  log.hidden = showEmpty;
-  for (const t of turns) {
+        function renderTurns(streamText) {
+          log.replaceChildren();
+      const showEmpty = turns.length === 0 && streamText === undefined && !busy && offlineNote === "";
+      $("empty").hidden = !showEmpty;
+      log.hidden = showEmpty;
+          if (offlineNote) {
+            const n = document.createElement("div");
+            n.className = "dim";
+            n.textContent = offlineNote;
+            log.appendChild(n);
+          }
+      for (const t of turns) {
     const d = document.createElement("div");
     d.className = "m " + (t.role === "user" ? "u" : t.role === "err" ? "b err" : "b");
     d.textContent = t.text;
@@ -542,6 +742,7 @@ function newChat() {
   sessionId = null;
   localStorage.removeItem(ACTIVE_STORE);
   turns = [];
+  offlineNote = "";
   renderTurns();
   renderSessions();
   $("q").focus();
@@ -554,17 +755,28 @@ async function openSession(id) {
   renderSessions();
   log.replaceChildren();
   $("empty").hidden = true;
+  offlineNote = "";
+  // The copy saved in this browser is shown first, so a conversation opens
+  // offline; the runtime's answer then replaces it and overwrites the copy.
+  const cached = readCachedSession(id);
+  if (cached) {
+    turns = turnsOfSession(cached);
+    renderTurns();
+  }
   try {
     const r = await api("/v1/sessions/" + encodeURIComponent(id));
     if (!r.ok) { if (r.status === 404) { newChat(); } return; }
     const body = await r.json();
-    const msgs = (body.session && body.session.messages) || [];
-    turns = msgs
-      .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.length > 0)
-      .map((m) => ({ role: m.role, text: m.content }));
+    if (!body.session) return;
+    turns = turnsOfSession(body.session);
+    writeCachedSession(body.session);
     renderTurns();
   } catch (e) {
-    if (String(e.message) !== "unauthorized") {
+    if (String(e.message) === "unauthorized") return;
+    if (cached) {
+      offlineNote = "Offline — showing the copy saved on this device.";
+      renderTurns();
+    } else {
       turns = [{ role: "err", text: "Could not load this conversation. Try again." }];
       renderTurns();
     }
@@ -577,9 +789,26 @@ function setBusy(next) {
   $("stop").hidden = !next;
 }
 
+function cacheCurrentTranscript() {
+  if (!sessionId || turns.length === 0) return;
+  const now = new Date().toISOString();
+  writeCachedSession({
+    id: sessionId,
+    channel: "api",
+    skills: [],
+    createdAt: now,
+    updatedAt: now,
+    messages: turns
+      .filter((t) => t.role === "user" || t.role === "assistant")
+      .map((t) => ({ role: t.role, content: t.text }))
+  });
+}
+
 async function send(text) {
   if (busy || !text) return;
-  turns.push({ role: "user", text });
+  const userTurn = { role: "user", text };
+  turns.push(userTurn);
+  offlineNote = "";
   renderTurns("");
   setBusy(true);
   const ctl = new AbortController();
@@ -587,12 +816,27 @@ async function send(text) {
   let out = "";
   let stopped = false;
   let errored = "";
+  let offline = false;
   try {
-    const payload = sessionId ? { text, sessionId } : { text };
-    const r = await fetch("/v1/chat", {
+    if (!sessionId) {
+      // Same path as the phone app: create the session, then stream its messages.
+      const cr = await fetch("/v1/sessions", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer " + token },
+        body: JSON.stringify({ channel: "api" }),
+        signal: ctl.signal
+      });
+      if (cr.status === 401) { signedOut("Session expired - sign in again."); return; }
+      if (!cr.ok) { errored = "error: http " + cr.status; return; }
+      const cb = await cr.json().catch(() => ({}));
+      sessionId = (cb.session && cb.session.id) || null;
+      if (!sessionId) { errored = "could not start a conversation"; return; }
+      localStorage.setItem(ACTIVE_STORE, sessionId);
+    }
+    const r = await fetch("/v1/sessions/" + encodeURIComponent(sessionId) + "/messages", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: "Bearer " + token, accept: "text/event-stream" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ text }),
       signal: ctl.signal
     });
     if (r.status === 401) { signedOut("Session expired - sign in again."); return; }
@@ -618,18 +862,27 @@ async function send(text) {
         }
       }
     }
-  } catch (e) {
-    if (e && e.name === "AbortError") stopped = true;
-    else if (String(e.message) !== "unauthorized") errored = "Network error - try again.";
-  } finally {
-    abortCtl = null;
-    if (out) turns.push({ role: "assistant", text: out, note: stopped ? "Stopped" : undefined });
-    if (errored) turns.push({ role: "err", text: errored });
-    renderTurns();
-    setBusy(false);
-    loadSessions();
-  }
-}
+      } catch (e) {
+        if (e && e.name === "AbortError") stopped = true;
+        else if (String(e.message) !== "unauthorized") offline = true;
+      } finally {
+        abortCtl = null;
+        if (offline) {
+          // The message never left this browser: take the bubble back and put the
+          // text in the composer so it can be sent once the connection is back.
+          turns = turns.filter((t) => t !== userTurn);
+          $("q").value = text;
+          autoGrow();
+          errored = "Offline — no connection to blud.";
+        }
+        if (out) turns.push({ role: "assistant", text: out, note: stopped ? "Stopped" : undefined });
+        if (errored) turns.push({ role: "err", text: errored });
+        renderTurns();
+        setBusy(false);
+        if (out) cacheCurrentTranscript();
+        loadSessions();
+      }
+    }
 
 $("stop").onclick = () => { if (abortCtl) abortCtl.abort(); };
 $("composer").onsubmit = (e) => {
@@ -649,7 +902,7 @@ $("settingsBack").onclick = () => { setView("chat"); renderTurns(); loadSessions
 
     async function loadSharing() {
       try {
-        const r = await fetch("/v1/account/sharing", { headers: { authorization: "Bearer " + token } });
+        const r = await api("/v1/account/sharing");
         if (r.ok) $("shareChats").checked = (await r.json()).sharing === true;
       } catch {}
     }
@@ -657,9 +910,9 @@ $("settingsBack").onclick = () => { setView("chat"); renderTurns(); loadSessions
     $("shareChats").onchange = async (e) => {
       const on = e.target.checked;
       try {
-        const r = await fetch("/v1/account/sharing", {
+        const r = await api("/v1/account/sharing", {
           method: "PUT",
-          headers: { "content-type": "application/json", authorization: "Bearer " + token },
+          headers: { "content-type": "application/json" },
           body: JSON.stringify({ sharing: on })
         });
         if (!r.ok) throw new Error("failed");
@@ -681,11 +934,20 @@ $("settingsBack").onclick = () => { setView("chat"); renderTurns(); loadSessions
       sessionId = null;
       localStorage.removeItem(ACTIVE_STORE);
       turns = [];
+      offlineNote = "";
       renderTurns();
     }
 
-async function check() {
-  if (!token) { show("signin"); return; }
+    async function check() {
+      const params = new URLSearchParams(location.search);
+      if (params.has("code") || params.has("error_description")) {
+        const code = params.get("code") || "";
+        const description = params.get("error_description") || "";
+        history.replaceState(null, "", location.pathname);
+        await finishGoogle(code, description);
+        return;
+      }
+      if (!token) { show("signin"); return; }
   try {
     const r = await fetch("/v1/auth/me", { headers: { authorization: "Bearer " + token } });
     if (!r.ok) throw new Error("expired");

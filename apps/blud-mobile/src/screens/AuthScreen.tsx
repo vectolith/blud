@@ -8,6 +8,7 @@
 import { fetch as expoFetch } from "expo/fetch";
 import { useCallback, useState } from "react";
 import {
+  ActivityIndicator,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -20,6 +21,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { Icon } from "../components/Icon";
 import { getSupabaseGoogleToken, GoogleSignInCancelled } from "../lib/google";
 import { useRuntime } from "../lib/runtime";
 import { layout, radii, spacing, typography } from "../theme/tokens";
@@ -223,35 +225,42 @@ export function AuthScreen() {
             {error.length > 0 ? (
               <Text style={[typography.caption, styles.error, { color: palette.accent }]}>{error}</Text>
             ) : null}
-            <Pressable
-              onPress={() => void verify()}
-              disabled={busy}
-              accessibilityRole="button"
-              style={[styles.button, { backgroundColor: palette.accent, opacity: busy ? 0.6 : 1 }]}
-            >
-              <Text style={[typography.title, { color: palette.accentContrast }]}>
-                {busy ? "Please wait…" : "Verify"}
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => void resend(email.trim().toLowerCase())}
-              accessibilityRole="button"
-              style={styles.toggle}
-              disabled={busy}
-            >
-              <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>Send a new code</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                setError("");
-                setStage("credentials");
-              }}
-              accessibilityRole="button"
-              style={styles.toggle}
-              disabled={busy}
-            >
-              <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>Use a different email</Text>
-            </Pressable>
+            <View style={styles.actions}>
+              <Pressable
+                onPress={() => {
+                  setError("");
+                  setStage("credentials");
+                }}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="Use a different email"
+                style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+              >
+                <Icon name="back" />
+              </Pressable>
+              <Pressable
+                onPress={() => void resend(email.trim().toLowerCase())}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="Send a new code"
+                style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+              >
+                <Icon name="refresh" />
+              </Pressable>
+              <Pressable
+                onPress={() => void verify()}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="Verify"
+                style={[styles.primaryButton, { backgroundColor: palette.accent, opacity: busy ? 0.6 : 1 }]}
+              >
+                {busy ? (
+                  <ActivityIndicator color={palette.accentContrast} />
+                ) : (
+                  <Icon name="check" color={palette.accentContrast} />
+                )}
+              </Pressable>
+            </View>
           </>
         ) : (
           <>
@@ -292,38 +301,39 @@ export function AuthScreen() {
             {error.length > 0 ? (
               <Text style={[typography.caption, styles.error, { color: palette.accent }]}>{error}</Text>
             ) : null}
-            <Pressable
-              onPress={() => void submit()}
-              disabled={busy}
-              accessibilityRole="button"
-              style={[styles.button, { backgroundColor: palette.accent, opacity: busy ? 0.6 : 1 }]}
-            >
-              <Text style={[typography.title, { color: palette.accentContrast }]}>
-                {busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => void google()}
-              disabled={busy}
-              accessibilityRole="button"
-              style={[
-                styles.button,
-                styles.googleButton,
-                { backgroundColor: palette.surfaceInset, borderColor: palette.border, opacity: busy ? 0.6 : 1 }
-              ]}
-            >
-              <Text style={[typography.title, { color: palette.onSurface }]}>Continue with Google</Text>
-            </Pressable>
-            <Pressable
-              onPress={toggleMode}
-              accessibilityRole="button"
-              style={styles.toggle}
-              disabled={busy}
-            >
-              <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
-                {mode === "login" ? "New here? Create an account" : "Already have an account? Sign in"}
-              </Text>
-            </Pressable>
+            <View style={styles.actions}>
+              <Pressable
+                onPress={toggleMode}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel={mode === "login" ? "Create an account" : "Sign in instead"}
+                style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+              >
+                <Icon name="swap" />
+              </Pressable>
+              <Pressable
+                onPress={() => void google()}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="Continue with Google"
+                style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+              >
+                <Icon name="google" />
+              </Pressable>
+              <Pressable
+                onPress={() => void submit()}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel={mode === "login" ? "Sign in" : "Create account"}
+                style={[styles.primaryButton, { backgroundColor: palette.accent, opacity: busy ? 0.6 : 1 }]}
+              >
+                {busy ? (
+                  <ActivityIndicator color={palette.accentContrast} />
+                ) : (
+                  <Icon name={mode === "login" ? "login" : "userPlus"} color={palette.accentContrast} />
+                )}
+              </Pressable>
+            </View>
           </>
         )}
       </ScrollView>
@@ -350,13 +360,26 @@ const styles = StyleSheet.create({
     marginTop: spacing.md
   },
   error: { marginTop: spacing.sm },
-  button: {
+  actions: {
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: spacing.md,
-    borderRadius: radii.md,
+    gap: spacing.md,
     marginTop: spacing.lg
   },
-  googleButton: { borderWidth: 1, marginTop: spacing.md },
-  toggle: { alignItems: "center", marginTop: spacing.lg, paddingVertical: spacing.sm },
+  iconButton: {
+    width: 52,
+    height: 52,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  primaryButton: {
+    width: 52,
+    height: 52,
+    borderRadius: radii.md,
+    alignItems: "center",
+    justifyContent: "center"
+  },
 });

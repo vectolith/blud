@@ -7,24 +7,22 @@ it keeps on the device, and where anything goes.
 
 ## What the client stores on the device
 
-**Settings, in the app's own storage (AsyncStorage), unencrypted:**
-
-- the runtime base URL (only on self-hosted builds);
-- the "Allow plain http" switch;
-- the appearance choice (system, light or dark).
-
-None of these is a secret.
+**Settings in the app's own storage (AsyncStorage), unencrypted:** the
+appearance choice (system, light or dark). It is not a secret.
 
 **The sign-in session, in the platform's secure store (expo-secure-store):
 the iOS Keychain, or the Android Keystore.** It holds the runtime's session
 token and the account email. It is not written to AsyncStorage. The web
 console keeps the same token in the browser's localStorage.
 
-**Conversation history: not on the device.** The client keeps no transcript of
-its own. It lists the account's sessions from the runtime and reads a
-session's messages from the runtime when you open it. Closing a conversation
-drops it. The runtime is where transcripts live, under the operator's own
-storage and retention.
+**Conversation history: a local copy for offline reading.** The client lists
+the account's sessions from the runtime and reads a session's messages from
+the runtime when you open it. The recent sessions list and each conversation
+you open are also cached on the device (AsyncStorage on the phone,
+localStorage in the browser) so saved conversations open without a
+connection. This copy is overwritten whenever the runtime answers and is
+deleted when you sign out. The runtime is where transcripts live, under the
+operator's own storage and retention.
 
 ## Signing in
 
@@ -44,8 +42,7 @@ phone home to the project.
 
 Transport: `https://` is used as it comes, with the platform's normal
 certificate chain handling (no pinning, no proxy). Plain `http://` is refused
-on iOS unless "Allow plain http" is switched on in Settings, which exists for
-a runtime on your own LAN. `app.json` carries `NSAppTransportSecurity` with
+on iOS in consumer builds. `app.json` carries `NSAppTransportSecurity` with
 `NSAllowsLocalNetworking` only, never `NSAllowsArbitraryLoads`.
 
 ## Sharing your chats to help improve blud

@@ -30,9 +30,9 @@ code { background: var(--raised); border: 1px solid var(--border); border-radius
 <p>Blud has two halves: the app (phone app and web console) is the client, and the runtime is the server the operator runs. This page is about the client.</p>
 
 <h2>What the client stores on the device</h2>
-<p>Settings in the app's own storage, unencrypted: the runtime base URL (self-hosted builds only), the "Allow plain http" switch, and the appearance choice (system, light or dark). None of these is a secret.</p>
+<p>Settings in the app's own storage, unencrypted: the appearance choice (system, light or dark). It is not a secret.</p>
 <p>The sign-in session, in the platform's secure store (iOS Keychain, Android Keystore) on the phone, or in the browser's localStorage on the web: the runtime's session token and the account email. It is not written to plain app storage.</p>
-<p>Conversation history is not kept on the device. The client lists your sessions from the runtime and reads a session's messages from the runtime when you open it. The runtime is where transcripts live, under the operator's own storage and retention.</p>
+<p>Conversation history is kept on the device as a local copy for offline reading. The client lists your sessions from the runtime and reads a session's messages from the runtime when you open it; the recent sessions list and each conversation you open are also cached on the device (app storage on the phone, localStorage in the browser), so saved conversations open without a connection. This copy is overwritten whenever the runtime answers and is deleted when you sign out. The runtime is where transcripts live, under the operator's own storage and retention.</p>
 
 <h2>Signing in</h2>
 <p>The account is an email and a password, held by the runtime you signed in to. New accounts confirm a six-digit code mailed to the address before a session is issued. The password is never stored on the device; only the session token is. Signing out revokes the token on the runtime and deletes it from the device.</p>

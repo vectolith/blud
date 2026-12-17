@@ -4,9 +4,10 @@
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, TextInput, View } from "react-native";
 
 import { radii, spacing, typography } from "../theme/tokens";
+import { Icon } from "./Icon";
 import { useTheme } from "../theme/theme";
 
 export interface ComposerProps {
@@ -59,7 +60,7 @@ export function Composer({
         accessibilityLabel="Send"
         style={[styles.send, { backgroundColor: canSend ? palette.accent : palette.surfaceRaised }]}
       >
-        <Text style={[styles.glyph, { color: canSend ? palette.accentContrast : palette.onSurfaceMuted }]}>{"\u2191"}</Text>
+        <Icon name="send" size={18} color={canSend ? palette.accentContrast : palette.onSurfaceMuted} />
       </Pressable>
     </View>
   );
@@ -83,6 +84,5 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     alignItems: "center",
     justifyContent: "center"
-  },
-  glyph: { fontSize: 18, lineHeight: 20 }
+  }
 });

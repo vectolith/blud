@@ -23,6 +23,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Composer } from "../components/Composer";
+import { Icon, type IconName } from "../components/Icon";
 import { readCachedSessions, writeCachedSessions } from "../lib/cache";
 import { fetchHealth } from "../lib/client";
 import { describeError, formatError, isOffline, type DescribedError } from "../lib/errors";
@@ -32,7 +33,20 @@ import { layout, radii, spacing, typography } from "../theme/tokens";
 import { useTheme } from "../theme/theme";
 
 /** Prompt starters, not results: each one fills the composer and sends nothing. */
-const STARTERS = ["Summarize a thread", "Draft a reply", "Plan my week", "Explain a failure"];
+const STARTERS: { label: string; icon: IconName }[] = [
+  { label: "Summarize a thread", icon: "sparkle" },
+  { label: "Draft a reply", icon: "pencil" },
+  { label: "Plan my week", icon: "calendar" },
+  { label: "Explain a failure", icon: "alert" }
+];
+
+/** Topics the runtime lists get a glyph of their own; anything else falls back to a book. */
+const SKILL_ICONS: Record<string, IconName> = {
+  computer: "monitor",
+  files: "folder",
+  memory: "bookmark",
+  scheduling: "calendar"
+};
 
 /** The runtime reports its model label; blud's label reads a little friendlier. */
 function modelLabel(model: string): string {
@@ -129,8 +143,13 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
     >
       <View style={styles.header}>
         <Text style={[typography.title, { color: palette.onSurface }]}>Blud</Text>
-        <Pressable onPress={onOpenSettings} accessibilityRole="button" accessibilityLabel="Settings">
-          <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>Settings</Text>
+        <Pressable
+          onPress={onOpenSettings}
+          accessibilityRole="button"
+          accessibilityLabel="Settings"
+          style={styles.headerButton}
+        >
+          <Icon name="settings" size={24} />
         </Pressable>
       </View>
 
@@ -156,12 +175,13 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
             <View style={styles.chips}>
               {STARTERS.map((starter) => (
                 <Pressable
-                  key={starter}
-                  onPress={() => setDraft(starter)}
+                  key={starter.label}
+                  onPress={() => setDraft(starter.label)}
                   accessibilityRole="button"
+                  accessibilityLabel={starter.label}
                   style={[styles.chip, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}
                 >
-                  <Text style={[typography.caption, { color: palette.onSurface }]}>{starter}</Text>
+                  <Icon name={starter.icon} size={20} />
                 </Pressable>
               ))}
             </View>
@@ -180,15 +200,10 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
                     key={skill.name}
                     onPress={() => setDraft(skill.name + ": ")}
                     accessibilityRole="button"
+                    accessibilityLabel={skill.name + ": " + skill.description}
                     style={[styles.card, styles.topic, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}
                   >
-                    <Text style={[typography.title, { color: palette.onSurface }]}>{skill.name}</Text>
-                    <Text
-                      numberOfLines={3}
-                      style={[typography.caption, styles.topicBody, { color: palette.onSurfaceMuted }]}
-                    >
-                      {skill.description}
-                    </Text>
+                    <Icon name={SKILL_ICONS[skill.name] ?? "book"} size={24} />
                   </Pressable>
                 ))}
               </View>
@@ -234,8 +249,13 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
             <Text style={[typography.caption, styles.noticeBody, { color: palette.onSurfaceMuted }]}>
               {formatError(error)}
             </Text>
-            <Pressable onPress={() => void load()} accessibilityRole="button">
-              <Text style={[typography.caption, { color: palette.accent }]}>Try again</Text>
+            <Pressable
+              onPress={() => void load()}
+              accessibilityRole="button"
+              accessibilityLabel="Try again"
+              style={[styles.headerButton, styles.retry, { borderColor: palette.border }]}
+            >
+              <Icon name="refresh" size={20} />
             </Pressable>
           </View>
         ) : null}
@@ -268,13 +288,27 @@ const styles = StyleSheet.create({
       title: { marginTop: spacing.lg, textAlign: "center" },
       model: { marginTop: spacing.xs, textAlign: "center" },
   sections: { marginTop: spacing.xl },
+  headerButton: {
+    width: 44,
+    height: 44,
+    borderRadius: radii.md,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  retry: { borderWidth: 1, alignSelf: "flex-start" },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, justifyContent: "center" },
-  chip: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radii.pill, borderWidth: 1 },
+  chip: {
+    width: 44,
+    height: 44,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
+  },
   section: { letterSpacing: 1, marginTop: spacing.xl, marginBottom: spacing.sm },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md, justifyContent: "center" },
   card: { borderWidth: 1, borderRadius: radii.md },
-  topic: { width: "47%", padding: spacing.md, minHeight: 96, gap: spacing.xs },
-  topicBody: { marginTop: spacing.xs },
+  topic: { width: 56, height: 56, alignItems: "center", justifyContent: "center" },
   row: {
     flexDirection: "row",
     alignItems: "center",

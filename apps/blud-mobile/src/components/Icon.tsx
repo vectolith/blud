@@ -1,0 +1,261 @@
+/**
+ * Icon set: a small stroke family drawn on a 24x24 grid, one component for
+ * both platforms. Every control is a glyph, so buttons stay square and compact.
+ *
+ * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
+ */
+import Svg, { Circle, Line, Path, Polyline, Rect } from "react-native-svg";
+
+import { useTheme } from "../theme/theme";
+
+export type IconName =
+  | "back"
+  | "close"
+  | "menu"
+  | "settings"
+  | "compose"
+  | "stop"
+  | "send"
+  | "check"
+  | "refresh"
+  | "login"
+  | "logout"
+  | "userPlus"
+  | "swap"
+  | "google"
+  | "sun"
+  | "moon"
+  | "auto"
+  | "trash"
+  | "alert"
+  | "calendar"
+  | "sparkle"
+  | "pencil"
+  | "folder"
+  | "bookmark"
+  | "monitor"
+  | "book";
+
+export interface IconProps {
+  name: IconName;
+  size?: number;
+  /** Defaults to the theme's onSurface. */
+  color?: string;
+}
+
+export function Icon({ name, size = 22, color }: IconProps) {
+  const { palette } = useTheme();
+  const c = color ?? palette.onSurface;
+
+  if (name === "google") {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
+        <Path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z" />
+        <Path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z" />
+        <Path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
+      </Svg>
+    );
+  }
+
+  const s = { stroke: c, strokeWidth: 2, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, fill: "none" };
+
+  switch (name) {
+    case "back":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Line x1={19} y1={12} x2={5} y2={12} {...s} />
+          <Polyline points="12 19 5 12 12 5" {...s} />
+        </Svg>
+      );
+    case "close":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Line x1={18} y1={6} x2={6} y2={18} {...s} />
+          <Line x1={6} y1={6} x2={18} y2={18} {...s} />
+        </Svg>
+      );
+    case "menu":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Line x1={4} y1={6} x2={20} y2={6} {...s} />
+          <Line x1={4} y1={12} x2={20} y2={12} {...s} />
+          <Line x1={4} y1={18} x2={20} y2={18} {...s} />
+        </Svg>
+      );
+    case "settings":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Line x1={4} y1={7} x2={20} y2={7} {...s} />
+          <Circle cx={9} cy={7} r={2.4} fill={c} />
+          <Line x1={4} y1={12} x2={20} y2={12} {...s} />
+          <Circle cx={15} cy={12} r={2.4} fill={c} />
+          <Line x1={4} y1={17} x2={20} y2={17} {...s} />
+          <Circle cx={9} cy={17} r={2.4} fill={c} />
+        </Svg>
+      );
+    case "compose":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M12 20h9" {...s} />
+          <Path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" {...s} />
+        </Svg>
+      );
+    case "pencil":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M4 20l1-4.2L16.8 4a2.12 2.12 0 0 1 3 3L8 18.8z" {...s} />
+          <Line x1={14.5} y1={6.5} x2={17.5} y2={9.5} {...s} />
+        </Svg>
+      );
+    case "stop":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Rect x={6} y={6} width={12} height={12} rx={2.5} fill={c} />
+        </Svg>
+      );
+    case "send":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Line x1={12} y1={19} x2={12} y2={5} {...s} />
+          <Polyline points="5 12 12 5 19 12" {...s} />
+        </Svg>
+      );
+    case "check":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Polyline points="20 6 9 17 4 12" {...s} />
+        </Svg>
+      );
+    case "refresh":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Polyline points="23 4 23 10 17 10" {...s} />
+          <Polyline points="1 20 1 14 7 14" {...s} />
+          <Path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" {...s} />
+        </Svg>
+      );
+    case "logout":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" {...s} />
+          <Polyline points="16 17 21 12 16 7" {...s} />
+          <Line x1={21} y1={12} x2={9} y2={12} {...s} />
+        </Svg>
+      );
+    case "login":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" {...s} />
+          <Polyline points="10 17 15 12 10 7" {...s} />
+          <Line x1={15} y1={12} x2={3} y2={12} {...s} />
+        </Svg>
+      );
+    case "userPlus":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Circle cx={9} cy={8} r={4} {...s} />
+          <Path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1" {...s} />
+          <Line x1={19} y1={8} x2={19} y2={14} {...s} />
+          <Line x1={16} y1={11} x2={22} y2={11} {...s} />
+        </Svg>
+      );
+    case "swap":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Line x1={4} y1={8} x2={20} y2={8} {...s} />
+          <Polyline points="16 4 20 8 16 12" {...s} />
+          <Line x1={20} y1={16} x2={4} y2={16} {...s} />
+          <Polyline points="8 12 4 16 8 20" {...s} />
+        </Svg>
+      );
+    case "sun":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Circle cx={12} cy={12} r={4} {...s} />
+          <Line x1={12} y1={2} x2={12} y2={4} {...s} />
+          <Line x1={12} y1={20} x2={12} y2={22} {...s} />
+          <Line x1={2} y1={12} x2={4} y2={12} {...s} />
+          <Line x1={20} y1={12} x2={22} y2={12} {...s} />
+          <Line x1={5.6} y1={5.6} x2={7} y2={7} {...s} />
+          <Line x1={17} y1={17} x2={18.4} y2={18.4} {...s} />
+          <Line x1={18.4} y1={5.6} x2={17} y2={7} {...s} />
+          <Line x1={7} y1={17} x2={5.6} y2={18.4} {...s} />
+        </Svg>
+      );
+    case "moon":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" {...s} />
+        </Svg>
+      );
+    case "auto":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Circle cx={12} cy={12} r={9} {...s} />
+          <Path d="M12 3a9 9 0 0 0 0 18z" fill={c} />
+        </Svg>
+      );
+    case "trash":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Line x1={3} y1={6} x2={21} y2={6} {...s} />
+          <Path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" {...s} />
+          <Path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" {...s} />
+          <Line x1={10} y1={11} x2={10} y2={17} {...s} />
+          <Line x1={14} y1={11} x2={14} y2={17} {...s} />
+        </Svg>
+      );
+    case "alert":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" {...s} />
+          <Line x1={12} y1={9} x2={12} y2={13} {...s} />
+          <Line x1={12} y1={17} x2={12.01} y2={17} {...s} />
+        </Svg>
+      );
+    case "calendar":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Rect x={3} y={5} width={18} height={16} rx={2} {...s} />
+          <Line x1={16} y1={3} x2={16} y2={7} {...s} />
+          <Line x1={8} y1={3} x2={8} y2={7} {...s} />
+          <Line x1={3} y1={10} x2={21} y2={10} {...s} />
+        </Svg>
+      );
+    case "sparkle":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" {...s} />
+          <Path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" {...s} />
+        </Svg>
+      );
+    case "folder":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" {...s} />
+        </Svg>
+      );
+    case "bookmark":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z" {...s} />
+        </Svg>
+      );
+    case "monitor":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Rect x={3} y={4} width={18} height={12} rx={2} {...s} />
+          <Line x1={8} y1={20} x2={16} y2={20} {...s} />
+          <Line x1={12} y1={16} x2={12} y2={20} {...s} />
+        </Svg>
+      );
+    case "book":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" {...s} />
+          <Path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" {...s} />
+        </Svg>
+      );
+  }
+}

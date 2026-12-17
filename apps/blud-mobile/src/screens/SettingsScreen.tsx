@@ -11,14 +11,15 @@ import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-nat
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import appConfig from "../../app.json";
+import { Icon, type IconName } from "../components/Icon";
 import { useRuntime } from "../lib/runtime";
 import { layout, radii, spacing, typography } from "../theme/tokens";
 import { useTheme, type ThemeMode } from "../theme/theme";
 
-const MODES: { id: ThemeMode; label: string }[] = [
-  { id: "system", label: "System" },
-  { id: "light", label: "Light" },
-  { id: "dark", label: "Dark" }
+const MODES: { id: ThemeMode; label: string; icon: IconName }[] = [
+  { id: "system", label: "System theme", icon: "auto" },
+  { id: "light", label: "Light theme", icon: "sun" },
+  { id: "dark", label: "Dark theme", icon: "moon" }
 ];
 
 export interface SettingsScreenProps {
@@ -68,11 +69,16 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   return (
     <View style={[styles.root, { backgroundColor: palette.surface, paddingTop: insets.top }]}>
       <View style={styles.header}>
-        <Pressable onPress={onBack} accessibilityRole="button" accessibilityLabel="Back">
-          <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>Back</Text>
+        <Pressable
+          onPress={onBack}
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+          style={styles.headerButton}
+        >
+          <Icon name="back" size={22} />
         </Pressable>
         <Text style={[typography.title, { color: palette.onSurface }]}>Settings</Text>
-        <View style={styles.spacer} />
+        <View style={styles.headerButton} />
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
@@ -110,9 +116,10 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
             <Pressable
               onPress={() => void signOut()}
               accessibilityRole="button"
-              style={[styles.button, styles.secondary, { borderColor: palette.border }]}
+              accessibilityLabel="Sign out"
+              style={[styles.iconButton, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}
             >
-              <Text style={[typography.title, { color: palette.onSurface }]}>Sign out</Text>
+              <Icon name="logout" size={22} />
             </Pressable>
           </>
         ) : null}
@@ -128,6 +135,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                 key={option.id}
                 onPress={() => setMode(option.id)}
                 accessibilityRole="button"
+                accessibilityLabel={option.label}
                 accessibilityState={{ selected }}
                 style={[
                   styles.mode,
@@ -137,14 +145,11 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                   }
                 ]}
               >
-                <Text
-                  style={[
-                    typography.caption,
-                    { color: selected ? palette.accentContrast : palette.onSurfaceMuted }
-                  ]}
-                >
-                  {option.label}
-                </Text>
+                <Icon
+                  name={option.icon}
+                  size={20}
+                  color={selected ? palette.accentContrast : palette.onSurfaceMuted}
+                />
               </Pressable>
             );
           })}
@@ -171,7 +176,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.gutter,
     paddingVertical: spacing.md
   },
-  spacer: { width: 40 },
+  headerButton: {
+    width: 40,
+    height: 40,
+    borderRadius: radii.md,
+    alignItems: "center",
+    justifyContent: "center"
+  },
   content: { paddingHorizontal: layout.gutter, paddingTop: spacing.lg, paddingBottom: spacing.xxl },
   sectionLabel: { letterSpacing: 1, marginTop: spacing.xl, marginBottom: spacing.sm },
   accountRow: {
@@ -189,9 +200,9 @@ const styles = StyleSheet.create({
   },
   mode: {
     flex: 1,
+    height: 40,
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: spacing.sm,
     borderRadius: radii.sm,
     borderWidth: StyleSheet.hairlineWidth
   },
@@ -209,14 +220,14 @@ const styles = StyleSheet.create({
   },
   switchText: { flex: 1, gap: spacing.xs },
   switchHint: { lineHeight: 18 },
-  button: {
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: spacing.md,
+  iconButton: {
+    width: 44,
+    height: 44,
     borderRadius: radii.md,
-    marginTop: spacing.xs
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
   },
-  secondary: { borderWidth: 1, backgroundColor: "transparent" },
   footnote: { marginTop: spacing.xl, lineHeight: 18 },
   version: { marginTop: spacing.md, textAlign: "center" }
 });
