@@ -109,7 +109,7 @@ def _commit_loop() -> None:
     scaledown_window=60,
     max_containers=1,
 )
-@modal.concurrent(max_inputs=4)
+@modal.concurrent(max_inputs=8)
 @modal.web_server(8080, startup_timeout=600)
 def serve() -> None:
     os.makedirs("/data/workspace", exist_ok=True)
@@ -139,12 +139,20 @@ def serve() -> None:
             # Every layer on the T4; the rest is a CPU fallback.
             "-ngl",
             "99",
-            # 16384 shared across 4 slots (4096 each): 6.73 GB of Q6_K weights
-            # plus ~2.4 GB of KV cache fits a 16 GB T4 with room for the graph.
+            # 8 parallel slots, each with its own 4096-token window, so eight
+            # people can stream at once. Flash attention + a q8_0 KV cache keep
+            # the cache at ~72 KB/token (~2.4 GB for all 32768 tokens), which
+            # fits the 16 GB T4 beside the 6.73 GB of Q6_K weights.
             "-c",
-            "16384",
+            "32768",
             "-np",
-            "4",
+            "8",
+            "-fa",
+            "on",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
             "--cont-batching",
             "-t",
             threads,
