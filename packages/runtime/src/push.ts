@@ -26,6 +26,10 @@ import {
   randomBytes,
   sign as cryptoSign
 } from "node:crypto";
+import { lookup as dnsLookup } from "node:dns/promises";
+import { request as httpsRequest, type RequestOptions as HttpsRequestOptions } from "node:https";
+import { isIP } from "node:net";
+import { isBlockedAddress } from "@blud/computer/http.js";
 import type { Store } from "@blud/core/store.js";
 import { nowIso } from "@blud/core/ids.js";
 
@@ -225,6 +229,19 @@ export function subscriptionProblem(endpoint: unknown, keys: unknown): string | 
     return "endpoint must be a URL";
   }
   if (url.protocol !== "https:") return "endpoint must be https";
+  if (url.username || url.password) return "endpoint must not contain credentials";
+  // SSRF guard (first layer; delivery re-checks DNS and pins):
+  // a subscription must never point at loopback/private/metadata.
+  const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    (isIP(host) !== 0 && isBlockedAddress(host))
+  ) {
+    return "endpoint host must be public";
+  }
   if (!keys || typeof keys !== "object") return "keys are required";
   const { p256dh, auth } = keys as { p256dh?: unknown; auth?: unknown };
   if (typeof p256dh !== "string" || typeof auth !== "string") {
@@ -241,11 +258,64 @@ export type PushFetch = (
   init: { method: string; headers: Record<string, string>; body: Buffer; signal: AbortSignal }
 ) => Promise<{ status: number }>;
 
+/**
+ * Delivery with SSRF pinning, mirroring @blud/computer/http: resolve
+ * once, refuse if ANY address is non-public, dial only a validated
+ * address (SNI/cert identity still the hostname), and never follow
+ * redirects (a 3xx from a push service is just a failure). Plain
+ * fetch() would follow a redirect to an internal address and would
+ * re-resolve DNS between any check and the connect (rebinding).
+ */
 const defaultFetch: PushFetch = async (url, init) => {
-  const response = await fetch(url, init);
-  // Drain so the socket can be reused/closed cleanly.
-  await response.arrayBuffer().catch(() => undefined);
-  return { status: response.status };
+  const parsed = new URL(url);
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+    throw new Error("push endpoint must be a public https URL");
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost")) {
+    throw new Error("push endpoint host must be public");
+  }
+  const addresses = isIP(host)
+    ? [{ address: host, family: isIP(host) }]
+    : await dnsLookup(host, { all: true, verbatim: true });
+  if (addresses.length === 0 || addresses.some(({ address }) => isBlockedAddress(address))) {
+    throw new Error("push endpoint host must be public");
+  }
+  const pinned = addresses[0] as { address: string; family: number };
+  return new Promise<{ status: number }>((resolvePromise, reject) => {
+    const req = httpsRequest(
+      {
+        protocol: "https:",
+        hostname: host,
+        port: parsed.port ? Number(parsed.port) : 443,
+        path: parsed.pathname + parsed.search,
+        method: init.method,
+        headers: { ...init.headers, "content-length": String(init.body.length) },
+        signal: init.signal,
+        agent: false,
+        lookup: ((_host: string, options: unknown, callback?: unknown) => {
+          const cb = (typeof options === "function" ? options : callback) as (
+            err: Error | null,
+            address?: string | { address: string; family: number }[],
+            family?: number
+          ) => void;
+          const opts = (typeof options === "object" && options !== null ? options : {}) as { all?: boolean };
+          if (opts.all) cb(null, [pinned]);
+          else cb(null, pinned.address, pinned.family);
+        }) as never,
+        autoSelectFamily: false,
+        ...(isIP(host) ? {} : { servername: host }),
+        rejectUnauthorized: true
+      } as unknown as HttpsRequestOptions,
+      (res) => {
+        res.resume();
+        res.on("end", () => resolvePromise({ status: res.statusCode ?? 0 }));
+        res.on("error", reject);
+      }
+    );
+    req.on("error", reject);
+    req.end(init.body);
+  });
 };
 
 export interface NotifyDeps {

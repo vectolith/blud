@@ -21,7 +21,7 @@
   ],
   "description": "blud \u2014 your personal AI assistant",
   "scope": "/",
-  "orientation": "portrait",
+  "orientation": "any",
   "categories": [
     "productivity",
     "utilities"

@@ -311,7 +311,7 @@ test("register is enumeration-safe: verified, unverified and new look identical"
       email: "person@example.com",
       password: "correct horse battery"
     });
-    assert.equal(login.status, 200, "original password still works");
+    assert.equal(login.status, 401, "pre-verification password was invalidated at verify (forced reset)");
 
     // Unverified email: same answer; cooldown suppresses a second
     // code, and once the cooldown passes a fresh code is mailed —
@@ -343,7 +343,11 @@ test("register is enumeration-safe: verified, unverified and new look identical"
       email: "pending@example.com",
       password: "correct horse battery"
     });
-    assert.equal(pendingLogin.status, 200, "re-register did not change the password");
+    assert.equal(
+      pendingLogin.status,
+      401,
+      "neither the original nor the re-register password works after verification"
+    );
   } finally {
     await h.stop();
     await rm(root, { recursive: true, force: true });

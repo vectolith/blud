@@ -47,7 +47,7 @@ offered cannot run.
 | Web search | yes | none (http_fetch only) | web_search (DuckDuckGo HTML, free, no key) | DDG can rate-limit/block datacenter IPs; no keyed fallback yet |
 | Read URL / research | browser + fetch | http_fetch raw | web_read + deep-research mode (plan, multi-search/read, parallel delegation, cited report) | No JS rendering; JS-heavy pages read poorly |
 | Browser automation / logged-in sites / checkout | hosted Chromium, sign-in, forms, purchases | none | none | **Platform gap.** Headless Chromium on Render free 512 MB is not viable; needs a paid host or a user-run browser bridge |
-| Code execution | shell, files | jailed exec (bubblewrap, no network), fs_*, run_code sandbox | unchanged | Parity (arguably stricter) |
+| Code execution | shell, files | jailed exec (bubblewrap, no network), fs_*, run_code sandbox | Code mode (editor/terminal/dev-server/git) + code tools (`repo_map`, `code_search`, `symbol_search`, `file_edit`, `diagnostics`, `test_run`, `git_*`); exec network opt-in via `BLUD_EXEC_NETWORK=1` (on in the live deployment) | Render free 512 MB/sleep caps dev servers; see coding section below |
 | GitHub | connector | 11 tools, device flow + PAT | unchanged (now lazy-loaded) | Parity |
 | Email | Gmail read/send/search | auth codes only (Brevo SMTP) | cron results emailed; calendar_read (ICS) | Gmail/Calendar/Drive need Google OAuth app + verification — service gap |
 | Calendar | Google Calendar | none | calendar_read (ICS URL/file) | Write access needs CalDAV/Google OAuth |
@@ -61,7 +61,7 @@ offered cannot run.
 | Video generation | yes | none | none | Paid/platform |
 | Voice in | dictation, voice notes, calls | none | dictation + full-screen voice mode (Web Speech loop, interrupt) | iOS Safari support varies; no voice notes/calls (paid/telephony) |
 | Voice out | TTS, calls | none | console read-aloud (speechSynthesis) | Browser voices only |
-| File upload / attachments | yes | none | attach/drag-drop/paste, per-account uploads, text+PDF extraction, vision routing, list/delete/download | Upload files not in SQLite backup (metadata is) |
+| File upload / attachments | yes | none | attach/drag-drop/paste, per-account uploads, text+PDF extraction, vision routing, list/delete/download | Uploads ride snapshot v2 within its caps (20 MB total / 5 MB per file) |
 | Shopping / flights / hotels / restaurants / tickets | search, compare, book, pay | none (web_search only) | web_search/web_read research only | Booking+payment = platform/paid (wallet, merchant integrations) |
 | Payments / wallet | Shop Pay, Stripe Link, PayPal | none | none | **Platform/paid.** Never add without explicit user setup |
 | Connectors | Gmail, Calendar, Drive, Spotify, Notion, Slack, social, … | GitHub only (+ channel adapters) | unchanged | Each is an OAuth app + review; service gap per connector |
@@ -74,7 +74,7 @@ offered cannot run.
 | Devices / home | paired phone, home control | none | none | Needs device pairing + home integrations; platform |
 | Social search | Instagram/Facebook/Threads search | none | web_search only | Proprietary connectors |
 | Auth | Meta account, 2FA | email/password + Google (Supabase) | unchanged | Passkeys/2FA = code gap |
-| Backup / persistence | managed | encrypted snapshots to private GitHub repo, restore-on-boot | unchanged; new tool data lives in same SQLite store, so it rides the backup | Workspace files still not backed up |
+| Backup / persistence | managed | encrypted snapshots to private GitHub repo, restore-on-boot | snapshot v2 adds workspace files (capped, newest-first, restore-only-if-missing); tool data in SQLite rides along | `node_modules`/`.git`/oversized files and `data/training/shares.jsonl` not covered |
 | Multi-tenancy / security | per-user | per-account isolation, channel scopes, SSRF guards, exec jail | all new tools account-scoped; download endpoint confined per account (operator cannot read account files) | — |
 
 ## Implemented in the parity pass (2026-12-17)
@@ -113,7 +113,7 @@ chat rename/pin/archive/search/export/regenerate/edit+resend +
 timestamps; projects + custom instructions/persona + memory
 auto-injection + memory/todos/goals/people panels; deep-research
 mode with citations; full-screen voice mode; web push (VAPID) +
-heartbeat; CSV data analysis (`data_analyze`, 74 tools); polish
+heartbeat; CSV data analysis (`data_analyze`, 65 tools); polish
 (shortcuts, slash commands, follow-ups, usage meter, onboarding,
 offline queue, drag-drop/paste). Tool calls stay hidden by default;
 no model name in the UI. Tests 298 → 320, `npm run check` green.
@@ -177,7 +177,9 @@ per-project env vars encrypted at rest and injected into
 terminal/dev-server only. Agent coding tools (`code` group):
 `repo_map`, `code_search`, `symbol_search`, `file_edit` (multi-file,
 diff-returning), `diagnostics`, `test_run`, `git_status/diff/commit/log`
-(no agent push). Workspace files are included in the encrypted
+(no agent push). 75 tools registered in total (including
+`tool_search` and the older `stash`, previously uncounted).
+Workspace files are included in the encrypted
 snapshot (v2, size-capped, newest-first, restore-only-if-missing).
 Honest limits: Render free 512MB + sleep (dev servers die on sleep,
 no always-on), terminal network off unless `BLUD_EXEC_NETWORK=1`

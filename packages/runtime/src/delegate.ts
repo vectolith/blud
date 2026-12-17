@@ -22,6 +22,8 @@ export const DELEGATE_EXCLUDED_TOOLS = [
 ] as const;
 
 export const MAX_PARALLEL_DELEGATES = 4;
+export const MAX_DELEGATE_TASK_CHARS = 8000;
+export const MAX_DELEGATE_CONTEXT_CHARS = 16000;
 
 /** Cap on the child text handed back to the parent turn. */
 export const DELEGATE_RESULT_CAP = 6000;
@@ -67,6 +69,9 @@ export interface DelegateTask {
 function parseDelegateTask(value: unknown, where: string): DelegateTask {
   if (typeof value === "string") {
     if (!value.trim()) throw new Error(where + " must not be empty");
+    if (value.length > MAX_DELEGATE_TASK_CHARS) {
+      throw new Error(where + " too long (max " + MAX_DELEGATE_TASK_CHARS + " chars)");
+    }
     return { task: value };
   }
   if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -75,9 +80,15 @@ function parseDelegateTask(value: unknown, where: string): DelegateTask {
     if (typeof task !== "string" || !task.trim()) {
       throw new Error(where + ".task must be a non-empty string");
     }
+    if (task.length > MAX_DELEGATE_TASK_CHARS) {
+      throw new Error(where + ".task too long (max " + MAX_DELEGATE_TASK_CHARS + " chars)");
+    }
     const context = record.context;
     if (context !== undefined && typeof context !== "string") {
       throw new Error(where + ".context must be a string");
+    }
+    if (typeof context === "string" && context.length > MAX_DELEGATE_CONTEXT_CHARS) {
+      throw new Error(where + ".context too long (max " + MAX_DELEGATE_CONTEXT_CHARS + " chars)");
     }
     return context ? { task, context } : { task };
   }

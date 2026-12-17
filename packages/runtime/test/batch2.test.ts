@@ -125,6 +125,11 @@ test("google sign-in to a verified account keeps its password and binds sub", as
     const started = accounts.startVerification("user@example.com");
     assert.ok(started.ok);
     assert.ok(accounts.verifyCode("user@example.com", started.code).ok);
+    // Verification wiped the pre-verification password; the owner
+    // sets a real one via reset, and Google sign-in then keeps it.
+    const resetCode = accounts.startPasswordReset("user@example.com");
+    assert.ok(resetCode);
+    assert.equal(accounts.resetPassword("user@example.com", resetCode, "correct horse battery"), true);
     assert.ok(accounts.signInWithGoogle("user@example.com", "sub-9"));
     assert.ok(accounts.login("user@example.com", "correct horse battery").ok);
     assert.equal(accounts.signInWithGoogle("user@example.com", "sub-other"), null);

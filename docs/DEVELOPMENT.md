@@ -47,7 +47,7 @@ npm run build
 npm test
 
 npm start                 # HTTP/SSE server on :8080 (override with BLUD_PORT)
-npm run start:check       # verify Slack tokens
+npm run start:check       # validate boot config; probes Slack tokens only if socket mode is configured
 ```
 
 Key HTTP endpoints on the runtime server. Two principals: the operator

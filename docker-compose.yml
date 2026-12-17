@@ -35,6 +35,32 @@ services:
       BLUD_MODEL_API_KEY: ${BLUD_MODEL_API_KEY:-}
       BLUD_MODEL: ${BLUD_MODEL:-gpt-4o-mini}
       BLUD_LOG_FORMAT: ${BLUD_LOG_FORMAT:-}
+      # Optional features pass through from .env; empty counts as unset
+      # at boot, so leaving them blank disables the feature cleanly.
+      # (Previously compose silently dropped these, so SMTP sign-up,
+      # Google sign-in, heartbeat and snapshot backup could never be
+      # enabled in a compose deployment.)
+      BLUD_MODEL_CHAIN: ${BLUD_MODEL_CHAIN:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      BLUD_MAX_CONTEXT_TOKENS: ${BLUD_MAX_CONTEXT_TOKENS:-}
+      BLUD_MODEL_MAX_TOKENS: ${BLUD_MODEL_MAX_TOKENS:-}
+      BLUD_SMTP_HOST: ${BLUD_SMTP_HOST:-}
+      BLUD_SMTP_PORT: ${BLUD_SMTP_PORT:-}
+      BLUD_SMTP_USER: ${BLUD_SMTP_USER:-}
+      BLUD_SMTP_PASS: ${BLUD_SMTP_PASS:-}
+      BLUD_SMTP_FROM: ${BLUD_SMTP_FROM:-}
+      BLUD_SUPABASE_URL: ${BLUD_SUPABASE_URL:-}
+      BLUD_SUPABASE_JWT_SECRET: ${BLUD_SUPABASE_JWT_SECRET:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      BLUD_BACKUP_GITHUB_REPO: ${BLUD_BACKUP_GITHUB_REPO:-}
+      BLUD_BACKUP_GITHUB_TOKEN: ${BLUD_BACKUP_GITHUB_TOKEN:-}
+      BLUD_BACKUP_KEY: ${BLUD_BACKUP_KEY:-}
+      BLUD_HEARTBEAT_MINUTES: ${BLUD_HEARTBEAT_MINUTES:-}
+      BLUD_EXEC_NETWORK: ${BLUD_EXEC_NETWORK:-}
+      BLUD_TZ: ${BLUD_TZ:-}
+      BLUD_PUSH_SUBJECT: ${BLUD_PUSH_SUBJECT:-}
+      BLUD_CHANNEL_ALLOWLIST: ${BLUD_CHANNEL_ALLOWLIST:-}
+      BLUD_PUBLIC_URL: ${BLUD_PUBLIC_URL:-}
     ports:
       - "${BLUD_BIND:-127.0.0.1}:${BLUD_PORT:-8080}:8080"
     volumes:

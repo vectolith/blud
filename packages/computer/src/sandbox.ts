@@ -39,6 +39,8 @@ export interface SandboxOptions {
   env?: Record<string, string>;
   /** Aborting kills the sandbox child immediately. */
   signal?: AbortSignal;
+  /** Operator scope: mask accounts/ tenant workspaces under cwd. */
+  maskAccounts?: boolean;
 }
 
 export interface SandboxResult {
@@ -82,7 +84,12 @@ export async function runInSandbox(options: SandboxOptions): Promise<SandboxResu
   const wrapped = jailedCommand(
     nodePath,
     ["--permission", "--no-addons", "--no-warnings", "--max-old-space-size=256", RUNNER_PATH],
-    { workspaceDir: options.cwd, network: false, extraRoBinds: [RUNNER_PATH] }
+    {
+      workspaceDir: options.cwd,
+      network: false,
+      extraRoBinds: [RUNNER_PATH],
+      ...(options.maskAccounts ? { maskDirs: [options.cwd + "/accounts"] } : {})
+    }
   );
   logJailModeOnce();
 

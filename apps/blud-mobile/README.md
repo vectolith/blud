@@ -67,7 +67,10 @@ key: one build serves unlimited users.
 ```
 npm ci                          # repo root: the workspace packages
 npm run build                   # the app links @blud/sdk by file:, so dist/ must exist
-npm install --prefix apps/blud-mobile
+npm ci --ignore-scripts --prefix apps/blud-mobile
+                                # --ignore-scripts: llama.rn's postinstall
+                                # fetches native tarballs and fails on
+                                # plain ci outside EAS/CI native builds
 npm start --prefix apps/blud-mobile
 ```
 

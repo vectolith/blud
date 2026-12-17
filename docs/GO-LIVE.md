@@ -116,7 +116,10 @@ Automated backups are the default: `scripts/backup.sh` is safe to run
 while the runtime is up (SQLite databases are snapshotted with
 `VACUUM INTO`, never copied live), writes a SHA-256-manifested archive of
 data + workspace, prunes to `BLUD_BACKUP_KEEP` archives, and can encrypt
-through `BLUD_BACKUP_ENCRYPT_CMD` (e.g. gpg/age). Schedule it and copy
+through `BLUD_BACKUP_ENCRYPT_CMD` (e.g. gpg/age). On ephemeral-disk
+hosts the runtime's own encrypted GitHub snapshot (v2: databases +
+capped workspace files, `BLUD_BACKUP_GITHUB_*`) is the equivalent —
+see docs/FREE-DEPLOY.md "Persistence". Schedule it and copy
 archives off the box:
 
 ```sh

@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
 import { mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
@@ -744,9 +744,11 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         kind: upload.kind === "pdf" ? "file" : upload.kind
       };
       if (upload.kind === "image") {
-        const bytes = await readFile(join(agent.workspaceDirFor(scopeOf(who)), upload.path)).catch(
-          () => undefined
-        );
+        // Symlink-aware: a planted uploads/ link must not let an
+        // attachment read outside the caller's workspace.
+        const bytes = await resolveWithinReal(agent.workspaceDirFor(scopeOf(who)), upload.path)
+          .then((target) => readFile(target))
+          .catch(() => undefined);
         if (!bytes) return null;
         attachment.dataUrl = "data:" + upload.mime + ";base64," + bytes.toString("base64");
       } else if (upload.text !== undefined) {
@@ -852,11 +854,24 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
 
   const serveStatic = (res: ServerResponse, pathname: string): boolean => {
     const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
-    if (relative.includes("..")) return false;
-    const target = resolve(join(consoleDir, relative));
-    if (!target.startsWith(resolve(consoleDir))) return false;
+    if (relative.includes("..") || relative.includes("\0")) return false;
+    const root = resolve(consoleDir);
+    const target = resolve(join(root, relative));
+    if (target !== root && !target.startsWith(root + sep)) return false;
     if (!existsSync(target) || !statSync(target).isFile()) return false;
-    res.writeHead(200, { "content-type": MIME[extname(target)] ?? "application/octet-stream" });
+    // A symlink inside the console dir must not serve files outside it.
+    try {
+      const realRoot = realpathSync(root);
+      const realTarget = realpathSync(target);
+      if (realTarget !== realRoot && !realTarget.startsWith(realRoot + sep)) return false;
+    } catch {
+      return false;
+    }
+    res.writeHead(200, {
+      "content-type": MIME[extname(target)] ?? "application/octet-stream",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer"
+    });
     createReadStream(target).pipe(res);
     return true;
   };
@@ -921,7 +936,13 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               uptimeSeconds: Math.round(process.uptime()),
               ...extra
             }
-          : { version: "0.0.0", uptimeSeconds: Math.round(process.uptime()) };
+          : {
+              version: "0.0.0",
+              // Store kind is harmless (and the CI smoke greps it);
+              // model/chain/backup/socket detail stays operator-only.
+              store: config.store.kind,
+              uptimeSeconds: Math.round(process.uptime())
+            };
         // ?deep=1 additionally probes the store and the model endpoint
         // (2s timeout, 5s cache) and answers 503 when either is down,
         // for readiness checks that must not route to a broken box.
@@ -1082,7 +1103,11 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               return;
             }
             limiter.clear(key);
-            json(res, 200, result.session);
+            // Verification invalidated the pre-verification password
+            // (pre-registration guard in accounts.ts): the owner sets
+            // a real one via password reset. Flag it so clients can
+            // route straight there instead of a dead login form.
+            json(res, 200, { ...result.session, passwordResetRequired: true });
             return;
           }
 
@@ -1371,7 +1396,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             }
             const details = accounts.details(account.id);
             if (!details?.hasPassword) {
-              json(res, 400, { error: "this account signs in with Google and has no password - use password reset to set one", code: "no_password" });
+              json(res, 400, { error: "this account has no password yet - use password reset to set one", code: "no_password" });
               return;
             }
             const key = "change-password|" + account.id + "|" + clientIp(req);
@@ -1415,6 +1440,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               return;
             }
             accounts.revokeAllSessions(account.id, body.keepCurrent === true ? bearer(req) : undefined);
+            if (body.keepCurrent !== true) workspaceApi.invalidateScope(account.id);
             json(res, 200, { revoked: true, keptCurrent: body.keepCurrent === true });
             return;
           }
@@ -1519,11 +1545,17 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               }
               const supabaseUrl = (config.env.BLUD_SUPABASE_URL ?? SUPABASE_URL_DEFAULT).trim();
               const identity = await verifySupabaseToken(body.googleAccessToken, supabaseUrl, config.env.BLUD_SUPABASE_JWT_SECRET);
-              reauthed = Boolean(identity && identity.email.trim().toLowerCase() === account.email.trim().toLowerCase());
+              reauthed = Boolean(
+                identity && accounts.checkGoogleIdentity(account.id, identity.email, identity.sub)
+              );
             }
             if (!reauthed) {
               json(res, 401, {
-                error: details?.hasPassword ? "enter your password to delete the account" : "confirm with Google to delete the account",
+                error: details?.hasPassword
+                  ? "enter your password to delete the account"
+                  : details?.googleLinked
+                    ? "confirm with Google to delete the account"
+                    : "set a password via password reset first, then delete the account",
                 code: "reauth_required"
               });
               return;
@@ -1581,6 +1613,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             await rm(agent.workspaceDirFor(account.id), { recursive: true, force: true }).catch((error) =>
               deps.log("workspace delete for " + account.id + " failed: " + String(error))
             );
+            workspaceApi.invalidateScope(account.id);
             accounts.deleteAccount(account.id);
             await store.vacuum?.().catch((error) => deps.log("vacuum after account delete failed: " + String(error)));
             json(res, 200, {
@@ -1778,7 +1811,15 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       /* ---- channels */
 
       if (path === "/v1/channels" && method === "GET") {
-        json(res, 200, { channels: await channels.list() });
+        const list = await channels.list();
+        // Anonymous callers (console bootstrap / CI smoke) get names
+        // only; enabled state and capabilities are for principals.
+        json(res, 200, {
+          channels:
+            who.kind === "anonymous"
+              ? list.map((channel) => ({ id: channel.id, label: channel.label }))
+              : list
+        });
         return;
       }
 
@@ -2375,8 +2416,21 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         const name = sanitizeUploadName(body.name, extname(body.name).toLocaleLowerCase() || ".bin");
         const storedName = id + "-" + name;
         const workspace = agent.workspaceDirFor(scopeOf(who));
-        await mkdir(join(workspace, "uploads"), { recursive: true });
-        await writeFile(join(workspace, "uploads", storedName), bytes);
+        await mkdir(workspace, { recursive: true });
+        // Refuse a symlinked uploads/ dir: writeFile would follow it
+        // outside the tenant workspace.
+        const uploadsDir = await resolveWithinReal(workspace, "uploads").catch(() => null);
+        if (!uploadsDir) {
+          json(res, 400, { error: "uploads directory is not usable" });
+          return;
+        }
+        await mkdir(uploadsDir, { recursive: true });
+        const rechecked = await resolveWithinReal(workspace, "uploads/" + storedName).catch(() => null);
+        if (!rechecked) {
+          json(res, 400, { error: "uploads directory is not usable" });
+          return;
+        }
+        await writeFile(rechecked, bytes);
         const record: UploadRecord = {
           id,
           ...ownerField(who),
@@ -2414,9 +2468,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           json(res, 404, { error: "unknown upload" });
           return;
         }
-        await rm(join(agent.workspaceDirFor(scopeOf(who)), upload.path), { force: true }).catch(
-          () => undefined
-        );
+        await resolveWithinReal(agent.workspaceDirFor(scopeOf(who)), upload.path)
+          .then((target) => rm(target, { force: true }))
+          .catch(() => undefined);
         await store.remove(UPLOADS_TABLE, upload.id);
         json(res, 200, { removed: true, id: upload.id });
         return;
@@ -2468,6 +2522,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         const input = projectInput(body, false);
         if (typeof input === "string") {
           json(res, 400, { error: input });
+          return;
+        }
+        if ((await scopedList<ProjectRecord>(who, PROJECTS_TABLE)).length >= 100) {
+          json(res, 413, { error: "project limit reached — delete some first" });
           return;
         }
         const project: ProjectRecord = {
@@ -2799,6 +2857,14 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
         const endpoint = body.endpoint as string;
         const keys = body.keys as { p256dh: string; auth: string };
+        const existingSubs = await scopedList<PushSubscriptionRecord>(who, PUSH_SUBSCRIPTIONS_TABLE);
+        if (
+          existingSubs.length >= 20 &&
+          !existingSubs.some((sub) => sub.id === subscriptionId(scopeOf(who), endpoint))
+        ) {
+          json(res, 413, { error: "push subscription limit reached" });
+          return;
+        }
         const record: PushSubscriptionRecord = {
           id: subscriptionId(scopeOf(who), endpoint),
           ...ownerField(who),
@@ -2872,6 +2938,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         await flushState();
         for (const table of EXPORT_TABLES) await store.drop(table);
         await store.drop(RUNTIME_STATE_TABLE);
+        // Project env vars: never exported (secret values), always erased.
+        await store.drop(WORKSPACE_ENV_TABLE);
         // VAPID private key: excluded from export, erased here. Existing
         // push subscriptions were dropped above and would be invalid
         // against a fresh keypair anyway.
@@ -2879,7 +2947,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         // Physically erase: checkpoint + VACUUM (SQLite) / compaction
         // (file) so deleted bytes do not linger in freelist/WAL pages.
         await store.vacuum?.().catch((error) => deps.log("vacuum after delete-all failed: " + String(error)));
-        json(res, 200, { removed: true, tables: [...EXPORT_TABLES, RUNTIME_STATE_TABLE] });
+        json(res, 200, { removed: true, tables: [...EXPORT_TABLES, RUNTIME_STATE_TABLE, WORKSPACE_ENV_TABLE] });
         return;
       }
 
@@ -3227,6 +3295,15 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           json(res, 400, { error: "expression and prompt are required" });
           return;
         }
+        if (body.prompt.length > 8000 || (body.name !== undefined && (typeof body.name !== "string" || body.name.length > 200))) {
+          json(res, 400, { error: "prompt is too long (max 8000 chars)" });
+          return;
+        }
+        const ownJobs = (await store.list<JobRecord>(JOBS)).filter((job) => jobVisible(who, job) && (who.kind !== "operator" || !job.accountId));
+        if (ownJobs.length >= 100) {
+          json(res, 413, { error: "scheduled job limit reached — delete some first" });
+          return;
+        }
         const job: JobRecord = {
           id: newId("job"),
           ...(who.kind === "account" ? { accountId: who.account.id } : {}),
@@ -3487,7 +3564,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         res.end();
         return;
       }
-      json(res, 500, { error: message });
+      // Detail goes to the log above, never to the caller: error
+      // messages can carry filesystem paths and upstream detail.
+      json(res, 500, { error: "internal error" });
     }
   });
 

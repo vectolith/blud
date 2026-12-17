@@ -73,6 +73,39 @@ test("github_api refuses DELETE and credential/membership writes before any fetc
     tools.call("github_api", { method: "POST", path: "/user/keys" }, ctx),
     /refuses writes/
   );
+  // Dot-segment / encoded-slash smuggling must not bypass the denylist.
+  for (const path of ["/repos/../user/keys", "/user%2fkeys", "//user/keys", "/repos/o/../../user/keys"]) {
+    await assert.rejects(
+      tools.call("github_api", { method: "POST", path }, ctx),
+      /refuses writes|path must start/,
+      path
+    );
+  }
+});
+
+test("operator fs tools cannot reach accounts/ tenant workspaces", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "blud-operator-fs-"));
+  try {
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    await mkdir(join(dir, "accounts", "abc123"), { recursive: true });
+    await writeFile(join(dir, "accounts", "abc123", "secret.txt"), "tenant secret");
+    await writeFile(join(dir, "own.txt"), "operator file");
+    const tools = new ToolRegistry();
+    registerComputerTools(tools);
+    const config = loadConfig({ BLUD_DATA_DIR: dir, BLUD_WORKSPACE_DIR: dir });
+    const operator = { workspaceDir: dir, store: undefined, config } as unknown as ToolContext;
+    await assert.rejects(
+      tools.call("fs_read", { path: "accounts/abc123/secret.txt" }, operator),
+      /escapes/
+    );
+    await assert.rejects(tools.call("fs_list", { path: "accounts" }, operator), /escapes/);
+    const listing = (await tools.call("fs_list", { path: "." }, operator)) as { path: string }[];
+    assert.ok(!listing.some((entry) => entry.path.startsWith("accounts")));
+    const own = (await tools.call("fs_read", { path: "own.txt" }, operator)) as { content: string };
+    assert.equal(own.content, "operator file");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("exec model-chosen timeout is clamped to the operator ceiling", async () => {

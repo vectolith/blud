@@ -77,7 +77,24 @@ async function harness() {
     assert.equal(res.status, 202);
     const verify = await post("/v1/auth/verify", { email, code: verifySent[before]?.code ?? "" });
     assert.equal(verify.status, 200);
-    return (await verify.json()) as { token: string; account: { id: string; email: string } };
+    await verify.json();
+    // Verification invalidates the pre-verification password
+    // (pre-registration guard); set the real one via reset, then log in.
+    const resetBefore = resetSent.length;
+    assert.equal((await post("/v1/auth/password-reset/request", { email })).status, 200);
+    assert.equal(
+      (
+        await post("/v1/auth/password-reset/confirm", {
+          email,
+          code: resetSent[resetBefore]?.code ?? "",
+          password
+        })
+      ).status,
+      200
+    );
+    const login = await post("/v1/auth/login", { email, password });
+    assert.equal(login.status, 200);
+    return (await login.json()) as { token: string; account: { id: string; email: string } };
   };
   return { root, store, agent, scheduler, connections, server, base, post, register, verifySent, resetSent };
 }
@@ -95,19 +112,19 @@ test("password reset: enumeration-safe, revokes all sessions, new password works
     assert.equal(unknown.status, 200);
     assert.equal(known.status, 200);
     assert.deepEqual(await unknown.json(), await known.json());
-    assert.equal(h.resetSent.length, 1);
-    assert.equal(h.resetSent[0]?.email, "reset@example.com");
+    assert.equal(h.resetSent.length, 2); // forced reset at register + this one
+    assert.equal(h.resetSent.at(-1)?.email, "reset@example.com");
 
     const wrong = await h.post("/v1/auth/password-reset/confirm", {
       email: "reset@example.com",
-      code: h.resetSent[0]?.code === "000000" ? "000001" : "000000",
+      code: h.resetSent.at(-1)?.code === "000000" ? "000001" : "000000",
       password: "brand new password"
     });
     assert.equal(wrong.status, 400);
 
     const confirm = await h.post("/v1/auth/password-reset/confirm", {
       email: "reset@example.com",
-      code: h.resetSent[0]?.code ?? "",
+      code: h.resetSent.at(-1)?.code ?? "",
       password: "brand new password"
     });
     assert.equal(confirm.status, 200);
@@ -125,12 +142,12 @@ test("password reset: enumeration-safe, revokes all sessions, new password works
     // The code is single-use.
     const reuse = await h.post("/v1/auth/password-reset/confirm", {
       email: "reset@example.com",
-      code: h.resetSent[0]?.code ?? "",
+      code: h.resetSent.at(-1)?.code ?? "",
       password: "another new password"
     });
     assert.equal(reuse.status, 400);
   } finally {
-    h.server.close();
+    await new Promise<void>((resolve) => h.server.close(() => resolve()));
     await rm(h.root, { recursive: true, force: true });
   }
 });
@@ -207,7 +224,7 @@ test("change password revokes other sessions; session list/revoke/revoke-all", a
     assert.equal(revokeOne.status, 200);
     assert.equal((await fetch(h.base + "/v1/auth/me", { headers: bearer })).status, 401);
   } finally {
-    h.server.close();
+    await new Promise<void>((resolve) => h.server.close(() => resolve()));
     await rm(h.root, { recursive: true, force: true });
   }
 });
@@ -319,7 +336,7 @@ test("account export is own-data only; deletion cascades everything", async () =
       200
     );
   } finally {
-    h.server.close();
+    await new Promise<void>((resolve) => h.server.close(() => resolve()));
     await rm(h.root, { recursive: true, force: true });
   }
 });

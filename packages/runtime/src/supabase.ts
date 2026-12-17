@@ -27,6 +27,9 @@ interface JwtPayload {
   sub?: unknown;
   email?: unknown;
   app_metadata?: { provider?: unknown };
+  user_metadata?: { email_verified?: unknown };
+  email_confirmed_at?: unknown;
+  nbf?: unknown;
 }
 
 interface Jwk {
@@ -110,9 +113,14 @@ export async function verifySupabaseToken(
   if (payload.iss !== base + "/auth/v1") return null;
   if (payload.aud !== "authenticated") return null;
   if (typeof payload.exp !== "number" || payload.exp * 1000 <= Date.now()) return null;
+  if (typeof payload.nbf === "number" && payload.nbf * 1000 > Date.now() + 60_000) return null;
+  // An explicitly unverified email must never link/sign in an account
+  // by address. (Google-issued identities normally carry a confirmed
+  // email; absence of the claim is tolerated for compatibility.)
+  if (payload.user_metadata?.email_verified === false) return null;
   const provider = payload.app_metadata && typeof payload.app_metadata.provider === "string" ? payload.app_metadata.provider : "";
   if (provider !== "google") return null;
   const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
-  if (!email || typeof payload.sub !== "string") return null;
+  if (!email || typeof payload.sub !== "string" || payload.sub.length === 0) return null;
   return { sub: payload.sub, email };
 }

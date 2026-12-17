@@ -154,9 +154,16 @@ function unwrapDdgHref(href: string): string | undefined {
   try {
     const url = new URL(href.startsWith("//") ? "https:" + href : href, "https://html.duckduckgo.com");
     const uddg = url.searchParams.get("uddg");
-    if (uddg) return uddg;
-    if (url.hostname.endsWith("duckduckgo.com")) return undefined; // ads / internal links
-    return url.toString();
+    const target = uddg ?? url.toString();
+    // Only http(s) results ever surface: a javascript:/data: href in
+    // search markup must not become a citable "result".
+    let parsed: URL;
+    try { parsed = new URL(target); } catch { return undefined; }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+    if (parsed.hostname === "duckduckgo.com" || parsed.hostname.endsWith(".duckduckgo.com")) {
+      return undefined; // ads / internal links
+    }
+    return parsed.toString();
   } catch {
     return undefined;
   }
@@ -301,9 +308,16 @@ export function evaluateExpression(expression: string): number {
     return base;
   }
 
+  let depth = 0;
   function parseUnary(): number {
-    if (isOp("-")) { pos += 1; return -parseUnary(); }
-    if (isOp("+")) { pos += 1; return parseUnary(); }
+    if (isOp("-") || isOp("+")) {
+      const op = (tokens[pos++] as Token).value as string;
+      depth += 1;
+      if (depth > 100) fail("expression nested too deeply");
+      const value = parseUnary();
+      depth -= 1;
+      return op === "-" ? -value : value;
+    }
     return parsePrimary();
   }
 
@@ -313,7 +327,10 @@ export function evaluateExpression(expression: string): number {
     if (token.kind === "number") { pos += 1; return token.value; }
     if (token.kind === "op" && token.value === "(") {
       pos += 1;
+      depth += 1;
+      if (depth > 100) fail("expression nested too deeply");
       const value = parseExpr();
+      depth -= 1;
       if (!isOp(")")) fail("missing closing parenthesis");
       pos += 1;
       return value;
@@ -321,8 +338,8 @@ export function evaluateExpression(expression: string): number {
     if (token.kind === "ident") {
       pos += 1;
       const name = token.value;
-      if (name in CALC_CONSTANTS && !isOp("(")) return CALC_CONSTANTS[name] as number;
-      const spec = CALC_FUNCTIONS[name];
+      if (Object.hasOwn(CALC_CONSTANTS, name) && !isOp("(")) return CALC_CONSTANTS[name] as number;
+      const spec = Object.hasOwn(CALC_FUNCTIONS, name) ? CALC_FUNCTIONS[name] : undefined;
       if (!spec) fail("unknown identifier: " + name);
       if (!isOp("(")) fail(name + " must be called like " + name + "(...)");
       pos += 1;
@@ -382,10 +399,12 @@ function parseIcsDate(value: string, params: Record<string, string>): { date: Da
   const v = value.trim();
   const dateOnly = /^(\d{4})(\d{2})(\d{2})$/.exec(v);
   if (dateOnly) {
-    return {
-      date: new Date(Date.UTC(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))),
-      allDay: true
-    };
+    const y = Number(dateOnly[1]), mo = Number(dateOnly[2]), d = Number(dateOnly[3]);
+    const check = new Date(Date.UTC(y, mo - 1, d));
+    if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) {
+      return undefined;
+    }
+    return { date: check, allDay: true };
   }
   const dt = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z)?$/.exec(v);
   if (!dt) {
@@ -396,6 +415,13 @@ function parseIcsDate(value: string, params: Record<string, string>): { date: Da
     y: Number(dt[1]), mo: Number(dt[2]), d: Number(dt[3]),
     h: Number(dt[4]), mi: Number(dt[5]), s: Number(dt[6] ?? 0)
   };
+  // Reject rollover dates (20261340T99...) instead of silently
+  // normalizing them into a different event time.
+  const check = new Date(Date.UTC(parts.y, parts.mo - 1, parts.d));
+  if (
+    check.getUTCFullYear() !== parts.y || check.getUTCMonth() !== parts.mo - 1 ||
+    check.getUTCDate() !== parts.d || parts.h > 23 || parts.mi > 59 || parts.s > 60
+  ) return undefined;
   if (dt[7] === "Z" || !params.TZID) {
     // Floating times (no Z, no TZID) are read as UTC; noted to the caller.
     return { date: new Date(Date.UTC(parts.y, parts.mo - 1, parts.d, parts.h, parts.mi, parts.s)), allDay: false };
@@ -447,11 +473,11 @@ function parseIcs(text: string, after: Date, limit: number): { events: IcsEvent[
           const recurring = current.has("RRULE");
           if (recurring) recurringCount += 1;
           const event: IcsEvent = {
-            summary: unescapeIcsText(current.get("SUMMARY")?.value ?? "(no title)"),
+            summary: unescapeIcsText(current.get("SUMMARY")?.value ?? "(no title)").slice(0, 500),
             start: start.date.toISOString(),
             ...(end ? { end: end.date.toISOString() } : {}),
             ...(start.allDay ? { allDay: true } : {}),
-            ...(current.get("LOCATION") ? { location: unescapeIcsText(current.get("LOCATION")?.value as string) } : {}),
+            ...(current.get("LOCATION") ? { location: unescapeIcsText(current.get("LOCATION")?.value as string).slice(0, 500) } : {}),
             ...(current.get("DESCRIPTION")
               ? { description: unescapeIcsText(current.get("DESCRIPTION")?.value as string).slice(0, 500) }
               : {}),
@@ -518,7 +544,7 @@ async function fiatPerUsd(fetchFn: FetchFn, ctx: ToolContext, code: string): Pro
     "currency_convert (Frankfurter)"
   ));
   const rate = num(asRecord(data.rates)[code]);
-  if (rate === undefined) throw new ToolError("currency_convert: unknown currency code " + code);
+  if (rate === undefined || rate <= 0) throw new ToolError("currency_convert: unknown currency code " + code);
   return rate;
 }
 
@@ -544,6 +570,7 @@ export function registerWebTools(registry: ToolRegistry, fetchFn: FetchFn = fetc
     async run(args, ctx) {
       const query = stringArg(args, "query").trim();
       if (!query) throw new ToolError("web_search: query must not be empty");
+      if (query.length > 500) throw new ToolError("web_search: query too long (max 500 chars)");
       const limit = clampLimit(args, 5, 10);
       const result = await get(
         fetchFn, ctx,
@@ -585,6 +612,9 @@ export function registerWebTools(registry: ToolRegistry, fetchFn: FetchFn = fetc
       }
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
         throw new ToolError("web_read: only http and https urls are allowed");
+      }
+      if (parsed.username || parsed.password) {
+        throw new ToolError("web_read: urls with embedded credentials are not allowed");
       }
       const result = await getOk(fetchFn, ctx, url, "web_read", { accept: "text/html, text/plain" });
       const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(result.text);
@@ -703,6 +733,7 @@ export function registerWebTools(registry: ToolRegistry, fetchFn: FetchFn = fetc
     async run(args, ctx) {
       const query = stringArg(args, "query").trim();
       if (!query) throw new ToolError("places_search: query must not be empty");
+      if (query.length > 500) throw new ToolError("places_search: query too long (max 500 chars)");
       const limit = clampLimit(args, 5, 10);
       // Nominatim requires an identifying User-Agent (set in get()) and
       // forbids heavy/bulk use; this is one request per tool call.
@@ -717,13 +748,15 @@ export function registerWebTools(registry: ToolRegistry, fetchFn: FetchFn = fetc
         const address = str(entry.display_name) ?? "";
         const osmType = str(entry.osm_type);
         const osmId = num(entry.osm_id);
+        const lat = Number(entry.lat);
+        const lon = Number(entry.lon);
         return {
           name: str(entry.name) ?? address.split(",")[0]?.trim() ?? "",
           address,
-          latitude: entry.lat !== undefined ? Number(entry.lat) : undefined,
-          longitude: entry.lon !== undefined ? Number(entry.lon) : undefined,
+          latitude: Number.isFinite(lat) && lat >= -90 && lat <= 90 ? lat : undefined,
+          longitude: Number.isFinite(lon) && lon >= -180 && lon <= 180 ? lon : undefined,
           type: str(entry.type) ?? str(entry.class),
-          url: osmType && osmId !== undefined
+          url: osmType && ["node", "way", "relation"].includes(osmType) && osmId !== undefined
             ? "https://www.openstreetmap.org/" + osmType + "/" + osmId
             : undefined
         };
@@ -770,6 +803,10 @@ export function registerWebTools(registry: ToolRegistry, fetchFn: FetchFn = fetc
             source: field(item, "source")
           };
         })
+        .map((article) => ({
+          ...article,
+          link: article.link && /^https?:\/\//i.test(article.link) ? article.link : undefined
+        }))
         .filter((article) => article.title || article.link);
       if (articles.length === 0) throw new ToolError("news: no articles parsed from the feed");
       return { ...(query ? { query } : {}), articles };
@@ -798,7 +835,7 @@ export function registerWebTools(registry: ToolRegistry, fetchFn: FetchFn = fetc
       if (!text.trim()) throw new ToolError("translate: text must not be empty");
       if (text.length > 500) throw new ToolError("translate: text too long for the free MyMemory API (max 500 chars)");
       for (const [label, code] of [["to", to], ["from", from]] as const) {
-        if (!/^(autodetect|[a-z]{2,3}(-[a-z]{2,4})?)$/.test(code)) {
+        if (!/^(autodetect|[a-z]{2,3}(-[a-z]{2,4})?)$/.test(code) || (label === "to" && code === "autodetect")) {
           throw new ToolError("translate: " + label + " must be a language code like 'es' or 'pt-BR'");
         }
       }
@@ -843,8 +880,8 @@ export function registerWebTools(registry: ToolRegistry, fetchFn: FetchFn = fetc
     },
     async run(args, ctx) {
       const amount = numberArg(args, "amount", 1);
-      if (!Number.isFinite(amount) || amount < 0) {
-        throw new ToolError("currency_convert: amount must be a non-negative number");
+      if (!Number.isFinite(amount) || amount < 0 || amount > 1e15) {
+        throw new ToolError("currency_convert: amount must be a non-negative number up to 1e15");
       }
       const from = stringArg(args, "from").trim().toUpperCase();
       const to = stringArg(args, "to").trim().toUpperCase();
@@ -855,8 +892,8 @@ export function registerWebTools(registry: ToolRegistry, fetchFn: FetchFn = fetc
       }
       if (from === to) return { amount, from, to, converted: amount, rate: 1, source: "identity" };
 
-      const fromCrypto = from in CRYPTO_IDS;
-      const toCrypto = to in CRYPTO_IDS;
+      const fromCrypto = Object.hasOwn(CRYPTO_IDS, from);
+      const toCrypto = Object.hasOwn(CRYPTO_IDS, to);
       if (fromCrypto || toCrypto) {
         // Route through USD: crypto price from CoinGecko, fiat leg (if any)
         // from Frankfurter.
@@ -872,7 +909,7 @@ export function registerWebTools(registry: ToolRegistry, fetchFn: FetchFn = fetc
         "currency_convert"
       ));
       const converted = num(asRecord(data.rates)[to]);
-      if (converted === undefined) {
+      if (converted === undefined || !Number.isFinite(converted)) {
         throw new ToolError("currency_convert: no rate for " + from + " -> " + to + " (check the currency codes)");
       }
       return {
@@ -1008,7 +1045,9 @@ export function registerWebTools(registry: ToolRegistry, fetchFn: FetchFn = fetc
         text = result.text;
         source = result.url;
       } else {
-        const file = await readTextFile(ctx.workspaceDir, path as string, ctx.config.fetch.maxBytes);
+        const file = await readTextFile(ctx.workspaceDir, path as string, ctx.config.fetch.maxBytes, {
+          maskAccounts: !ctx.accountId
+        });
         text = file.content;
         source = path as string;
       }

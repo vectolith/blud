@@ -127,9 +127,10 @@ async function walk(rootAbs: string, maxFiles = MAX_WALK_FILES): Promise<WalkRes
   const dirs: string[] = [];
   const skippedDirs: string[] = [];
   let truncated = false;
-  const queue: string[] = [rootAbs];
-  while (queue.length > 0) {
-    const dir = queue.shift() as string;
+  const queue: { dir: string; depth: number }[] = [{ dir: rootAbs, depth: 0 }];
+  let queueIndex = 0;
+  while (queueIndex < queue.length) {
+    const { dir, depth } = queue[queueIndex++] as { dir: string; depth: number };
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
@@ -143,8 +144,9 @@ async function walk(rootAbs: string, maxFiles = MAX_WALK_FILES): Promise<WalkRes
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) {
         if (SKIP_DIRS.has(entry.name)) { skippedDirs.push(rel); continue; }
+        if (depth >= 24 || dirs.length >= 5000) { truncated = true; continue; }
         dirs.push(rel);
-        queue.push(abs);
+        queue.push({ dir: abs, depth: depth + 1 });
       } else if (entry.isFile()) {
         if (files.length >= maxFiles) { truncated = true; continue; }
         const info = await lstat(abs).catch(() => undefined);
@@ -176,7 +178,7 @@ async function resolveProjectDir(
   const requested = typeof args.path === "string" && args.path.trim() ? args.path.trim() : ".";
   let abs: string;
   try {
-    abs = await resolveWithinReal(ctx.workspaceDir, requested);
+    abs = await resolveWithinReal(ctx.workspaceDir, requested, { maskAccounts: !ctx.accountId });
   } catch (error) {
     if (error instanceof PathGuardError) throw new ToolError(error.message);
     throw error;
@@ -486,6 +488,16 @@ interface SearchMatch {
 function compilePattern(pattern: string, useRegex: boolean, caseSensitive: boolean): RegExp {
   if (!pattern) throw new ToolError("pattern must not be empty");
   if (pattern.length > 500) throw new ToolError("pattern too long (max 500 chars)");
+  if (useRegex) {
+    // A model-supplied regex runs synchronously over thousands of
+    // files; catastrophic-backtracking shapes would wedge the whole
+    // process (no timeout can interrupt a single exec). Refuse the
+    // classic nested-quantifier and backreference shapes.
+    if (/\\[1-9]/.test(pattern) || /\([^)]*[+*][^)]*\)\s*(?:[+*]|\{\d)/.test(pattern) ||
+        /(\+\+|\*\*|\+\*|\*\+)/.test(pattern.replace(/\\./g, ""))) {
+      throw new ToolError("regex pattern refused: nested quantifiers/backreferences can hang the search; simplify it");
+    }
+  }
   const source = useRegex ? pattern : pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   try {
     return new RegExp(source, caseSensitive ? "" : "i");
@@ -683,7 +695,7 @@ async function resolveEditPath(ctx: ToolContext, requested: string): Promise<str
     throw new ToolError("refusing to edit a secret-looking file: " + requested);
   }
   try {
-    return await resolveWithinReal(ctx.workspaceDir, requested);
+    return await resolveWithinReal(ctx.workspaceDir, requested, { maskAccounts: !ctx.accountId });
   } catch (error) {
     if (error instanceof PathGuardError) throw new ToolError(error.message);
     throw error;
@@ -718,7 +730,9 @@ async function planSingleEdit(
 ): Promise<void> {
   const path = stringArg(edit, "path");
   const abs = await resolveEditPath(ctx, path);
-  const prior = planned.get(path);
+  // Key by resolved path: "a.txt", "./a.txt" and "sub/../a.txt" are
+  // one file and must compose, not overwrite each other on disk.
+  const prior = planned.get(abs);
   const before = prior ? (prior.after ?? "") : await readExisting(abs, path);
 
   const createContent =
@@ -730,8 +744,8 @@ async function planSingleEdit(
       throw new ToolError("create refused, file already exists: " + path + " (use find/replace to modify)");
     }
     if (createContent.length > MAX_EDIT_BYTES) throw new ToolError("create content too large: " + path);
-    planned.set(path, {
-      path, action: prior?.action ?? "create", before: prior?.before ?? "", after: createContent
+    planned.set(abs, {
+      path: prior?.path ?? path, action: prior?.action ?? "create", before: prior?.before ?? "", after: createContent
     });
     return;
   }
@@ -754,8 +768,8 @@ async function planSingleEdit(
     ? before.split(edit.find).join(edit.replace)
     : before.replace(edit.find, edit.replace);
   if (after.length > MAX_EDIT_BYTES) throw new ToolError("result too large: " + path);
-  planned.set(path, {
-    path,
+  planned.set(abs, {
+    path: prior?.path ?? path,
     action: prior?.action === "create" ? "create" : "modify",
     before: prior?.before ?? before,
     after
@@ -773,8 +787,20 @@ export function parseUnifiedDiff(diff: string): DiffFile[] {
   const files: DiffFile[] = [];
   let current: DiffFile | undefined;
   let hunk: DiffFile["hunks"][number] | undefined;
+  let hunkOldLeft = 0;
+  let hunkNewLeft = 0;
   const stripPrefix = (value: string) => value.replace(/^[ab]\//, "").trim();
   for (const raw of diff.split("\n")) {
+    // Inside a hunk with lines still owed, ---/+++ are removed/added
+    // content, not file headers.
+    if (hunk && (hunkOldLeft > 0 || hunkNewLeft > 0) &&
+        (raw.startsWith(" ") || raw.startsWith("-") || raw.startsWith("+") || raw === "")) {
+      const tag = raw === "" ? " " : raw[0] as " " | "-" | "+";
+      hunk.lines.push({ tag, text: raw === "" ? "" : raw.slice(1) });
+      if (tag !== "+") hunkOldLeft -= 1;
+      if (tag !== "-") hunkNewLeft -= 1;
+      continue;
+    }
     if (raw.startsWith("--- ")) {
       current = { oldPath: stripPrefix(raw.slice(4).split("\t")[0] as string), newPath: "", hunks: [] };
       files.push(current);
@@ -782,9 +808,11 @@ export function parseUnifiedDiff(diff: string): DiffFile[] {
     } else if (raw.startsWith("+++ ") && current) {
       current.newPath = stripPrefix(raw.slice(4).split("\t")[0] as string);
     } else if (raw.startsWith("@@") && current) {
-      const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+      const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(raw);
       if (!match) throw new ToolError("malformed diff hunk header: " + raw);
       hunk = { oldStart: Number(match[1]), lines: [] };
+      hunkOldLeft = match[2] === undefined ? 1 : Number(match[2]);
+      hunkNewLeft = match[4] === undefined ? 1 : Number(match[4]);
       current.hunks.push(hunk);
     } else if (hunk && (raw.startsWith(" ") || raw.startsWith("-") || raw.startsWith("+"))) {
       hunk.lines.push({ tag: raw[0] as " " | "-" | "+", text: raw.slice(1) });
@@ -858,7 +886,7 @@ async function planDiff(
       throw new ToolError("diff renames are not supported (" + file.oldPath + " -> " + file.newPath + ")");
     }
     const abs = await resolveEditPath(ctx, path);
-    const prior = planned.get(path);
+    const prior = planned.get(abs);
     const existing = prior ? prior.after : await readExisting(abs, path);
     if (isCreate && existing !== undefined && existing !== "") {
       throw new ToolError("diff creates " + path + " but it already exists");
@@ -868,8 +896,8 @@ async function planDiff(
     }
     const before = existing ?? "";
     const after = isDelete ? undefined : applyDiffToContent(path, before, file);
-    planned.set(path, {
-      path,
+    planned.set(abs, {
+      path: prior?.path ?? path,
       action: isDelete ? "delete" : isCreate ? "create" : prior?.action ?? "modify",
       before: prior?.before ?? before,
       after
@@ -1016,7 +1044,7 @@ async function diagnostics(args: Record<string, unknown>, ctx: ToolContext): Pro
   const requested = typeof args.path === "string" && args.path.trim() ? args.path.trim() : ".";
   let abs: string;
   try {
-    abs = await resolveWithinReal(ctx.workspaceDir, requested);
+    abs = await resolveWithinReal(ctx.workspaceDir, requested, { maskAccounts: !ctx.accountId });
   } catch (error) {
     if (error instanceof PathGuardError) throw new ToolError(error.message);
     throw error;
@@ -1263,7 +1291,7 @@ async function git(
   // own repo look foreign-owned to git; the workspace is per-account and
   // jailed, so trusting exactly this directory is the correct scope.
   const command =
-    "git -c " + shellQuote("safe.directory=" + cwd) + " " +
+    "git --literal-pathspecs -c " + shellQuote("safe.directory=" + cwd) + " " +
     gitArgs.map(shellQuote).join(" ");
   return runJailed(ctx, cwd, command, {
     network: false, // local operations only, even if exec network is on
@@ -1353,8 +1381,20 @@ async function gitDiff(args: Record<string, unknown>, ctx: ToolContext): Promise
     pathspec.push("--", args.file);
   }
   const base = ["diff", ...(staged ? ["--cached"] : [])];
-  const statResult = await git(ctx, project.abs, [...base, "--stat", ...pathspec]);
-  const diffResult = await git(ctx, project.abs, [...base, ...pathspec]);
+  // Secret-looking files never enter results: enumerate changed
+  // files first and diff only the non-secret ones explicitly.
+  let effectivePathspec = pathspec;
+  let excludedSecrets: string[] = [];
+  if (pathspec.length === 0) {
+    const names = await git(ctx, project.abs, [...base, "--name-only", "-z"]);
+    const changed = names.stdout.split("\0").filter(Boolean);
+    excludedSecrets = changed.filter((file) => isSecretPath(file));
+    const visible = changed.filter((file) => !isSecretPath(file) && !isScratchPath(file));
+    if (visible.length > 0) effectivePathspec = ["--", ...visible.slice(0, 500)];
+    else if (changed.length > 0) effectivePathspec = ["--", ":(literal).blud-no-visible-files"];
+  }
+  const statResult = await git(ctx, project.abs, [...base, "--stat", ...effectivePathspec]);
+  const diffResult = await git(ctx, project.abs, [...base, ...effectivePathspec]);
   const diff = diffResult.stdout;
   return {
     root: project.rel,
@@ -1362,6 +1402,7 @@ async function gitDiff(args: Record<string, unknown>, ctx: ToolContext): Promise
     stat: statResult.stdout.trim(),
     diff: diff.length > maxChars ? diff.slice(0, maxChars) + "\n… (diff truncated)" : diff,
     ...(diff.length > maxChars ? { truncated: true } : {}),
+    ...(excludedSecrets.length ? { excludedSecretFiles: excludedSecrets } : {}),
     empty: diff.trim().length === 0
   };
 }
@@ -1379,6 +1420,7 @@ async function gitCommit(args: Record<string, unknown>, ctx: ToolContext): Promi
       throw new ToolError("paths must be an array of strings");
     }
     paths = args.paths as string[];
+    if (paths.length === 0) throw new ToolError("paths must not be empty (omit it to commit all changes)");
     for (const path of paths) {
       if (isSecretPath(path)) throw new ToolError("refusing to commit a secret-looking file: " + path);
       await resolveEditPath(ctx, join(project.rel === "." ? "" : project.rel, path));
@@ -1398,8 +1440,23 @@ async function gitCommit(args: Record<string, unknown>, ctx: ToolContext): Promi
     }
   }
 
-  const add = await git(ctx, project.abs, ["add", ...(paths ? ["--", ...paths] : ["-A", "--", ".", ":(exclude).tmp", ":(exclude).npm"])]);
+  // Secrets already staged before this call would ride along in the
+  // commit; refuse up front instead of resetting the user's index.
+  const preStaged = await git(ctx, project.abs, ["diff", "--cached", "--name-only", "-z"]);
+  const preSecrets = preStaged.stdout.split("\0").filter((file) => file && isSecretPath(file));
+  if (preSecrets.length > 0) {
+    throw new ToolError(
+      "refusing to commit: secret-looking file(s) already staged: " + preSecrets.join(", ") +
+      " — unstage them first"
+    );
+  }
+  const add = await git(ctx, project.abs, ["add", ...(paths ? ["--", ...paths] : ["-A", "--", "."])]);
   if (add.code !== 0) throw new ToolError("git add failed: " + (add.stderr || add.stdout).trim().slice(0, 500));
+  if (!paths) {
+    // Jail scratch dirs are never committed (literal pathspecs mean
+    // :(exclude) magic is unavailable, so unstage them after add -A).
+    await git(ctx, project.abs, ["reset", "--quiet", "--", ".tmp", ".npm"]);
+  }
 
   const stagedNames = await git(ctx, project.abs, ["diff", "--cached", "--name-only"]);
   const files = stagedNames.stdout.split("\n").filter(Boolean);
@@ -1408,7 +1465,9 @@ async function gitCommit(args: Record<string, unknown>, ctx: ToolContext): Promi
   }
   const stagedSecrets = files.filter((path) => isSecretPath(path));
   if (stagedSecrets.length > 0) {
-    await git(ctx, project.abs, ["reset", "--quiet"]);
+    // Unstage only the secret paths this add introduced; never wipe
+    // the user's whole index.
+    await git(ctx, project.abs, ["reset", "--quiet", "--", ...stagedSecrets]);
     throw new ToolError("refusing to commit secret-looking file(s): " + stagedSecrets.join(", "));
   }
 

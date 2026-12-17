@@ -1,5 +1,6 @@
 import type { InboundMessage, Transport } from "@blud/transport";
 import { splitMessage } from "./slack-delivery.js";
+import { safeEqual } from "./verify.js";
 
 /**
  * Telegram bot transport: webhook in, Bot API out. Depends on @blud/transport
@@ -40,7 +41,7 @@ export class TelegramTransport implements Transport {
     // apart from anyone else who found the webhook URL.
     if (!this.webhookSecret) throw new Error("telegram: webhook secret not configured");
     const given = headers.get("x-telegram-bot-api-secret-token");
-    if (given !== this.webhookSecret) throw new Error("telegram: bad secret token");
+    if (!given || !safeEqual(given, this.webhookSecret)) throw new Error("telegram: bad secret token");
   }
 
   async parse(_headers: Headers, rawBody: string): Promise<InboundMessage[]> {

@@ -35,7 +35,11 @@ function tagsArg(args: Record<string, unknown>): string[] {
   if (!Array.isArray(args.tags) || args.tags.some((tag) => typeof tag !== "string")) {
     throw new ToolError("argument tags must be an array of strings");
   }
-  return args.tags as string[];
+  const tags = (args.tags as string[]).map((tag) => tag.trim()).filter(Boolean);
+  if (tags.length > 20 || tags.some((tag) => tag.length > 100)) {
+    throw new ToolError("argument tags must be at most 20 tags of 100 characters or fewer");
+  }
+  return [...new Set(tags)];
 }
 
 const STOPWORDS = new Set([
@@ -127,6 +131,12 @@ export function registerMemoryTools(registry: ToolRegistry): void {
       );
       if (existing) return { id: existing.id, stored: true, duplicate: true };
 
+      const scopedCount = (await ctx.store.list<MemoryRecord>(MEMORIES)).filter(
+        (memory) => (memory.accountId ?? undefined) === (ctx.accountId ?? undefined)
+      ).length;
+      if (scopedCount >= 2000) {
+        throw new ToolError("memory limit reached (2000); forget some memories first");
+      }
       const record: MemoryRecord = {
         id: newId("mem"),
         ...(ctx.accountId ? { accountId: ctx.accountId } : {}),

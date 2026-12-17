@@ -39,6 +39,7 @@ function escapeHtml(value: string): string {
 
 /** Inline markdown on already-escaped text: code, bold, italic, safe links. */
 function inlineHtml(escaped: string): string {
+  escaped = escaped.replace(/\u0000/g, "");
   const codeSpans: string[] = [];
   let out = escaped.replace(/`([^`]+)`/g, (_match, code: string) => {
     codeSpans.push("<code>" + code + "</code>");
@@ -150,7 +151,10 @@ function htmlDocument(title: string, markdown: string): string {
 }
 
 function csvCell(value: string | number): string {
-  const text = String(value);
+  let text = String(value);
+  // Spreadsheet formula injection: a string cell starting with =, +,
+  // -, @ (or tab/CR before them) executes as a formula on open.
+  if (typeof value === "string" && /^[\t\r ]*[=+\-@]/.test(text)) text = "'" + text;
   return /[",\r\n]/.test(text) || text !== text.trim()
     ? '"' + text.replace(/"/g, '""') + '"'
     : text;
@@ -323,6 +327,7 @@ export function registerMediaTools(registry: ToolRegistry): void {
       if (!Array.isArray(rows) || rows.length === 0 || rows.length > 10_000) {
         throw new ToolError("argument rows must be a non-empty array of at most 10000 rows");
       }
+      let totalChars = 0;
       const lines = rows.map((row, index) => {
         if (!Array.isArray(row) || row.length > 100) {
           throw new ToolError("argument rows[" + index + "] must be an array of at most 100 cells");
@@ -333,6 +338,10 @@ export function registerMediaTools(registry: ToolRegistry): void {
               throw new ToolError(
                 "argument rows[" + index + "][" + cellIndex + "] must be a string or a finite number"
               );
+            }
+            totalChars += String(cell).length;
+            if (totalChars > MAX_CONTENT_CHARS) {
+              throw new ToolError("argument rows too large in total (max " + MAX_CONTENT_CHARS + " chars)");
             }
             return csvCell(cell);
           })
@@ -441,8 +450,8 @@ export function registerMediaTools(registry: ToolRegistry): void {
       ) {
         throw new ToolError("arguments labels and values must be arrays of equal length between 1 and 100");
       }
-      if (labels.some((label) => typeof label !== "string")) {
-        throw new ToolError("argument labels must contain only strings");
+      if (labels.some((label) => typeof label !== "string" || (label as string).length > 100)) {
+        throw new ToolError("argument labels must contain only strings of 100 chars or fewer");
       }
       if (values.some((value) => typeof value !== "number" || !Number.isFinite(value))) {
         throw new ToolError("argument values must contain only finite numbers");

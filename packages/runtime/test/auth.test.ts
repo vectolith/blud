@@ -31,6 +31,7 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
   const agent = new Agent({ config, store, tools, provider: new EchoModel(), skills });
   const scheduler = new Scheduler();
   const sent: { email: string; code: string }[] = [];
+  const resetSent: { email: string; code: string }[] = [];
 
   const server = createRuntimeServer({
     config,
@@ -45,6 +46,9 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
     log: () => undefined,
     sendVerificationCode: async (email, code) => {
       sent.push({ email, code });
+    },
+    sendPasswordResetCode: async (email, code) => {
+      resetSent.push({ email, code });
     }
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -55,9 +59,11 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
     // Public /healthz is stripped: no model label for anonymous callers.
     const health = await fetch(base + "/healthz");
     assert.equal(health.status, 200);
-    const healthBody = (await health.json()) as { ok?: boolean; model?: string };
+    const healthBody = (await health.json()) as { ok?: boolean; model?: string; store?: string };
     assert.equal(healthBody.ok, true);
     assert.equal(healthBody.model, undefined);
+    // Store kind is public (CI smoke greps it); model detail is not.
+    assert.equal(typeof healthBody.store, "string");
     // The operator key still gets the full picture.
     const opHealth = await fetch(base + "/healthz", { headers: { authorization: "Bearer test-key" } });
     assert.equal(((await opHealth.json()) as { model?: string }).model, "ash-prime-Q4_K_M");
@@ -132,9 +138,14 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
       body: JSON.stringify({ email: "ganiyu@example.com", code: realCode })
     });
     assert.equal(verify.status, 200);
-    const verified = (await verify.json()) as { token: string; account: { id: string; email: string } };
+    const verified = (await verify.json()) as {
+      token: string;
+      account: { id: string; email: string };
+      passwordResetRequired?: boolean;
+    };
     assert.equal(verified.account.email, "ganiyu@example.com");
     assert.ok(verified.token.length >= 32);
+    assert.equal(verified.passwordResetRequired, true);
 
     // A code cannot be replayed once the account is verified.
     const replay = await fetch(base + "/v1/auth/verify", {
@@ -143,6 +154,32 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
       body: JSON.stringify({ email: "ganiyu@example.com", code: realCode })
     });
     assert.equal(replay.status, 400);
+
+    // Pre-registration guard: the password chosen before verification
+    // is dead, even though it was "correct" at register time. The
+    // owner sets a real password through the reset flow.
+    const deadLogin = await fetch(base + "/v1/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "ganiyu@example.com", password: "correct horse battery" })
+    });
+    assert.equal(deadLogin.status, 401);
+    await fetch(base + "/v1/auth/password-reset/request", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "ganiyu@example.com" })
+    });
+    assert.equal(resetSent.length, 1);
+    const resetConfirm = await fetch(base + "/v1/auth/password-reset/confirm", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "ganiyu@example.com",
+        code: resetSent[0]?.code ?? "",
+        password: "correct horse battery"
+      })
+    });
+    assert.equal(resetConfirm.status, 200);
 
     // Login returns a fresh token; a wrong password is 401 with the same text.
     const login = await fetch(base + "/v1/auth/login", {

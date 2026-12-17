@@ -75,10 +75,27 @@ function skillNamesArg(args: Record<string, unknown>): string[] | undefined {
 }
 
 async function sessionSkillNames(ctx: ToolContext, explicit?: string[]): Promise<string[]> {
-  if (explicit && explicit.length > 0) return explicit;
-  if (!ctx.sessionId) return [];
-  const session = await ctx.store.get<{ id: string; skills?: string[] }>("sessions", ctx.sessionId);
-  return session?.skills ?? [];
+  const session = ctx.sessionId
+    ? await ctx.store.get<{ id: string; skills?: string[] }>("sessions", ctx.sessionId)
+    : undefined;
+  const own = session?.skills ?? [];
+  if (explicit && explicit.length > 0) {
+    // An explicit list may only NARROW the session's skills. Loading
+    // arbitrary skills by name would widen a skill-scoped session to
+    // functions its scope never granted. Sessions with no skills of
+    // their own (plain chat) keep the explicit-list behaviour.
+    if (own.length > 0) {
+      const widened = explicit.filter((name) => !own.includes(name));
+      if (widened.length > 0) {
+        throw new ToolError(
+          "skills not loaded in this session: " + widened.join(", ") +
+            " (session skills: " + own.join(", ") + ")"
+        );
+      }
+    }
+    return explicit;
+  }
+  return own;
 }
 
 /**
@@ -122,13 +139,16 @@ export function registerSkillTools(registry: ToolRegistry, skills: SkillRegistry
         },
         recall: async (key: unknown) => ({ key: String(key), value: await state.recall(String(key)) })
       };
+      const code = stringArg(args, "code");
+      if (code.length > 262144) throw new ToolError("argument code too long (max 262144 chars)");
       const result = await runInSandbox({
-        code: stringArg(args, "code"),
+        code,
         functions: globals,
         cwd: ctx.workspaceDir,
         timeoutMs: Math.min(Math.max(numberArg(args, "timeout_ms", ctx.config.exec.timeoutMs), 1), 120000),
         maxBytes: ctx.config.exec.maxBytes,
-        signal: ctx.signal
+        signal: ctx.signal,
+        maskAccounts: !ctx.accountId
       });
       return {
         ok: result.ok,
@@ -171,7 +191,7 @@ export function registerSkillTools(registry: ToolRegistry, skills: SkillRegistry
       ) {
         throw new ToolError("argument arguments must be an object");
       }
-      const fn = globals[fnName];
+      const fn = Object.hasOwn(globals, fnName) ? globals[fnName] : undefined;
       if (!fn) throw new Error("no function " + fnName + " in skills " + (names.join(", ") || "(none)"));
       const payload = (args.arguments as Record<string, unknown> | undefined) ?? {};
       return await fn(payload);

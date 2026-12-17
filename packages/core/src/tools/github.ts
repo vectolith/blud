@@ -17,7 +17,7 @@ const API = "https://api.github.com";
  * transfer. Reads stay allowed so the model can still inspect state.
  */
 const GITHUB_BLOCKED_WRITE_PATH =
-  /^\/(applications|authorizations|credentials|installation|user\/installations|user\/keys|user\/gpg_keys|user\/ssh_signing_keys|user\/memberships|user\/invitations|orgs\/[^/]+\/(members|memberships|invitations|teams)|teams\/|repos\/[^/]+\/[^/]+\/(transfer|collaborators|invitations|keys|hooks))(\/|$|\?)/;
+  /^\/(applications|authorizations|credentials|installation|user\/(installations|keys|gpg_keys|ssh_signing_keys|memberships|invitations|emails|following|blocks)|orgs\/[^/]+\/(members|memberships|invitations|teams|actions\/secrets|actions\/variables|dependabot\/secrets|codespaces\/secrets)|teams\/|repos\/[^/]+\/[^/]+\/(transfer|collaborators|invitations|keys|hooks|actions\/secrets|actions\/variables|actions\/permissions|dependabot\/secrets|codespaces\/secrets|environments\/[^/]+\/secrets))(\/|$|\?)/;
 
 interface GitHubFailure {
   message?: string;
@@ -26,10 +26,33 @@ interface GitHubFailure {
 
 function repoPath(args: Record<string, unknown>): string {
   const repo = stringArg(args, "repo").trim();
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || repo.split("/").some((part) => part === "." || part === "..")) {
     throw new ToolError("repo must look like owner/name, got: " + repo);
   }
   return "/repos/" + repo;
+}
+
+function issueNumber(args: Record<string, unknown>): number {
+  const number = numberArg(args, "number", 0);
+  if (!Number.isInteger(number) || number <= 0) {
+    throw new ToolError("number must be a positive integer issue number");
+  }
+  return number;
+}
+function limitArg(args: Record<string, unknown>, fallback: number, max: number): number {
+  return Math.min(Math.max(Math.trunc(numberArg(args, "limit", fallback)), 1), max);
+}
+function optionalString(args: Record<string, unknown>, key: string, max = 65536): string | undefined {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new ToolError("argument " + key + " must be a string");
+  if (value.length > max) throw new ToolError("argument " + key + " too long (max " + max + " chars)");
+  return value;
+}
+function requiredString(args: Record<string, unknown>, key: string, max = 65536): string {
+  const value = optionalString(args, key, max);
+  if (value === undefined || !value.trim()) throw new ToolError("argument " + key + " must not be empty");
+  return value;
 }
 
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
@@ -92,7 +115,18 @@ async function ghRaw(
   if (!token) {
     throw new ToolError("GitHub is not connected for this account. Connect it in Settings -> Connections first.");
   }
-  if (!path.startsWith("/")) throw new ToolError("path must start with /");
+  if (!path.startsWith("/") || path.startsWith("//")) throw new ToolError("path must start with /");
+  // Normalize dot segments / duplicate slashes before the request so
+  // a path like /repos/../user/keys cannot smuggle a blocked
+  // endpoint past the github_api write denylist (checked against the
+  // normalized form below and in the caller).
+  let url: URL;
+  try {
+    url = new URL(path, API);
+  } catch {
+    throw new ToolError("invalid GitHub API path: " + path);
+  }
+  if (url.origin !== API) throw new ToolError("GitHub API path must stay on api.github.com");
   const headers: Record<string, string> = {
     accept: accept ?? "application/vnd.github+json",
     authorization: "Bearer " + token,
@@ -101,7 +135,7 @@ async function ghRaw(
   };
   if (body !== undefined) headers["content-type"] = "application/json";
   const timeout = AbortSignal.timeout(30000);
-  const response = await fetch(API + path, {
+  const response = await fetch(url.toString(), {
     method,
     headers,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -232,7 +266,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
     },
     async run(args, ctx) {
       const token = await tokenOf(ctx);
-      const limit = Math.min(Math.max(numberArg(args, "limit", 20), 1), 100);
+      const limit = limitArg(args, 20, 100);
       const affiliation = stringArg(args, "affiliation", "owner,collaborator");
       const raw = await ghRaw(
         token,
@@ -273,7 +307,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
     },
     async run(args, ctx) {
       const token = await tokenOf(ctx);
-      const limit = Math.min(Math.max(numberArg(args, "limit", 10), 1), 30);
+      const limit = limitArg(args, 10, 30);
       const result = (await gh(
         token,
         "GET",
@@ -311,8 +345,9 @@ export function registerGitHubTools(registry: ToolRegistry): void {
     },
     async run(args, ctx) {
       const token = await tokenOf(ctx);
-      const limit = Math.min(Math.max(numberArg(args, "limit", 20), 1), 100);
+      const limit = limitArg(args, 20, 100);
       const state = stringArg(args, "state", "open");
+      if (!["open", "closed", "all"].includes(state)) throw new ToolError("state must be open, closed or all");
       const raw = await ghRaw(
         token,
         "GET",
@@ -346,8 +381,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
     },
     async run(args, ctx) {
       const token = await tokenOf(ctx);
-      const number = numberArg(args, "number", 0);
-      if (number <= 0) throw new ToolError("number must be a positive issue number");
+      const number = issueNumber(args);
       const issue = (await gh(token, "GET", repoPath(args) + "/issues/" + number, undefined, ctx.signal)) as GitHubIssue;
       // Latest 30 comments (newest first from the API), presented
       // oldest-to-newest. The default order returns the OLDEST 30.
@@ -394,10 +428,17 @@ export function registerGitHubTools(registry: ToolRegistry): void {
     },
     async run(args, ctx) {
       const token = await tokenOf(ctx);
-      const labels = Array.isArray(args.labels) ? args.labels.filter((label): label is string => typeof label === "string") : undefined;
+      if (args.labels !== undefined && (!Array.isArray(args.labels) || args.labels.some((l) => typeof l !== "string"))) {
+        throw new ToolError("argument labels must be an array of strings");
+      }
+      const labels = args.labels as string[] | undefined;
+      if (labels && (labels.length > 20 || labels.some((l) => l.length > 100))) {
+        throw new ToolError("argument labels must be at most 20 labels of 100 chars or fewer");
+      }
+      const body = optionalString(args, "body");
       const issue = (await gh(token, "POST", repoPath(args) + "/issues", {
-        title: stringArg(args, "title"),
-        ...(typeof args.body === "string" ? { body: args.body } : {}),
+        title: requiredString(args, "title", 256),
+        ...(body !== undefined ? { body } : {}),
         ...(labels && labels.length > 0 ? { labels } : {})
       }, ctx.signal)) as GitHubIssue;
       return { number: issue.number, title: issue.title, url: issue.html_url };
@@ -420,11 +461,10 @@ export function registerGitHubTools(registry: ToolRegistry): void {
     },
     async run(args, ctx) {
       const token = await tokenOf(ctx);
-      const number = numberArg(args, "number", 0);
-      if (number <= 0) throw new ToolError("number must be a positive issue number");
+      const number = issueNumber(args);
       const comment = (await gh(token, "POST", repoPath(args) + "/issues/" + number + "/comments", {
-        body: stringArg(args, "body")
-      })) as { id?: number; html_url?: string };
+        body: requiredString(args, "body")
+      }, ctx.signal)) as { id?: number; html_url?: string };
       return { id: comment.id, url: comment.html_url };
     }
   });
@@ -445,8 +485,9 @@ export function registerGitHubTools(registry: ToolRegistry): void {
     },
     async run(args, ctx) {
       const token = await tokenOf(ctx);
-      const limit = Math.min(Math.max(numberArg(args, "limit", 20), 1), 100);
+      const limit = limitArg(args, 20, 100);
       const state = stringArg(args, "state", "open");
+      if (!["open", "closed", "all"].includes(state)) throw new ToolError("state must be open, closed or all");
       const raw = await ghRaw(
         token,
         "GET",
@@ -490,11 +531,12 @@ export function registerGitHubTools(registry: ToolRegistry): void {
     },
     async run(args, ctx) {
       const token = await tokenOf(ctx);
+      const body = optionalString(args, "body");
       const pull = (await gh(token, "POST", repoPath(args) + "/pulls", {
-        title: stringArg(args, "title"),
-        head: stringArg(args, "head"),
-        base: stringArg(args, "base"),
-        ...(typeof args.body === "string" ? { body: args.body } : {})
+        title: requiredString(args, "title", 256),
+        head: requiredString(args, "head", 255),
+        base: requiredString(args, "base", 255),
+        ...(body !== undefined ? { body } : {})
       }, ctx.signal)) as { number: number; html_url: string };
       return { number: pull.number, url: pull.html_url };
     }
@@ -521,6 +563,12 @@ export function registerGitHubTools(registry: ToolRegistry): void {
       const token = await tokenOf(ctx);
       const filePath = stringArg(args, "path").replace(/^\/+/, "");
       if (filePath.length === 0) throw new ToolError("path is required");
+      if (filePath.split("/").some((seg) => seg === "" || seg === "." || seg === "..") || filePath.includes("\\")) {
+        throw new ToolError("path must be a clean repo-relative path without . or .. segments");
+      }
+      if (stringArg(args, "content").length > 1_000_000) {
+        throw new ToolError("argument content too long (max 1000000 chars)");
+      }
       const body: Record<string, unknown> = {
         message: stringArg(args, "message"),
         content: Buffer.from(stringArg(args, "content"), "utf8").toString("base64")
@@ -563,10 +611,19 @@ export function registerGitHubTools(registry: ToolRegistry): void {
       }
       if (!["GET", "POST", "PUT", "PATCH"].includes(method)) throw new ToolError("method must be GET, POST, PUT or PATCH");
       const path = stringArg(args, "path");
-      if (method !== "GET" && GITHUB_BLOCKED_WRITE_PATH.test(path)) {
+      let normalizedPath = path;
+      try {
+        normalizedPath = decodeURIComponent(new URL(path, API).pathname);
+      } catch {
+        throw new ToolError("invalid GitHub API path: " + path);
+      }
+      if (method !== "GET" && GITHUB_BLOCKED_WRITE_PATH.test(normalizedPath)) {
         throw new ToolError("github_api refuses writes to credential/membership endpoints: " + path);
       }
-      const body = args.body && typeof args.body === "object" ? args.body : undefined;
+      if (args.body !== undefined && (!args.body || typeof args.body !== "object" || Array.isArray(args.body))) {
+        throw new ToolError("argument body must be an object");
+      }
+      const body = args.body as Record<string, unknown> | undefined;
       const result = await ghRaw(token, method, path, body, undefined, ctx.signal);
       let parsed: unknown = result.text;
       try {

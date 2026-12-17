@@ -21,6 +21,8 @@ export interface CsvTable {
   delimiter: string;
   /** Rows dropped because the input exceeded MAX_CSV_ROWS. */
   truncatedRows: number;
+  /** Columns dropped because the input exceeded MAX_CSV_COLUMNS. */
+  truncatedColumns?: number;
 }
 
 /** Count delimiter candidates outside quotes on the first line. */
@@ -62,7 +64,9 @@ export function parseCsv(
     );
   }
   const delimiter = options.delimiter ?? detectDelimiter(source);
-  if (delimiter.length !== 1) throw new ToolError("delimiter must be a single character");
+  if (delimiter.length !== 1 || delimiter === '"' || delimiter === "\n" || delimiter === "\r") {
+    throw new ToolError("delimiter must be a single character other than quote/newline");
+  }
 
   const records: string[][] = [];
   let field = "";
@@ -113,10 +117,8 @@ export function parseCsv(
   if (records.length === 0) throw new ToolError("csv input has no rows");
 
   const hasHeader = options.hasHeader ?? true;
-  const width = Math.min(
-    Math.max(...records.slice(0, 100).map((row) => row.length)),
-    MAX_CSV_COLUMNS
-  );
+  const widest = records.reduce((max, row) => Math.max(max, row.length), 0);
+  const width = Math.min(widest, MAX_CSV_COLUMNS);
   let headers: string[];
   let dataRows: string[][];
   if (hasHeader) {
@@ -137,7 +139,10 @@ export function parseCsv(
   const rows = dataRows
     .slice(0, MAX_CSV_ROWS)
     .map((row) => Array.from({ length: width }, (_, i) => row[i] ?? ""));
-  return { headers, rows, delimiter, truncatedRows };
+  return {
+    headers, rows, delimiter, truncatedRows,
+    ...(widest > MAX_CSV_COLUMNS ? { truncatedColumns: widest - MAX_CSV_COLUMNS } : {})
+  };
 }
 
 export type ColumnType = "number" | "boolean" | "date" | "string" | "empty";
@@ -189,6 +194,7 @@ export interface DataAnalysis {
   columns: ColumnSummary[];
   delimiter: string;
   truncatedRows?: number;
+  truncatedColumns?: number;
   groupBy?: GroupSummary;
   chart?: ChartSpec;
 }
@@ -205,13 +211,14 @@ export function parseNumber(raw: string): number | undefined {
     sign = -1;
     value = value.slice(1, -1).trim();
   }
-  value = value.replace(/^[$€£¥]/, "").replace(/%$/, "").replace(/,/g, "").trim();
+  value = value.replace(/^([+-]?)[$€£¥]/, "$1").replace(/%$/, "").replace(/,/g, "").trim();
   if (!/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(value)) return undefined;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? sign * parsed : undefined;
 }
 
 function round(value: number): number {
+  if (!Number.isFinite(value)) return value > 0 ? Number.MAX_VALUE : -Number.MAX_VALUE;
   return Math.round(value * 1e6) / 1e6;
 }
 
@@ -253,7 +260,13 @@ function summarizeColumn(name: string, cells: string[]): ColumnSummary {
   const booleanCount = present.filter((cell) =>
     /^(true|false|yes|no)$/i.test(cell.trim())
   ).length;
-  const dateCount = present.filter((cell) => DATE_LIKE.test(cell.trim())).length;
+  const dateCount = present.filter((cell) => {
+    const value = cell.trim();
+    if (!DATE_LIKE.test(value)) return false;
+    const [y, mo, d] = value.slice(0, 10).split("-").map(Number);
+    const check = new Date(Date.UTC(y as number, (mo as number) - 1, d as number));
+    return check.getUTCFullYear() === y && check.getUTCMonth() === (mo as number) - 1 && check.getUTCDate() === d;
+  }).length;
 
   // A column is typed by its dominant parseable kind (>=90% of present
   // values); a few dirty cells do not demote an otherwise numeric column,
@@ -303,7 +316,8 @@ export function analyzeCsv(text: string, options: AnalyzeOptions = {}): DataAnal
     rows: table.rows.length,
     columns,
     delimiter: table.delimiter === "\t" ? "tab" : table.delimiter,
-    ...(table.truncatedRows > 0 ? { truncatedRows: table.truncatedRows } : {})
+    ...(table.truncatedRows > 0 ? { truncatedRows: table.truncatedRows } : {}),
+    ...(table.truncatedColumns ? { truncatedColumns: table.truncatedColumns } : {})
   };
 
   const columnIndex = (name: string, role: string): number => {
@@ -474,7 +488,9 @@ export function registerDataTools(registry: ToolRegistry): void {
       let text: string;
       if (hasPath) {
         // Confined to the account workspace (symlink-aware), size-capped.
-        const file = await readTextFile(ctx.workspaceDir, stringArg(args, "path"), MAX_CSV_CHARS);
+        const file = await readTextFile(ctx.workspaceDir, stringArg(args, "path"), MAX_CSV_CHARS, {
+          maskAccounts: !ctx.accountId
+        });
         if (file.truncated) {
           throw new ToolError(
             "csv file too large (" + file.bytes + " bytes, max " + MAX_CSV_CHARS + ")"
@@ -496,6 +512,17 @@ export function registerDataTools(registry: ToolRegistry): void {
       const chartType = args.chart_type;
       if (chartType !== undefined && chartType !== "bar" && chartType !== "line") {
         throw new ToolError("argument chart_type must be bar or line");
+      }
+      for (const key of ["delimiter", "group_by", "value_column"] as const) {
+        if (args[key] !== undefined && typeof args[key] !== "string") {
+          throw new ToolError("argument " + key + " must be a string");
+        }
+      }
+      if (args.has_header !== undefined && typeof args.has_header !== "boolean") {
+        throw new ToolError("argument has_header must be a boolean");
+      }
+      if (args.chart !== undefined && typeof args.chart !== "boolean") {
+        throw new ToolError("argument chart must be a boolean");
       }
       return analyzeCsv(text, {
         ...(typeof args.delimiter === "string" && args.delimiter

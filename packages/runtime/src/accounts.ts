@@ -69,6 +69,10 @@ const SESSION_DAYS = 30;
 const KEY_LEN = 64;
 const CODE_TTL_MS = 15 * 60 * 1000;
 const CODE_RESEND_COOLDOWN_MS = 60 * 1000;
+/** Failed code guesses (any source IP) before the code is burned. */
+const CODE_MAX_ATTEMPTS = 10;
+/** Sentinel password_hash for "no usable password" (never matches). */
+const NO_PASSWORD = "!none";
 
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -136,7 +140,8 @@ export class Accounts {
         "email_verified INTEGER NOT NULL DEFAULT 0, verify_code_hash TEXT, " +
         "verify_expires_at TEXT, verify_sent_at TEXT, " +
         "sharing INTEGER NOT NULL DEFAULT 0, sharing_notice_seen INTEGER NOT NULL DEFAULT 1, google_sub TEXT, " +
-        "reset_code_hash TEXT, reset_expires_at TEXT, reset_sent_at TEXT);" +
+        "reset_code_hash TEXT, reset_expires_at TEXT, reset_sent_at TEXT, " +
+        "verify_attempts INTEGER NOT NULL DEFAULT 0, reset_attempts INTEGER NOT NULL DEFAULT 0);" +
         "CREATE TABLE IF NOT EXISTS sessions (" +
         "token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL, " +
         "created_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT)"
@@ -159,6 +164,8 @@ export class Accounts {
     if (!columns.has("reset_expires_at")) added.push("reset_expires_at TEXT");
     if (!columns.has("reset_sent_at")) added.push("reset_sent_at TEXT");
     if (!columns.has("google_sub")) added.push("google_sub TEXT");
+    if (!columns.has("verify_attempts")) added.push("verify_attempts INTEGER NOT NULL DEFAULT 0");
+    if (!columns.has("reset_attempts")) added.push("reset_attempts INTEGER NOT NULL DEFAULT 0");
     for (const definition of added) {
         this.db.exec("ALTER TABLE accounts ADD COLUMN " + definition);
       }
@@ -243,7 +250,7 @@ export class Accounts {
     const now = new Date();
     this.db
       .prepare(
-        "UPDATE accounts SET verify_code_hash = ?, verify_expires_at = ?, verify_sent_at = ? WHERE id = ?"
+        "UPDATE accounts SET verify_code_hash = ?, verify_expires_at = ?, verify_sent_at = ?, verify_attempts = 0 WHERE id = ?"
       )
       .run(
         codeHash(randomBytes(16).toString("hex"), email, code),
@@ -254,27 +261,75 @@ export class Accounts {
     return { ok: true, code };
   }
 
-  /** Confirm the emailed code; on success the account is verified and gets a session. */
+  /**
+   * Confirm the emailed code; on success the account is verified and
+   * gets a session.
+   *
+   * Pre-registration guard (same shape as the Google path): the
+   * password on an unverified account was chosen by whoever typed the
+   * email first, who may not own the mailbox. Verification proves
+   * mailbox ownership, not that the registrant was the owner, so the
+   * pre-verification password is invalidated here and the owner sets
+   * a real one through the password-reset flow (which re-proves
+   * mailbox ownership). The session issued here keeps them signed in
+   * meanwhile; the HTTP layer flags passwordResetRequired.
+   */
   verifyCode(email: string, code: string): VerifyResult {
     const row = this.db
       .prepare(
-        "SELECT id, email, password_hash, email_verified, verify_code_hash, verify_expires_at FROM accounts WHERE email = ?"
+        "SELECT id, email, password_hash, email_verified, verify_code_hash, verify_expires_at, verify_attempts FROM accounts WHERE email = ?"
       )
-      .get(email) as unknown as VerifyRow | undefined;
+      .get(email) as unknown as (VerifyRow & { verify_attempts: number }) | undefined;
     if (!row) return { ok: false, reason: "unknown" };
     if (row.email_verified || !row.verify_code_hash || !row.verify_expires_at) {
       return { ok: false, reason: "invalid" };
     }
     if (Date.parse(row.verify_expires_at) <= Date.now()) return { ok: false, reason: "invalid" };
     if (!codeMatches(row.verify_code_hash, row.email, code)) {
+      this.burnCodeAfterFailedAttempt(row.id, "verify", row.verify_attempts);
       return { ok: false, reason: "invalid" };
     }
     this.db
       .prepare(
-        "UPDATE accounts SET email_verified = 1, verify_code_hash = NULL, verify_expires_at = NULL, verify_sent_at = NULL WHERE id = ?"
+        "UPDATE accounts SET email_verified = 1, password_hash = ?, verify_code_hash = NULL, " +
+          "verify_expires_at = NULL, verify_sent_at = NULL, verify_attempts = 0 WHERE id = ?"
       )
-      .run(row.id);
+      .run(NO_PASSWORD, row.id);
+    // No session should exist pre-verification; revoke defensively so
+    // verification is also a clean session boundary.
+    this.revokeAllSessions(row.id);
     return { ok: true, session: this.createSession({ id: row.id, email: row.email }) };
+  }
+
+  /**
+   * Count a failed code guess against the account (not the source
+   * IP, which an attacker can rotate) and burn the code once the
+   * cap is hit, so a 6-digit code cannot be brute-forced across IPs
+   * inside its 15-minute window.
+   */
+  private burnCodeAfterFailedAttempt(
+    accountId: string,
+    kind: "verify" | "reset",
+    attemptsSoFar: number
+  ): void {
+    const attempts = (attemptsSoFar ?? 0) + 1;
+    if (attempts >= CODE_MAX_ATTEMPTS) {
+      this.db
+        .prepare(
+          kind === "verify"
+            ? "UPDATE accounts SET verify_code_hash = NULL, verify_expires_at = NULL, verify_attempts = ? WHERE id = ?"
+            : "UPDATE accounts SET reset_code_hash = NULL, reset_expires_at = NULL, reset_attempts = ? WHERE id = ?"
+        )
+        .run(attempts, accountId);
+    } else {
+      this.db
+        .prepare(
+          kind === "verify"
+            ? "UPDATE accounts SET verify_attempts = ? WHERE id = ?"
+            : "UPDATE accounts SET reset_attempts = ? WHERE id = ?"
+        )
+        .run(attempts, accountId);
+    }
   }
 
   /**
@@ -295,9 +350,22 @@ export class Accounts {
     const boundSub = sub && sub.length > 0 ? sub : null;
     if (boundSub) {
       const bySub = this.db
-        .prepare("SELECT id, email FROM accounts WHERE google_sub = ?")
-        .get(boundSub) as unknown as Account | undefined;
-      if (bySub) return this.createSession({ id: bySub.id, email: bySub.email });
+        .prepare("SELECT id, email, email_verified FROM accounts WHERE google_sub = ?")
+        .get(boundSub) as unknown as (Account & { email_verified: number }) | undefined;
+      if (bySub) {
+        if (!bySub.email_verified) {
+          // Same pre-registration guard as the email-match path: a
+          // bound-but-unverified row must not bless its password.
+          this.db
+            .prepare(
+              "UPDATE accounts SET email_verified = 1, password_hash = ?, " +
+                "verify_code_hash = NULL, verify_expires_at = NULL, verify_sent_at = NULL WHERE id = ?"
+            )
+            .run(NO_PASSWORD, bySub.id);
+          this.revokeAllSessions(bySub.id);
+        }
+        return this.createSession({ id: bySub.id, email: bySub.email });
+      }
     }
     const row = this.db
       .prepare("SELECT id, email, email_verified, google_sub FROM accounts WHERE email = ?")
@@ -309,11 +377,12 @@ export class Accounts {
       if (!row.email_verified) {
         this.db
           .prepare(
-            "UPDATE accounts SET email_verified = 1, password_hash = '!google', " +
+            "UPDATE accounts SET email_verified = 1, password_hash = '" + NO_PASSWORD + "', " +
               "verify_code_hash = NULL, verify_expires_at = NULL, verify_sent_at = NULL, " +
               "google_sub = COALESCE(google_sub, ?) WHERE id = ?"
           )
           .run(boundSub, row.id);
+        this.revokeAllSessions(row.id);
       } else {
         this.db
           .prepare("UPDATE accounts SET google_sub = COALESCE(google_sub, ?) WHERE id = ?")
@@ -326,7 +395,7 @@ export class Accounts {
       .prepare(
         "INSERT INTO accounts (id, email, password_hash, created_at, email_verified, google_sub, sharing, sharing_notice_seen) VALUES (?, ?, ?, ?, 1, ?, 0, 1)"
       )
-      .run(id, normalised, "!google", new Date().toISOString(), boundSub);
+      .run(id, normalised, NO_PASSWORD, new Date().toISOString(), boundSub);
     return this.createSession({ id, email: normalised });
   }
 
@@ -422,6 +491,22 @@ export class Accounts {
   }
 
   /**
+   * Re-authentication by Google identity: email must match AND, when
+   * the account is bound to a Google sub, the sub must match too —
+   * a reissued mailbox under a different Google identity is not the
+   * account owner.
+   */
+  checkGoogleIdentity(accountId: string, email: string, sub: string): boolean {
+    const row = this.db
+      .prepare("SELECT email, google_sub FROM accounts WHERE id = ?")
+      .get(accountId) as { email: string; google_sub: string | null } | undefined;
+    if (!row) return false;
+    if (row.email.trim().toLowerCase() !== email.trim().toLowerCase()) return false;
+    if (row.google_sub) return sub.length > 0 && row.google_sub === sub;
+    return true;
+  }
+
+  /**
    * Start a password reset. Returns the code to mail, or null when no mail
    * should be sent (unknown email or cooldown) — the HTTP layer answers
    * identically either way so the endpoint cannot enumerate accounts.
@@ -440,7 +525,7 @@ export class Accounts {
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
     const now = new Date();
     this.db
-      .prepare("UPDATE accounts SET reset_code_hash = ?, reset_expires_at = ?, reset_sent_at = ? WHERE id = ?")
+      .prepare("UPDATE accounts SET reset_code_hash = ?, reset_expires_at = ?, reset_sent_at = ?, reset_attempts = 0 WHERE id = ?")
       .run(
         codeHash(randomBytes(16).toString("hex"), email, code),
         new Date(now.getTime() + CODE_TTL_MS).toISOString(),
@@ -457,17 +542,20 @@ export class Accounts {
    */
   resetPassword(email: string, code: string, newPassword: string): boolean {
     const row = this.db
-      .prepare("SELECT id, email, reset_code_hash, reset_expires_at FROM accounts WHERE email = ?")
+      .prepare("SELECT id, email, reset_code_hash, reset_expires_at, reset_attempts FROM accounts WHERE email = ?")
       .get(email) as
-      | { id: string; email: string; reset_code_hash: string | null; reset_expires_at: string | null }
+      | { id: string; email: string; reset_code_hash: string | null; reset_expires_at: string | null; reset_attempts: number }
       | undefined;
     if (!row || !row.reset_code_hash || !row.reset_expires_at) return false;
     if (Date.parse(row.reset_expires_at) <= Date.now()) return false;
-    if (!codeMatches(row.reset_code_hash, row.email, code)) return false;
+    if (!codeMatches(row.reset_code_hash, row.email, code)) {
+      this.burnCodeAfterFailedAttempt(row.id, "reset", row.reset_attempts);
+      return false;
+    }
     this.db
       .prepare(
         "UPDATE accounts SET password_hash = ?, email_verified = 1, reset_code_hash = NULL, " +
-          "reset_expires_at = NULL, reset_sent_at = NULL, verify_code_hash = NULL, " +
+          "reset_expires_at = NULL, reset_sent_at = NULL, reset_attempts = 0, verify_code_hash = NULL, " +
           "verify_expires_at = NULL, verify_sent_at = NULL WHERE id = ?"
       )
       .run(hashPassword(newPassword), row.id);

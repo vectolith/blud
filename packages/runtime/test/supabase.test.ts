@@ -40,6 +40,13 @@ test("a token from a non-Google provider is rejected", async () => {
   assert.equal(await verifySupabaseToken(token, URL_BASE, SECRET), null);
 });
 
+test("an explicitly unverified email or empty sub is rejected", async () => {
+  const unverified = sign(googlePayload({ user_metadata: { email_verified: false } }));
+  assert.equal(await verifySupabaseToken(unverified, URL_BASE, SECRET), null);
+  const emptySub = sign(googlePayload({ sub: "" }));
+  assert.equal(await verifySupabaseToken(emptySub, URL_BASE, SECRET), null);
+});
+
 test("an expired token is rejected", async () => {
   const token = sign(googlePayload({ exp: Math.floor(Date.now() / 1000) - 60 }));
   assert.equal(await verifySupabaseToken(token, URL_BASE, SECRET), null);

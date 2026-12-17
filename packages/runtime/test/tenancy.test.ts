@@ -319,7 +319,15 @@ test("webhooks need no principal but must pass adapter verification", async () =
 
     // Sendblue is listed (disabled until the operator enables it), so a
     // configured adapter is reachable instead of permanently 403.
-    const channels = (await (await fetch(h.base + "/v1/channels")).json()) as {
+    // Anonymous channel list is names only (no enabled state leak).
+    const anonChannels = (await (await fetch(h.base + "/v1/channels")).json()) as {
+      channels: { id: string; enabled?: boolean }[];
+    };
+    assert.ok(anonChannels.channels.some((channel) => channel.id === "slack"));
+    assert.equal(anonChannels.channels.find((channel) => channel.id === "sendblue")?.enabled, undefined);
+    const channels = (await (
+      await fetch(h.base + "/v1/channels", { headers: { authorization: "Bearer " + "operator" + "-key" } })
+    ).json()) as {
       channels: { id: string; enabled: boolean }[];
     };
     assert.equal(channels.channels.find((channel) => channel.id === "sendblue")?.enabled, false);

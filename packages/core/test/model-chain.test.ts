@@ -160,15 +160,26 @@ test("streaming failover only before first delta", async () => {
   assert.equal(d.calls, 0);
 });
 
-test("non-failover errors surface immediately", async () => {
-  const a = fake("a", [new ModelHttpError(400, "bad request", null)]);
-  const b = fake("b", []);
+test("model-specific 400s fail over; aborts surface immediately", async () => {
+  // 400s are often model-specific (tool_use_failed, unsupported
+  // schema/image parts, smaller context): the next entry may succeed.
+  const a = fake("a", [new ModelHttpError(400, "tool_use_failed", null)]);
+  const b = fake("b", [{ content: "from b", toolCalls: [] }]);
   const { chain } = harness([
     { label: "a", provider: a },
     { label: "b", provider: b }
   ]);
-  await assert.rejects(chain.complete(request()), /400/);
-  assert.equal(b.calls, 0);
+  assert.equal((await chain.complete(request())).content, "from b");
+  assert.equal(b.calls, 1);
+
+  const c = fake("c", [new Error("aborted")]);
+  const d = fake("d", []);
+  const { chain: chain2 } = harness([
+    { label: "c", provider: c },
+    { label: "d", provider: d }
+  ]);
+  await assert.rejects(chain2.complete(request()), /aborted/);
+  assert.equal(d.calls, 0);
 });
 
 test("parseModelChain: entries, shared key, optional provider skipped", () => {

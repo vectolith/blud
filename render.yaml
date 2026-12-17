@@ -33,8 +33,9 @@ services:
       # only when GEMINI_API_KEY is set (below). Format:
       # baseUrl|model|apiKeyEnv|tokensPerMinute, comma-separated.
       # NOTE: existing services must set BLUD_MODEL_CHAIN (and the
-      # budget values below) in the Render dashboard manually —
-      # blueprint changes do not sync env into a live service.
+      # budget values below, BLUD_EXEC_NETWORK, BLUD_TZ) in the
+      # Render dashboard manually — blueprint changes do not sync
+      # env into a live service.
       - key: BLUD_MODEL_PROVIDER
         value: openai
       - key: BLUD_MODEL_BASE_URL
@@ -60,6 +61,18 @@ services:
       # host sleeps; first pass shortly after wake.
       - key: BLUD_HEARTBEAT_MINUTES
         value: "360"
+      # Coding environment: jailed exec/terminal network ON, so
+      # npm install / git fetch / pip work in Code mode. This is the
+      # live deployment's deliberate choice; set "0" (or delete) to
+      # keep exec fully offline — http_fetch/web tools still work.
+      # run_code never gets network regardless.
+      - key: BLUD_EXEC_NETWORK
+        value: "1"
+      # IANA timezone cron schedules are evaluated in. Unset = UTC on
+      # Render, so "every day at 9" would fire at 09:00 UTC. Set your
+      # timezone (e.g. America/New_York) at blueprint creation.
+      - key: BLUD_TZ
+        sync: false
       # Ephemeral on the free plan: wiped on redeploy/restart. Paths
       # are the image's writable dirs, stated explicitly so nobody
       # mistakes them for a persistent disk.
@@ -82,8 +95,15 @@ services:
       # see docs/FREE-DEPLOY.md before enabling.
       - key: GEMINI_API_KEY
         sync: false
-      # Optional: outgoing mail for sign-up verification codes.
-      # Without SMTP, email sign-up codes cannot be delivered.
+      # Optional: outgoing mail for sign-up verification codes,
+      # password resets and scheduled-work results. Without SMTP,
+      # email sign-up cannot complete (Google sign-in still works).
+      # Brevo free tier: host smtp-relay.brevo.com, port 587
+      # (STARTTLS; 465 = implicit TLS), user = Brevo SMTP login,
+      # pass = Brevo SMTP key, from = a verified sender. The client
+      # always uses AUTH LOGIN + TLS; plain/unauthenticated relays
+      # are not supported. All of host/user/pass/from or none —
+      # partial config logs a boot warning.
       - key: BLUD_SMTP_HOST
         sync: false
       - key: BLUD_SMTP_PORT
@@ -97,14 +117,22 @@ services:
       # Optional: GitHub device-flow connection (OAuth app client id).
       - key: GITHUB_CLIENT_ID
         sync: false
-      # Optional: Google sign-in via Supabase.
+      # Optional: Google sign-in via Supabase. BLUD_SUPABASE_URL may
+      # be left blank to use the built-in blud Supabase project;
+      # set it only for your own project (whose redirect allowlist
+      # must include this service's origin and blud://auth-callback
+      # for the phone app). JWT_SECRET is only for legacy HS256
+      # projects; current ES256 projects verify via JWKS and need
+      # no secret. See docs/FREE-DEPLOY.md "Google sign-in".
       - key: BLUD_SUPABASE_URL
         sync: false
       - key: BLUD_SUPABASE_JWT_SECRET
         sync: false
       # Optional but strongly recommended: encrypted snapshot backup
-      # of the SQLite databases to a PRIVATE GitHub repo, restored on
-      # boot — this is what makes state survive the ephemeral disk.
+      # (v2: SQLite databases + workspace files, capped at 20 MB
+      # total / 5 MB per file, node_modules/.git skipped) to a
+      # PRIVATE GitHub repo, restored on boot — this is what makes
+      # state and code survive the ephemeral disk.
       # Setup: docs/FREE-DEPLOY.md "Persistence". All three or none.
       - key: BLUD_BACKUP_GITHUB_REPO
         sync: false

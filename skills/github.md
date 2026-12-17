@@ -13,3 +13,4 @@ they are only offered when a connection exists.
   only for endpoints the typed tools do not cover.
 - Read before writing: fetch the issue/PR/file you are about to change.
 - Never claim a write landed without reading the tool result.
+- github_api refuses DELETE and credential/membership/secret endpoints; deletions and credential changes are for the user on GitHub.

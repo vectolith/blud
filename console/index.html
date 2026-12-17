@@ -3,7 +3,9 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>blud</title>
 <meta name="theme-color" content="#050F18">
+<meta name="referrer" content="no-referrer">
 <meta name="description" content="blud — your personal AI assistant. Chat, search the web, set reminders, connect GitHub and more.">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="blud">
@@ -222,7 +224,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .box input[type="password"] { width: 100%; box-sizing: border-box; margin: 4px 0; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--r-md, 10px); background: var(--inset); color: inherit; font: inherit; }
 
 /* ===== redesign layer (2026-12) ===== */
-:root{--accent2:#7C5CFF;--grad:linear-gradient(135deg,var(--accent),var(--accent2));--ok:#34c759;--warn:#ff9f0a;--code-bg:#0A1622;--ease:cubic-bezier(.32,.72,0,1)}
+:root{--accent2:#6D4BD8;--grad:linear-gradient(135deg,#0B6FD0,var(--accent2));--ok:#34c759;--warn:#ff9f0a;--code-bg:#0A1622;--ease:cubic-bezier(.32,.72,0,1)}
 :root[data-theme="light"]{--code-bg:#0E2233}
 body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),transparent 60%),radial-gradient(700px 420px at -10% 110%,rgba(124,92,255,.12),transparent 60%),var(--surface)}
 #main{height:100vh;height:100dvh}
@@ -712,6 +714,29 @@ body.codeMode #scrim{display:none!important}
  #brand .brandName{display:none}
  #artifactsBtn{display:none}
 }
+
+/* ===== audit fixes: a11y, tap targets, mobile overflow ===== */
+.textBtn{min-height:40px;display:inline-flex;align-items:center;padding:4px 6px}
+.miniBtn{min-height:40px;padding:2px 8px}
+.modeChip{min-height:36px}
+.followUp{min-height:40px}
+.ctxItem{min-height:44px}
+.slashItem{min-height:44px}
+.msgActions .iconbtn{width:40px;height:40px}
+@media(hover:hover){.msgActions:focus-within{opacity:1}}
+.attachChip{padding-right:38px}
+.attachChip .aRemove{width:32px;height:32px;top:4px;right:4px}
+.treeRow{min-height:38px}
+.edTab .tabX{width:32px;height:32px}
+#ctxMenu{max-height:min(70dvh,520px);overflow-y:auto}
+.drawerSearch:focus-within,.searchInputRow:focus-within{box-shadow:0 0 0 3px rgba(37,153,248,.25);border-color:var(--accent)}
+.searchInputRow:focus-within{border-radius:12px}
+#edWrap:focus-within{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--accent) 55%,transparent)}
+#codeBottom.collapsed{height:auto;min-height:0}
+#codeBottom.collapsed #termPane,#codeBottom.collapsed #previewPane{display:none}
+.edTabMain{border:0;background:none;color:inherit;font:inherit;display:inline-flex;align-items:center;gap:7px;padding:0;min-height:40px}
+@media(max-width:899px){.codeInput,.codeInput.mono{font-size:16px}}
+@media(max-width:380px){#brand{display:none}.modeToggle button{padding:0 9px}}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -781,7 +806,7 @@ body.codeMode #scrim{display:none!important}
   <p id="authLede">Your personal AI assistant — sign in to continue.</p>
   <form id="sf">
     <label class="fieldLabel" for="email">Email</label>
-    <input id="email" type="email" placeholder="email" autocomplete="email" autocapitalize="none" required>
+    <input id="email" type="email" placeholder="email" autocomplete="email" autocapitalize="none" spellcheck="false" required>
     <label class="fieldLabel" for="pw">Password</label>
     <div class="pwWrap"><input id="pw" type="password" placeholder="password (8+ characters)" autocomplete="current-password" required><button type="button" class="pwToggle" data-pw="pw" aria-label="Show password" title="Show password"><svg class="ic"><use href="#i-eye"/></svg></button></div>
     <div class="authRow"><span></span><button id="forgot" type="button" class="textBtn">Forgot password?</button></div>
@@ -798,7 +823,7 @@ body.codeMode #scrim{display:none!important}
   <p>Enter the 6-digit code for <span id="vemail"></span> if one was sent.</p>
   <form id="vf">
     <label class="fieldLabel" for="code">Verification code</label>
-    <input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" autocapitalize="none" required>
+    <input id="code" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" autocapitalize="none" required>
     <button id="vgo" type="submit" class="btnPrimary" aria-label="Verify"><span>Verify</span></button>
     <div class="authRow between"><button id="back" type="button" class="textBtn">Use a different email</button><button id="resend" type="button" class="textBtn">Send a new code</button></div>
   </form>
@@ -810,10 +835,10 @@ body.codeMode #scrim{display:none!important}
   <p id="resetNote">Enter your email and we will send a reset code if it has an account.</p>
   <form id="rf">
     <label class="fieldLabel" for="remail">Email</label>
-    <input id="remail" type="email" placeholder="email" autocomplete="email" autocapitalize="none" required>
+    <input id="remail" type="email" placeholder="email" autocomplete="email" autocapitalize="none" spellcheck="false" required>
     <div id="resetSecond" hidden>
       <label class="fieldLabel" for="rcode">Reset code</label>
-      <input id="rcode" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" autocapitalize="none">
+      <input id="rcode" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" autocapitalize="none">
       <label class="fieldLabel" for="rpw">New password</label>
       <div class="pwWrap"><input id="rpw" type="password" placeholder="new password (8+ characters)" autocomplete="new-password"><button type="button" class="pwToggle" data-pw="rpw" aria-label="Show password" title="Show password"><svg class="ic"><use href="#i-eye"/></svg></button></div>
     </div>
@@ -827,7 +852,7 @@ body.codeMode #scrim{display:none!important}
   <header id="topbar">
     <button id="menuBtn" class="iconbtn" type="button" aria-label="Conversations" title="Conversations"><svg class="ic"><use href="#i-menu"/></svg></button>
     <button id="settingsBack" class="iconbtn" type="button" hidden aria-label="Back" title="Back"><svg class="ic"><use href="#i-back"/></svg></button>
-    <div id="brand"><img src="/mascot-blob.png" alt=""><span class="brandName">blud</span><span id="statusDot" class="statusDot" title="Checking connection" aria-label="Connection status"></span></div>
+    <div id="brand"><img src="/mascot-blob.png" alt=""><span class="brandName">blud</span><span id="statusDot" class="statusDot" role="img" title="Checking connection" aria-label="Connection status: checking"></span></div>
     <div class="modeToggle" role="group" aria-label="Mode"><button type="button" data-mode-btn="chat" aria-pressed="true">Chat</button><button type="button" data-mode-btn="code" aria-pressed="false"><svg class="ic"><use href="#i-code"/></svg>Code</button></div>
     <button id="searchBtn" class="iconbtn" type="button" aria-label="Search chats" title="Search chats (⌘K)"><svg class="ic"><use href="#i-search"/></svg></button>
     <button id="artifactsBtn" class="iconbtn" type="button" aria-label="Artifacts" title="Artifacts"><svg class="ic"><use href="#i-layers"/></svg></button>
@@ -883,7 +908,7 @@ body.codeMode #scrim{display:none!important}
               <div class="topics" id="topics"></div>
             </div>
           </div>
-      <div id="log" role="log" aria-label="Conversation"></div>
+      <div id="log" role="log" aria-live="off" aria-label="Conversation"></div>
       <div id="streamStatus" class="srOnly" aria-live="polite"></div>
       <button id="scrollBottom" class="iconbtn outlineBtn" type="button" hidden aria-label="Scroll to latest" title="Scroll to latest"><svg class="ic"><use href="#i-chevD"/></svg></button>
       <div id="composerWrap">
@@ -957,6 +982,7 @@ body.codeMode #scrim{display:none!important}
               <form id="gitCommitForm" class="codeForm">
                 <label class="fieldLabel" for="gitMessage">Commit message</label>
                 <input id="gitMessage" class="codeInput" type="text" placeholder="Describe the change" autocomplete="off">
+                <p class="codeHint" style="padding:0 2px">Commit stages and commits all workspace changes.</p>
                 <div class="codeBtnRow">
                   <button id="gitCommit" type="submit" class="codeBtn primary">Commit</button>
                   <button id="gitPush" type="button" class="codeBtn">Push…</button>
@@ -966,7 +992,7 @@ body.codeMode #scrim{display:none!important}
               <div id="gitLog"></div>
               <form id="gitCloneForm" class="codeForm">
                 <label class="fieldLabel" for="gitCloneUrl">Clone a repository</label>
-                <input id="gitCloneUrl" class="codeInput mono" type="url" placeholder="https://github.com/owner/repo.git" autocomplete="off" autocapitalize="none">
+                <input id="gitCloneUrl" class="codeInput mono" type="url" inputmode="url" spellcheck="false" placeholder="https://github.com/owner/repo.git" autocomplete="off" autocapitalize="none">
                 <input id="gitCloneDir" class="codeInput mono" type="text" placeholder="Folder (optional)" autocomplete="off" autocapitalize="none" aria-label="Clone into folder (optional)">
                 <button id="gitClone" type="submit" class="codeBtn">Clone</button>
               </form>
@@ -983,7 +1009,7 @@ body.codeMode #scrim{display:none!important}
                 <label class="fieldLabel" for="envName">Name</label>
                 <input id="envName" class="codeInput mono" type="text" placeholder="API_KEY" autocomplete="off" autocapitalize="characters" spellcheck="false">
                 <label class="fieldLabel" for="envValue">Value</label>
-                <input id="envValue" class="codeInput mono" type="password" placeholder="Secret value" autocomplete="off">
+                <input id="envValue" class="codeInput mono" type="password" placeholder="Secret value" autocomplete="off" spellcheck="false">
                 <button type="submit" class="codeBtn primary">Set variable</button>
               </form>
             </div>
@@ -1039,7 +1065,7 @@ body.codeMode #scrim{display:none!important}
                 <span id="devDot" class="devDot" aria-hidden="true"></span>
                 <span id="devState">Dev server: unknown</span>
                 <input id="devCommand" class="codeInput mono" style="flex:1 1 150px" type="text" placeholder="npm run dev" aria-label="Dev server command" autocomplete="off" autocapitalize="none">
-                <input id="devPort" class="codeInput mono" style="flex:0 1 84px" type="number" min="1" max="65535" placeholder="Port" aria-label="Dev server port">
+                <input id="devPort" class="codeInput mono" style="flex:0 1 84px" type="number" inputmode="numeric" min="1" max="65535" placeholder="Port" aria-label="Dev server port">
                 <button id="devStart" class="codeBtn primary" type="button">Start</button>
                 <button id="devRestart" class="codeBtn" type="button">Restart</button>
                 <button id="devStop" class="codeBtn" type="button">Stop</button>
@@ -1050,7 +1076,7 @@ body.codeMode #scrim{display:none!important}
                 <button id="previewReload" class="codeToolBtn" type="button" aria-label="Reload preview" title="Reload preview"><svg class="ic"><use href="#i-refresh"/></svg></button>
                 <button id="previewOpen" class="codeToolBtn" type="button" aria-label="Open preview in new tab" title="Open in new tab"><svg class="ic"><use href="#i-expand"/></svg></button>
               </div>
-              <iframe id="previewFrame" title="App preview" sandbox="allow-scripts allow-forms allow-modals allow-popups"></iframe>
+              <iframe id="previewFrame" title="App preview" referrerpolicy="no-referrer" sandbox="allow-scripts allow-forms allow-modals allow-popups"></iframe>
               <div id="devLogs" class="codeScroll" aria-label="Dev server logs"></div>
             </div>
           </div>
@@ -1058,7 +1084,7 @@ body.codeMode #scrim{display:none!important}
       </div>
     </div>
 
-    <div id="view-settings" hidden role="dialog" aria-modal="false" aria-label="Settings">
+    <div id="view-settings" hidden role="dialog" aria-modal="true" aria-label="Settings">
           <div id="settingsScroll">
             <div class="settingsHead"><h2>Settings</h2><button id="settingsClose" class="iconbtn" type="button" aria-label="Close settings" title="Close settings"><svg class="ic"><use href="#i-close"/></svg></button></div>
             <p class="sectionLabel">Account</p>
@@ -1173,7 +1199,7 @@ body.codeMode #scrim{display:none!important}
 </section>
 <div id="ctxMenu" hidden role="menu" aria-label="Chat options"></div>
 
-<aside id="artifactPanel" hidden aria-label="Artifacts">
+<aside id="artifactPanel" hidden role="dialog" aria-label="Artifacts">
   <div class="artHead">
     <button id="artBack" class="iconbtn" type="button" hidden aria-label="All artifacts" title="All artifacts"><svg class="ic"><use href="#i-back"/></svg></button>
     <div style="flex:1;min-width:0">
@@ -1201,7 +1227,7 @@ body.codeMode #scrim{display:none!important}
   <div class="panelCard searchCard">
     <div class="searchInputRow">
       <svg class="ic"><use href="#i-search"/></svg>
-      <input id="globalSearch" type="search" placeholder="Search all chats…" aria-label="Search all chats" autocomplete="off">
+      <input id="globalSearch" type="search" placeholder="Search all chats…" aria-label="Search all chats" aria-controls="searchResults" autocomplete="off">
       <span class="kbd">esc</span>
     </div>
     <div class="searchResults" id="searchResults"></div>
@@ -1221,7 +1247,7 @@ body.codeMode #scrim{display:none!important}
     <img class="mascot" src="/mascot-blob.png" alt="">
     <h2 id="onboardTitle"></h2>
     <p id="onboardText"></p>
-    <div class="onboardDots" id="onboardDots"><i></i><i></i><i></i></div>
+    <div class="onboardDots" id="onboardDots" aria-hidden="true"><i></i><i></i><i></i></div>
     <div class="onboardBtns">
       <button id="onboardSkip" type="button" class="btnOutline">Skip</button>
       <button id="onboardNext" type="button" class="btnPrimary"><span>Next</span></button>
@@ -1246,7 +1272,7 @@ body.codeMode #scrim{display:none!important}
     </div>
   </div>
 </div>
-<input id="fileInput" type="file" multiple hidden aria-hidden="true" tabindex="-1">
+<input id="fileInput" type="file" multiple hidden aria-label="Attach files" tabindex="-1">
 <div id="toasts" aria-live="polite"></div>
 <div id="confirmWrap" hidden role="alertdialog" aria-modal="true" aria-labelledby="confirmText">
   <div id="confirmCard"><p id="confirmText"></p>
@@ -1274,6 +1300,23 @@ let token = localStorage.getItem(TOKEN_STORE) || "";
    another's cached transcripts; sign-out deletes them, and entering the
    app drops any other account's or pre-scoping legacy cache. */
 function cacheScope() { return (email || localStorage.getItem(EMAIL_STORE) || "").trim().toLowerCase(); }
+const ACTIVE_OWNER_STORE = "blud.activeOwner";
+function setActiveSession(id) {
+  try {
+    if (id) { localStorage.setItem(ACTIVE_STORE, id); localStorage.setItem(ACTIVE_OWNER_STORE, cacheScope()); }
+    else { localStorage.removeItem(ACTIVE_STORE); localStorage.removeItem(ACTIVE_OWNER_STORE); }
+  } catch { /* blocked store */ }
+}
+function draftKey() { const scope = cacheScope(); return scope ? "blud.draft." + scope : ""; }
+function saveDraft() { const k = draftKey(); try { if (k) localStorage.setItem(k, $("q").value); } catch {} }
+function clearDraft() { const k = draftKey(); try { if (k) localStorage.removeItem(k); localStorage.removeItem("blud.draft"); } catch {} }
+function restoreDraft() {
+  try {
+    localStorage.removeItem("blud.draft"); // legacy unscoped draft: owner unknown, drop it
+    const k = draftKey(); const draft = k ? localStorage.getItem(k) : "";
+    $("q").value = draft || ""; autoGrow();
+  } catch {}
+}
 function readCachedSession(id) {
   try {
     const raw = localStorage.getItem(SESSION_PREFIX + cacheScope() + "." + id);
@@ -1354,7 +1397,11 @@ let researchMode = false;
 let projects = [];
 let activeProjectId = null;
 let archivedView = false;
-let sendQueue = []; // offline-queued sends {text, opts, turn}
+let sendQueue = []; // offline-queued sends {text, opts, turn, sessionId}
+let chatEpoch = 0; // bumped whenever the visible conversation changes
+let sessionLoadSeq = 0;
+let sessionsLoadSeq = 0;
+let queueTimer = null;
 
 /* ---------- theme ---------- */
 const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -1372,6 +1419,7 @@ $("themeSeg").addEventListener("click", (e) => {
   if (!btn) return;
   localStorage.setItem(THEME_STORE, btn.dataset.mode);
   applyTheme();
+});
 
 /* Tool activity is hidden by default: no tool names/args/results in
    chat, just a working indicator. The settings toggle turns the
@@ -1387,7 +1435,6 @@ $("showToolsToggle").addEventListener("click", () => {
   renderTurns(busy ? streamOut : undefined);
 });
 applyShowTools();
-});
 applyTheme();
 
 /* ---------- screens ---------- */
@@ -1415,17 +1462,21 @@ function showVerify(addr, note) {
   $("code").value = "";
   setVMsg(note || "", true);
   show("verify");
+  $("code").focus();
 }
 async function resendCode() {
+  if ($("resend").disabled) return;
+  $("resend").disabled = true;
   setVMsg("", true);
   try {
     const r = await fetch("/v1/auth/resend", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: pendingEmail }) });
     const body = await r.json().catch(() => ({}));
     setVMsg(r.ok ? "new code sent - check your email" : (body.error || "could not send a new code"), r.ok);
   } catch { setVMsg("network error - try again", false); }
+  finally { setTimeout(() => { $("resend").disabled = false; }, 3000); }
 }
 $("resend").onclick = resendCode;
-$("back").onclick = () => { setMode("register"); show("signin"); };
+$("back").onclick = () => { setMode("register"); show("signin"); $("email").focus(); };
 $("vf").onsubmit = async (e) => {
   e.preventDefault();
   const code = $("code").value.trim();
@@ -1439,6 +1490,18 @@ $("vf").onsubmit = async (e) => {
     token = body.token;
     localStorage.setItem(TOKEN_STORE, token);
     $("code").value = "";
+    if (body.passwordResetRequired) {
+      // Pre-verification password was invalidated: set a real one via reset code.
+      resetStage = "request";
+      $("remail").value = pendingEmail; $("remail").disabled = false;
+      $("rcode").value = ""; $("rpw").value = "";
+      $("resetSecond").hidden = true;
+      $("resetNote").textContent = "Email verified. For your security, set your password now — we will send a 6-digit code to " + pendingEmail + ".";
+      $("rmsg").textContent = "";
+      $("rgo").setAttribute("aria-label", "Send code"); $("rgoLabel").textContent = "Send code";
+      show("reset"); $("rgo").focus();
+      return;
+    }
     enterApp(body.account && body.account.email);
   } catch { setVMsg("network error - try again", false); }
   finally { $("vgo").disabled = false; }
@@ -1465,6 +1528,8 @@ function setMode(next) {
       return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     }
     $("google").onclick = async () => {
+      if ($("google").disabled) return;
+      $("google").disabled = true;
       $("msg").textContent = "";
       try {
         const random = new Uint8Array(48);
@@ -1479,6 +1544,7 @@ function setMode(next) {
           "&code_challenge=" + encodeURIComponent(challenge) +
           "&code_challenge_method=s256";
       } catch {
+        $("google").disabled = false;
         $("msg").textContent = "Could not start Google sign-in.";
       }
     };
@@ -1505,8 +1571,9 @@ function setMode(next) {
         if (!tr.ok) throw new Error(tb.error_description || tb.msg || "Google sign-in failed");
         const accessToken = tb.access_token || "";
         if (!accessToken) throw new Error("Google sign-in failed");
-        if (sessionStorage.getItem("blud.pendingDelete") === "1") {
-          sessionStorage.removeItem("blud.pendingDelete");
+        const pendingDeleteAt = Number(sessionStorage.getItem("blud.pendingDelete") || 0);
+        sessionStorage.removeItem("blud.pendingDelete");
+        if (pendingDeleteAt && Date.now() - pendingDeleteAt < 10 * 60000) {
           const dr = await fetch("/v1/account", {
             method: "DELETE",
             headers: { "content-type": "application/json", authorization: "Bearer " + token },
@@ -1515,7 +1582,7 @@ function setMode(next) {
           const dbody = await dr.json().catch(() => ({}));
           if (!dr.ok) throw new Error(dbody.error || "Could not delete the account");
           sessionId = null;
-          localStorage.removeItem(ACTIVE_STORE);
+          setActiveSession(null);
           setView("chat");
           signedOut("Your account was deleted.");
           return;
@@ -1566,6 +1633,8 @@ function setMode(next) {
     let resetStage = "request";
     $("forgot").onclick = () => {
       resetStage = "request";
+      $("rcode").required = false; $("rpw").required = false;
+      $("rcode").value = ""; $("rpw").value = "";
       $("remail").value = $("email").value;
       $("remail").disabled = false;
       $("resetSecond").hidden = true;
@@ -1573,8 +1642,9 @@ function setMode(next) {
       $("rmsg").textContent = "";
       $("rgo").setAttribute("aria-label", "Send reset code"); $("rgoLabel").textContent = "Send reset code";
       show("reset");
+      $("remail").focus();
     };
-    $("rback").onclick = () => { setMode("login"); show("signin"); };
+    $("rback").onclick = () => { setMode("login"); show("signin"); $("email").focus(); };
     $("rf").onsubmit = async (e) => {
       e.preventDefault();
       const addr = $("remail").value.trim().toLowerCase();
@@ -1591,10 +1661,14 @@ function setMode(next) {
           resetStage = "confirm";
           $("remail").disabled = true;
           $("resetSecond").hidden = false;
+          $("rcode").required = true; $("rpw").required = true;
+          $("rcode").focus();
           $("resetNote").textContent = "If that email has an account, a 6-digit reset code is on its way to " + addr + ".";
           $("rgo").setAttribute("aria-label", "Set new password"); $("rgoLabel").textContent = "Set new password";
           return;
         }
+        if (!/^\d{6}$/.test($("rcode").value.trim())) { $("rmsg").textContent = "Enter the 6-digit code from the email."; return; }
+        if ($("rpw").value.length < 8) { $("rmsg").textContent = "Password must be at least 8 characters."; return; }
         const r = await fetch("/v1/auth/password-reset/confirm", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -1611,31 +1685,86 @@ function setMode(next) {
       finally { $("rgo").disabled = false; }
     };
 
+    function clearSensitiveInputs() {
+      for (const id of ["pw", "code", "rpw", "rcode", "curPw", "newPw", "delPw",
+                        "ghToken", "customInstructions", "persona", "envValue", "q"]) {
+        const n = $(id); if (n) n.value = "";
+      }
+      const fi = $("fileInput"); if (fi) fi.value = "";
+    }
     function signedOut(text, keepCache) {
+      // Wipe every piece of per-account UI state, not just the token:
+      // the next account on this browser must not see the previous
+      // account's chats, editor files, terminal, env names, settings,
+      // queued messages, or attachments.
+      chatEpoch += 1;
+      if (abortCtl) abortCtl.abort();
+      stopSpeaking();
+      if (!keepCache) { clearDraft(); }
+      sendQueue = [];
+      if (!keepCache) persistQueue();
+      clearTimeout(queueTimer);
       token = "";
       localStorage.removeItem(TOKEN_STORE);
       if (!keepCache) { clearCache(); localStorage.removeItem(EMAIL_STORE); }
+      sessionId = null;
+      setActiveSession(null);
+      sessions = []; projects = []; activeProjectId = null;
+      researchMode = false; archivedView = false; sessionQuery = "";
+      $("chatSearch").value = "";
+      $("archivedToggle").textContent = "Archived";
+      for (const a of attachments) if (a.thumbUrl) URL.revokeObjectURL(a.thumbUrl);
+      attachments = [];
+      currentArtifact = null;
+      accountDetails = null;
+      drawerGh = { connected: false, login: null };
+      drawerPlugins = null;
+      stopGhPoll();
+      email = keepCache ? email : "";
+      clearSensitiveInputs();
+      $("acctEmail").textContent = ""; $("sbEmail").textContent = "";
+      $("acctSessions").replaceChildren();
+      $("usageBox").replaceChildren();
+      $("shareChats").checked = false;
+      $("shareNotice").hidden = true;
+      $("ghDevice").hidden = true; $("dGhDevice").hidden = true;
+      closePanel(); closeSearch(); closeVoice(); closeArtifactPanel(); hideCtxMenu();
+      $("onboardWrap").hidden = true;
+      if (window.bludResetCode) window.bludResetCode();
+      renderAttachChips(); renderComposerBar(); renderProjects(); renderSessions();
+      renderDrawerConnections(); renderDrawerPlugins();
+      setView("chat");
+      closeDrawer();
       log.replaceChildren();
-  clearTurns();
-  sessions = [];
-  setMode("login");
-  $("msg").textContent = text || "";
-  show("signin");
-}
-$("signOutBtn").onclick = async () => {
-  await fetch("/v1/auth/logout", { method: "POST", headers: { authorization: "Bearer " + token } }).catch(() => {});
-  sessionId = null;
-  localStorage.removeItem(ACTIVE_STORE);
-  setView("chat");
-  closeDrawer();
-  signedOut("");
-};
+      clearTurns();
+      setMode("login");
+      $("msg").textContent = text || "";
+      show("signin");
+    }
+    $("signOutBtn").onclick = async () => {
+      if (window.bludHasDirty && window.bludHasDirty() &&
+          !(await confirmDialog("You have unsaved changes in Code. Sign out and discard them?", "Sign out"))) return;
+      // Stop push for this account on this device before the token goes.
+      try {
+        const sub = await Promise.race([currentPushSub(),
+          new Promise((r) => setTimeout(() => r(null), 2500))]);
+        if (sub) {
+          await apiJson("/v1/push/subscribe", jsonOpts("DELETE", { endpoint: sub.endpoint }));
+          await sub.unsubscribe().catch(() => {});
+        }
+      } catch { /* push cleanup is best-effort */ }
+      await fetch("/v1/auth/logout", { method: "POST", headers: { authorization: "Bearer " + token } }).catch(() => {});
+      signedOut("");
+    };
 
 /* ---------- api helper ---------- */
 async function api(path, opts = {}) {
   const headers = Object.assign({ authorization: "Bearer " + token }, opts.headers || {});
   const r = await fetch(path, Object.assign({}, opts, { headers }));
-  if (r.status === 401) { signedOut("Session expired - sign in again.", true); throw new Error("unauthorized"); }
+  if (r.status === 401) {
+    if (token) signedOut("Session expired - sign in again.", true);
+    throw new Error("unauthorized");
+  }
   return r;
 }
 
@@ -1654,26 +1783,45 @@ function esc(text) { const d = document.createElement("div"); d.textContent = te
 
 /* ---------- toast / confirm / clipboard / password toggles ---------- */
 function toast(text) {
+  const box = $("toasts");
+  while (box.children.length >= 3) box.firstChild.remove();
   const t = document.createElement("div"); t.className = "toast"; t.textContent = text;
-  $("toasts").appendChild(t);
+  box.appendChild(t);
   setTimeout(() => { t.style.opacity = "0"; t.style.transition = "opacity .3s"; setTimeout(() => t.remove(), 320); }, 2600);
 }
+let confirmChain = Promise.resolve();
 function confirmDialog(text, yesLabel) {
-  return new Promise((resolve) => {
+  // Serialize: a second confirm while one is open used to overwrite the
+  // handlers and leave the first promise unresolved forever.
+  const run = () => new Promise((resolve) => {
+    const returnFocus = document.activeElement;
     $("confirmText").textContent = text;
     $("confirmYes").textContent = yesLabel || "Confirm";
     $("confirmWrap").hidden = false;
     $("confirmNo").focus();
-    const done = (v) => { $("confirmWrap").hidden = true; $("confirmYes").onclick = $("confirmNo").onclick = $("confirmWrap").onclick = null; resolve(v); };
+    const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); done(false); } };
+    const done = (v) => {
+      $("confirmWrap").hidden = true;
+      $("confirmYes").onclick = $("confirmNo").onclick = $("confirmWrap").onclick = null;
+      document.removeEventListener("keydown", onKey, true);
+      if (returnFocus && returnFocus.focus && document.body.contains(returnFocus)) returnFocus.focus();
+      resolve(v);
+    };
+    document.addEventListener("keydown", onKey, true);
     $("confirmYes").onclick = () => done(true);
     $("confirmNo").onclick = () => done(false);
     $("confirmWrap").onclick = (e) => { if (e.target === $("confirmWrap")) done(false); };
   });
+  const result = confirmChain.then(run, run);
+  confirmChain = result.catch(() => {});
+  return result;
 }
 async function copyText(text, btn) {
   try { await navigator.clipboard.writeText(text); }
   catch {
-    const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta);
+    const ta = document.createElement("textarea"); ta.value = text;
+    ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta);
     ta.select(); try { document.execCommand("copy"); } catch {} ta.remove();
   }
   toast("Copied");
@@ -1700,9 +1848,11 @@ async function loadHealth() {
     if (!r.ok) return;
     health = await r.json();
     $("statusDot").className = "statusDot on"; $("statusDot").title = "Connected";
+    $("statusDot").setAttribute("aria-label", "Connection status: connected");
     $("sVersion").textContent = health.version || "-";
     $("sOrigin").textContent = location.host;
-  } catch { $("statusDot").className = "statusDot off"; $("statusDot").title = "Offline"; }
+  } catch { $("statusDot").className = "statusDot off"; $("statusDot").title = "Offline";
+    $("statusDot").setAttribute("aria-label", "Connection status: offline"); }
 }
     const TOPICS = ["Tech", "Science", "History", "Health", "Money", "Travel"];
     function loadTopics() {
@@ -1751,8 +1901,15 @@ function syncDrawerA11y() {
   else $("drawer").removeAttribute("aria-hidden");
   $("menuBtn").setAttribute("aria-expanded", String($("drawer").classList.contains("open")));
 }
-function openDrawer() { $("drawer").classList.add("open"); $("scrim").hidden = false; syncDrawerA11y(); }
-function closeDrawer() { $("drawer").classList.remove("open"); $("scrim").hidden = true; syncDrawerA11y(); }
+function openDrawer() {
+  $("drawer").classList.add("open"); $("scrim").hidden = false; syncDrawerA11y();
+  if (window.innerWidth < 900) $("drawerClose").focus();
+}
+function closeDrawer() {
+  const hadFocus = $("drawer").contains(document.activeElement);
+  $("drawer").classList.remove("open"); $("scrim").hidden = true; syncDrawerA11y();
+  if (hadFocus && window.innerWidth < 900 && !$("main").hidden) $("menuBtn").focus();
+}
 window.addEventListener("resize", syncDrawerA11y);
     $("menuBtn").onclick = () => { openDrawer(); loadSessions(); loadDrawerPlugins(); };
 $("drawerClose").onclick = closeDrawer;
@@ -1764,6 +1921,7 @@ let sessionsOffline = false;
 let sessionQuery = "";
 let sessionSearchTimer = null;
 async function loadSessions() {
+  const seq = ++sessionsLoadSeq;
   if (sessions.length === 0 && !sessionQuery && !archivedView) {
     $("drawerList").replaceChildren(...[0,1,2,3].map(() => { const d = document.createElement("div"); d.className = "skel"; return d; }));
   }
@@ -1776,6 +1934,7 @@ async function loadSessions() {
     if (!r.ok && qs) r = await api("/v1/sessions"); // older runtime: filter locally below
     if (!r.ok) return;
     const body = await r.json();
+    if (seq !== sessionsLoadSeq) return; // a newer search/filter superseded this
     let list = body.sessions || body.items || [];
     if (archivedView) list = list.filter((s) => s.archived);
     else if (!sessionQuery) list = list.filter((s) => !s.archived);
@@ -1789,6 +1948,7 @@ async function loadSessions() {
     renderSessions();
     renderProjects();
   } catch (e) {
+    if (seq !== sessionsLoadSeq) return;
     if (String(e.message) === "unauthorized") return;
     const cached = readCachedSessions();
     if (cached) sessions = cached;
@@ -1825,6 +1985,7 @@ function sessionRow(s) {
   menu.type = "button";
   menu.className = "iconbtn smenu";
   menu.setAttribute("aria-label", "Chat options");
+  menu.setAttribute("aria-haspopup", "menu");
   menu.title = "Chat options";
   menu.innerHTML = '<svg class="ic"><use href="#i-dots"/></svg>';
   menu.onclick = (e) => { e.stopPropagation(); sessionMenu(s, menu, row); };
@@ -1908,8 +2069,9 @@ function renderSessions() {
     }
     function renderDrawerPlugins() {
       const box = $("dPlugins");
-      if (!box || !drawerPlugins) return;
+      if (!box) return;
       box.replaceChildren();
+      if (!drawerPlugins) return;
       for (const g of PLUGIN_GROUPS) {
         const count = pluginCount(g);
         if (!count && !g.needsConnection) continue;
@@ -1952,12 +2114,13 @@ function autoGrow() {
   const q = $("q"); q.style.height = "auto"; q.style.height = Math.min(q.scrollHeight, 140) + "px";
   $("send").disabled = busy || (!q.value.trim() && !readyAttachments().length);
 }
-$("q").addEventListener("input", () => { autoGrow(); try { localStorage.setItem("blud.draft", $("q").value); } catch {} });
+$("q").addEventListener("input", () => { autoGrow(); saveDraft(); });
 
     let blinkTimer = null;
     function stopBlink() { if (blinkTimer) { clearTimeout(blinkTimer); blinkTimer = null; } }
     function startBlink(img) {
       stopBlink();
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       let f = 0;
       const delays = [1200, 50, 50, 50, 90, 50, 50, 50];
       const step = () => {
@@ -2094,18 +2257,19 @@ function updateScrollBtn() {
 }
 
 /* ---------- markdown (XSS-safe: DOM nodes only, never innerHTML from text) ---------- */
-function mdInline(parent, text) {
+function mdInline(parent, text, depth) {
+  depth = depth || 0;
   const re = /(`[^`\n]+`)|!\[([^\]]*)\]\((https:\/\/[^\s)"'<>]+)\)|\[([^\]]+)\]\((https?:\/\/[^\s)"'<>]+)\)|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*([^*\n]+)\*|_([^_\n]+)_/g;
   let last = 0, m;
   const plain = (t) => { if (t) parent.appendChild(document.createTextNode(t)); };
   while ((m = re.exec(text)) !== null) {
     plain(text.slice(last, m.index));
     if (m[1]) { const c = document.createElement("code"); c.textContent = m[1].slice(1, -1); parent.appendChild(c); }
-    else if (m[3]) { const img = document.createElement("img"); img.className = "mdimg"; img.src = m[3]; img.alt = m[2] || "Generated image"; img.loading = "lazy"; img.referrerPolicy = "no-referrer"; parent.appendChild(img); }
-    else if (m[5]) { const a = document.createElement("a"); a.href = m[5]; a.target = "_blank"; a.rel = "noopener noreferrer"; mdInline(a, m[4]); parent.appendChild(a); }
-    else if (m[6] || m[7]) { const b = document.createElement("strong"); mdInline(b, m[6] || m[7]); parent.appendChild(b); }
-    else if (m[8]) { const d = document.createElement("del"); mdInline(d, m[8]); parent.appendChild(d); }
-    else { const i = document.createElement("em"); mdInline(i, m[9] || m[10]); parent.appendChild(i); }
+    else if (m[3]) { const img = document.createElement("img"); img.className = "mdimg"; img.src = m[3]; img.alt = m[2] || "Generated image"; img.loading = "lazy"; img.decoding = "async"; img.referrerPolicy = "no-referrer"; parent.appendChild(img); }
+    else if (m[5] && depth < 8) { const a = document.createElement("a"); a.href = m[5]; a.target = "_blank"; a.rel = "noopener noreferrer"; mdInline(a, m[4], depth + 1); parent.appendChild(a); }
+    else if (m[6] || m[7]) { const b = document.createElement("strong"); mdInline(b, m[6] || m[7], depth + 1); parent.appendChild(b); }
+    else if (m[8]) { const d = document.createElement("del"); mdInline(d, m[8], depth + 1); parent.appendChild(d); }
+    else { const i = document.createElement("em"); mdInline(i, m[9] || m[10], depth + 1); parent.appendChild(i); }
     last = m.index + m[0].length;
   }
   plain(text.slice(last));
@@ -2261,6 +2425,7 @@ function workingEl() {
   const tick = () => {
     const secs = Math.max(0, Math.floor((Date.now() - workStartedAt) / 1000));
     elapsed.textContent = secs >= 3 ? secs + "s" : "";
+    verb.textContent = workingVerb() + "…";
   };
   tick();
   if (workTimer) clearInterval(workTimer);
@@ -2311,26 +2476,32 @@ function speakButton(text) {
 }
 
 function newChat() {
+  chatEpoch += 1;
   stopSpeaking();
   if (busy) abortCtl && abortCtl.abort();
+  streamOut = ""; liveTools = []; stickBottom = true;
+  researchMode = false;
   sessionId = null;
   activeProjectId = null;
+  for (const a of [...attachments]) removeAttachment(a);
   attachments = [];
   renderAttachChips();
   renderComposerBar();
-  localStorage.removeItem(ACTIVE_STORE);
+  setActiveSession(null);
   turns = [];
   offlineNote = "";
   renderTurns();
   renderSessions();
   renderProjects();
-  $("q").focus();
+  if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) $("q").focus();
 }
 
 async function openSession(id) {
+  chatEpoch += 1;
+  const seq = ++sessionLoadSeq;
   if (busy) abortCtl && abortCtl.abort();
   sessionId = id;
-  localStorage.setItem(ACTIVE_STORE, id);
+  setActiveSession(id);
   const meta = sessions.find((s) => s.id === id);
   activeProjectId = meta && meta.projectId ? meta.projectId : null;
   renderComposerBar();
@@ -2347,13 +2518,16 @@ async function openSession(id) {
   }
   try {
     const r = await api("/v1/sessions/" + encodeURIComponent(id));
+    if (seq !== sessionLoadSeq || sessionId !== id) return;
     if (!r.ok) { if (r.status === 404) { newChat(); } return; }
     const body = await r.json();
+    if (seq !== sessionLoadSeq || sessionId !== id) return;
     if (!body.session) return;
     turns = turnsOfSession(body.session);
     writeCachedSession(body.session);
     renderTurns();
   } catch (e) {
+    if (seq !== sessionLoadSeq || sessionId !== id) return;
     if (String(e.message) === "unauthorized") return;
     if (cached) {
       offlineNote = "Offline — showing the copy saved on this device.";
@@ -2389,7 +2563,9 @@ function cacheCurrentTranscript() {
 /* Stream one SSE chat response. Returns {out, errored, stopped,
    offline, status}. Handles the existing event shapes plus artifact
    notifications. */
-async function streamChat(url, payload, ctl) {
+async function streamChat(url, payload, ctl, epoch) {
+  if (epoch === undefined) epoch = chatEpoch;
+  const live = () => epoch === chatEpoch;
   let out = "";
   const result = { out: "", errored: "", stopped: false, offline: false, status: 0 };
   try {
@@ -2407,31 +2583,36 @@ async function streamChat(url, payload, ctl) {
     let buf = "";
     for (;;) {
       const step = await reader.read();
-      if (step.done) break;
+      if (step.done) { if (result._flush) result._flush(); break; }
       buf += dec.decode(step.value, { stream: true });
+      buf = buf.replace(/\r\n/g, "\n");
       const frames = buf.split("\n\n");
       buf = frames.pop() || "";
-      for (const frame of frames) {
+      for (const frame of frames) handleFrame(frame);
+      function handleFrame(frame) {
         for (const line of frame.split("\n")) {
-          if (!line.startsWith("data: ")) continue;
+          if (!line.startsWith("data:")) continue;
           let ev;
-          try { ev = JSON.parse(line.slice(6)); } catch { continue; }
-          if (ev.sessionId && !sessionId) { sessionId = ev.sessionId; localStorage.setItem(ACTIVE_STORE, sessionId); }
-          if (ev.type === "tool_call") { liveTools.push({ id: ev.id, name: ev.name, args: ev.arguments }); renderTurns(out); }
+          try { ev = JSON.parse(line.slice(5).trim()); } catch { continue; }
+          if (ev.sessionId && !sessionId && live()) { sessionId = ev.sessionId; setActiveSession(sessionId); }
+          if (ev.type === "tool_call") { if (live()) { liveTools.push({ id: ev.id, name: ev.name, args: ev.arguments }); renderTurns(out); } }
           else if (ev.type === "tool_result") {
-            const chip = liveTools.find((t) => t.id === ev.id) || liveTools[liveTools.length - 1];
-            if (chip) { chip.ok = ev.ok !== false; chip.result = ev.result || ""; }
-            renderTurns(out);
+            if (live()) {
+              const chip = liveTools.find((t) => t.id === ev.id) || liveTools[liveTools.length - 1];
+              if (chip) { chip.ok = ev.ok !== false; chip.result = ev.result || ""; }
+              renderTurns(out);
+            }
           }
-          else if (ev.type === "delta" && ev.text) { out = ev.text; streamOut = out; updateStream(out); }
-          else if (ev.type === "message" && ev.message && ev.message.role === "assistant" && ev.message.content) { out = ev.message.content; streamOut = out; updateStream(out); }
+          else if (ev.type === "delta" && typeof ev.text === "string" && ev.text) { out = ev.text; if (live()) { streamOut = out; updateStream(out); } }
+          else if (ev.type === "message" && ev.message && ev.message.role === "assistant" && ev.message.content) { out = ev.message.content; if (live()) { streamOut = out; updateStream(out); } }
           else if (ev.type === "artifact" && (ev.path || ev.artifact)) {
             const art = ev.artifact || ev;
-            setTimeout(() => openArtifact({ path: art.path, name: art.name, kind: art.kind }), 400);
+            if (live()) setTimeout(() => { if (live()) openArtifact({ path: art.path, name: art.name, kind: art.kind }); }, 400);
           }
           else if (ev.type === "error") { result.errored = ev.message || ev.error || "something went wrong"; }
         }
       }
+      result._flush = () => { buf += dec.decode(); if (buf.trim()) handleFrame(buf); buf = ""; };
     }
   } catch (e) {
     if (e && e.name === "AbortError") result.stopped = true;
@@ -2448,12 +2629,14 @@ async function send(text, opts) {
     role: "user", text, ts: Date.now(),
     attachments: opts.attachmentsMeta && opts.attachmentsMeta.length ? opts.attachmentsMeta : undefined
   };
-  if (!opts.existingTurn) turns.push(userTurn);
+  if (!turns.includes(userTurn)) turns.push(userTurn);
+  const epoch = chatEpoch;
   userTurn.queued = false;
   offlineNote = "";
   if (!navigator.onLine && !opts.fromQueue) {
     userTurn.queued = true;
-    sendQueue.push({ text, opts, turn: userTurn });
+    sendQueue.push({ text, opts, turn: userTurn, sessionId: opts.sessionId || sessionId });
+    persistQueue();
     renderTurns();
     syncOnline();
     toast("You're offline — message queued");
@@ -2469,12 +2652,12 @@ async function send(text, opts) {
   stickBottom = true;
   const payload = {
     text: text || (opts.attachmentIds && opts.attachmentIds.length ? "Please look at the attached file(s)." : text),
-    sessionId: sessionId || undefined,
+    sessionId: opts.sessionId || sessionId || undefined,
     attachmentIds: opts.attachmentIds && opts.attachmentIds.length ? opts.attachmentIds : undefined,
     mode: opts.mode || (researchMode ? "research" : "chat"),
     projectId: opts.projectId !== undefined ? opts.projectId : (activeProjectId || undefined)
   };
-  let res = await streamChat("/v1/chat", payload, ctl);
+  let res = await streamChat("/v1/chat", payload, ctl, epoch);
   if ((res.status === 404 || res.status === 405) && !res.out) {
     // Older runtime without /v1/chat: legacy create + messages path.
     if (payload.attachmentIds) toast("Attachments aren't available yet — sent text only");
@@ -2491,37 +2674,48 @@ async function send(text, opts) {
         else if (!cr.ok) res = { ...res, errored: "error: http " + cr.status };
         else {
           const cb = await cr.json().catch(() => ({}));
-          sessionId = (cb.session && cb.session.id) || null;
-          if (sessionId) localStorage.setItem(ACTIVE_STORE, sessionId);
+          if (epoch === chatEpoch) sessionId = (cb.session && cb.session.id) || null;
+          if (sessionId && epoch === chatEpoch) setActiveSession(sessionId);
           else res = { ...res, errored: "could not start a conversation" };
         }
       }
       if (sessionId && res.errored !== "unauthorized") {
-        res = await streamChat("/v1/sessions/" + encodeURIComponent(sessionId) + "/messages", { text }, ctl);
+        res = await streamChat("/v1/sessions/" + encodeURIComponent(sessionId) + "/messages", { text }, ctl, epoch);
       }
     } catch (e) {
       res = { ...res, stopped: e && e.name === "AbortError", offline: !(e && e.name === "AbortError") };
     }
   }
-  finishTurn(res, userTurn, opts);
+  finishTurn(res, userTurn, opts, epoch);
 }
 
-function finishTurn(res, userTurn, opts) {
+function scrubError(text) {
+  const t = String(text || "");
+  return /groq|llama|gpt-|chatgpt|claude|gemini|qwen|mistral|deepseek|\bmodel\b|provider/i.test(t)
+    ? "Something went wrong — please try again." : t;
+}
+function finishTurn(res, userTurn, opts, epoch) {
   abortCtl = null;
-  let errored = res.errored === "unauthorized" ? "" : res.errored;
+  if (epoch !== undefined && epoch !== chatEpoch) { setBusy(false); loadSessions(); return; }
+  let errored = res.errored === "unauthorized" ? "" : scrubError(res.errored);
   if (res.offline && !res.out) {
     // Never reached the server: queue for retry when back online.
     userTurn.queued = true;
-    sendQueue.push({ text: userTurn.text, opts: opts || {}, turn: userTurn });
+    sendQueue.push({ text: userTurn.text, opts: opts || {}, turn: userTurn,
+      sessionId: (opts && opts.sessionId) || sessionId });
+    persistQueue();
     errored = "";
     toast("Connection lost — message queued");
-    syncOnline();
+    // Retry on a timer, not immediately: navigator.onLine can be true
+    // while the server is unreachable, and an instant retry loops.
+    clearTimeout(queueTimer);
+    queueTimer = setTimeout(syncOnline, 20000);
   }
   if (res.out || liveTools.length) {
     const turn = {
       role: "assistant", text: res.out, ts: Date.now(),
       tools: liveTools.length ? liveTools : undefined,
-      note: res.stopped ? "Stopped" : undefined,
+      note: res.stopped ? "Stopped" : (res.offline ? "Connection lost — reply may be incomplete" : undefined),
       followUps: res.out && !res.stopped ? followUpsFor(res.out, userTurn && userTurn.text) : undefined
     };
     turns.push(turn);
@@ -2539,7 +2733,7 @@ function finishTurn(res, userTurn, opts) {
     voiceStatus(errored ? "Something went wrong" : "Tap the orb to talk", errored || "");
   }
   loadSessions();
-  if (navigator.onLine && sendQueue.length) syncOnline();
+  if (!res.offline && navigator.onLine && sendQueue.length) syncOnline();
 }
 
 async function regenerate() {
@@ -2547,21 +2741,26 @@ async function regenerate() {
   const lastAssistant = [...turns].reverse().find((t) => t.role === "assistant");
   const lastUser = [...turns].reverse().find((t) => t.role === "user");
   if (!lastAssistant) return;
+  const epoch = chatEpoch;
+  const snapshot = turns;
   turns = turns.filter((t) => t !== lastAssistant);
   renderTurns("");
   setBusy(true);
   const ctl = new AbortController();
   abortCtl = ctl;
   streamOut = ""; liveTools = []; workStartedAt = Date.now(); stickBottom = true;
-  const res = await streamChat("/v1/sessions/" + encodeURIComponent(sessionId) + "/regenerate", {}, ctl);
-  if ((res.status === 404 || res.status === 405) && !res.out) {
+  const res = await streamChat("/v1/sessions/" + encodeURIComponent(sessionId) + "/regenerate", {}, ctl, epoch);
+  if (!res.out && epoch === chatEpoch && (res.errored || res.offline || res.stopped)) {
+    // Failed before any reply: keep the original answer instead of
+    // leaving the user with only an error card.
     setBusy(false);
-    turns.push(lastAssistant);
+    turns = snapshot;
+    if (res.status === 404 || res.status === 405) unavailable("Regenerate");
+    else if (!res.stopped) turns = [...snapshot, { role: "err", text: res.offline ? "Connection lost — kept the previous reply." : scrubError(res.errored) }];
     renderTurns();
-    unavailable("Regenerate");
     return;
   }
-  finishTurn(res, lastUser || { text: "" }, {});
+  finishTurn(res, lastUser || { text: "" }, {}, epoch);
 }
 
 function editTurn(idx) {
@@ -2584,6 +2783,9 @@ function editTurn(idx) {
     const text = ta.value.trim();
     if (!text) return;
     const messageIndex = turns.slice(0, idx).filter((x) => x.role === "user" || x.role === "assistant").length;
+    const epoch = chatEpoch;
+    const snapshot = turns;
+    const originalText = t.text;
     turns = turns.slice(0, idx + 1);
     t.text = text; t.ts = Date.now();
     renderTurns("");
@@ -2593,14 +2795,22 @@ function editTurn(idx) {
     streamOut = ""; liveTools = []; workStartedAt = Date.now(); stickBottom = true;
     const res = await streamChat(
       "/v1/sessions/" + encodeURIComponent(sessionId) + "/edit",
-      { messageIndex, text }, ctl);
+      { messageIndex, text }, ctl, epoch);
     if ((res.status === 404 || res.status === 405) && !res.out) {
       setBusy(false);
       toast("Editing isn't available yet — sent as a new message");
       send(text);
       return;
     }
-    finishTurn(res, t, {});
+    if (!res.out && epoch === chatEpoch && (res.errored || res.offline) && !res.stopped) {
+      // Edit rejected/unreachable: restore the original thread locally.
+      setBusy(false);
+      t.text = originalText;
+      turns = [...snapshot, { role: "err", text: res.offline ? "Connection lost — edit not applied." : scrubError(res.errored) }];
+      renderTurns();
+      return;
+    }
+    finishTurn(res, t, {}, epoch);
   };
   btns.append(cancel, save);
   box.append(ta, btns);
@@ -2659,7 +2869,7 @@ $("composer").onsubmit = (e) => {
   if ((!text && !ready.length) || busy) return;
   if (attachments.some((a) => a.status === "uploading")) { toast("Still uploading…"); return; }
   $("q").value = "";
-  try { localStorage.removeItem("blud.draft"); } catch {}
+  clearDraft();
   $("slashMenu").hidden = true;
   const attachmentIds = ready.map((a) => a.id);
   const attachmentsMeta = ready.map((a) => ({ id: a.id, name: a.name, mime: a.mime, size: a.size, kind: a.kind, path: a.path, thumbUrl: a.thumbUrl }));
@@ -2669,7 +2879,9 @@ $("composer").onsubmit = (e) => {
   send(text, { attachmentIds, attachmentsMeta });
 };
 $("q").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("composer").requestSubmit(); }
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+    e.preventDefault(); $("composer").requestSubmit();
+  }
 });
 
     let settingsReturnFocus = null;
@@ -2683,7 +2895,7 @@ $("q").addEventListener("keydown", (e) => {
     }
     function closeSettings() {
       setView("chat");
-      renderTurns();
+      renderTurns(busy ? streamOut : undefined);
       loadSessions();
       if (settingsReturnFocus && settingsReturnFocus.focus) settingsReturnFocus.focus();
     }
@@ -2696,7 +2908,7 @@ $("q").addEventListener("keydown", (e) => {
       }
       // Focus trap while Settings is open.
       if (e.key !== "Tab" || !settingsOpen) return;
-      const focusables = [...$("view-settings").querySelectorAll("button, input, textarea, [tabindex]")]
+      const focusables = [...$("view-settings").querySelectorAll("button, input, textarea, select, a[href], [tabindex]")]
         .filter((el) => !el.disabled && el.offsetParent !== null);
       if (focusables.length === 0) return;
       const first = focusables[0];
@@ -2744,6 +2956,7 @@ $("settingsBack").onclick = () => closeSettings();
           : "";
       } catch {
         $("shareChats").checked = !on;
+        $("shareMsg").textContent = "Couldn't update sharing — check your connection.";
       }
     };
 
@@ -2779,11 +2992,13 @@ $("settingsBack").onclick = () => closeSettings();
             btn.className = "textBtn";
             btn.textContent = "Revoke";
             btn.onclick = async () => {
+              btn.disabled = true;
               try {
-                await api("/v1/account/sessions/" + encodeURIComponent(entry.id), { method: "DELETE" });
+                const r = await api("/v1/account/sessions/" + encodeURIComponent(entry.id), { method: "DELETE" });
+                if (!r.ok) throw new Error("revoke failed");
                 acctMsg("Session revoked.");
                 loadAccountSettings();
-              } catch { acctMsg("Could not revoke that session."); }
+              } catch { btn.disabled = false; acctMsg("Could not revoke that session."); }
             };
             row.appendChild(btn);
           }
@@ -2792,6 +3007,9 @@ $("settingsBack").onclick = () => closeSettings();
       } catch {}
     }
     $("changePwBtn").onclick = async () => {
+      if ($("newPw").value.length < 8) { acctMsg("New password must be at least 8 characters."); return; }
+      if (!$("curPw").value) { acctMsg("Enter your current password."); return; }
+      $("changePwBtn").disabled = true;
       acctMsg("");
       try {
         const r = await api("/v1/account/password", {
@@ -2806,6 +3024,7 @@ $("settingsBack").onclick = () => closeSettings();
         acctMsg("Password changed. Other sessions were signed out.");
         loadAccountSettings();
       } catch { acctMsg("Network error - try again."); }
+      finally { $("changePwBtn").disabled = false; }
     };
     $("revokeOthersBtn").onclick = async () => {
       try {
@@ -2823,11 +3042,7 @@ $("settingsBack").onclick = () => closeSettings();
         const r = await api("/v1/account/export");
         if (!r.ok) { acctMsg("Export failed."); return; }
         const blob = new Blob([JSON.stringify(await r.json(), null, 2)], { type: "application/json" });
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = "blud-data-export.json";
-        a.click();
-        URL.revokeObjectURL(a.href);
+        triggerDownload(URL.createObjectURL(blob), "blud-data-export.json", true);
         acctMsg("Export downloaded.");
       } catch { acctMsg("Network error - try again."); }
     };
@@ -2837,11 +3052,12 @@ $("settingsBack").onclick = () => closeSettings();
       const hasPw = !!(accountDetails && accountDetails.hasPassword);
       if (!hasPw) {
         // Google-only: re-authenticate with Google, then finish on return.
-        sessionStorage.setItem("blud.pendingDelete", "1");
+        sessionStorage.setItem("blud.pendingDelete", String(Date.now()));
         $("google").click();
         return;
       }
       try {
+        if (!$("delPw").value) { acctMsg("Enter your password to delete the account."); return; }
         const r = await api("/v1/account", {
           method: "DELETE",
           headers: { "content-type": "application/json" },
@@ -2850,13 +3066,23 @@ $("settingsBack").onclick = () => closeSettings();
         const body = await r.json().catch(() => ({}));
         if (!r.ok) { acctMsg(body.error || "Could not delete the account."); return; }
         sessionId = null;
-        localStorage.removeItem(ACTIVE_STORE);
+        setActiveSession(null);
         setView("chat");
         signedOut("Your account was deleted.");
       } catch { acctMsg("Network error - try again."); }
     };
 
         let ghPollTimer = null;
+        function openGithubUri(uri) {
+          try {
+            const u = new URL(uri);
+            if (u.protocol === "https:" && (u.hostname === "github.com" || u.hostname.endsWith(".github.com"))) {
+              window.open(u.href, "_blank", "noopener");
+              return;
+            }
+          } catch { /* fall through */ }
+          toast("GitHub sign-in link looked wrong — not opening it.");
+        }
         function stopGhPoll() { if (ghPollTimer) { clearInterval(ghPollTimer); ghPollTimer = null; } }
 
         async function loadConnections() {
@@ -2889,10 +3115,10 @@ $("settingsBack").onclick = () => closeSettings();
             $("ghDeviceHint").hidden = true;
             $("ghDevice").hidden = false;
                 $("ghCode").textContent = started.userCode;
-                $("ghOpenBtn").onclick = () => window.open(started.verificationUri, "_blank", "noopener");
+                $("ghOpenBtn").onclick = () => openGithubUri(started.verificationUri);
                 $("dGhCode").textContent = started.userCode;
                 $("dGhDevice").hidden = false;
-                $("dGhOpenBtn").onclick = () => window.open(started.verificationUri, "_blank", "noopener");
+                $("dGhOpenBtn").onclick = () => openGithubUri(started.verificationUri);
             try { await navigator.clipboard.writeText(started.userCode); } catch {}
             const interval = Math.max(5, Number(started.interval) || 5) * 1000;
             ghPollTimer = setInterval(async () => {
@@ -2947,7 +3173,12 @@ $("settingsBack").onclick = () => closeSettings();
         };
 
         $("ghDisconnectBtn").onclick = async () => {
-          try { await api("/v1/connections/github", { method: "DELETE" }); } catch {}
+          if (!(await confirmDialog("Disconnect GitHub? blud will no longer be able to act on your GitHub account.", "Disconnect"))) return;
+          try {
+            const r = await api("/v1/connections/github", { method: "DELETE" });
+            if (!r.ok) { toast("Couldn't disconnect GitHub."); return; }
+            toast("GitHub disconnected");
+          } catch { toast("Couldn't disconnect GitHub."); return; }
           await loadConnections();
         };
 
@@ -2955,6 +3186,7 @@ $("settingsBack").onclick = () => closeSettings();
       email = addr || email || localStorage.getItem(EMAIL_STORE) || "";
       if (email) localStorage.setItem(EMAIL_STORE, email);
       dropForeignCache();
+      clearSensitiveInputs();
           $("acctEmail").textContent = email;
           $("sbEmail").textContent = email;
           loadSharing();
@@ -2968,28 +3200,50 @@ $("settingsBack").onclick = () => closeSettings();
       loadSessions();
       loadProjects();
       renderComposerBar();
-      syncOnline();
-      maybeOnboard();
+      restoreDraft();
+      restoreQueue();
+      syncPushSubscription();
       const launch = new URLSearchParams(location.search);
-      if (launch.has("new")) { history.replaceState(null, "", location.pathname); newChat(); }
-      if (launch.has("search")) { history.replaceState(null, "", location.pathname); openSearch(); }
       turns = [];
       offlineNote = "";
-      // Restore the conversation that was open before the reload.
-      const active = localStorage.getItem(ACTIVE_STORE);
-      if (active) {
-        openSession(active);
-      } else {
+      let restored;
+      if (launch.has("new")) {
+        history.replaceState(null, "", location.pathname);
         sessionId = null;
+        setActiveSession(null);
         renderTurns();
+        restored = Promise.resolve();
+      } else {
+        // Restore the conversation that was open before the reload —
+        // only if it belongs to this account.
+        let active = localStorage.getItem(ACTIVE_STORE);
+        const owner = localStorage.getItem(ACTIVE_OWNER_STORE);
+        if (active && owner && owner !== cacheScope()) { setActiveSession(null); active = null; }
+        if (active && !owner) setActiveSession(active);
+        if (active) restored = openSession(active);
+        else { sessionId = null; renderTurns(); restored = Promise.resolve(); }
+      }
+      restored.then(() => {
+        for (const q of sendQueue) {
+          if ((q.sessionId || null) === (sessionId || null) && !turns.includes(q.turn)) turns.push(q.turn);
+        }
+        if (sendQueue.length) renderTurns(busy ? streamOut : undefined);
+        syncOnline();
+      });
+      if (document.body.classList.contains("codeMode") && window.bludSetMode) window.bludSetMode("code");
+      if (launch.has("search")) {
+        history.replaceState(null, "", location.pathname);
+        openSearch();
+      } else {
+        maybeOnboard();
       }
     }
 
     async function check() {
       const params = new URLSearchParams(location.search);
-      if (params.has("code") || params.has("error_description")) {
+      if (params.has("code") || params.has("error_description") || params.has("error")) {
         const code = params.get("code") || "";
-        const description = params.get("error_description") || "";
+        const description = (params.get("error_description") || params.get("error") || "").slice(0, 300);
         history.replaceState(null, "", location.pathname);
         await finishGoogle(code, description);
         return;
@@ -3033,7 +3287,8 @@ function el(tag, cls, text) {
 function iconEl(name) {
   const s = document.createElement("span");
   s.style.display = "inline-flex";
-  s.innerHTML = '<svg class="ic"><use href="#i-' + name + '"/></svg>';
+  const safe = /^[A-Za-z]+$/.test(String(name || "")) ? name : "file";
+  s.innerHTML = '<svg class="ic"><use href="#i-' + safe + '"/></svg>';
   return s;
 }
 async function apiJson(path, opts) {
@@ -3085,6 +3340,16 @@ function renderAttachChips() {
       a.status === "error" ? (a.error || "Upload failed") :
       fmtSize(a.size)));
     chip.appendChild(meta);
+    if (a.status === "error" && a._file) {
+      const retry = el("button", "aRemove");
+      retry.type = "button";
+      retry.style.right = "36px";
+      retry.setAttribute("aria-label", "Retry uploading " + a.name);
+      retry.title = "Retry upload";
+      retry.appendChild(iconEl("refresh"));
+      retry.onclick = () => { removeAttachment(a); addFiles([a._file]); };
+      chip.appendChild(retry);
+    }
     if (a.status === "uploading") {
       const bar = el("span", "aBar"); bar.appendChild(document.createElement("i"));
       chip.appendChild(bar);
@@ -3101,6 +3366,7 @@ function renderAttachChips() {
   autoGrow();
 }
 async function removeAttachment(a) {
+  a.cancelled = true;
   attachments = attachments.filter((x) => x !== a);
   if (a.thumbUrl) URL.revokeObjectURL(a.thumbUrl);
   renderAttachChips();
@@ -3117,9 +3383,14 @@ function readAsBase64(file) {
 async function addFiles(fileList) {
   const files = [...(fileList || [])].filter(Boolean);
   if (!files.length) return;
-  for (const file of files.slice(0, 8)) {
-    if (file.size > 20 * 1048576) { toast(file.name + " is over 20 MB"); continue; }
+  const room = Math.max(0, 8 - attachments.length);
+  if (files.length > room) toast("Up to 8 attachments per message");
+  const queue = files.slice(0, room);
+  const worker = async () => { while (queue.length) await uploadOne(queue.shift()); };
+  const uploadOne = async (file) => {
+    if (file.size > 20 * 1048576) { toast(file.name + " is over 20 MB"); return; }
     const a = {
+      _file: file,
       localId: Math.random().toString(36).slice(2),
       name: file.name || "pasted-image.png",
       mime: file.type || "application/octet-stream",
@@ -3133,8 +3404,16 @@ async function addFiles(fileList) {
     try {
       const dataBase64 = await readAsBase64(file);
       const res = await apiJson("/v1/uploads", jsonOpts("POST", { name: a.name, mime: a.mime, dataBase64 }));
+      if (a.cancelled) {
+        if (res.ok && res.body.upload && res.body.upload.id) {
+          apiJson("/v1/uploads/" + encodeURIComponent(res.body.upload.id), { method: "DELETE" });
+        }
+        return;
+      }
       if (res.ok && res.body.upload) {
+        const localThumb = a.thumbUrl;
         Object.assign(a, res.body.upload, { status: "ready" });
+        if (localThumb) a.thumbUrl = localThumb;
       } else {
         a.status = "error";
         a.error = res.status === 404 ? "Not available yet" : (res.body.error || "Upload failed");
@@ -3144,8 +3423,9 @@ async function addFiles(fileList) {
       a.status = "error"; a.error = "Upload failed";
     }
     renderAttachChips();
-  }
-  $("q").focus();
+  };
+  await Promise.all([worker(), worker()]);
+  if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) $("q").focus();
 }
 $("attachBtn").onclick = () => $("fileInput").click();
 $("fileInput").addEventListener("change", (e) => { addFiles(e.target.files); e.target.value = ""; });
@@ -3170,24 +3450,40 @@ $("view").addEventListener("drop", (e) => {
     addFiles(e.dataTransfer.files);
   }
 });
+async function downloadWorkspaceFile(path, name) {
+  try {
+    const r = await api("/v1/files/download?path=" + encodeURIComponent(path));
+    if (!r.ok) throw new Error("http " + r.status);
+    triggerDownload(URL.createObjectURL(await r.blob()), name || baseName(path), true);
+  } catch { toast("Download failed"); }
+}
 function attachmentEls(list) {
   const wrap = el("div", "msgAttach");
   for (const a of list || []) {
     const isImg = a.kind === "image" || (a.mime || "").startsWith("image/") ||
       ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(extOf(a.name || a.path));
-    if (isImg && (a.thumbUrl || a.path)) {
+    const localThumb = a.thumbUrl && /^(blob:|data:image\/)/.test(a.thumbUrl) ? a.thumbUrl : "";
+    if (isImg && (localThumb || a.path)) {
       const img = document.createElement("img");
-      img.src = a.thumbUrl || ("/v1/files/download?path=" + encodeURIComponent(a.path));
       img.alt = a.name || "attachment";
       img.loading = "lazy";
-      wrap.appendChild(img);
-    } else {
-      const chip = document.createElement(a.path ? "a" : "span");
-      chip.className = "fileChip";
-      if (a.path) {
-        chip.href = "/v1/files/download?path=" + encodeURIComponent(a.path);
-        chip.setAttribute("download", a.name || "");
+      img.decoding = "async";
+      if (localThumb) img.src = localThumb;
+      else {
+        api("/v1/files/download?path=" + encodeURIComponent(a.path))
+          .then((r) => (r.ok ? r.blob() : null))
+          .then((blob) => { if (blob && img.isConnected) img.src = URL.createObjectURL(blob); })
+          .catch(() => {});
       }
+      wrap.appendChild(img);
+    } else if (a.path) {
+      const chip = el("button", "fileChip");
+      chip.type = "button";
+      chip.append(iconEl("file"), el("span", "", a.name || baseName(a.path)));
+      chip.onclick = () => downloadWorkspaceFile(a.path, a.name);
+      wrap.appendChild(chip);
+    } else {
+      const chip = el("span", "fileChip");
       chip.append(iconEl("file"), el("span", "", a.name || baseName(a.path)));
       wrap.appendChild(chip);
     }
@@ -3254,9 +3550,11 @@ function artifactIcon(kind) {
   return kind === "app" ? "monitor" : kind === "chart" ? "chart" : kind === "image" ? "image" :
     kind === "code" ? "code" : kind === "table" ? "layers" : "file";
 }
-let currentArtifact = null; // {path,name,kind,content,mime,updatedAt}
+let currentArtifact = null;
+let artifactSeq = 0; // {path,name,kind,content,mime,updatedAt}
 function openArtifactPanel() { $("artifactPanel").hidden = false; }
 function closeArtifactPanel() {
+  artifactSeq += 1;
   $("artifactPanel").hidden = true;
   $("artifactPanel").classList.remove("fs");
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -3299,6 +3597,7 @@ async function fetchArtifacts() {
   return { ok: true, items };
 }
 async function showArtifactList() {
+  const seq = ++artifactSeq;
   currentArtifact = null;
   openArtifactPanel();
   $("artTitle").textContent = "Artifacts";
@@ -3311,6 +3610,7 @@ async function showArtifactList() {
   const body = $("artifactBody");
   body.replaceChildren(el("div", "dim", "Loading…"));
   const { ok, status, items } = await fetchArtifacts();
+  if (seq !== artifactSeq || $("artifactPanel").hidden) return;
   body.replaceChildren();
   if (!ok) {
     body.appendChild(emptyState(status === 404 ? "Artifacts aren't available yet." :
@@ -3346,6 +3646,7 @@ function emptyState(text, actionLabel, actionFn) {
   return wrap;
 }
 async function openArtifact(item) {
+  const seq = ++artifactSeq;
   openArtifactPanel();
   const name = item.name || baseName(item.path);
   const kind = item.kind || kindOf(item.path || name, item.mime);
@@ -3354,11 +3655,12 @@ async function openArtifact(item) {
   $("artKind").textContent = kind;
   $("artBack").hidden = false;
   $("artCopy").hidden = true;
+  $("artCode").hidden = true;
   $("artDownload").hidden = false;
   const body = $("artifactBody");
   body.replaceChildren(el("div", "dim", "Loading…"));
   // Version note: same path seen before with an older updatedAt.
-  const seenKey = "blud.artSeen." + item.path;
+  const seenKey = "blud.artSeen." + cacheScope() + "." + item.path;
   const seen = localStorage.getItem(seenKey);
   const note = $("artNote");
   if (item.updatedAt && seen && seen !== item.updatedAt) {
@@ -3367,6 +3669,7 @@ async function openArtifact(item) {
   } else note.hidden = true;
   if (item.updatedAt) { try { localStorage.setItem(seenKey, item.updatedAt); } catch {} }
   const res = await apiJson("/v1/artifacts/content?path=" + encodeURIComponent(item.path));
+  if (seq !== artifactSeq || $("artifactPanel").hidden) return;
   if (!res.ok) {
     body.replaceChildren(emptyState(res.status === 404
       ? "Preview isn't available yet — use Download to get the file."
@@ -3387,6 +3690,7 @@ function renderArtifactContent(body, art) {
   if (art.kind === "app" || ext === "html" || ext === "htm" || art.mime === "text/html") {
     const frame = document.createElement("iframe");
     frame.setAttribute("sandbox", "allow-scripts");
+    frame.referrerPolicy = "no-referrer";
     frame.title = art.name;
     frame.srcdoc = art.content;
     body.appendChild(frame);
@@ -3418,9 +3722,11 @@ function renderArtifactContent(body, art) {
     return;
   }
   let text = art.content;
-  if (ext === "json") { try { text = JSON.stringify(JSON.parse(text), null, 2); } catch {} }
+  if (ext === "json" && text.length < 500000) { try { text = JSON.stringify(JSON.parse(text), null, 2); } catch {} }
   const pre = document.createElement("pre");
-  pre.textContent = text;
+  pre.textContent = text.length > 200000
+    ? text.slice(0, 200000) + "\n\n… preview truncated — use Download for the full file."
+    : text;
   body.appendChild(pre);
 }
 function csvTable(csv) {
@@ -3443,7 +3749,7 @@ function csvTable(csv) {
   const table = document.createElement("table");
   rows.forEach((cells, ri) => {
     const tr = document.createElement("tr");
-    for (const c of cells) {
+    for (const c of cells.slice(0, 50)) {
       const cell = document.createElement(ri === 0 ? "th" : "td");
       cell.textContent = c;
       tr.appendChild(cell);
@@ -3454,34 +3760,42 @@ function csvTable(csv) {
   return wrap;
 }
 async function maybeAutoOpenArtifacts(text) {
+  const epoch = chatEpoch;
   const found = detectArtifacts(text);
   if (!found.length) return;
   // Confirm against the server list when possible (gets size/updatedAt).
   const { ok, items } = await fetchArtifacts();
+  if (epoch !== chatEpoch) return;
   let item = found[0];
   if (ok) {
     const match = items.find((i) => i.path === item.path || baseName(i.path) === baseName(item.path));
     if (match) item = match;
-    else if (items.length) {
-      const newest = [...items].sort((a, b) => Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0))[0];
-      if (newest && Date.now() - Date.parse(newest.updatedAt || 0) < 5 * 60000) item = newest;
-    }
+    else return; // mentioned in text but not a real artifact: don't open something unrelated
   }
   openArtifact(item);
 }
 
 /* ---------- generic panel ---------- */
 let panelOnClose = null;
+let panelSeq = 0;
+let panelReturnFocus = null;
 function openPanel(title, build) {
+  panelSeq += 1;
+  panelReturnFocus = document.activeElement;
   $("panelTitle").textContent = title;
   const body = $("panelBody");
   body.replaceChildren();
   $("panelWrap").hidden = false;
-  build(body);
+  build(body, panelSeq);
+  if (!body.contains(document.activeElement)) $("panelClose").focus();
 }
+function panelStale(seq) { return seq !== panelSeq || $("panelWrap").hidden; }
 function closePanel() {
+  panelSeq += 1;
   $("panelWrap").hidden = true;
   if (panelOnClose) { const f = panelOnClose; panelOnClose = null; f(); }
+  if (panelReturnFocus && panelReturnFocus.focus && document.body.contains(panelReturnFocus)) panelReturnFocus.focus();
+  panelReturnFocus = null;
 }
 $("panelClose").onclick = closePanel;
 $("panelWrap").addEventListener("click", (e) => { if (e.target === $("panelWrap")) closePanel(); });
@@ -3516,6 +3830,7 @@ function renderProjects() {
     const menu = el("button", "iconbtn smenu");
     menu.type = "button";
     menu.setAttribute("aria-label", "Project options for " + proj.name);
+    menu.setAttribute("aria-haspopup", "menu");
     menu.appendChild(iconEl("dots"));
     menu.onclick = (e) => { e.stopPropagation(); projectMenu(proj, menu); };
     row.append(open, menu);
@@ -3547,11 +3862,15 @@ function projectMenu(proj, anchor) {
 function editProject(proj) {
   openPanel(proj ? "Edit project" : "New project", (body) => {
     const nameLabel = el("label", "fieldLabel", "Name");
+    nameLabel.htmlFor = "projName";
     const name = document.createElement("input");
+    name.id = "projName";
     name.type = "text"; name.placeholder = "e.g. Trip to Lisbon"; name.maxLength = 80;
     name.value = proj ? proj.name : "";
     const instLabel = el("label", "fieldLabel", "Instructions for chats in this project");
+    instLabel.htmlFor = "projInstructions";
     const inst = document.createElement("textarea");
+    inst.id = "projInstructions";
     inst.rows = 5; inst.placeholder = "e.g. Keep answers short. Budget is €800. Prefer trains over flights.";
     inst.value = proj ? (proj.instructions || "") : "";
     const msg = el("p", "dim", ""); msg.style.textAlign = "left";
@@ -3591,10 +3910,11 @@ $("newProjectBtn").onclick = () => editProject(null);
 
 /* ---------- memory + personal panels ---------- */
 async function openMemoryPanel() {
-  openPanel("Memory", (body) => {
+  openPanel("Memory", (body, seq) => {
     body.appendChild(el("div", "dim", "Loading…"));
     (async () => {
       const res = await apiJson("/v1/memory");
+      if (panelStale(seq)) return;
       body.replaceChildren();
       if (!res.ok) {
         body.appendChild(emptyState(res.status === 404
@@ -3623,11 +3943,15 @@ function memoryRow(item, body) {
   edit.onclick = () => {
     const ta = document.createElement("textarea");
     ta.rows = 3; ta.value = text;
+    ta.setAttribute("aria-label", "Memory text");
     const save = el("button", "btnPrimary small", "Save"); save.type = "button";
     const cancel = el("button", "btnOutline small", "Cancel"); cancel.type = "button";
     cancel.onclick = () => row.replaceWith(memoryRow(item, body));
     save.onclick = async () => {
+      if (!ta.value.trim()) { toast("Memory can't be empty — use Forget to remove it."); return; }
+      save.disabled = true;
       const res = await apiJson("/v1/memory/" + encodeURIComponent(item.id), jsonOpts("PUT", { text: ta.value.trim() }));
+      save.disabled = false;
       if (res.ok) { item.text = ta.value.trim(); row.replaceWith(memoryRow(item, body)); toast("Memory updated"); }
       else toast(res.status === 404 ? "Memory editing isn't available yet" : "Couldn't save");
     };
@@ -3654,10 +3978,11 @@ const PERSONAL = {
 };
 async function openPersonalPanel(kind) {
   const cfg = PERSONAL[kind];
-  openPanel(cfg.title, (body) => {
+  openPanel(cfg.title, (body, seq) => {
     body.appendChild(el("div", "dim", "Loading…"));
     (async () => {
       const res = await apiJson("/v1/personal/" + kind);
+      if (panelStale(seq)) return;
       body.replaceChildren();
       if (!res.ok) {
         body.appendChild(emptyState(res.status === 404
@@ -3729,7 +4054,8 @@ async function loadUsage() {
     if (u.resetsAt) box.appendChild(el("div", "dim", "Resets " + new Date(u.resetsAt).toLocaleDateString()));
     return;
   }
-  const entries = Object.entries(u).filter(([, v]) => ["number", "string"].includes(typeof v));
+  const entries = Object.entries(u).filter(([k, v]) =>
+    ["number", "string"].includes(typeof v) && !/model|provider|engine/i.test(k));
   if (!entries.length) { box.appendChild(el("div", "dim", "No usage recorded yet.")); return; }
   for (const [k, v] of entries.slice(0, 8)) {
     const row = el("div", "rowkv");
@@ -3749,6 +4075,14 @@ async function currentPushSub() {
     const reg = await navigator.serviceWorker.ready;
     return await reg.pushManager.getSubscription();
   } catch { return null; }
+}
+async function syncPushSubscription() {
+  try {
+    if (!token || !("Notification" in window) || Notification.permission !== "granted") return;
+    const sub = await currentPushSub();
+    if (sub) await apiJson("/v1/push/subscribe", jsonOpts("POST",
+      { ...sub.toJSON(), subscription: sub.toJSON() }));
+  } catch { /* best-effort */ }
 }
 async function refreshPushStatus() {
   const status = $("pushStatus"), btn = $("pushBtn");
@@ -3830,9 +4164,17 @@ function showCtxMenu(anchor, items) {
   const mw = menu.offsetWidth, mh = menu.offsetHeight;
   menu.style.left = Math.max(8, Math.min(r.right - mw, window.innerWidth - mw - 8)) + "px";
   menu.style.top = (r.bottom + mh + 8 > window.innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4) + "px";
+  menu._anchor = anchor;
   const first = menu.querySelector(".ctxItem");
   if (first) first.focus();
 }
+$("ctxMenu").addEventListener("keydown", (e) => {
+  const items = [...$("ctxMenu").querySelectorAll(".ctxItem")];
+  const idx = items.indexOf(document.activeElement);
+  if (e.key === "ArrowDown" && items.length) { e.preventDefault(); items[(idx + 1) % items.length].focus(); }
+  else if (e.key === "ArrowUp" && items.length) { e.preventDefault(); items[(idx - 1 + items.length) % items.length].focus(); }
+  else if (e.key === "Tab") { hideCtxMenu(); }
+});
 document.addEventListener("pointerdown", (e) => {
   if (!$("ctxMenu").hidden && !$("ctxMenu").contains(e.target)) hideCtxMenu();
 }, true);
@@ -3890,6 +4232,7 @@ function sessionMenu(s, anchor, row) {
 function renameSession(s, row) {
   const input = document.createElement("input");
   input.className = "renameInput";
+  input.maxLength = 120;
   input.value = s.title || s.preview || "";
   input.setAttribute("aria-label", "Chat title");
   row.replaceChildren(input);
@@ -3922,6 +4265,7 @@ async function exportSession(s, format) {
 $("archivedToggle").onclick = () => {
   archivedView = !archivedView;
   $("archivedToggle").textContent = archivedView ? "← Chats" : "Archived";
+  $("archivedToggle").setAttribute("aria-pressed", String(archivedView));
   $("drawerListLabel").textContent = archivedView ? "Archived" : "Conversations";
   loadSessions();
 };
@@ -3975,6 +4319,8 @@ function renderSlashMenu() {
   matches.forEach((s, i) => {
     const b = el("button", "slashItem" + (i === slashSel ? " sel" : ""));
     b.type = "button";
+    b.setAttribute("role", "option");
+    b.setAttribute("aria-selected", String(i === slashSel));
     b.append(iconEl(s.icon), el("span", "sCmd", s.cmd), el("span", "sHint", s.hint));
     b.onpointerdown = (e) => { e.preventDefault(); runSlash(s); };
     menu.appendChild(b);
@@ -3983,7 +4329,7 @@ function renderSlashMenu() {
 }
 function runSlash(s) {
   $("q").value = "";
-  try { localStorage.removeItem("blud.draft"); } catch {}
+  clearDraft();
   $("slashMenu").hidden = true;
   autoGrow();
   s.run();
@@ -4000,9 +4346,12 @@ $("q").addEventListener("keydown", (e) => {
 }, true);
 
 /* ---------- global search (cmd+K) ---------- */
-let searchSel = 0, searchItems = [], searchTimer = null;
+let searchSel = 0, searchItems = [], searchTimer = null, searchSeq = 0, searchReturnFocus = null;
 function openSearch() {
+  if ($("main").hidden) return;
+  searchReturnFocus = document.activeElement;
   $("searchWrap").hidden = false;
+  loadSessions();
   const input = $("globalSearch");
   input.value = "";
   searchItems = sessions.slice(0, 12);
@@ -4010,7 +4359,12 @@ function openSearch() {
   renderSearchResults("");
   setTimeout(() => input.focus(), 40);
 }
-function closeSearch() { $("searchWrap").hidden = true; }
+function closeSearch() {
+  searchSeq += 1;
+  $("searchWrap").hidden = true;
+  if (searchReturnFocus && searchReturnFocus.focus && document.body.contains(searchReturnFocus)) searchReturnFocus.focus();
+  searchReturnFocus = null;
+}
 $("searchWrap").addEventListener("click", (e) => { if (e.target === $("searchWrap")) closeSearch(); });
 function renderSearchResults(query) {
   const box = $("searchResults");
@@ -4022,15 +4376,17 @@ function renderSearchResults(query) {
   searchItems.forEach((s, i) => {
     const row = el("button", "searchRow" + (i === searchSel ? " sel" : ""));
     row.type = "button";
-    row.append(el("span", "srT", (s.pinned ? "📌 " : "") + (s.title || s.preview || "Chat")),
+    row.append(el("span", "srT", (s.pinned ? "Pinned · " : "") + (s.title || s.preview || "Chat")),
       el("span", "srM", [s.preview && s.title ? s.preview : "", relativeTime(s.updatedAt)].filter(Boolean).join(" · ")));
     row.onclick = () => { closeSearch(); openSession(s.id); closeDrawer(); };
     box.appendChild(row);
   });
 }
 async function runGlobalSearch(query) {
+  const seq = ++searchSeq;
   if (!query) { searchItems = sessions.slice(0, 12); searchSel = 0; renderSearchResults(""); return; }
   const res = await apiJson("/v1/sessions?q=" + encodeURIComponent(query));
+  if (seq !== searchSeq || $("searchWrap").hidden) return;
   if (res.ok) {
     searchItems = (res.body.sessions || res.body.items || []).slice(0, 20);
   } else {
@@ -4074,11 +4430,24 @@ function openShortcuts() {
   });
 }
 document.addEventListener("keydown", (e) => {
+  if ($("main").hidden) return;
   const mod = e.metaKey || e.ctrlKey;
-  if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); openSearch(); return; }
+  if (mod && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    if ($("searchWrap").hidden) openSearch(); else closeSearch();
+    return;
+  }
   if (mod && e.shiftKey && e.key.toLowerCase() === "o") { e.preventDefault(); newChat(); closeDrawer(); return; }
   if (e.key === "Escape") {
-    if (!$("ctxMenu").hidden) { hideCtxMenu(); return; }
+    if (!$("confirmWrap").hidden) return; // confirmDialog handles its own Escape
+    if (!$("ctxMenu").hidden) {
+      const anchor = $("ctxMenu")._anchor;
+      hideCtxMenu();
+      if (anchor && anchor.focus && document.body.contains(anchor)) anchor.focus();
+      return;
+    }
+    if (!$("diffWrap").hidden) return; // diff overlay handles its own Escape
+    if (!$("onboardWrap").hidden) { endOnboard(); return; }
     if (!$("searchWrap").hidden) { closeSearch(); return; }
     if (!$("panelWrap").hidden) { closePanel(); return; }
     if (!$("artifactPanel").hidden) { closeArtifactPanel(); return; }
@@ -4090,8 +4459,25 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "?" && !typing && !$("main").hidden) { e.preventDefault(); openShortcuts(); }
 });
 
+/* Focus trap for modal overlays (confirm/onboard/diff/voice/panel/search). */
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Tab") return;
+  const wrap = ["confirmWrap", "onboardWrap", "diffWrap", "voiceWrap", "panelWrap", "searchWrap"]
+    .map((id) => $(id)).find((n) => n && !n.hidden);
+  if (!wrap) return;
+  const focusables = [...wrap.querySelectorAll("button, input, textarea, select, a[href], [tabindex]")]
+    .filter((n) => !n.disabled && n.tabIndex !== -1 && n.offsetParent !== null);
+  if (!focusables.length) return;
+  const first = focusables[0], last = focusables[focusables.length - 1];
+  if (e.shiftKey && (document.activeElement === first || !wrap.contains(document.activeElement))) {
+    e.preventDefault(); last.focus();
+  } else if (!e.shiftKey && (document.activeElement === last || !wrap.contains(document.activeElement))) {
+    e.preventDefault(); first.focus();
+  }
+});
+
 /* ---------- voice mode ---------- */
-let voiceActive = false, voiceRec = null, voiceSpeaking = false;
+let voiceActive = false, voiceRec = null, voiceSpeaking = false, voiceReturnFocus = null;
 function voiceStatus(status, text) {
   $("voiceStatus").textContent = status;
   if (text !== undefined) $("voiceText").textContent = text;
@@ -4099,15 +4485,19 @@ function voiceStatus(status, text) {
 }
 function openVoice() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  voiceReturnFocus = document.activeElement;
   $("voiceWrap").hidden = false;
+  $("voiceClose").focus();
   if (!SR || !("speechSynthesis" in window)) {
     voiceActive = false;
+    $("voiceOrb").disabled = true;
     voiceStatus("Voice isn't supported here",
       "This browser doesn't offer speech recognition. Try Safari or Chrome, or use the microphone in the composer to dictate.");
     return;
   }
   voiceActive = true;
-  voiceStatus("Tap the orb to talk", "");
+  $("voiceOrb").disabled = false;
+  voiceStatus(busy ? "Blud is busy — tap the orb when it finishes" : "Tap the orb to talk", "");
   startVoiceListen();
 }
 function closeVoice() {
@@ -4116,6 +4506,8 @@ function closeVoice() {
   stopSpeaking();
   voiceSpeaking = false;
   $("voiceWrap").hidden = true;
+  if (voiceReturnFocus && voiceReturnFocus.focus && document.body.contains(voiceReturnFocus)) voiceReturnFocus.focus();
+  voiceReturnFocus = null;
 }
 $("voiceClose").onclick = closeVoice;
 $("voiceOrb").onclick = () => {
@@ -4129,6 +4521,8 @@ $("voiceOrb").onclick = () => {
     voiceStatus("Tap the orb to talk");
   } else if (!busy) {
     startVoiceListen();
+  } else {
+    voiceStatus("Blud is busy — tap the orb when it finishes");
   }
 };
 function stopVoiceListen() {
@@ -4187,9 +4581,10 @@ function speakReply(text) {
   if (!plain) { startVoiceListen(); return; }
   voiceSpeaking = true;
   voiceStatus("Speaking… tap to interrupt", plain.slice(0, 600));
-  const chunks = plain.match(/[^.!?]+[.!?]+\s*|[^.!?]+$/g) || [plain];
+  const chunks = (plain.match(/[^.!?]+[.!?]+\s*|[^.!?]+$/g) || [plain])
+      .flatMap((c) => c.match(/.{1,280}(\s|$)/g) || [c]);
   chunks.forEach((chunk, i) => {
-    const u = new SpeechSynthesisUtterance(chunk.trim().slice(0, 300));
+    const u = new SpeechSynthesisUtterance(chunk.trim());
     if (i === chunks.length - 1) {
       u.onend = u.onerror = () => {
         if (!voiceSpeaking) return;
@@ -4208,11 +4603,13 @@ const ONBOARD_STEPS = [
   { title: "Make it yours", text: "Organize chats into projects with their own instructions, add custom instructions and a persona in Settings, and try voice mode with the waveform button. Press ? anytime for shortcuts." }
 ];
 let onboardStep = 0;
+function onboardKey() { const scope = cacheScope(); return scope ? "blud.onboarded." + scope : "blud.onboarded"; }
 function maybeOnboard() {
-  try { if (localStorage.getItem("blud.onboarded") === "1") return; } catch { return; }
+  try { if (localStorage.getItem(onboardKey()) === "1") return; } catch { return; }
   onboardStep = 0;
   renderOnboard();
   $("onboardWrap").hidden = false;
+  $("onboardNext").focus();
 }
 function renderOnboard() {
   const step = ONBOARD_STEPS[onboardStep];
@@ -4223,8 +4620,8 @@ function renderOnboard() {
 }
 function endOnboard() {
   $("onboardWrap").hidden = true;
-  try { localStorage.setItem("blud.onboarded", "1"); } catch {}
-  $("q").focus();
+  try { localStorage.setItem(onboardKey(), "1"); } catch {}
+  if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) $("q").focus();
 }
 $("onboardNext").onclick = () => {
   if (onboardStep >= ONBOARD_STEPS.length - 1) endOnboard();
@@ -4233,15 +4630,43 @@ $("onboardNext").onclick = () => {
 $("onboardSkip").onclick = endOnboard;
 
 /* ---------- offline banner + queued sends ---------- */
+function queueKey() { const scope = cacheScope(); return scope ? "blud.queue." + scope : ""; }
+function persistQueue() {
+  const k = queueKey(); if (!k) return;
+  try {
+    if (!sendQueue.length) localStorage.removeItem(k);
+    else localStorage.setItem(k, JSON.stringify(sendQueue.map((q) => ({
+      text: q.text, sessionId: q.sessionId || null,
+      opts: { attachmentIds: q.opts.attachmentIds, attachmentsMeta: q.opts.attachmentsMeta,
+              mode: q.opts.mode, projectId: q.opts.projectId }
+    }))));
+  } catch { /* full/blocked store: queue stays in memory */ }
+}
+function restoreQueue() {
+  const k = queueKey(); if (!k || sendQueue.length) return;
+  try {
+    const list = JSON.parse(localStorage.getItem(k) || "[]");
+    if (!Array.isArray(list)) return;
+    for (const q of list.slice(0, 20)) {
+      if (!q || typeof q.text !== "string") continue;
+      const turn = { role: "user", text: q.text, ts: Date.now(), queued: true,
+        attachments: q.opts && q.opts.attachmentsMeta };
+      sendQueue.push({ text: q.text, opts: q.opts || {}, turn, sessionId: q.sessionId || null });
+    }
+  } catch { /* corrupt queue: drop it */ try { localStorage.removeItem(k); } catch {} }
+}
 function syncOnline() {
   const online = navigator.onLine;
   $("offlineBanner").hidden = online;
   $("statusDot").className = "statusDot " + (online ? "on" : "off");
-  $("statusDot").title = online ? "Connected" : "Offline";
-  if (online && sendQueue.length && !busy) {
+  $("statusDot").title = online ? "Online" : "Offline";
+  $("statusDot").setAttribute("aria-label", "Connection status: " + (online ? "online" : "offline"));
+  if (online && sendQueue.length && !busy && token) {
     const next = sendQueue.shift();
+    persistQueue();
     toast("Back online — sending queued message");
-    send(next.text, { ...next.opts, existingTurn: next.turn, fromQueue: true });
+    send(next.text, { ...next.opts, existingTurn: next.turn, fromQueue: true,
+      sessionId: next.sessionId || undefined });
   }
 }
 window.addEventListener("online", syncOnline);
@@ -4265,8 +4690,16 @@ window.addEventListener("offline", syncOnline);
       updateScrollBtn();
     }, { passive: true });
     $("scrollBottom").onclick = () => { stickBottom = true; log.scrollTo({ top: log.scrollHeight, behavior: "smooth" }); updateScrollBtn(); };
-    try { const draft = localStorage.getItem("blud.draft"); if (draft) { $("q").value = draft; autoGrow(); } } catch {}
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").then((reg) => {
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") reg.update().catch(() => {});
+        });
+      }).catch(() => {});
+      navigator.serviceWorker.addEventListener("message", (e) => {
+        if (e.data && e.data.type === "blud:push-subscription-changed") syncPushSubscription();
+      });
+    }
     renderDrawerConnections();
     syncDrawerA11y();
 
@@ -4362,7 +4795,7 @@ window.addEventListener("offline", syncOnline);
       b.setAttribute("aria-pressed", String(b.dataset.paneBtn === pane));
     }
     if (pane === "git") setSide("git");
-    if (pane === "files" && $("side-git").hidden === false) setSide("files");
+    if (pane === "files") setSide("files");
     if (pane === "terminal") setBottomTab("terminal");
     if (pane === "preview") { setBottomTab("preview"); loadPreview(false); }
     if (pane === "editor") syncEditorScroll();
@@ -4389,15 +4822,17 @@ window.addEventListener("offline", syncOnline);
     $("termPane").hidden = name !== "terminal";
     $("previewPane").hidden = name !== "preview";
     $("codeBottom").hidden = false;
+    $("codeBottom").classList.remove("collapsed");
   }
   for (const b of document.querySelectorAll("[data-btab]")) {
     b.onclick = () => { setBottomTab(b.dataset.btab); if (b.dataset.btab === "preview") loadPreview(false); };
   }
-  $("bottomHide").onclick = () => { $("codeBottom").hidden = true; };
+  $("bottomHide").onclick = () => { $("codeBottom").classList.add("collapsed"); };
   $("bottomMax").onclick = () => {
     const max = $("codeBottom").classList.toggle("max");
     $("codeCenter").classList.toggle("bottomMax", max);
     $("bottomMax").setAttribute("aria-label", max ? "Restore panel" : "Expand panel");
+    $("bottomMax").setAttribute("aria-pressed", String(max));
   };
   function startCode() {
     renderEditor();
@@ -4414,6 +4849,7 @@ window.addEventListener("offline", syncOnline);
   let treeLoaded = false;
 
   function normEntry(raw, dir) {
+    // entries from the backend carry type: file|dir|symlink|other
     if (!raw || typeof raw !== "object") return null;
     const name = String(raw.name || baseName(raw.path || ""));
     if (!name) return null;
@@ -4421,7 +4857,7 @@ window.addEventListener("offline", syncOnline);
     const type = String(raw.type || raw.kind || "").toLowerCase();
     const isDir = raw.isDirectory === true || raw.isDir === true || raw.directory === true ||
       type === "dir" || type === "directory" || type === "folder";
-    return { name, path, isDir, size: raw.size };
+    return { name, path, isDir, size: raw.size, type: type || (isDir ? "dir" : "file") };
   }
   async function fetchTree(dir) {
     const res = await wsJson(WS + "/tree?path=" + encodeURIComponent(dir));
@@ -4450,6 +4886,8 @@ window.addEventListener("offline", syncOnline);
   }
   function renderTree() {
     const body = $("treeBody");
+    const focusedPath = body.contains(document.activeElement)
+      ? document.activeElement.dataset && document.activeElement.dataset.path : null;
     body.replaceChildren();
     const root = treeCache.get("") || [];
     if (!root.length) {
@@ -4458,7 +4896,25 @@ window.addEventListener("offline", syncOnline);
     }
     body.appendChild(treeLevel("", 0));
     syncTreeTools();
+    if (focusedPath) {
+      const row = body.querySelector('[data-path="' + CSS.escape(focusedPath) + '"]');
+      if (row) row.focus();
+    }
   }
+  $("treeBody").addEventListener("keydown", (e) => {
+    if (!["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft"].includes(e.key)) return;
+    const rows = [...$("treeBody").querySelectorAll(".treeRow")];
+    const idx = rows.indexOf(document.activeElement);
+    if (idx === -1) return;
+    e.preventDefault();
+    if (e.key === "ArrowDown" && rows[idx + 1]) rows[idx + 1].focus();
+    else if (e.key === "ArrowUp" && rows[idx - 1]) rows[idx - 1].focus();
+    else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      const path = rows[idx].dataset.path;
+      const expanded = treeExpanded.has(path);
+      if ((e.key === "ArrowRight" && !expanded) || (e.key === "ArrowLeft" && expanded)) rows[idx].click();
+    }
+  });
   function treeLevel(dir, depth) {
     const wrap = el("div", depth ? "treeKids" : "");
     for (const entry of treeCache.get(dir) || []) {
@@ -4467,6 +4923,10 @@ window.addEventListener("offline", syncOnline);
         (treeSelected === entry.path ? " sel" : ""));
       row.type = "button";
       row.setAttribute("role", "treeitem");
+      row.setAttribute("aria-level", String(depth + 1));
+      row.setAttribute("aria-selected", String(treeSelected === entry.path));
+      if (entry.isDir) row.setAttribute("aria-expanded", String(treeExpanded.has(entry.path)));
+      row.dataset.path = entry.path;
       row.title = entry.path;
       const chev = iconEl("chevD");
       chev.firstChild.classList.add("chev");
@@ -4501,6 +4961,9 @@ window.addEventListener("offline", syncOnline);
         }
       }
       renderTree();
+    } else if (entry.type === "symlink" || entry.type === "other") {
+      renderTree();
+      toast("“" + entry.name + "” isn't a regular file and can't be opened here.");
     } else {
       renderTree();
       openFile(entry.path);
@@ -4514,7 +4977,7 @@ window.addEventListener("offline", syncOnline);
   async function refreshTree() {
     const dirs = ["", ...treeExpanded];
     try {
-      for (const d of dirs) await fetchTree(d);
+      await Promise.all(dirs.map((d) => fetchTree(d)));
       treeLoaded = true;
       renderTree();
     } catch (err) { toast(String(err.message || err)); }
@@ -4549,9 +5012,21 @@ window.addEventListener("offline", syncOnline);
   $("treeNewDir").onclick = () => showTreePrompt("dir");
   $("treeRename").onclick = () => { if (treeSelected) showTreePrompt("rename"); };
   $("treePromptCancel").onclick = hideTreePrompt;
+  function treePathExists(path) {
+    if (openFiles.has(path)) return true;
+    for (const entries of treeCache.values()) {
+      if (entries.some((entry) => entry.path === path)) return true;
+    }
+    return false;
+  }
   $("treePrompt").addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!promptAction) return;
+    $("treePromptOk").disabled = true;
+    try { await submitTreePrompt(); }
+    finally { $("treePromptOk").disabled = false; }
+  });
+  async function submitTreePrompt() {
     const value = $("treePromptInput").value.trim();
     const { kind, dir } = promptAction;
     if (!value) return;
@@ -4559,7 +5034,12 @@ window.addEventListener("offline", syncOnline);
       if (kind === "rename") {
         const to = joinPath(parentPath(treeSelected), normPath(value));
         if (!validRelPath(to)) { toast("That name isn't valid."); return; }
-        const res = await wsJson(WS + "/rename", jsonOpts("POST", { from: treeSelected, to }));
+        let overwrite = false;
+        if (to !== treeSelected && treePathExists(to)) {
+          if (!(await confirmDialog("“" + to + "” already exists. Replace it?", "Replace"))) return;
+          overwrite = true;
+        }
+        const res = await wsJson(WS + "/rename", jsonOpts("POST", { from: treeSelected, to, overwrite }));
         if (!res.ok) throw new Error(errText(res.raw, res.status));
         renameOpenTabs(treeSelected, to);
         treeSelected = to;
@@ -4567,12 +5047,27 @@ window.addEventListener("offline", syncOnline);
       } else {
         const path = joinPath(dir, normPath(value));
         if (!validRelPath(path)) { toast("That path isn't valid."); return; }
+        if (treePathExists(path)) {
+          if (kind === "file" && openFiles.has(path)) { hideTreePrompt(); openFile(path); return; }
+          toast("“" + path + "” already exists.");
+          return;
+        }
         if (kind === "dir") {
           const res = await wsJson(WS + "/mkdir", jsonOpts("POST", { path }));
           if (!res.ok) throw new Error(errText(res.raw, res.status));
           treeExpanded.add(path);
-          toast("Folder created");
+          toast(res.body && res.body.created === false ? "Folder already exists" : "Folder created");
         } else {
+          // PUT truncates: never create over an existing file, even one
+          // in a folder the tree hasn't loaded yet.
+          const existing = await wsJson(WS + "/file?path=" + encodeURIComponent(path));
+          if (existing.ok || existing.status === 415) {
+            toast("“" + path + "” already exists — opening it instead.");
+            hideTreePrompt();
+            await refreshTree();
+            openFile(path);
+            return;
+          }
           const res = await wsJson(WS + "/file", jsonOpts("PUT", { path, content: "" }));
           if (!res.ok) throw new Error(errText(res.raw, res.status));
           toast("File created");
@@ -4585,7 +5080,7 @@ window.addEventListener("offline", syncOnline);
       hideTreePrompt();
       await refreshTree();
     } catch (err) { toast(String(err.message || err)); }
-  });
+  }
   $("treeDelete").onclick = async () => {
     if (!treeSelected) return;
     const path = treeSelected;
@@ -4625,13 +5120,16 @@ window.addEventListener("offline", syncOnline);
   }
   function activeFile() { return activePath ? openFiles.get(activePath) : null; }
 
+  let openSeq = 0;
   async function openFile(path, line) {
     path = normPath(path);
-    if (!path) return;
+    if (!path || !validRelPath(path)) { if (path) toast("That path isn't valid."); return; }
+    const seq = ++openSeq;
     setMode("code");
     if (window.innerWidth < 900) setPane("editor");
     if (openFiles.has(path)) { activateTab(path); if (line) gotoLine(line); return; }
     const res = await wsJson(WS + "/file?path=" + encodeURIComponent(path));
+    if (seq !== openSeq) return;
     if (!res.ok) { toast(errText(res.raw, res.status)); return; }
     let content = pickText(res.body, ["content", "text", "data"]);
     if (content === null && res.body && typeof res.body === "object" && res.body.file) {
@@ -4702,23 +5200,32 @@ window.addEventListener("offline", syncOnline);
   }
   function renderTabs() {
     const bar = $("edTabs");
+    const focusedLabel = bar.contains(document.activeElement)
+      ? document.activeElement.getAttribute("aria-label") : null;
     bar.replaceChildren();
     for (const f of openFiles.values()) {
-      const tab = el("button", "edTab" + (f.path === activePath ? " active" : ""));
-      tab.type = "button";
-      tab.setAttribute("role", "tab");
-      tab.setAttribute("aria-selected", String(f.path === activePath));
+      const tab = el("span", "edTab" + (f.path === activePath ? " active" : ""));
       tab.title = f.path;
-      if (f.dirty) tab.appendChild(el("span", "dirtyDot"));
-      tab.appendChild(el("span", "", baseName(f.path)));
-      const x = el("span", "tabX");
-      x.setAttribute("role", "button");
+      const main = el("button", "edTabMain");
+      main.type = "button";
+      main.setAttribute("role", "tab");
+      main.setAttribute("aria-selected", String(f.path === activePath));
+      main.setAttribute("aria-label", f.path + (f.dirty ? " (unsaved changes)" : ""));
+      if (f.dirty) main.appendChild(el("span", "dirtyDot"));
+      main.appendChild(el("span", "", baseName(f.path)));
+      main.onclick = () => activateTab(f.path);
+      const x = el("button", "tabX");
+      x.type = "button";
       x.setAttribute("aria-label", "Close " + f.path);
       x.innerHTML = '<svg class="ic"><use href="#i-close"/></svg>';
-      x.onclick = (e) => { e.stopPropagation(); closeTab(f.path); };
-      tab.appendChild(x);
-      tab.onclick = () => activateTab(f.path);
+      x.onclick = () => closeTab(f.path);
+      tab.append(main, x);
       bar.appendChild(tab);
+    }
+    if (focusedLabel) {
+      const again = [...bar.querySelectorAll("button")]
+        .find((b) => b.getAttribute("aria-label") === focusedLabel);
+      if (again) again.focus();
     }
   }
   function renderCrumbs() {
@@ -4753,6 +5260,7 @@ window.addEventListener("offline", syncOnline);
     bar.appendChild(el("span", "spacer"));
     const save = el("button", "", f.dirty ? "Save" : "Saved");
     save.type = "button";
+    save.disabled = !f.dirty;
     save.title = "Save (Ctrl/Cmd+S)";
     save.onclick = () => saveActive();
     bar.appendChild(save);
@@ -4825,6 +5333,7 @@ window.addEventListener("offline", syncOnline);
     f.dirty = f.content !== f.saved;
     if (wasDirty !== f.dirty) { renderTabs(); renderCrumbs(); renderTreeSelection(); }
     paintStatus();
+    if (!$("findBar").hidden && $("findInput").value) runFind(false);
     clearTimeout(paintTimer);
     paintTimer = setTimeout(() => { paintHighlight(); paintGutter(); }, 50);
   });
@@ -4832,21 +5341,37 @@ window.addEventListener("offline", syncOnline);
     edText.addEventListener(ev, () => { paintStatus(); paintGutter(); });
   }
   edText.addEventListener("keydown", (e) => {
-    if (e.key === "Tab") {
-      e.preventDefault();
-      const s = edText.selectionStart, en = edText.selectionEnd;
+    if (e.key !== "Tab") return;
+    e.preventDefault();
+    const s = edText.selectionStart, en = edText.selectionEnd;
+    const value = edText.value;
+    if (s === en && !e.shiftKey) {
       edText.setRangeText("  ", s, en, "end");
-      edText.dispatchEvent(new Event("input"));
+    } else {
+      const lineStart = value.lastIndexOf("\n", s - 1) + 1;
+      const block = value.slice(lineStart, en);
+      const changed = e.shiftKey
+        ? block.replace(/^ {1,2}/gm, "")
+        : block.replace(/^/gm, "  ");
+      edText.setRangeText(changed, lineStart, en, "select");
     }
+    edText.dispatchEvent(new Event("input"));
   });
+  let saving = false;
   async function saveActive() {
     const f = activeFile();
-    if (!f) return true;
+    if (!f || saving) return !!f;
     f.content = edText.value;
-    const res = await wsJson(WS + "/file", jsonOpts("PUT", { path: f.path, content: f.content }));
+    if (!f.dirty) return true;
+    saving = true;
+    const sent = f.content;
+    let res;
+    try {
+      res = await wsJson(WS + "/file", jsonOpts("PUT", { path: f.path, content: sent }));
+    } finally { saving = false; }
     if (!res.ok) { toast("Save failed: " + errText(res.raw, res.status)); return false; }
-    f.saved = f.content;
-    f.dirty = false;
+    f.saved = sent;
+    f.dirty = f.content !== f.saved;
     renderTabs(); renderCrumbs(); paintStatus(); renderTreeSelection();
     toast("Saved " + f.path);
     return true;
@@ -4857,7 +5382,7 @@ window.addEventListener("offline", syncOnline);
     let pos = 0;
     for (let i = 0; i < target - 1; i += 1) pos += lines[i].length + 1;
     edText.focus();
-    edText.setSelectionRange(pos, pos + (lines[target - 1] || "").length);
+    edText.setSelectionRange(pos, pos);
     const lh = parseFloat(getComputedStyle(edText).lineHeight) || 21;
     edText.scrollTop = Math.max(0, (target - 4) * lh);
     syncEditorScroll();
@@ -5007,18 +5532,19 @@ window.addEventListener("offline", syncOnline);
   $("replaceOne").onclick = () => {
     const q = $("findInput").value;
     if (!q || findIdx < 0) return;
-    const pos = findMatches[findIdx];
+    const idx = findIdx;
+    const pos = findMatches[idx];
     edText.setRangeText($("replaceInput").value, pos, pos + q.length, "end");
     edText.dispatchEvent(new Event("input"));
     runFind(false);
-    if (findMatches.length) jumpToMatch(Math.min(findIdx, findMatches.length - 1));
+    if (findMatches.length) jumpToMatch(Math.min(idx, findMatches.length - 1));
   };
   $("replaceAll").onclick = () => {
     const q = $("findInput").value;
     if (!q || !findMatches.length) return;
     const parts = edText.value.split(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"));
     const count = parts.length - 1;
-    edText.value = parts.join($("replaceInput").value);
+    edText.setRangeText(parts.join($("replaceInput").value), 0, edText.value.length, "end");
     edText.dispatchEvent(new Event("input"));
     runFind(false);
     toast("Replaced " + count + " occurrence" + (count === 1 ? "" : "s"));
@@ -5042,8 +5568,9 @@ window.addEventListener("offline", syncOnline);
   let termHistIdx = -1;
   function termPrint(text, cls) {
     const out = $("termOut");
-    const span = el("span", cls || "", text);
-    out.appendChild(span);
+    const clean = String(text).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07]*\x07/g, "");
+    out.appendChild(el("span", cls || "", clean));
+    while (out.childNodes.length > 400) out.firstChild.remove();
     out.scrollTop = out.scrollHeight;
   }
   function paintCwd() { $("termCwd").textContent = "~/" + (termCwd ? termCwd + "/" : ""); }
@@ -5062,14 +5589,21 @@ window.addEventListener("offline", syncOnline);
   }
   async function runCommand(command) {
     command = String(command || "").trim();
-    if (!command || termAbort) return;
+    if (!command) return;
+    if (termAbort) { toast("A command is still running — stop it first."); return false; }
     termHistory.push(command);
     termHistIdx = termHistory.length;
     termPrint("$ " + command + "\n", "tCmd");
     const cd = /^cd(?:\s+(.+))?$/.exec(command);
     if (cd) {
-      termCwd = resolveCwd(termCwd, (cd[1] || "").trim().replace(/^["']|["']$/g, ""));
-      paintCwd();
+      const target = resolveCwd(termCwd, (cd[1] || "").trim().replace(/^["']|["']$/g, ""));
+      try {
+        await fetchTree(target);
+        termCwd = target;
+        paintCwd();
+      } catch {
+        termPrint("cd: no such directory: " + (target || "~") + "\n", "tErr");
+      }
       return;
     }
     if (command === "clear") { $("termOut").replaceChildren(); return; }
@@ -5136,6 +5670,7 @@ window.addEventListener("offline", syncOnline);
   $("termBar").addEventListener("submit", (e) => {
     e.preventDefault();
     const input = $("termInput");
+    if (termAbort) { toast("A command is still running — stop it first."); return; }
     const cmd = input.value;
     input.value = "";
     runCommand(cmd);
@@ -5159,10 +5694,16 @@ window.addEventListener("offline", syncOnline);
 
   /* ---------- dev server + preview ---------- */
   let devState = { running: false, port: null, command: "", scripts: null };
+  let devPollTimer = null;
   let previewLoaded = false;
   function previewUrl() {
-    const sub = normPath($("previewPath").value.trim());
-    return WS + "/preview/" + (sub ? sub.split("/").map(encodeURIComponent).join("/") : "");
+    const raw = $("previewPath").value.trim().replace(/^\/+/, "");
+    const segs = raw.split("/").filter((seg) => seg && seg !== ".");
+    if (segs.some((seg) => seg === "..")) {
+      toast("Preview path can't contain “..”.");
+      return WS + "/preview/";
+    }
+    return WS + "/preview/" + segs.map(encodeURIComponent).join("/");
   }
   async function loadPreview(force) {
     if (previewLoaded && !force) return;
@@ -5174,7 +5715,12 @@ window.addEventListener("offline", syncOnline);
   }
   $("previewReload").onclick = () => loadPreview(true);
   $("previewPath").addEventListener("keydown", (e) => { if (e.key === "Enter") loadPreview(true); });
-  $("previewOpen").onclick = () => window.open(previewUrl(), "_blank", "noopener");
+  $("previewOpen").onclick = async () => {
+    const win = window.open("about:blank", "_blank");
+    try { await api(WS + "/preview-token", { method: "POST" }); } catch { /* preview shows its error */ }
+    if (win) { win.opener = null; win.location.href = previewUrl(); }
+    else window.open(previewUrl(), "_blank", "noopener");
+  };
   function renderScripts(scripts) {
     const row = $("scriptRow");
     row.replaceChildren();
@@ -5213,6 +5759,10 @@ window.addEventListener("offline", syncOnline);
     if (devState.command && !$("devCommand").value) $("devCommand").value = devState.command;
     if (devState.port && !$("devPort").value) $("devPort").value = devState.port;
     if (b.scripts) renderScripts(b.scripts);
+    clearTimeout(devPollTimer);
+    if (devState.running && !$("previewPane").hidden && isCodeMode()) {
+      devPollTimer = setTimeout(() => devAction("status", true), 5000);
+    }
     const logs = pickArray(b, ["logs", "log"]) ||
       (typeof b.logs === "string" ? b.logs.split("\n") : null);
     if (logs) {
@@ -5225,13 +5775,21 @@ window.addEventListener("offline", syncOnline);
       box.scrollTop = box.scrollHeight;
     }
   }
+  let devBusy = false;
   async function devAction(action, quiet) {
+    if (devBusy) return;
     const payload = { action, cwd: termCwd };
     const cmd = $("devCommand").value.trim();
     const port = parseInt($("devPort").value, 10);
+    if ($("devPort").value.trim() && (!port || port < 1 || port > 65535)) {
+      toast("Port must be between 1 and 65535.");
+      return;
+    }
+    devBusy = true;
     if (cmd) payload.command = cmd;
     if (port) payload.port = port;
     const res = await wsJson(WS + "/devserver", jsonOpts("POST", payload));
+    devBusy = false;
     if (!res.ok) {
       if (!quiet) toast(errText(res.raw, res.status));
       $("devState").textContent = "Dev server: unavailable";
@@ -5249,13 +5807,16 @@ window.addEventListener("offline", syncOnline);
   $("devStatus").onclick = () => devAction("status");
 
   /* ---------- workspace search ---------- */
+  let wsSearchSeq = 0;
   $("wsSearchForm").addEventListener("submit", async (e) => {
+    const seq = ++wsSearchSeq;
     e.preventDefault();
     const query = $("wsSearchInput").value.trim();
     const box = $("wsSearchResults");
     if (!query) return;
     box.replaceChildren(el("div", "codeHint", "Searching…"));
     const res = await wsJson(WS + "/search", jsonOpts("POST", { query }));
+    if (seq !== wsSearchSeq) return;
     if (!res.ok) { box.replaceChildren(el("div", "codeErr", errText(res.raw, res.status))); return; }
     const raw = pickArray(res.body, ["results", "matches", "hits", "files"]) || [];
     const hits = [];
@@ -5292,7 +5853,15 @@ window.addEventListener("offline", syncOnline);
 
   /* ---------- git ---------- */
   async function gitCall(payload) {
-    return wsJson(WS + "/git", jsonOpts("POST", payload));
+    const body = { ...payload };
+    if (body.action !== "clone" && body.path === undefined && termCwd) body.path = termCwd;
+    return wsJson(WS + "/git", jsonOpts("POST", body));
+  }
+  function dirtyWarning() {
+    const dirty = [...openFiles.values()].filter((f) => f.dirty);
+    return dirty.length
+      ? " Unsaved editor changes (" + dirty.map((f) => f.path).join(", ") + ") won't be included."
+      : "";
   }
   function gitStatusEntries(body) {
     const b = unwrap(body) || {};
@@ -5302,7 +5871,9 @@ window.addEventListener("offline", syncOnline);
     if (list) {
       for (const f of list) {
         if (typeof f === "string") push(f, "?");
-        else if (f && typeof f === "object") push(f.path || f.file, f.status || f.state || f.code);
+        else if (f && typeof f === "object") push(f.path || f.file,
+          f.status || f.state || f.code ||
+          ((f.index || " ") + (f.worktree || " ")).trim() || "?");
       }
     }
     for (const key of ["staged", "unstaged", "modified", "untracked", "added", "deleted"]) {
@@ -5358,7 +5929,7 @@ window.addEventListener("offline", syncOnline);
   async function loadGitDiff(path) {
     const box = $("gitDiff");
     box.replaceChildren(el("div", "codeHint", "Loading diff…"));
-    const res = await gitCall({ action: "diff", path });
+    const res = await gitCall({ action: "diff", file: path });
     if (!res.ok) { box.replaceChildren(el("div", "codeErr", errText(res.raw, res.status))); return; }
     const text = pickText(res.body, ["diff", "output", "text", "patch"]) || "";
     if (!text.trim()) { box.replaceChildren(el("div", "codeHint", "No diff for " + path + ".")); return; }
@@ -5377,14 +5948,17 @@ window.addEventListener("offline", syncOnline);
     e.preventDefault();
     const message = $("gitMessage").value.trim();
     if (!message) { toast("Write a commit message first."); return; }
+    if (dirtyWarning() && !(await confirmDialog("Commit all changes in the workspace?" + dirtyWarning(), "Commit"))) return;
+    $("gitCommit").disabled = true;
     const res = await gitCall({ action: "commit", message });
+    $("gitCommit").disabled = false;
     if (!res.ok) { toast(errText(res.raw, res.status)); return; }
     $("gitMessage").value = "";
     toast(pickText(res.body, ["output", "message"]) || "Committed");
     loadGitStatus();
   });
   $("gitPush").onclick = async () => {
-    if (!(await confirmDialog("Push commits to the remote? This publishes your changes.", "Push"))) return;
+    if (!(await confirmDialog("Push commits to the remote? This publishes your changes." + dirtyWarning(), "Push"))) return;
     const res = await gitCall({ action: "push", confirm: true });
     if (!res.ok) { toast(errText(res.raw, res.status)); return; }
     toast(pickText(res.body, ["output", "message"]) || "Pushed");
@@ -5418,7 +5992,12 @@ window.addEventListener("offline", syncOnline);
     e.preventDefault();
     const url = $("gitCloneUrl").value.trim();
     if (!url) return;
+    let parsed;
+    try { parsed = new URL(url); } catch { toast("Enter a valid https clone URL."); return; }
+    if (parsed.protocol !== "https:") { toast("Only https clone URLs are allowed."); return; }
+    if (parsed.username || parsed.password) { toast("Clone URL must not contain credentials."); return; }
     const dir = normPath($("gitCloneDir").value.trim());
+    if (dir && !validRelPath(dir)) { toast("That folder path isn't valid."); return; }
     const btn = $("gitClone");
     btn.disabled = true;
     btn.textContent = "Cloning…";
@@ -5428,7 +6007,7 @@ window.addEventListener("offline", syncOnline);
     btn.disabled = false;
     btn.textContent = "Clone";
     if (!res.ok) { toast(errText(res.raw, res.status)); return; }
-    toast("Cloned " + url);
+    toast("Cloned into " + ((res.body && res.body.path) || dir || baseName(parsed.pathname.replace(/\.git$/, ""))));
     $("gitCloneUrl").value = "";
     $("gitCloneDir").value = "";
     await refreshTree();
@@ -5477,6 +6056,8 @@ window.addEventListener("offline", syncOnline);
     const name = $("envName").value.trim();
     const value = $("envValue").value;
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) { toast("Names use letters, digits and underscores."); return; }
+    const exists = [...$("envList").querySelectorAll("code")].some((c) => c.textContent === name);
+    if (exists && !(await confirmDialog("Replace the existing value of " + name + "?", "Replace"))) return;
     const res = await wsJson(WS + "/env", jsonOpts("PUT", { name, value }));
     if (!res.ok) { toast(errText(res.raw, res.status)); return; }
     $("envName").value = "";
@@ -5564,6 +6145,7 @@ window.addEventListener("offline", syncOnline);
   }
   function showDiff(opts) {
     opts = opts || {};
+    if (!validRelPath(normPath(opts.path || ""))) { toast("That change has an invalid path."); return; }
     diffState = {
       path: normPath(opts.path || "file"),
       before: String(opts.before ?? ""),
@@ -5604,11 +6186,13 @@ window.addEventListener("offline", syncOnline);
   $("diffAccept").onclick = async () => {
     const s = diffState;
     if (!s) return;
+    const open = openFiles.get(s.path);
+    if (open && open.dirty && open.content !== s.before &&
+        !(await confirmDialog("“" + s.path + "” has unsaved editor changes that differ from this diff's base. Applying will overwrite them.", "Apply anyway"))) return;
     closeDiff();
     if (s.onAccept) { s.onAccept(s.after); return; }
     const res = await wsJson(WS + "/file", jsonOpts("PUT", { path: s.path, content: s.after }));
     if (!res.ok) { toast("Couldn't apply change: " + errText(res.raw, res.status)); return; }
-    const open = openFiles.get(s.path);
     if (open) {
       open.content = s.after;
       open.saved = s.after;
@@ -5648,7 +6232,7 @@ window.addEventListener("offline", syncOnline);
         cur.hunks[cur.hunks.length - 1].lines.push(line);
       }
     }
-    return files.filter((f) => f.path && f.hunks.length);
+    return files.filter((f) => f.path && validRelPath(f.path) && f.hunks.length);
   }
   function applyUnifiedDiff(before, fileDiff) {
     const lines = String(before).split("\n");
@@ -5701,6 +6285,47 @@ window.addEventListener("offline", syncOnline);
     if (/^(diff|patch)$/i.test(lang || "")) return true;
     return /^diff --git /m.test(text) || (/^@@ -\d+/m.test(text) && /^\+\+\+ /m.test(text));
   }
+
+  window.addEventListener("beforeunload", (e) => {
+    for (const f of openFiles.values()) {
+      if (f.dirty) { e.preventDefault(); e.returnValue = ""; return; }
+    }
+  });
+  window.bludHasDirty = () => [...openFiles.values()].some((f) => f.dirty);
+  window.bludResetCode = () => {
+    // Sign-out: drop the previous account's workspace from the UI.
+    if (termAbort) termAbort.abort();
+    openFiles.clear();
+    activePath = null;
+    treeCache.clear();
+    treeExpanded.clear();
+    treeSelected = ""; treeSelectedIsDir = true; treeLoaded = false; codeStarted = false;
+    termCwd = ""; termHistory.length = 0; termHistIdx = -1;
+    paintCwd();
+    $("termOut").replaceChildren();
+    termPrint("Workspace terminal. Commands run in your workspace; try ls, npm test, or git status.\n", "tMeta");
+    $("termInput").value = "";
+    $("wsSearchInput").value = ""; $("wsSearchResults").replaceChildren();
+    $("gitStatus").replaceChildren(); $("gitDiff").replaceChildren();
+    $("gitLog").replaceChildren(); $("gitMessage").value = "";
+    $("gitCloneUrl").value = ""; $("gitCloneDir").value = "";
+    $("envList").replaceChildren(); $("envName").value = ""; $("envValue").value = "";
+    $("scriptRow").replaceChildren();
+    $("devLogs").replaceChildren();
+    $("devCommand").value = ""; $("devPort").value = "";
+    $("devState").textContent = "Dev server: unknown";
+    $("devDot").className = "devDot";
+    devState = { running: false, port: null, command: "", scripts: null };
+    previewLoaded = false;
+    $("previewFrame").removeAttribute("src");
+    $("previewPath").value = "";
+    closeDiff();
+    hideTreePrompt();
+    $("findBar").hidden = true;
+    edText.value = "";
+    renderEditor();
+    renderTree();
+  };
 
   /* ---------- public API + events + chat/artifact hooks ---------- */
   window.bludOpenFile = (path, line) => openFile(path, line);

@@ -191,6 +191,12 @@ export interface JailArgsOptions {
   extraRoBinds?: string[];
   /** Node binary whose install prefix must be readable; defaults to process.execPath. */
   nodeExecPath?: string;
+  /**
+   * Directories inside the workspace to mask with a fresh tmpfs
+   * (operator scope: accounts/ tenant workspaces under the root).
+   * Only existing dirs are masked.
+   */
+  maskDirs?: string[];
 }
 
 /**
@@ -255,7 +261,13 @@ export function buildJailArgs(options: JailArgsOptions): string[] {
   if (options.proc) args.push("--proc", "/proc");
 
   // Workspace last so it wins over any earlier bind it overlaps.
-  args.push("--bind", workspace, workspace, "--chdir", workspace);
+  args.push("--bind", workspace, workspace);
+  for (const mask of options.maskDirs ?? []) {
+    if (mask.startsWith(workspace + "/") && existsSync(mask)) {
+      args.push("--tmpfs", mask);
+    }
+  }
+  args.push("--chdir", workspace);
   return args;
 }
 

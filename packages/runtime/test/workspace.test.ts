@@ -460,6 +460,14 @@ test("workspace devserver: script detection, preview proxy, logs, stop", async (
       (await fetch(h.base + "/v1/workspace/preview/", { headers: bearer(b.token) })).status,
       502
     );
+    // Nor can it claim a's port with a non-listening command and have
+    // the preview proxy dial a's app on that shared port.
+    const claim = await fetch(h.base + "/v1/workspace/devserver", {
+      method: "POST",
+      headers: jsonHeaders(b.token),
+      body: JSON.stringify({ action: "start", command: "sleep 30", port: started.port })
+    });
+    assert.equal(claim.status, 409);
 
     // Iframe path: bearer-minted signed preview cookie authorizes the
     // preview proxy (and only that path) without a bearer header.
@@ -485,6 +493,26 @@ test("workspace devserver: script detection, preview proxy, logs, stop", async (
       (await fetch(h.base + "/v1/workspace/preview/", {
         headers: { cookie: "blud_preview=forged.sig" }
       })).status,
+      401
+    );
+
+    // Revoking all sessions also revokes minted preview cookies.
+    const mintB = await fetch(h.base + "/v1/workspace/preview-token", {
+      method: "POST",
+      headers: bearer(b.token)
+    });
+    const cookieB = (mintB.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    assert.equal(
+      (await fetch(h.base + "/v1/workspace/preview/", { headers: { cookie: cookieB } })).status,
+      502
+    );
+    await fetch(h.base + "/v1/account/sessions/revoke-all", {
+      method: "POST",
+      headers: jsonHeaders(b.token),
+      body: JSON.stringify({})
+    });
+    assert.equal(
+      (await fetch(h.base + "/v1/workspace/preview/", { headers: { cookie: cookieB } })).status,
       401
     );
 
@@ -588,6 +616,9 @@ test("workspace git: init/status/commit/log/diff, push confirm gate, clone valid
       "https://localhost/x/y.git",
       "https://127.0.0.1/x/y.git",
       "https://192.168.1.10/x/y.git",
+      "https://169.254.169.254/x/y.git",
+      "https://[::1]/x/y.git",
+      "https://[fd00::1]/x/y.git",
       "git@github.com:x/y.git"
     ]) {
       const result = await git({ action: "clone", url });

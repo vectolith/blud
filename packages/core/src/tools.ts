@@ -140,9 +140,12 @@ export function registerToolSearchTool(registry: ToolRegistry): void {
     async run(args, ctx) {
       const found = registry.search(stringArg(args, "query"));
       const activated = ctx.activateTools ? ctx.activateTools(found.map((tool) => tool.name)) : [];
+      // Never disclose withheld tools (skill/exclude/GitHub gates): only
+      // tools that actually activated in this session are reported.
+      const visible = found.filter((tool) => activated.includes(tool.name));
       return {
         activated,
-        tools: found.map((tool) => ({
+        tools: visible.map((tool) => ({
           name: tool.name,
           group: tool.group ?? "core",
           description: tool.description,

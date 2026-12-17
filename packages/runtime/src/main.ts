@@ -77,7 +77,7 @@ type StoredJob = JobRecord & Pick<JobLike, "kind" | "runAt">;
 async function loadEnvFile(path: string): Promise<void> {
   const text = await readFile(path, "utf8").catch(() => "");
   for (const line of text.split("\n")) {
-    const trimmed = line.trim();
+    const trimmed = line.trim().replace(/^export\s+/, "");
     if (!trimmed || trimmed.startsWith("#")) continue;
     const index = trimmed.indexOf("=");
     if (index <= 0) continue;
@@ -88,6 +88,24 @@ async function loadEnvFile(path: string): Promise<void> {
     }
     if (process.env[key] === undefined) process.env[key] = value;
   }
+}
+
+/**
+ * Empty/whitespace env values count as unset, everywhere. loadConfig
+ * already treats them so, but direct config.env readers do not (a
+ * blank BLUD_SUPABASE_URL in a dashboard used to defeat the built-in
+ * default and break Google sign-in; a blank BLUD_WORKSPACE_ENV_KEY
+ * defeated its fallbacks). PaaS dashboards make blank values easy to
+ * create, so normalize once at boot for our own variable families.
+ */
+function stripEmptyEnv(): void {
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && value.trim() === "" &&
+        /^(BLUD|GITHUB|GEMINI|SLACK|SENDBLUE|BLUEBUBBLES|DISCORD|GOOGLE_CHAT|TEAMS|WHATSAPP|TWILIO|LINEAR|TELEGRAM|EXPO_PUBLIC)_/.test(key)) {
+      delete process.env[key];
+    }
+  }
+  if ((process.env.PORT ?? "x").trim() === "") delete process.env.PORT;
 }
 
 const SLACK_VARS = ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "SLACK_SIGNING_SECRET"] as const;
@@ -129,15 +147,40 @@ async function main(): Promise<void> {
   // dist/src/main.js -> the repository root, where skills/ and instructions/ live.
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
   await loadEnvFile(join(root, ".env"));
+  stripEmptyEnv();
   const checkOnly = process.argv.includes("--check");
   if (checkOnly) {
-    await slackPreflight((message) => console.log("[check] " + message));
+    // Validate the real boot config (model key/chain, enums, timezone,
+    // numeric knobs) so --check catches what a deploy would crash on.
+    // Slack tokens are only probed when socket mode is configured;
+    // requiring them made --check useless for non-Slack deployments.
+    const checked = loadConfig();
+    assertBootConfig(checked);
+    console.log(
+      "[check] config ok: provider=" + checked.model.provider +
+        " chainEntries=" + checked.model.chain.length +
+        " store=" + checked.store.kind +
+        " listen=" + checked.host + ":" + checked.port +
+        " smtp=" + (checked.mail.host ? "set" : "off") +
+        " heartbeatMinutes=" + heartbeatMinutes(process.env)
+    );
+    if ((process.env.SLACK_APP_TOKEN ?? "").trim().length > 0) {
+      await slackPreflight((message) => console.log("[check] " + message));
+    } else {
+      console.log("[check] slack socket not configured, token probe skipped");
+    }
     console.log("[check] ok");
     return;
   }
 
   const config = loadConfig();
   assertBootConfig(config);
+  if (config.port < 1 || config.port > 65535) {
+    throw new Error("BLUD_PORT/PORT must be between 1 and 65535, got " + config.port);
+  }
+  if (config.mail.port < 1 || config.mail.port > 65535) {
+    throw new Error("BLUD_SMTP_PORT must be between 1 and 65535, got " + config.mail.port);
+  }
   // BLUD_LOG_FORMAT=json: one JSON object per line for log pipelines.
   // Messages that are already JSON (the server's request lines) pass
   // through untouched; everything else is wrapped. Default is the
@@ -152,6 +195,41 @@ async function main(): Promise<void> {
       console.log(JSON.stringify({ ts: new Date().toISOString(), level: "info", msg: message }));
     }
   };
+
+  // Partial optional-service config must be loud at boot, not a silent
+  // failure at first use (sign-up codes that never arrive, a heartbeat
+  // that never runs, Google sign-in that always rejects).
+  {
+    const mailSet = [
+      config.mail.host ? "BLUD_SMTP_HOST" : "",
+      config.mail.user ? "BLUD_SMTP_USER" : "",
+      config.mail.pass ? "BLUD_SMTP_PASS" : "",
+      config.mail.from ? "BLUD_SMTP_FROM" : ""
+    ].filter(Boolean);
+    if (mailSet.length > 0 && mailSet.length < 4) {
+      log(
+        "warning: SMTP partially configured (set: " + mailSet.join(", ") +
+          "); sign-up/reset codes and scheduled-result email need host, user, pass and from " +
+          "(port defaults to 587 STARTTLS; 465 = implicit TLS; AUTH LOGIN is always used)"
+      );
+    }
+    const heartbeatRaw = (process.env.BLUD_HEARTBEAT_MINUTES ?? "").trim();
+    if (heartbeatRaw && heartbeatMinutes(process.env) === 0) {
+      log("warning: BLUD_HEARTBEAT_MINUTES=" + JSON.stringify(heartbeatRaw) +
+        " is not a positive number; heartbeat is OFF");
+    }
+    const supabaseUrl = (process.env.BLUD_SUPABASE_URL ?? "").trim();
+    if (supabaseUrl) {
+      let supabaseOk = false;
+      try {
+        supabaseOk = new URL(supabaseUrl).protocol === "https:";
+      } catch { supabaseOk = false; }
+      if (!supabaseOk) {
+        log("warning: BLUD_SUPABASE_URL is not a valid https URL; Google sign-in will fail " +
+          "(unset it to use the built-in project)");
+      }
+    }
+  }
 
   await mkdir(config.workspaceDir, { recursive: true });
   await mkdir(config.dataDir, { recursive: true });
@@ -172,6 +250,7 @@ async function main(): Promise<void> {
       { name: "accounts.db", path: join(config.dataDir, "accounts.db") },
       { name: "connections.db", path: join(config.dataDir, "connections.db") }
     ],
+    workspaceDir: config.workspaceDir,
     log
   });
   await backup.restoreIfEmpty();
@@ -227,15 +306,27 @@ async function main(): Promise<void> {
       if (isChannelScope(ctx.accountId)) {
         throw new ToolError("schedule_create is not available in channel conversations");
       }
-      const expression = stringArg(args, "expression");
+      // Unattended/delegate sessions must not create recurring work:
+      // a cron prompt that schedules more cron jobs self-replicates.
+      if (ctx.sessionId) {
+        const parent = await store.get<{ id: string; channel?: string }>("sessions", ctx.sessionId).catch(() => undefined);
+        if (parent && (parent.channel === "delegate" || parent.channel === "cron")) {
+          throw new ToolError("schedule_create is not available inside a " + parent.channel + " session");
+        }
+      }
+      const expression = stringArg(args, "expression").trim();
       const prompt = stringArg(args, "prompt");
+      if (!expression || expression.length > 100) throw new ToolError("expression must be a 5-field cron expression");
+      if (!prompt.trim() || prompt.length > 4000) throw new ToolError("prompt must be 1-4000 characters");
+      const ownJobs = (await store.list<StoredJob>(JOBS)).filter((job) => isOwnJob(job, ctx.accountId));
+      if (ownJobs.length >= 100) throw new ToolError("scheduled job limit reached (100); delete some first");
       const job: StoredJob = {
         id: newId("job"),
         // The job belongs to whoever's turn created it; its cron runs get
         // that account's workspace, memories and GitHub token, nobody else's.
         ...(ctx.accountId ? { accountId: ctx.accountId } : {}),
         kind: "cron",
-        name: stringArg(args, "name", "job"),
+        name: stringArg(args, "name", "job").trim().slice(0, 100) || "job",
         expression,
         prompt,
         enabled: true,
@@ -244,7 +335,13 @@ async function main(): Promise<void> {
       scheduler.schedule(job.id, expression, () => runCronJob(cronDeps, job.id), {
         skipCurrentMinute: true
       });
-      await store.put(JOBS, job);
+      try {
+        await store.put(JOBS, job);
+      } catch (error) {
+        // Never leave an armed timer for a job that was not persisted.
+        scheduler.unschedule(job.id);
+        throw error;
+      }
       return { jobId: job.id, expression };
     }
   });
@@ -309,16 +406,6 @@ async function main(): Promise<void> {
   const meter = new CostMeter(prices);
   const agent = new Agent({ config, store, tools, provider, skills, meter, log });
 
-  // Skill front-matter declares the tools its instructions rely on;
-  // warn at startup when a declaration names a tool that does not exist.
-  for (const declared of skills.allDeclaredTools()) {
-    if (!tools.get(declared.tool)) {
-      log(
-        "warning: skill " + declared.skill + " declares unknown tool " + declared.tool +
-          " (its instructions may not work as written)"
-      );
-    }
-  }
   // One counters object for the whole process: HTTP/webhook turns via
   // the server, cron turns via cronDeps, Slack-socket turns via the
   // pump below — /v1/metrics reads the same totals for all of them.
@@ -338,10 +425,13 @@ async function main(): Promise<void> {
     // email with no push subscription. Operator jobs: no-op.
     deliverResult: async (job, resultText) => {
       if (!job.accountId) return;
+      // Job names are user input and land in an email Subject header:
+      // strip CR/LF so a name cannot inject extra headers.
+      const safeName = job.name.replace(/[\r\n]+/g, " ").slice(0, 120);
       await notifyAccount(
         { store, subject: pushSubject(config.env, config.mail.from), log },
         job.accountId,
-        { title: "blud: " + job.name, body: resultText.slice(0, 240), url: "/", tag: job.id }
+        { title: "blud: " + safeName, body: resultText.slice(0, 240), url: "/", tag: job.id }
       );
       if (!config.mail.host || !config.mail.from) return;
       const owner = jobOwnerAccounts.details(job.accountId);
@@ -356,8 +446,8 @@ async function main(): Promise<void> {
         },
         {
           to: owner.email,
-          subject: "blud: " + job.name,
-          text: resultText + "\n\n— scheduled task \"" + job.name + "\" run by blud."
+          subject: "blud: " + safeName,
+          text: resultText + "\n\n— scheduled task \"" + safeName + "\" run by blud."
         }
       );
     }
@@ -412,9 +502,15 @@ async function main(): Promise<void> {
   ): Promise<DelegateOutcome> => {
     // Child session owned by the same account, so workspace, memories
     // and the connection token below are the caller's, nobody else's.
-    // No skills: unscoped like a plain chat turn (grouped tools still
-    // lazy-load by keyword/tool_search), minus the excluded set.
-    const session = await agent.createSession("delegate", undefined, [], ctx.accountId);
+    // The child INHERITS the parent session's skills: a skill-scoped
+    // parent (e.g. research-only) must not widen to the full toolset
+    // by delegating. Plain-chat parents (no skills) stay unscoped.
+    const parent = ctx.sessionId
+      ? await agent.getSession(ctx.sessionId).catch(() => undefined)
+      : undefined;
+    const session = await agent.createSession(
+      "delegate", undefined, parent?.skills ?? [], ctx.accountId
+    );
     let result = "";
     let error: string | undefined;
     const connectionToken = ctx.accountId
@@ -470,7 +566,12 @@ async function main(): Promise<void> {
       await assertCanDelegate("delegate", ctx);
       const task = stringArg(args, "task");
       if (!task.trim()) throw new ToolError("task must not be empty");
-      const context = typeof args.context === "string" ? args.context : undefined;
+      if (task.length > 8000) throw new ToolError("task too long (max 8000 chars)");
+      if (args.context !== undefined && typeof args.context !== "string") {
+        throw new ToolError("context must be a string");
+      }
+      const context = args.context as string | undefined;
+      if (context && context.length > 16000) throw new ToolError("context too long (max 16000 chars)");
       const outcome = await runDelegate(task, context, ctx, DELEGATE_RESULT_CAP);
       if (outcome.error) {
         throw new ToolError("delegate failed (session " + outcome.sessionId + "): " + outcome.error);
@@ -602,9 +703,19 @@ async function main(): Promise<void> {
     },
     async run(args, ctx) {
       await assertNotDelegateSession("reminder_create", ctx);
+      if (ctx.sessionId) {
+        const parent = await agent.getSession(ctx.sessionId).catch(() => undefined);
+        if (parent?.channel === "cron") {
+          throw new ToolError("reminder_create is not available inside a cron session");
+        }
+      }
       const prompt =
         typeof args.prompt === "string" ? args.prompt : typeof args.text === "string" ? args.text : "";
-      if (!prompt.trim()) throw new ToolError("prompt (or text) must be a non-empty string");
+      if (!prompt.trim() || prompt.length > 4000) {
+        throw new ToolError("prompt (or text) must be 1-4000 characters");
+      }
+      const ownJobs = (await store.list<StoredJob>(JOBS)).filter((job) => isOwnJob(job, ctx.accountId));
+      if (ownJobs.length >= 100) throw new ToolError("scheduled job limit reached (100); delete some first");
       let runAtMs: number;
       try {
         runAtMs = parseReminderRunAt(args, Date.now());
@@ -615,7 +726,7 @@ async function main(): Promise<void> {
         id: newId("job"),
         ...(ctx.accountId ? { accountId: ctx.accountId } : {}),
         kind: "reminder",
-        name: stringArg(args, "name", "reminder"),
+        name: stringArg(args, "name", "reminder").trim().slice(0, 100) || "reminder",
         expression: "",
         runAt: new Date(runAtMs).toISOString(),
         prompt,
@@ -641,7 +752,10 @@ async function main(): Promise<void> {
       const jobs = (await store.list<StoredJob>(JOBS))
         .filter((job) => isOwnJob(job, ctx.accountId))
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-      return { jobs: jobs.slice(0, 100).map(summarizeJob) };
+      return {
+        jobs: jobs.slice(0, 100).map(summarizeJob),
+        ...(jobs.length > 100 ? { truncated: true, total: jobs.length } : {})
+      };
     }
   });
 
@@ -668,6 +782,22 @@ async function main(): Promise<void> {
       return { deleted: summarizeJob(job) };
     }
   });
+
+  // Skill front-matter declares the tools its instructions rely on;
+  // warn at startup when a declaration names a tool that does not
+  // exist. This runs after ALL registrations (delegate/reminder/
+  // schedule tools register above, late) — checking earlier produced
+  // false "unknown tool" warnings for exactly those.
+  // Skill front-matter declares the tools its instructions rely on;
+  // warn at startup when a declaration names a tool that does not exist.
+  for (const declared of skills.allDeclaredTools()) {
+    if (!tools.get(declared.tool)) {
+      log(
+        "warning: skill " + declared.skill + " declares unknown tool " + declared.tool +
+          " (its instructions may not work as written)"
+      );
+    }
+  }
 
   const channels = new ChannelRegistry(store);
   const adapters = buildAdapters(process.env);
@@ -806,7 +936,13 @@ async function main(): Promise<void> {
   const heartbeatEvery = heartbeatMinutes(config.env);
   let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
   if (heartbeatEvery > 0) {
+    let beating = false;
     const beat = (): void => {
+      // A slow pass (many scopes x SMTP timeouts) must not overlap the
+      // next tick: dedupe keys are recorded after notify, so two
+      // concurrent passes could double-notify the same item.
+      if (beating) return;
+      beating = true;
       void runHeartbeat({
         store,
         log,
@@ -830,7 +966,8 @@ async function main(): Promise<void> {
             { to: owner.email, subject: title, text: body + "\n\n— blud check-in" }
           );
         }
-      }).catch((error: unknown) => log("heartbeat failed: " + String(error)));
+      }).catch((error: unknown) => log("heartbeat failed: " + String(error)))
+        .finally(() => { beating = false; });
     };
     // First pass shortly after boot (catches overdue items after a
     // redeploy; dedupe state prevents repeats), then on the interval.
@@ -943,7 +1080,10 @@ async function main(): Promise<void> {
     log("channel warning check failed: " + String(error))
   );
 
+  let shuttingDown = false;
   const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     log("shutting down on " + signal);
     log("model usage: " + JSON.stringify(meter.summary()));
     if (pumpTimer) clearInterval(pumpTimer);
@@ -978,6 +1118,12 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
+  // One clear first line for log scanners / crash-loop diagnosis,
+  // then the stack. Exit non-zero: the host (Render/systemd) restarts
+  // us, and a config error will keep failing loudly until fixed —
+  // that is preferable to serving a half-configured runtime.
+  console.error("fatal: blud runtime failed to start: " +
+    (error instanceof Error ? error.message : String(error)));
   console.error(error);
   process.exit(1);
 });

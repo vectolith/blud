@@ -22,6 +22,8 @@ export interface ExecOptions {
   network?: boolean;
   /** Aborting kills the whole process tree, like the timeout does. */
   signal?: AbortSignal;
+  /** Operator scope: mask accounts/ tenant workspaces under cwd. */
+  maskAccounts?: boolean;
 }
 
 /**
@@ -147,7 +149,11 @@ export function execCommand(command: string, options: ExecOptions): Promise<Exec
     const wrapped =
       process.platform === "win32"
         ? { file: shell, args, jailed: false, workspaceDir: options.cwd }
-        : jailedCommand(shell, args, { workspaceDir: options.cwd, network });
+        : jailedCommand(shell, args, {
+            workspaceDir: options.cwd,
+            network,
+            ...(options.maskAccounts ? { maskDirs: [join(options.cwd, "accounts")] } : {})
+          });
     if (process.platform !== "win32") logJailModeOnce();
     const env = scrubbedEnv(wrapped.workspaceDir, options.env);
     try {

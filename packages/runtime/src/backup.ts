@@ -34,7 +34,7 @@
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, renameSync, statSync, writeSync } from "node:fs";
 import { lstat, mkdtemp, readdir, readFile, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -201,6 +201,8 @@ interface BundleManifest {
   version?: number;
   createdAt: string;
   files: { name: string; size: number; sha256: string }[];
+  /** Configured databases that did not exist at snapshot time. */
+  absentFiles?: string[];
   workspaceFiles?: { path: string; size: number; sha256: string; mtimeMs?: number }[];
 }
 
@@ -241,7 +243,8 @@ export function isSafeWorkspacePath(path: string): boolean {
 export function packBundle(
   files: { name: string; data: Buffer }[],
   createdAt: string,
-  workspaceFiles: BundleWorkspaceFile[] = []
+  workspaceFiles: BundleWorkspaceFile[] = [],
+  absentFiles: string[] = []
 ): Buffer {
   const manifest: BundleManifest = {
     version: 2,
@@ -251,6 +254,7 @@ export function packBundle(
       size: file.data.length,
       sha256: createHash("sha256").update(file.data).digest("hex")
     })),
+    absentFiles,
     workspaceFiles: workspaceFiles.map((file) => ({
       path: file.path,
       size: file.data.length,
@@ -285,13 +289,25 @@ export function unpackBundle(bundle: Buffer): {
   const manifest = JSON.parse(
     bundle.subarray(manifestStart, manifestStart + manifestLength).toString("utf8")
   ) as BundleManifest;
-  if (!Array.isArray(manifest.files)) throw new Error("backup bundle manifest is malformed");
+  if (!Array.isArray(manifest.files) || manifest.files.length > 64) {
+    throw new Error("backup bundle manifest is malformed");
+  }
+  if (!Number.isSafeInteger(manifestLength) || manifestLength < 0 || manifestLength > 16 * 1024 * 1024) {
+    throw new Error("backup bundle manifest is malformed");
+  }
   const files = new Map<string, Buffer>();
   let offset = manifestStart + manifestLength;
   for (const entry of manifest.files) {
     // Member names are basenames we chose; refuse anything that
     // could escape the data dir if a snapshot were ever crafted.
-    if (basename(entry.name) !== entry.name || !entry.name.endsWith(".db")) {
+    if (
+      typeof entry.name !== "string" ||
+      !Number.isSafeInteger(entry.size) ||
+      entry.size < 0 ||
+      basename(entry.name) !== entry.name ||
+      !entry.name.endsWith(".db") ||
+      files.has(entry.name)
+    ) {
       throw new Error("backup bundle contains unexpected member " + JSON.stringify(entry.name));
     }
     const data = bundle.subarray(offset, offset + entry.size);
@@ -314,7 +330,12 @@ export function unpackBundle(bundle: Buffer): {
     throw new Error("backup bundle workspace manifest is malformed");
   }
   for (const entry of workspaceEntries) {
-    if (!isSafeWorkspacePath(entry.path)) {
+    if (
+      typeof entry.path !== "string" ||
+      !Number.isSafeInteger(entry.size) ||
+      entry.size < 0 ||
+      !isSafeWorkspacePath(entry.path)
+    ) {
       throw new Error("backup bundle contains unsafe workspace path " + JSON.stringify(entry.path));
     }
     if (workspaceFiles.has(entry.path)) {
@@ -332,6 +353,24 @@ export function unpackBundle(bundle: Buffer): {
     offset += entry.size;
   }
   return { manifest, files, workspaceFiles };
+}
+
+/**
+ * Write via a fresh O_EXCL tmp file (0600) + rename. A predictable
+ * tmp name written with writeFileSync would follow a pre-planted
+ * symlink out of the target directory; O_EXCL + random suffix
+ * refuses that, and 0600 keeps restored databases (password hashes,
+ * connection tokens) off other local users.
+ */
+function writeFileAtomicExclusive(target: string, data: Buffer): void {
+  const tmp = target + ".restore-" + process.pid + "-" + randomBytes(8).toString("hex");
+  const fd = openSync(tmp, "wx", 0o600);
+  try {
+    writeSync(fd, data);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(tmp, target);
 }
 
 export interface GithubBackupOptions {
@@ -508,14 +547,21 @@ export class GithubBackup {
       if (!response.ok) throw new Error("GitHub contents raw GET answered " + response.status);
       const blob = Buffer.from(await response.arrayBuffer());
       const { manifest, files, workspaceFiles } = unpackBundle(decryptSnapshot(blob, config.key));
+      // A snapshot missing a database we need is a bad restore:
+      // throwing here blocks snapshots (see catch) instead of
+      // letting fresh empty DBs overwrite the only remote copy.
+      const absent = new Set(Array.isArray(manifest.absentFiles) ? manifest.absentFiles : []);
+      for (const file of missing) {
+        if (!files.has(file.name) && manifest.absentFiles !== undefined && !absent.has(file.name)) {
+          throw new Error("backup snapshot is missing " + file.name);
+        }
+      }
       let restored = 0;
       for (const file of missing) {
         const data = files.get(file.name);
-        if (!data) continue;
+        if (!data) continue; // absent at snapshot time / legacy bundle
         mkdirSync(dirname(file.path), { recursive: true });
-        const tmp = file.path + ".restore-" + process.pid;
-        writeFileSync(tmp, data);
-        renameSync(tmp, file.path);
+        writeFileAtomicExclusive(file.path, data);
         restored += 1;
       }
       let restoredFiles = 0;
@@ -585,9 +631,7 @@ export class GithubBackup {
     const target = join(root, ...segments);
     if (await lstat(target).catch(() => undefined)) return false; // only if missing
     mkdirSync(dirname(target), { recursive: true });
-    const tmp = target + ".restore-" + process.pid;
-    writeFileSync(tmp, data);
-    renameSync(tmp, target);
+    writeFileAtomicExclusive(target, data);
     if (mtimeMs !== undefined) {
       const when = new Date(mtimeMs);
       await utimes(target, when, when).catch(() => undefined);
@@ -692,8 +736,10 @@ export class GithubBackup {
           );
         }
         const createdAt = new Date(this.now()).toISOString();
+        const present = new Set(databases.map((db) => db.name));
+        const absentFiles = this.files.map((file) => file.name).filter((name) => !present.has(name));
         const blob = encryptSnapshot(
-          packBundle(databases, createdAt, workspaceFiles),
+          packBundle(databases, createdAt, workspaceFiles, absentFiles),
           config.key as Buffer
         );
         const put = async (sha: string | undefined): Promise<Response> =>

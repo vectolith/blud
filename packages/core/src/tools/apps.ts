@@ -1,4 +1,5 @@
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { PathGuardError, resolveWithinReal } from "@blud/computer/fs.js";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { deflateRawSync } from "node:zlib";
 
@@ -59,7 +60,7 @@ function fieldsArg(args: Record<string, unknown>): Field[] {
     const f = raw as { name?: unknown; type?: unknown };
     const name = typeof f?.name === "string" ? f.name.trim() : "";
     const type = typeof f?.type === "string" ? f.type : "string";
-    if (!/^[a-z][a-z0-9_]*$/.test(name) || name === "id") {
+    if (!/^[a-z][a-z0-9_]*$/.test(name) || ["id", "created_at", "updated_at", "constructor", "prototype"].includes(name)) {
       throw new ToolError("argument fields[" + i + "].name must be lowercase snake_case (not id)");
     }
     if (seen.has(name)) throw new ToolError("duplicate field name: " + name);
@@ -76,6 +77,39 @@ function appDir(ctx: ToolContext, slug: string): string {
   const dir = resolve(join(root, "apps", slug));
   if (!dir.startsWith(root + sep)) throw new ToolError("invalid app name");
   return dir;
+}
+
+/**
+ * Symlink-aware confinement: appDir() alone is lexical, so a planted
+ * symlink at apps/ or apps/<slug>/ (or a subdir) would let scaffold
+ * writes and zip reads escape the account workspace. Resolve the
+ * real path of the deepest existing ancestor and require it inside
+ * the real workspace root.
+ */
+async function confinedAppDir(ctx: ToolContext, slug: string): Promise<string> {
+  const dir = appDir(ctx, slug);
+  try {
+    await mkdir(ctx.workspaceDir, { recursive: true });
+    return await resolveWithinReal(ctx.workspaceDir, join("apps", slug), { maskAccounts: !ctx.accountId });
+  } catch (error) {
+    if (error instanceof PathGuardError) throw new ToolError(error.message);
+    throw error;
+  }
+}
+
+async function assertNoSymlinkComponents(ctx: ToolContext, slug: string, rel: string): Promise<void> {
+  // Every existing component of apps/<slug>/<rel> must be a real
+  // directory/file inside the workspace, never a symlink.
+  const parts = ["apps", slug, ...rel.split("/")];
+  let current = resolve(ctx.workspaceDir);
+  for (const part of parts) {
+    current = join(current, part);
+    const info = await lstat(current).catch(() => undefined);
+    if (!info) return; // deeper components do not exist yet
+    if (info.isSymbolicLink()) {
+      throw new ToolError("refusing to follow symlinked path component: " + parts.join("/"));
+    }
+  }
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -519,14 +553,28 @@ export function zipFiles(entries: { name: string; data: Buffer }[]): Buffer {
   return Buffer.concat([...chunks, centralBuf, end]);
 }
 
+const MAX_APP_FILES = 2000;
+const MAX_APP_ZIP_BYTES = 32 * 1024 * 1024;
+
 async function listAppFiles(dir: string): Promise<string[]> {
   const out: string[] = [];
   const walk = async (current: string): Promise<void> => {
     for (const entry of await readdir(current, { withFileTypes: true })) {
-      if (entry.name === "data" || entry.name === "node_modules") continue;
+      // Never zip secrets, VCS internals, runtime data or deps: the
+      // zip is a deliverable the user may share/deploy.
+      if (
+        entry.name === "data" || entry.name === "node_modules" || entry.name === ".git" ||
+        entry.name === ".env" || entry.name.startsWith(".env.") && !/\.(example|sample|template)$/.test(entry.name)
+      ) continue;
+      if (entry.isSymbolicLink()) continue;
       const full = join(current, entry.name);
       if (entry.isDirectory()) await walk(full);
-      else if (entry.isFile()) out.push(relative(dir, full).split(sep).join("/"));
+      else if (entry.isFile()) {
+        out.push(relative(dir, full).split(sep).join("/"));
+        if (out.length > MAX_APP_FILES) {
+          throw new ToolError("app has more than " + MAX_APP_FILES + " files; refusing to zip");
+        }
+      }
     }
   };
   await walk(dir);
@@ -574,18 +622,23 @@ export function registerAppTools(registry: ToolRegistry): void {
         stringArg(args, "description", title + " — built with blud.").trim().slice(0, 300) ||
         title + " — built with blud.";
       const resourceRaw = stringArg(args, "resource", "items").trim().toLocaleLowerCase();
-      if (!/^[a-z][a-z0-9-]*$/.test(resourceRaw)) {
-        throw new ToolError("argument resource must be lowercase letters, digits and dashes");
+      if (!/^[a-z][a-z0-9-]*$/.test(resourceRaw) || resourceRaw === "health") {
+        throw new ToolError("argument resource must be lowercase letters, digits and dashes (not 'health', which is reserved)");
+      }
+      if (args.overwrite !== undefined && typeof args.overwrite !== "boolean") {
+        throw new ToolError("argument overwrite must be a boolean");
       }
       const fields = fieldsArg(args);
-      const dir = appDir(ctx, slug);
+      const dir = await confinedAppDir(ctx, slug);
       if ((await exists(dir)) && args.overwrite !== true) {
         throw new ToolError("app already exists: apps/" + slug + " (pass overwrite: true to replace it)");
       }
       const files = scaffoldFiles(slug, title, description, resourceRaw, fields);
       for (const [rel, content] of Object.entries(files)) {
+        await assertNoSymlinkComponents(ctx, slug, rel);
         const target = join(dir, rel);
         await mkdir(dirname(target), { recursive: true });
+        await assertNoSymlinkComponents(ctx, slug, rel);
         await writeFile(target, content, "utf8");
       }
       const zip = await writeAppZip(ctx, slug);
@@ -619,7 +672,7 @@ export function registerAppTools(registry: ToolRegistry): void {
     },
     async run(args, ctx) {
       const slug = slugify(stringArg(args, "name"));
-      const dir = appDir(ctx, slug);
+      const dir = await confinedAppDir(ctx, slug);
       if (!(await exists(dir))) throw new ToolError("no such app: apps/" + slug);
       const files = await listAppFiles(dir);
       const zip = await writeAppZip(ctx, slug);
@@ -632,14 +685,25 @@ async function writeAppZip(
   ctx: ToolContext,
   slug: string
 ): Promise<{ zipPath: string; zipBytes: number; downloadPath: string }> {
-  const dir = appDir(ctx, slug);
+  const dir = await confinedAppDir(ctx, slug);
   const files = await listAppFiles(dir);
-  const entries = await Promise.all(
-    files.map(async (rel) => ({ name: slug + "/" + rel, data: await readFile(join(dir, rel)) }))
-  );
+  let totalBytes = 0;
+  const entries: { name: string; data: Buffer }[] = [];
+  for (const rel of files) {
+    const info = await lstat(join(dir, rel));
+    if (info.isSymbolicLink() || !info.isFile()) continue;
+    totalBytes += info.size;
+    if (totalBytes > MAX_APP_ZIP_BYTES) {
+      throw new ToolError("app files exceed " + MAX_APP_ZIP_BYTES + " bytes; refusing to zip");
+    }
+    entries.push({ name: slug + "/" + rel, data: await readFile(join(dir, rel)) });
+  }
   const zip = zipFiles(entries);
   const zipPath = "apps/" + slug + ".zip";
+  await assertNoSymlinkComponents(ctx, slug + ".zip", ".");
   await mkdir(dirname(join(ctx.workspaceDir, zipPath)), { recursive: true });
+  const zipInfo = await lstat(join(ctx.workspaceDir, zipPath)).catch(() => undefined);
+  if (zipInfo?.isSymbolicLink()) throw new ToolError("refusing to write through symlinked zip path");
   await writeFile(join(ctx.workspaceDir, zipPath), zip);
   return {
     zipPath,

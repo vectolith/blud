@@ -19,6 +19,8 @@ export function registerComputerTools(registry: ToolRegistry): void {
     },
     async run(args, ctx) {
       const command = stringArg(args, "command");
+      if (!command.trim()) throw new ToolError("argument command must not be empty");
+      if (command.length > 32768) throw new ToolError("argument command too long (max 32768 chars)");
       // Timeouts are clamped to the operator's ceiling (default 120s,
       // BLUD_EXEC_MAX_TIMEOUT_MS) — model-chosen and configured alike.
       const timeoutMs = Math.min(
@@ -32,7 +34,8 @@ export function registerComputerTools(registry: ToolRegistry): void {
         maxBytes: ctx.config.exec.maxBytes,
         // Default off (BLUD_EXEC_NETWORK=1 opts in); see ExecConfig.
         network: ctx.config.exec.network,
-        signal: ctx.signal
+        signal: ctx.signal,
+        maskAccounts: !ctx.accountId
       });
       return {
         code: result.code,
@@ -56,7 +59,9 @@ export function registerComputerTools(registry: ToolRegistry): void {
       required: ["path"]
     },
     async run(args, ctx) {
-      return readTextFile(ctx.workspaceDir, stringArg(args, "path"), ctx.config.exec.maxBytes);
+      return readTextFile(ctx.workspaceDir, stringArg(args, "path"), ctx.config.exec.maxBytes, {
+        maskAccounts: !ctx.accountId
+      });
     }
   });
 
@@ -69,7 +74,9 @@ export function registerComputerTools(registry: ToolRegistry): void {
       required: ["path", "content"]
     },
     async run(args, ctx) {
-      return writeTextFile(ctx.workspaceDir, stringArg(args, "path"), stringArg(args, "content"));
+      return writeTextFile(ctx.workspaceDir, stringArg(args, "path"), stringArg(args, "content"), {
+        maskAccounts: !ctx.accountId
+      });
     }
   });
 
@@ -82,7 +89,9 @@ export function registerComputerTools(registry: ToolRegistry): void {
       required: []
     },
     async run(args, ctx) {
-      return listDir(ctx.workspaceDir, args.path === undefined ? "." : stringArg(args, "path"));
+      return listDir(ctx.workspaceDir, args.path === undefined ? "." : stringArg(args, "path"), {
+        maskAccounts: !ctx.accountId
+      });
     }
   });
 
@@ -111,13 +120,29 @@ export function registerComputerTools(registry: ToolRegistry): void {
           throw new ToolError("argument headers must be an object of strings");
         }
         headers = {};
-        for (const [key, value] of Object.entries(args.headers as Record<string, unknown>)) {
+        const entries = Object.entries(args.headers as Record<string, unknown>);
+        if (entries.length > 32) throw new ToolError("argument headers must have at most 32 entries");
+        for (const [key, value] of entries) {
           if (typeof value !== "string") throw new ToolError("argument headers." + key + " must be a string");
+          // Header injection / request smuggling shapes, and hop-by-hop
+          // headers the fetcher must own itself.
+          if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(key) || /[\r\n]/.test(value) || value.length > 8192) {
+            throw new ToolError("argument headers." + key + " is not a valid header");
+          }
+          if (["host", "content-length", "transfer-encoding", "connection"].includes(key.toLowerCase())) {
+            throw new ToolError("argument headers." + key + " is managed by the fetcher and cannot be set");
+          }
           headers[key] = value;
         }
       }
       if (args.body !== undefined && typeof args.body !== "string") {
         throw new ToolError("argument body must be a string");
+      }
+      if (typeof args.body === "string" && args.body.length > 262144) {
+        throw new ToolError("argument body too long (max 262144 chars)");
+      }
+      if ((method === "GET" || method === "DELETE") && typeof args.body === "string" && args.body.length > 0) {
+        throw new ToolError("argument body is not sent with " + method + " requests");
       }
       // Deliberately no lookup/allowPrivate passthrough: those are
       // test-only seams in @blud/computer and must never be reachable

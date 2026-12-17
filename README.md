@@ -21,8 +21,8 @@ blud is a personal AI assistant you talk to like a friend — and one
 that does things, not just answers. Ask it a question and it replies
 as it writes; ask it to search the web, check the weather, remember
 something, set a reminder, write a document, run code, or look at
-your GitHub repos, and it uses tools to do that, showing each step as
-it goes.
+your GitHub repos, and it uses tools to do that (tool activity stays
+hidden behind a subtle working indicator unless you turn it on).
 
 There is nothing to set up as a user. No API key, no model to pick,
 no settings to learn. You open it, you sign in, and you chat.
@@ -69,7 +69,7 @@ The two are the same assistant in two shapes:
 
 ## What blud can do
 
-74 tools, loaded lazily by group so tool schemas don't eat the
+75 tools, loaded lazily by group so tool schemas don't eat the
 context budget (`tool_search` activates more mid-turn). The full
 ledger — including what blud *cannot* do and why — is
 [docs/CAPABILITY-PARITY.md](./docs/CAPABILITY-PARITY.md).
@@ -167,16 +167,19 @@ exact next step for each: the parity doc.
   Any OpenAI-compatible endpoint can be a chain entry.
 - **Persistence:** the free disk wipes on redeploy/restart, so the
   runtime snapshots its SQLite databases (accounts, sessions,
-  memories, jobs, connections), encrypted with AES-256-GCM, to a
-  **private** GitHub repo every 5 minutes and on shutdown, and
-  restores them on boot. A hard crash loses at most ~5 minutes;
-  workspace files are not covered. If a snapshot exists but can't
-  be restored, snapshots block rather than overwrite the good copy.
+  memories, jobs, connections) plus workspace files (snapshot v2:
+  20 MB total / 5 MB per file, newest first, `node_modules`/`.git`
+  skipped), encrypted with AES-256-GCM, to a **private** GitHub
+  repo every 5 minutes and on shutdown, and restores them on boot
+  into missing files only. A hard crash loses at most ~5 minutes.
+  If a snapshot exists but can't be restored, snapshots block
+  rather than overwrite the good copy.
 - **Email:** Brevo free SMTP (300/day) for verification/reset codes
   and scheduled-work results.
-- **Health:** `GET /healthz` (liveness) and `/healthz?deep=1`
-  (store + model endpoint + backup checks, per-model chain usage
-  and cooldown state; no secrets).
+- **Health:** `GET /healthz` (public liveness; `?deep=1` adds
+  store/model/backup ok booleans). Per-model chain usage, cooldown
+  state and backup detail are operator-only (same `BLUD_API_KEY`
+  gate as `/v1/metrics`); no secrets either way.
 
 ## Security & tenancy
 
@@ -219,8 +222,10 @@ exact next step for each: the parity doc.
 - **Context:** 5,500-token budget per request on the live
   deployment (schemas counted); long conversations are compacted
   into summaries.
-- **Disk:** ephemeral; state survives via the encrypted snapshots
-  above, workspace files do not.
+- **Disk:** ephemeral; state and workspace files survive via the
+  encrypted snapshots above, within their size caps (large files,
+  `node_modules` and `.git` do not ride along — reinstall/re-clone
+  after a redeploy).
 - **512 MB RAM:** fine for the runtime plus a remote model; no
   local large model, no headless Chromium.
 
@@ -233,7 +238,7 @@ scheduler/adapters) across npm workspace packages.
 ```sh
 git clone https://github.com/vectolith/blud.git
 cd blud
-npm ci --ignore-scripts   # plain ci can fail on the mobile app's native tarball
+npm ci                    # root workspaces only; the phone app installs separately
 cp .env.example .env      # set at least BLUD_API_KEY and a model (below)
 npm run build
 npm start                 # console + API on http://127.0.0.1:8080
@@ -280,11 +285,13 @@ The ones that matter most; `.env.example` is the complete list.
 | `BLUD_MODEL_MAX_TOKENS` | Max reply tokens (live: 1000). |
 | `BLUD_INPUT_TOKENS_PER_MINUTE` | Single-model pacing cap; ignored when a chain is set. |
 | `BLUD_SMTP_HOST/PORT/USER/PASS/FROM` | Outgoing mail: sign-up/reset codes, scheduled results. |
-| `BLUD_SUPABASE_URL` / `BLUD_SUPABASE_JWT_SECRET` | Google sign-in token verification. |
+| `BLUD_SUPABASE_URL` / `BLUD_SUPABASE_JWT_SECRET` | Google sign-in; URL defaults to the built-in project, secret only for legacy HS256. |
 | `GITHUB_CLIENT_ID` | GitHub device-flow connection (OAuth app). |
-| `BLUD_BACKUP_GITHUB_REPO/TOKEN/KEY` | Encrypted snapshot backup to a private repo (all three or none). |
+| `BLUD_BACKUP_GITHUB_REPO/TOKEN/KEY` | Encrypted snapshot backup (DBs + workspace files) to a private repo (all three or none). |
 | `BLUD_DATA_DIR` / `BLUD_WORKSPACE_DIR` | SQLite databases / agent workspace. |
 | `BLUD_CHANNEL_ALLOWLIST` | Per-channel sender allowlists, e.g. `slack:U123;whatsapp:+1555…`. |
+| `BLUD_HEARTBEAT_MINUTES` | Proactive due-item check-ins (push + email); 0/unset = off, live: 360. |
+| `BLUD_PUSH_SUBJECT` | Web-push VAPID subject; defaults to the SMTP from-address. |
 | `BLUD_EXEC_NETWORK=1` | Let jailed `exec` use the network (default off). |
 | `BLUD_TZ` | IANA timezone cron expressions are evaluated in. |
 | `BLUD_LOG_FORMAT=json` | Structured logs. |

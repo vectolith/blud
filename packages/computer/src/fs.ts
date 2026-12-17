@@ -54,12 +54,31 @@ async function realpathNearest(path: string): Promise<string> {
  * traversal, which Node does not expose. The workspace is per-account, so
  * the swap would have to come from the same account's own shell.
  */
-export async function resolveWithinReal(root: string, requested: string): Promise<string> {
+export interface ResolveOptions {
+  /**
+   * Operator scope: the workspace root contains accounts/<id>/
+   * tenant workspaces, which operator file access must never reach
+   * (mirrors the runtime download/workspace routes).
+   */
+  maskAccounts?: boolean;
+}
+
+export async function resolveWithinReal(
+  root: string,
+  requested: string,
+  options: ResolveOptions = {}
+): Promise<string> {
   const target = resolveWithin(root, requested);
   const realRoot = await realpathNearest(resolve(root));
   const realTarget = await realpathNearest(target);
   if (!isWithin(realRoot, realTarget)) {
     throw new PathGuardError("path escapes the workspace: " + requested);
+  }
+  if (options.maskAccounts) {
+    const rel = relative(realRoot, realTarget);
+    if (rel === "accounts" || rel.startsWith("accounts" + sep)) {
+      throw new PathGuardError("path escapes the workspace: " + requested);
+    }
   }
   return target;
 }
@@ -70,11 +89,12 @@ export interface FileEntry {
   size: number;
 }
 
-export async function listDir(root: string, requested: string): Promise<FileEntry[]> {
-  const target = await resolveWithinReal(root, requested);
+export async function listDir(root: string, requested: string, options: ResolveOptions = {}): Promise<FileEntry[]> {
+  const target = await resolveWithinReal(root, requested, options);
   const entries = await readdir(target, { withFileTypes: true });
   const out: FileEntry[] = [];
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (options.maskAccounts && resolve(target) === resolve(root) && entry.name === "accounts") continue;
     const full = join(target, entry.name);
     // lstat, not stat: a symlinked entry must not leak the size (or type)
     // of a file outside the workspace.
@@ -88,8 +108,8 @@ export async function listDir(root: string, requested: string): Promise<FileEntr
   return out;
 }
 
-export async function readTextFile(root: string, requested: string, maxBytes: number): Promise<{ path: string; content: string; truncated: boolean; bytes: number }> {
-  const target = await resolveWithinReal(root, requested);
+export async function readTextFile(root: string, requested: string, maxBytes: number, options: ResolveOptions = {}): Promise<{ path: string; content: string; truncated: boolean; bytes: number }> {
+  const target = await resolveWithinReal(root, requested, options);
   const info = await stat(target);
   if (!info.isFile()) throw new PathGuardError("not a regular file: " + requested);
   const buffer = await readFile(target);
@@ -98,12 +118,12 @@ export async function readTextFile(root: string, requested: string, maxBytes: nu
   return { path: requested, content: slice.toString("utf8"), truncated, bytes: buffer.length };
 }
 
-export async function writeTextFile(root: string, requested: string, content: string): Promise<{ path: string; bytes: number }> {
-  const target = await resolveWithinReal(root, requested);
+export async function writeTextFile(root: string, requested: string, content: string, options: ResolveOptions = {}): Promise<{ path: string; bytes: number }> {
+  const target = await resolveWithinReal(root, requested, options);
   await mkdir(dirname(target), { recursive: true });
   // Re-check after creating parents: if the target itself exists as a
   // symlink, its real location must still be inside the workspace.
-  await resolveWithinReal(root, requested);
+  await resolveWithinReal(root, requested, options);
   const buffer = Buffer.from(content, "utf8");
   await writeFile(target, buffer);
   return { path: requested, bytes: buffer.length };

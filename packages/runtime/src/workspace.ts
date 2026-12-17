@@ -28,9 +28,11 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 import { existsSync, mkdirSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
-import { createServer as createNetServer } from "node:net";
+import { createConnection, createServer as createNetServer, isIP } from "node:net";
+import { lookup as dnsLookup } from "node:dns/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { PathGuardError, resolveWithinReal } from "@blud/computer/fs.js";
+import { isBlockedAddress } from "@blud/computer/http.js";
 import { jailedCommand, logJailModeOnce } from "@blud/computer/jail.js";
 import type { Store } from "@blud/core/store.js";
 
@@ -208,10 +210,24 @@ export class WorkspaceApi {
   private readonly deps: WorkspaceDeps;
   private readonly previewSecret = randomBytes(32);
   private readonly devServers = new Map<string, DevServerState>();
+  /** Preview-cookie generation per scope; bumped to revoke cookies. */
+  private readonly previewGenerations = new Map<string, number>();
   private readonly terminals = new Map<string, number>();
 
   constructor(deps: WorkspaceDeps) {
     this.deps = deps;
+  }
+
+  /**
+   * Revoke a scope's preview cookies and stop its dev server
+   * (session revoke-all / account deletion): a minted cookie must
+   * not outlive the sessions that authorized it.
+   */
+  invalidateScope(scopeKey: string): void {
+    this.previewGenerations.set(scopeKey, (this.previewGenerations.get(scopeKey) ?? 0) + 1);
+    const state = this.devServers.get(scopeKey);
+    if (state?.status === "running") killTree(state.child);
+    this.devServers.delete(scopeKey);
   }
 
   /** Kill every dev server (server shutdown). Terminals die with their sockets. */
@@ -244,14 +260,24 @@ export class WorkspaceApi {
       : this.previewSecret;
   }
 
-  private issuePreviewToken(res: ServerResponse, scope: Scope): void {
+  private issuePreviewToken(req: IncomingMessage, res: ServerResponse, scope: Scope): void {
     const exp = Date.now() + 60 * 60 * 1000;
-    const payload = Buffer.from(JSON.stringify({ k: scope.key, exp })).toString("base64url");
+    const gen = this.previewGenerations.get(scope.key) ?? 0;
+    const payload = Buffer.from(JSON.stringify({ k: scope.key, exp, gen })).toString("base64url");
     const sig = createHmac("sha256", this.previewKey()).update(payload).digest("base64url");
+    const forwardedProto =
+      this.env.BLUD_TRUST_PROXY === "1"
+        ? String(req.headers["x-forwarded-proto"] ?? "").split(",")[0]?.trim()
+        : "";
+    const secure =
+      (this.env.BLUD_PUBLIC_URL ?? "").trim().startsWith("https://") ||
+      forwardedProto === "https" ||
+      (req.socket as { encrypted?: boolean }).encrypted === true;
     res.setHeader(
       "set-cookie",
       PREVIEW_COOKIE + "=" + payload + "." + sig +
-        "; Path=/v1/workspace/preview; HttpOnly; SameSite=Lax; Max-Age=3600"
+        "; Path=/v1/workspace/preview; HttpOnly; SameSite=Strict; Max-Age=3600" +
+        (secure ? "; Secure" : "")
     );
     json(res, 200, { ok: true, expiresAt: new Date(exp).toISOString() });
   }
@@ -268,8 +294,15 @@ export class WorkspaceApi {
     const b = Buffer.from(expected);
     if (a.length !== b.length || !timingSafeEqual(a, b)) return undefined;
     try {
-      const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { k?: unknown; exp?: unknown };
+      const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+        k?: unknown;
+        exp?: unknown;
+        gen?: unknown;
+      };
       if (typeof data.k !== "string" || typeof data.exp !== "number" || data.exp < Date.now()) return undefined;
+      if ((typeof data.gen === "number" ? data.gen : 0) !== (this.previewGenerations.get(data.k) ?? 0)) {
+        return undefined;
+      }
       return data.k === "operator"
         ? { kind: "operator" }
         : { kind: "account", account: { id: data.k, email: "" } };
@@ -346,7 +379,7 @@ export class WorkspaceApi {
       } else if (path === "/v1/workspace/devserver/logs" && method === "GET") {
         this.devServerLogs(res, url, scope);
       } else if (path === "/v1/workspace/preview-token" && method === "POST") {
-        this.issuePreviewToken(res, scope);
+        this.issuePreviewToken(req, res, scope);
       } else if (path === "/v1/workspace/preview" || path.startsWith("/v1/workspace/preview/")) {
         await this.preview(req, res, url, path, scope);
       } else if (path === "/v1/workspace/git" && method === "POST") await this.git(req, res, scope);
@@ -655,11 +688,14 @@ export class WorkspaceApi {
     return undefined;
   }
 
-  private encryptEnvValue(value: string): { value: string; encrypted: boolean } {
+  private encryptEnvValue(value: string, recordId: string): { value: string; encrypted: boolean } {
     const key = this.envKey();
     if (!key) return { value, encrypted: false };
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", key, iv);
+    // Bind ciphertext to scope+name so a blob copied to another
+    // account's row (DB/backup tampering) does not decrypt there.
+    cipher.setAAD(Buffer.from(recordId, "utf8"));
     const ciphertext = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
     return {
       value: Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString("base64"),
@@ -671,16 +707,24 @@ export class WorkspaceApi {
     if (!record.encrypted) return record.value;
     const key = this.envKey();
     if (!key) return undefined;
-    try {
-      const blob = Buffer.from(record.value, "base64");
+    const blob = Buffer.from(record.value, "base64");
+    const attempt = (aad: boolean): string => {
       const decipher = createDecipheriv("aes-256-gcm", key, blob.subarray(0, 12));
+      if (aad) decipher.setAAD(Buffer.from(record.id, "utf8"));
       decipher.setAuthTag(blob.subarray(12, 28));
       return Buffer.concat([decipher.update(blob.subarray(28)), decipher.final()]).toString("utf8");
+    };
+    try {
+      return attempt(true);
     } catch {
+      try {
+        return attempt(false); // pre-AAD rows
+      } catch {
       // Key rotated since the value was stored: treat as unset rather
       // than failing the terminal/dev-server start. Never log values.
-      this.deps.log("workspace env var " + record.name + " could not be decrypted (key changed?); treating as unset");
-      return undefined;
+        this.deps.log("workspace env var " + record.name + " could not be decrypted (key changed?); treating as unset");
+        return undefined;
+      }
     }
   }
 
@@ -739,7 +783,7 @@ export class WorkspaceApi {
     if (isNew && existing.length >= envInt(this.env, "BLUD_WORKSPACE_ENV_MAX_VARS", 100)) {
       throw new HttpError(413, "env var limit reached — delete some first");
     }
-    const stored = this.encryptEnvValue(value);
+    const stored = this.encryptEnvValue(value, scope.key + ":" + name);
     const record: EnvRecord = {
       id: scope.key + ":" + name,
       ...(scope.accountId ? { accountId: scope.accountId } : {}),
@@ -790,7 +834,13 @@ export class WorkspaceApi {
     const wrapped =
       process.platform === "win32"
         ? { file, args, jailed: false, workspaceDir: scope.root }
-        : jailedCommand(file, args, { workspaceDir: scope.root, network: options.network });
+        : jailedCommand(file, args, {
+          workspaceDir: scope.root,
+          network: options.network,
+          // Operator terminal/devserver/git must not reach tenant
+          // workspaces under the root (file routes already refuse).
+          ...(scope.operator ? { maskDirs: [join(scope.root, "accounts")] } : {})
+        });
     if (process.platform !== "win32") logJailModeOnce();
     const root = wrapped.workspaceDir;
     const env: Record<string, string> = {
@@ -1051,7 +1101,24 @@ export class WorkspaceApi {
     if (port !== 0 && (port < 1024 || port > 65535)) {
       throw new HttpError(400, "port must be between 1024 and 65535");
     }
-    if (port === 0) port = await freePort();
+    if (port === 0) {
+      port = await freePort();
+      // Never hand out a port another scope's dev server claims:
+      // the preview proxy dials 127.0.0.1:<port>, so a shared port
+      // would proxy one account into another's app.
+      while ([...this.devServers.values()].some((state) => state.port === port && state.status === "running")) {
+        port = await freePort();
+      }
+    } else {
+      const claimed = [...this.devServers.entries()].some(
+        ([key, state]) => key !== scope.key && state.port === port && state.status === "running"
+      );
+      if (claimed) throw new HttpError(409, "that port is already in use by another dev server");
+      const restartingOwn = action === "restart" && existing?.port === port;
+      if (!restartingOwn && (await portListening(port))) {
+        throw new HttpError(409, "that port is already in use");
+      }
+    }
 
     const projectEnv = await this.envVarsFor(scope);
     const shell = process.platform === "win32" ? (process.env.ComSpec ?? "cmd.exe") : "/bin/bash";
@@ -1209,7 +1276,7 @@ export class WorkspaceApi {
     scope: Scope,
     cwdRel: string,
     args: string[],
-    options: { network?: boolean; timeoutMs?: number; extraEnv?: Record<string, string>; capBytes?: number } = {}
+    options: { network?: boolean; timeoutMs?: number; extraEnv?: Record<string, string>; capBytes?: number; configArgs?: string[] } = {}
   ): Promise<{ code: number | null; stdout: string; stderr: string; truncated: boolean; timedOut: boolean }> {
     const cap = options.capBytes ?? 1024 * 1024;
     const timeoutMs = options.timeoutMs ?? 30_000;
@@ -1221,6 +1288,7 @@ export class WorkspaceApi {
       [
         "-c", "protocol.ext.allow=never",
         "-c", "credential.helper=",
+        ...(options.configArgs ?? []),
         "-C", cwdAbs,
         ...args
       ],
@@ -1462,6 +1530,13 @@ export class WorkspaceApi {
       const remotes = await this.gitRemotes(scope, cwd);
       const remoteInfo = remotes.find((entry) => entry.name === remote);
       if (!remoteInfo) throw new HttpError(400, "unknown remote " + JSON.stringify(remote));
+      // The remote URL lives in repo config (plantable via terminal /
+      // a cloned repo): pushing must not become SSRF to a private
+      // host or a file/ssh/ext transport, and the token must only
+      // ever go to a validated public https host.
+      const pushUrlResult = await this.runGit(scope, cwd, ["remote", "get-url", "--push", remote]);
+      const pushUrl = pushUrlResult.stdout.trim().split("\n")[0] ?? "";
+      const { configArgs: pushConfigArgs } = await this.gitHttpsPinArgs(pushUrl);
       // The token rides only in the child env, read by a throwaway
       // askpass script that contains no secret itself. It is never
       // stored, logged, or placed in argv / the remote URL.
@@ -1482,7 +1557,7 @@ export class WorkspaceApi {
           scope,
           cwd,
           ["-c", "core.hooksPath=/dev/null", "push", remote, ...(branch ? [branch] : ["HEAD"])],
-          { network: true, timeoutMs: 120_000, extraEnv }
+          { network: true, timeoutMs: 120_000, extraEnv, configArgs: pushConfigArgs }
         );
         const scrub = (text: string): string =>
           token ? text.split(token).join("[redacted]") : text;
@@ -1524,6 +1599,57 @@ export class WorkspaceApi {
     return [...byName.entries()].map(([name, url]) => ({ name, url }));
   }
 
+  /**
+   * Validate a git https remote against SSRF and return -c args that
+   * pin curl's resolution to the validated addresses
+   * (http.curloptResolve), so DNS rebinding between this check and
+   * git's own lookup cannot land on a private address. Redirects
+   * are disabled for the same reason (a redirect target would be
+   * unvalidated), and only the https transport is allowed.
+   */
+  private async gitHttpsPinArgs(rawUrl: string): Promise<{ url: URL; configArgs: string[] }> {
+    let url: URL;
+    try {
+      url = new URL(rawUrl);
+    } catch {
+      throw new HttpError(400, "remote URL must be a public https git URL");
+    }
+    if (url.protocol !== "https:") throw new HttpError(400, "only https git remotes are allowed");
+    if (url.username || url.password) {
+      throw new HttpError(400, "remote URL must not contain credentials");
+    }
+    const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+    if (
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal")
+    ) {
+      throw new HttpError(400, "remote URL host must be public");
+    }
+    const addresses = isIP(host)
+      ? [{ address: host, family: isIP(host) }]
+      : await dnsLookup(host, { all: true, verbatim: true }).catch(() => {
+          throw new HttpError(400, "could not resolve remote host");
+        });
+    if (addresses.length === 0 || addresses.some(({ address }) => isBlockedAddress(address))) {
+      throw new HttpError(400, "remote URL host must be public");
+    }
+    const configArgs = [
+      "-c", "protocol.allow=never",
+      "-c", "protocol.https.allow=always",
+      "-c", "http.followRedirects=false"
+    ];
+    if (!isIP(host)) {
+      const port = url.port ? Number(url.port) : 443;
+      configArgs.push(
+        "-c",
+        "http.curloptResolve=" + host + ":" + port + ":" + addresses.map((entry) => entry.address).join(",")
+      );
+    }
+    return { url, configArgs };
+  }
+
   private async gitClone(
     res: ServerResponse,
     scope: Scope,
@@ -1531,25 +1657,7 @@ export class WorkspaceApi {
     path: string
   ): Promise<void> {
     const rawUrl = (stringField(body, "url") ?? "").trim();
-    let url: URL;
-    try {
-      url = new URL(rawUrl);
-    } catch {
-      throw new HttpError(400, "url must be a public https git URL");
-    }
-    if (url.protocol !== "https:") throw new HttpError(400, "only https clone URLs are allowed");
-    if (url.username || url.password) {
-      throw new HttpError(400, "clone URL must not contain credentials — use push tokens per request instead");
-    }
-    const host = url.hostname.toLowerCase();
-    if (
-      host === "localhost" ||
-      host.endsWith(".local") ||
-      host.endsWith(".internal") ||
-      isPrivateIpLiteral(host)
-    ) {
-      throw new HttpError(400, "clone URL host must be public");
-    }
+    const { url, configArgs } = await this.gitHttpsPinArgs(rawUrl);
     const repoName = basename(url.pathname).replace(/\.git$/, "");
     const dest = path !== "" ? path : normalizeRel(repoName);
     if (dest === "") throw new HttpError(400, "path is required (could not derive one from the URL)");
@@ -1569,7 +1677,7 @@ export class WorkspaceApi {
       ...(depth > 0 ? ["--depth", String(depth)] : []),
       "--", url.toString(), destAbs
     ];
-    const result = await this.runGit(scope, "", args, { network: true, timeoutMs: 180_000 });
+    const result = await this.runGit(scope, "", args, { network: true, timeoutMs: 180_000, configArgs });
     if (result.code !== 0) {
       // A failed clone may leave a partial directory; remove it so a
       // retry starts clean (only what this call created).
@@ -1612,21 +1720,19 @@ function unquoteGitPath(raw: string): string {
   return raw;
 }
 
-function isPrivateIpLiteral(host: string): boolean {
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    return (
-      a === 10 ||
-      a === 127 ||
-      a === 0 ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 169 && b === 254)
-    );
-  }
-  const bare = host.replace(/^\[|\]$/g, "");
-  return bare === "::1" || bare.startsWith("fe80:") || bare.startsWith("fc") || bare.startsWith("fd");
+
+/** True when something already listens on 127.0.0.1:<port>. */
+function portListening(port: number): Promise<boolean> {
+  return new Promise((resolvePromise) => {
+    const socket = createConnection({ host: "127.0.0.1", port });
+    const done = (value: boolean) => {
+      socket.destroy();
+      resolvePromise(value);
+    };
+    socket.setTimeout(250, () => done(false));
+    socket.once("connect", () => done(true));
+    socket.once("error", () => done(false));
+  });
 }
 
 async function freePort(): Promise<number> {

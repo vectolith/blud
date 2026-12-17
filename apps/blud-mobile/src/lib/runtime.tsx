@@ -44,7 +44,10 @@ function buildDefaultBaseUrl(): string {
   const fromEnv = typeof process !== "undefined" ? process.env.EXPO_PUBLIC_BLUD_BASE_URL : undefined;
   const extra = (appConfig.expo as { extra?: { bludBaseUrl?: unknown } }).extra;
   const fromAppJson = typeof extra?.bludBaseUrl === "string" ? extra.bludBaseUrl : undefined;
-  return (fromEnv ?? fromAppJson ?? "").trim().replace(/\/+$/, "");
+  // An empty EXPO_PUBLIC_BLUD_BASE_URL (easy to create in EAS/CI env)
+  // must not shadow the app.json default.
+  const chosen = (fromEnv ?? "").trim().length > 0 ? fromEnv : fromAppJson;
+  return (chosen ?? "").trim().replace(/\/+$/, "");
 }
 
 /** The baked-in runtime URL for this build, or "" when there is none. */

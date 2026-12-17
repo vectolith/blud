@@ -219,6 +219,9 @@ export function parseModelChain(
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       throw new Error("BLUD_MODEL_CHAIN baseUrl must be http(s): " + JSON.stringify(baseUrlRaw));
     }
+    if (parsed.username || parsed.password || parsed.search) {
+      throw new Error("BLUD_MODEL_CHAIN baseUrl must not carry credentials or a query string");
+    }
     let tokensPerMinute = 0;
     if (tpmRaw !== undefined && tpmRaw !== "") {
       tokensPerMinute = Number(tpmRaw);
@@ -231,8 +234,16 @@ export function parseModelChain(
     }
     const apiKey = str(env, apiKeyEnv) ?? "";
     if (apiKey.length === 0 && !isLoopbackBaseUrl(baseUrlRaw)) continue; // optional provider, key absent
+    // Exact duplicates (same endpoint+model+key) would each get their
+    // own ledger for ONE provider quota, doubling the routed rate
+    // into 429s. Same model under a different key is a real second
+    // quota and stays.
+    const baseUrl = baseUrlRaw.replace(/\/+$/, "");
+    if (entries.some((e) => e.baseUrl === baseUrl && e.model === model && e.apiKeyEnv === apiKeyEnv)) {
+      continue;
+    }
     entries.push({
-      baseUrl: baseUrlRaw.replace(/\/+$/, ""),
+      baseUrl,
       model,
       apiKeyEnv,
       apiKey,
@@ -279,6 +290,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     str(env, "BLUD_PORT") !== undefined
       ? int(env, "BLUD_PORT", 8080)
       : int(env, "PORT", 8080);
+  if (port > 65535) throw new Error("port must be between 1 and 65535, got: " + port);
 
   return {
     host: str(env, "BLUD_HOST") ?? "127.0.0.1",
@@ -312,7 +324,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       chain: parseModelChain(str(env, "BLUD_MODEL_CHAIN"), env)
     },
     agent: {
-      identity: str(env, "BLUD_IDENTITY") ?? DEFAULT_IDENTITY,
+      identity: (str(env, "BLUD_IDENTITY") ?? DEFAULT_IDENTITY).slice(0, 8000),
       maxSteps: int(env, "BLUD_MAX_STEPS", 8),
       maxContextMessages: int(env, "BLUD_MAX_CONTEXT_MESSAGES", 40),
       maxContextTokens: int(env, "BLUD_MAX_CONTEXT_TOKENS", 24000),

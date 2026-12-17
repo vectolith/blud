@@ -157,7 +157,9 @@ function isoArg(args: Record<string, unknown>, key: string): string | null | und
     date.getUTCDate() !== Number(day) ||
     (hour !== undefined && Number(hour) > 23) ||
     (minute !== undefined && Number(minute) > 59) ||
-    (second !== undefined && Number(second) > 60)
+    (second !== undefined && Number(second) > 60) ||
+    /[+-](?:[2-9]\d|1[5-9]):?[0-9]{2}$/.test(value) ||
+    /[+-]\d{2}:?[6-9]\d$/.test(value)
   ) {
     throw new ToolError("argument " + key + " must be a valid ISO date or datetime");
   }
@@ -514,22 +516,24 @@ export function registerPersonalTools(registry: ToolRegistry): void {
     async run(args, ctx) {
       const id = requiredText(args, "id", MAX_TITLE);
       const todo = await scopedById<TodoRecord>(ctx, TODOS, id, "todo");
+      // Validate everything before mutating/deleting: a bad field in
+      // the same call must not leave a half-applied update behind.
+      const title = textArg(args, "title", MAX_TITLE);
+      if (title === null) throw new ToolError("argument title must not be empty");
+      const due = isoArg(args, "due");
+      const notes = textArg(args, "notes", MAX_TEXT);
+      const priority = enumArg(args, "priority", ["low", "normal", "high"] as const);
+      const status = boolArg(args, "complete")
+        ? "done"
+        : enumArg(args, "status", ["open", "done"] as const);
       if (boolArg(args, "delete")) {
         await ctx.store.remove(TODOS, todo.id);
         return { id: todo.id, deleted: true };
       }
-      const title = textArg(args, "title", MAX_TITLE);
-      if (title !== undefined) {
-        if (title === null) throw new ToolError("argument title must not be empty");
-        todo.title = title;
-      }
-      applyText(todo, "due", isoArg(args, "due"));
-      applyText(todo, "notes", textArg(args, "notes", MAX_TEXT));
-      const priority = enumArg(args, "priority", ["low", "normal", "high"] as const);
+      if (title !== undefined) todo.title = title;
+      applyText(todo, "due", due);
+      applyText(todo, "notes", notes);
       if (priority) todo.priority = priority;
-      const status = boolArg(args, "complete")
-        ? "done"
-        : enumArg(args, "status", ["open", "done"] as const);
       if (status && status !== todo.status) {
         todo.status = status;
         if (status === "done") todo.completedAt = nowIso();
@@ -630,20 +634,21 @@ export function registerPersonalTools(registry: ToolRegistry): void {
     async run(args, ctx) {
       const id = requiredText(args, "id", MAX_TITLE);
       const goal = await scopedById<GoalRecord>(ctx, GOALS, id, "goal");
+      if (!Array.isArray(goal.progress)) goal.progress = [];
+      const title = textArg(args, "title", MAX_TITLE);
+      if (title === null) throw new ToolError("argument title must not be empty");
+      const why = textArg(args, "why", MAX_TEXT);
+      const targetDate = isoArg(args, "targetDate");
+      const status = enumArg(args, "status", ["active", "done", "paused"] as const);
+      const progressNote = textArg(args, "progressNote", MAX_PROGRESS_NOTE);
       if (boolArg(args, "delete")) {
         await ctx.store.remove(GOALS, goal.id);
         return { id: goal.id, deleted: true };
       }
-      const title = textArg(args, "title", MAX_TITLE);
-      if (title !== undefined) {
-        if (title === null) throw new ToolError("argument title must not be empty");
-        goal.title = title;
-      }
-      applyText(goal, "why", textArg(args, "why", MAX_TEXT));
-      applyText(goal, "targetDate", isoArg(args, "targetDate"));
-      const status = enumArg(args, "status", ["active", "done", "paused"] as const);
+      if (title !== undefined) goal.title = title;
+      applyText(goal, "why", why);
+      applyText(goal, "targetDate", targetDate);
       if (status) goal.status = status;
-      const progressNote = textArg(args, "progressNote", MAX_PROGRESS_NOTE);
       if (progressNote) {
         if (goal.progress.length >= MAX_PROGRESS_ENTRIES) {
           throw new ToolError("goal progress limit reached (" + MAX_PROGRESS_ENTRIES + " entries)");
@@ -757,20 +762,20 @@ export function registerPersonalTools(registry: ToolRegistry): void {
     async run(args, ctx) {
       const id = requiredText(args, "id", MAX_TITLE);
       const item = await scopedById<TrackingRecord>(ctx, TRACKING, id, "tracking item");
+      const kind = enumArg(args, "kind", ["reservation", "delivery", "reminder", "project", "other"] as const);
+      const title = textArg(args, "title", MAX_TITLE);
+      if (title === null) throw new ToolError("argument title must not be empty");
+      const when = isoArg(args, "when");
+      const details = textArg(args, "details", MAX_TEXT);
+      const status = enumArg(args, "status", ["open", "done", "cancelled"] as const);
       if (boolArg(args, "delete")) {
         await ctx.store.remove(TRACKING, item.id);
         return { id: item.id, deleted: true };
       }
-      const kind = enumArg(args, "kind", ["reservation", "delivery", "reminder", "project", "other"] as const);
       if (kind) item.kind = kind;
-      const title = textArg(args, "title", MAX_TITLE);
-      if (title !== undefined) {
-        if (title === null) throw new ToolError("argument title must not be empty");
-        item.title = title;
-      }
-      applyText(item, "when", isoArg(args, "when"));
-      applyText(item, "details", textArg(args, "details", MAX_TEXT));
-      const status = enumArg(args, "status", ["open", "done", "cancelled"] as const);
+      if (title !== undefined) item.title = title;
+      applyText(item, "when", when);
+      applyText(item, "details", details);
       if (status) item.status = status;
       item.updatedAt = nowIso();
       await ctx.store.put(TRACKING, item);
@@ -804,6 +809,7 @@ export function registerPersonalTools(registry: ToolRegistry): void {
       const existing = people.find((person) => normalizeName(person.name) === normalizeName(name));
       const now = nowIso();
       if (existing) {
+        if (!Array.isArray(existing.aliases)) existing.aliases = [];
         existing.name = name;
         applyText(existing, "relationship", relationship);
         applyText(existing, "notes", notes);
