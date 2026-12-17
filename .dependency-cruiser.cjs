@@ -62,7 +62,7 @@ module.exports = {
         comment:
           "@blud/cli is a client: outside its tests it talks to the runtime through @blud/sdk and nothing else in the workspace.",
         from: { path: "^packages/cli/", pathNot: "^packages/cli/test/" },
-        to: { path: "^packages/(?!sdk/|transport/)" }
+        to: { path: "^packages/(?!cli/|sdk/|transport/)" }
       },
       {
         name: "no-circular",

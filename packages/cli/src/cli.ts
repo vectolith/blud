@@ -29,7 +29,7 @@ export interface CliIo {
   env: NodeJS.ProcessEnv;
 }
 
-const USAGE = "blud - command-line client for a Blud runtime
+const USAGE = `blud - command-line client for a Blud runtime
 
 Usage:
   blud login [--url <runtime>] <email> [password]
@@ -48,7 +48,7 @@ Without a message, blud chat opens an interactive session. Each reply
 streams as it arrives. blud chat continues your last conversation unless
 you pass --new or --session <id>. The runtime URL is remembered after the
 first login.
-";
+`;
 
 function printUsage(io: CliIo): void {
   io.out(USAGE + "\n");

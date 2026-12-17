@@ -139,10 +139,39 @@ test("SDK replies yields three incremental deltas and a terminal done event", as
   assert.equal(request.url, "https://runtime.test/v1/sessions/session-1/messages");
   assert.equal(request.init?.method, "POST");
   assert.equal(new Headers(request.init?.headers).get("accept"), "text/event-stream");
-  assert.equal(request.init?.body, JSON.stringify({ text: "question" }));
-});
+      assert.equal(request.init?.body, JSON.stringify({ text: "question" }));
+    });
 
-test("SDK omits the Authorization header when no apiKey is given", async () => {
+    test("SDK replies turns a finished assistant message into a delta", async () => {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode('event: message\ndata: {"type":"message","sessionId":"s","message":{"role":"user","content":"hi"}}\n\n')
+          );
+          controller.enqueue(
+            encoder.encode('event: message\ndata: {"type":"message","sessionId":"s","message":{"role":"assistant","content":"hello"}}\n\n')
+          );
+          controller.enqueue(encoder.encode('event: done\ndata: {"ms":5}\n\n'));
+          controller.close();
+        }
+      });
+      const client = new BludClient({
+        baseUrl: "https://runtime.test",
+        apiKey: "test-key",
+        fetch: async () => new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } })
+      });
+
+      const events = [];
+      for await (const event of client.replies("s", "hi")) events.push(event);
+
+      assert.deepEqual(events, [
+        { type: "delta", text: "hello" },
+        { type: "done", ms: 5 }
+      ]);
+    });
+
+    test("SDK omits the Authorization header when no apiKey is given", async () => {
   let headers: Headers | undefined;
   const client = new BludClient({
     baseUrl: "https://runtime.test",

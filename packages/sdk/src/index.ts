@@ -16,8 +16,12 @@
  * session, then reads the SSE reply stream, and yields:
  *
  *   { type: "session", id, session }   once, before any reply byte
- *   { type: "delta", text }            zero or more
+ *   { type: "delta", text }            zero or more; text is the whole answer so far
  *   { type: "done", ms? }              once, last
+ *
+ * A model that does not stream its reply arrives as one "message" event from the
+ * runtime; replies() turns a finished assistant message into a delta with its
+ * content, so callers read one shape either way.
  *
  * The session event comes first on purpose: the caller learns the session id
  * before the runtime has said anything, so it can keep the id even when the
@@ -181,6 +185,19 @@ function streamEvent(name: string, data: string): ReplyEvent | undefined {
   if (name === "done") {
     const ms = payload && typeof payload === "object" ? (payload as { ms?: unknown }).ms : undefined;
     return { type: "done", ...(typeof ms === "number" ? { ms } : {}) };
+  }
+  if (name === "message") {
+    // A provider that cannot stream (or a runtime that does not stream it) sends
+    // the finished assistant message as one "message" event instead of deltas.
+    // Its content is the whole answer, which is exactly what a delta carries.
+    const message =
+      payload && typeof payload === "object" ? (payload as { message?: unknown }).message : undefined;
+    if (message && typeof message === "object") {
+      const record = message as { role?: unknown; content?: unknown };
+      if (record.role === "assistant" && typeof record.content === "string") {
+        return { type: "delta", text: record.content };
+      }
+    }
   }
   return undefined;
 }
