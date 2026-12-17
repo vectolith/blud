@@ -347,8 +347,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center"
   },
-  list: { paddingHorizontal: layout.gutter, paddingVertical: spacing.md, gap: spacing.md },
-  bubble: { maxWidth: "88%", padding: spacing.md, borderRadius: radii.md },
+      list: { paddingHorizontal: layout.gutter, paddingVertical: spacing.md, gap: spacing.md, width: "100%", maxWidth: 700, alignSelf: "center" },
+      bubble: { maxWidth: "82%", padding: spacing.md, borderRadius: radii.md },
   assistantTurn: { alignSelf: "stretch", paddingVertical: 2 },
   userBubble: { alignSelf: "flex-end" },
   assistantBubble: { alignSelf: "flex-start" },
@@ -363,5 +363,5 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: radii.md
   },
-  footer: { paddingHorizontal: layout.gutter, paddingTop: spacing.sm }
+      footer: { paddingHorizontal: layout.gutter, paddingTop: spacing.sm, width: "100%", maxWidth: 700, alignSelf: "center" }
 });

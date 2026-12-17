@@ -140,8 +140,8 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 #empty h2 { font-size: 28px; }
 #log { padding: 24px 16px 8px; gap: 14px; }
 .m { max-width: 100%; }
-.u { align-self: flex-end; background: var(--raised); border: 1px solid var(--border); border-radius: 20px; padding: 10px 14px; max-width: 82%; }
-.b { align-self: flex-start; background: transparent; padding: 0; }
+    .u { align-self: flex-end; background: var(--raised); border: 1px solid var(--border); border-radius: 20px; padding: 10px 14px; max-width: 78%; }
+    .b { align-self: flex-start; background: transparent; padding: 0; font-size: 16px; line-height: 1.55; }
 #composer { align-items: flex-end; gap: 8px; padding: 8px 8px 8px 16px; margin: 6px auto 14px; width: calc(100% - 24px); max-width: 768px; border: 1px solid var(--border); border-radius: 24px; background: var(--raised); }
 #q { border: 0; background: transparent; padding: 8px 0; border-radius: 0; }
 #q:focus { outline: none; }
@@ -153,8 +153,12 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 #settingsScroll { flex: 0 1 auto; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; max-height: 85vh; }
 .settingsHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
 .settingsHead h2 { margin: 0; font-size: 18px; }
-@media (min-width: 900px) {
-  #topbar { display: none; }
+    /* Apple-thin reading column: one centered 680px column for the conversation */
+    #log { width: 100%; max-width: 680px; margin: 0 auto; padding: 28px 24px 12px; gap: 16px; }
+    #composer { max-width: 680px; width: calc(100% - 48px); box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+    #empty { max-width: 680px; margin: 0 auto; }
+    @media (min-width: 900px) {
+      #topbar { display: none; }
   #drawer { position: relative; transform: none; width: 268px; flex: none; border-right: 1px solid var(--border); box-shadow: none; background: var(--inset); transition: none; }
   #drawer.open { box-shadow: none; }
   #drawerClose { display: none; }
