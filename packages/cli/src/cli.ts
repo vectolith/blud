@@ -44,7 +44,7 @@ Usage:
   blud help | --help
   blud --version
 
-Without a message, blob chat opens an interactive session. Each reply
+Without a message, blud chat opens an interactive session. Each reply
 streams as it arrives. blud chat continues your last conversation unless
 you pass --new or --session <id>. The runtime URL is remembered after the
 first login.

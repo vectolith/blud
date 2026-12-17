@@ -56,8 +56,16 @@ module.exports = {
       from: { path: "^packages/core/" },
       to: { path: "^packages/(transport|transports)/" }
     },
-    {
-      name: "no-circular",
+      {
+        name: "cli-may-import-only-sdk",
+        severity: "error",
+        comment:
+          "@blud/cli is a client: outside its tests it talks to the runtime through @blud/sdk and nothing else in the workspace.",
+        from: { path: "^packages/cli/", pathNot: "^packages/cli/test/" },
+        to: { path: "^packages/(?!sdk/|transport/)" }
+      },
+      {
+        name: "no-circular",
       severity: "error",
       from: {},
       to: { circular: true }
