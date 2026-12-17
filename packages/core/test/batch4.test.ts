@@ -518,12 +518,12 @@ test("Groq 413 ITPM rejection retries once compacted, second request smaller", a
 test("persistent 413 surfaces friendly error, not raw provider JSON", async () => {
   const groq413 = () =>
     new ModelHttpError(413, '{"error":{"code":"rate_limit_exceeded","message":"Request too large"}}', null);
-  const { provider, requests } = recordingProvider([groq413(), groq413()]);
+  const { provider, requests } = recordingProvider([groq413(), groq413(), groq413()]);
   const h = await harness(provider);
   try {
     const session = await h.agent.createSession("api");
     const events = await h.agent.run(session.id, "hi", () => undefined);
-    assert.equal(requests.length, 2, "exactly one compacted retry");
+    assert.equal(requests.length, 3, "initial + half-budget + quarter-budget retries");
     const error = events.find((e) => e.type === "error");
     assert.ok(error && error.type === "error");
     assert.match(error.message, /too large for the free tier/);

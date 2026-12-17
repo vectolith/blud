@@ -5,6 +5,8 @@ import {
   estimateTokens,
   ModelHttpError,
   normalizeCompletion,
+  stripToolCallMarkup,
+  stripToolCallMarkupStreaming,
   type ChatMessage,
   type Completion,
   type CostMeter,
@@ -68,13 +70,18 @@ export interface AgentDeps {
   meter?: CostMeter;
   /** Operator log sink for provider error detail kept out of user replies. */
   log?: (message: string) => void;
+  /** Clock/sleep overrides for pacing tests. */
+  now?: () => number;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
 const TOOL_RESULT_CAP = 8000;
 /** Per-result cap scaled to the context budget: on a small free-tier
- * budget one 8k-char result (~2k tokens) can blow the whole turn. */
+ * budget one 8k-char result (~2k tokens) can blow the whole turn, and
+ * several mid-turn results accumulate. At a 3,000-token budget a
+ * result is capped at 1,200 chars (~300 tokens). */
 function toolResultCap(maxContextTokens: number): number {
-  return Math.max(1500, Math.min(TOOL_RESULT_CAP, maxContextTokens));
+  return Math.max(800, Math.min(TOOL_RESULT_CAP, Math.floor(maxContextTokens * 0.4)));
 }
 const SUMMARY_CAP_CHARS = 3000;
 
@@ -179,6 +186,98 @@ function historyTokens(messages: ChatMessage[]): number {
   return messages.reduce((sum, message) => sum + messageTokens(message), 0);
 }
 
+/** Estimated input tokens for one provider request, schemas included. */
+export function requestTokens(messages: ChatMessage[], specs: ToolSpec[]): number {
+  return historyTokens(messages) + estimateTokens(JSON.stringify(specs));
+}
+
+/**
+ * Hard-fit a request (system + history, this turn's tool results
+ * included) under the token budget. compactHistory bounds the stored
+ * history, but intra-turn tool results accumulate step by step and
+ * system+schemas alone can eat most of a small budget, so before
+ * every model iteration the FULL request is enforced here:
+ * 1. oldest tool results are truncated (head/tail kept, note added),
+ * 2. then oldest complete tool steps are dropped for a stub note,
+ * 3. then the latest result and oldest prose shrink as a last resort.
+ * The latest tool result stays usable longest — it is what the model
+ * is about to act on. A 10% safety margin covers estimator error
+ * (chars/4 undercounts JSON and code).
+ */
+export function fitRequestBudget(
+  messages: ChatMessage[],
+  specs: ToolSpec[],
+  tokenBudget: number
+): ChatMessage[] {
+  const budget = Math.max(400, Math.floor(tokenBudget * 0.9));
+  let out = messages.map((message) => ({ ...message }));
+  const total = () => requestTokens(out, specs);
+  if (total() <= budget) return out;
+
+  const toolIndexes = () =>
+    out.map((message, index) => (message.role === "tool" ? index : -1)).filter((index) => index >= 0);
+
+  // Phase 1: progressively truncate oldest tool results.
+  for (let round = 0; round < 6 && total() > budget; round += 1) {
+    const indexes = toolIndexes();
+    const latest = indexes[indexes.length - 1];
+    let changed = false;
+    for (const index of indexes) {
+      if (total() <= budget) break;
+      if (index === latest && round < 3) continue; // keep latest usable
+      const message = out[index] as ChatMessage;
+      const floor = index === latest ? 400 : 240;
+      if (message.content.length <= floor) continue;
+      const next = Math.max(floor, Math.floor(message.content.length / 2));
+      out[index] = { ...message, content: cap(message.content, next) };
+      changed = true;
+    }
+    if (!changed) break;
+  }
+
+  // Phase 2: drop oldest complete tool steps (call + its results),
+  // never the step holding the latest result.
+  while (total() > budget) {
+    const indexes = toolIndexes();
+    const latest = indexes[indexes.length - 1] ?? -1;
+    let dropped = false;
+    for (let i = 0; i < out.length; i += 1) {
+      const message = out[i] as ChatMessage;
+      if (message.role !== "assistant" || !message.toolCalls?.length) continue;
+      let end = i + 1;
+      while (end < out.length && out[end]?.role === "tool") end += 1;
+      if (latest >= i && latest < end) continue; // latest step: keep
+      const names = message.toolCalls.map((call) => call.name).join(", ");
+      out.splice(i, end - i, {
+        role: "system",
+        content: "[Earlier tool step (" + names + ") omitted to fit the context budget.]"
+      });
+      dropped = true;
+      break;
+    }
+    if (!dropped) break;
+  }
+
+  // Phase 3: shrink oldest prose (never the system prompt or the
+  // newest user message) until it fits or nothing is left to shrink.
+  const lastUser = out.map((m) => m.role).lastIndexOf("user");
+  for (let round = 0; round < 8 && total() > budget; round += 1) {
+    let changed = false;
+    for (let i = 1; i < out.length && total() > budget; i += 1) {
+      if (i === lastUser) continue;
+      const message = out[i] as ChatMessage;
+      if (message.content.length <= 200) continue;
+      out[i] = {
+        ...message,
+        content: cap(message.content, Math.max(200, Math.floor(message.content.length / 2)))
+      };
+      changed = true;
+    }
+    if (!changed) break;
+  }
+  return out;
+}
+
 /**
  * Repair a stored history into one a provider will accept:
  * - orphaned tool messages (no matching assistant call) are dropped;
@@ -248,7 +347,12 @@ export function sanitizeHistory(messages: ChatMessage[]): ChatMessage[] {
     }
 
     if (message.role === "system" || message.role === "user" || message.role === "assistant") {
-      out.push({ role: message.role, content });
+      // Legacy histories may carry raw textual tool-call markup in
+      // assistant content; it must never resurface or be re-sent.
+      out.push({
+        role: message.role,
+        content: message.role === "assistant" ? stripToolCallMarkup(content) : content
+      });
     }
     // Unknown roles are dropped.
   }
@@ -371,9 +475,9 @@ export function friendlyModelError(error: unknown): string | undefined {
 function retryAfterMs(error: unknown): number {
   if (!(error instanceof ModelHttpError) || !error.retryAfter) return 0;
   const seconds = Number.parseFloat(error.retryAfter);
-  if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1000, 20000);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1000, 65000);
   const when = Date.parse(error.retryAfter);
-  return Number.isNaN(when) ? 0 : Math.min(Math.max(when - Date.now(), 0), 20000);
+  return Number.isNaN(when) ? 0 : Math.min(Math.max(when - Date.now(), 0), 65000);
 }
 
 export class Agent {
@@ -554,12 +658,13 @@ export class Agent {
         "No tools are available for this request. Do not attempt to call tools or write tool-call syntax. Answer from what you already know."
       );
     } else {
+      // Names only: full descriptions already ride in the tool
+      // schemas, and repeating them here cost ~half the schema size
+      // again on every request (fatal at a 3k free-tier budget).
       parts.push(
         "",
-        "Tools you can call. Call them yourself whenever the user's request needs one - the user will describe what they want in plain words, not by tool name, and you must never write a tool name or tool-call syntax in a reply:",
-        ...specs.map((spec) => "- " + spec.name + ": " + spec.description.split("\n")[0].slice(0, 200)),
-        "",
-        "Rules: if the user asks for something a tool above does (for example \"list my repos\" or \"what are my GitHub repos\"), call that tool directly instead of asking how. Repeating an identical successful call returns its cached result; if a call failed, fix the problem before retrying it. When you have the results you need, give the user a normal plain-text answer."
+        "Tools you can call (schemas attached): " + specs.map((spec) => spec.name).join(", ") + ".",
+        "Call them yourself whenever the request needs one; never write a tool name or tool-call syntax in a reply. If a call failed, fix the problem before retrying it. When you have the results, answer in plain text."
       );
     }
     parts.push("", "Current time (UTC): " + nowIso());
@@ -567,16 +672,74 @@ export class Agent {
   }
 
   private context(session: SessionRecord, specs?: ToolSpec[], tokenBudget?: number): ChatMessage[] {
+    const budget = tokenBudget ?? this.deps.config.agent.maxContextTokens;
     const system = this.systemPrompt(session, specs);
     const history = compactHistory(sanitizeHistory(session.messages), {
-      tokenBudget: tokenBudget ?? this.deps.config.agent.maxContextTokens,
+      tokenBudget: budget,
       maxMessages: this.deps.config.agent.maxContextMessages,
       // Tool schemas ride along with every request and are NOT in the
       // system text; count them or the budget lies by their full size
       // (this is what blew Groq's 7k ITPM at a nominal 6k budget).
       systemTokens: estimateTokens(system) + estimateTokens(JSON.stringify(specs ?? []))
     });
-    return [{ role: "system", content: system }, ...history];
+    // Hard-fit the full request: intra-turn tool results accumulate
+    // after compaction's window was chosen, so enforce again here,
+    // before every model iteration.
+    return fitRequestBudget([{ role: "system", content: system }, ...history], specs ?? [], budget);
+  }
+
+  /**
+   * Rolling 60s ledger of estimated input tokens sent, for providers
+   * with a per-minute input cap (Groq free: 7,000 ITPM, cumulative
+   * across requests). A tool-heavy turn waits for the window instead
+   * of 413ing mid-turn. Instance-wide: the cap is per provider org,
+   * not per session.
+   */
+  private inputLedger: { at: number; tokens: number }[] = [];
+  private paceChain: Promise<unknown> = Promise.resolve();
+
+  private async paceInput(estimatedTokens: number, signal: AbortSignal): Promise<void> {
+    const capPerMinute = this.deps.config.agent.inputTokensPerMinute;
+    if (!capPerMinute || capPerMinute <= 0) return;
+    const run = async (): Promise<void> => {
+      const now = this.deps.now ?? Date.now;
+      const sleep =
+        this.deps.sleep ??
+        ((ms: number, sig?: AbortSignal) =>
+          new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(resolve, ms);
+            sig?.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(timer);
+                reject(new Error("aborted"));
+              },
+              { once: true }
+            );
+          }));
+      for (;;) {
+        if (signal.aborted) throw new Error("aborted");
+        const cutoff = now() - 60000;
+        this.inputLedger = this.inputLedger.filter((entry) => entry.at > cutoff);
+        const used = this.inputLedger.reduce((sum, entry) => sum + entry.tokens, 0);
+        // A single request bigger than the cap can never fit; send it
+        // (budget fitting should have prevented this) rather than hang.
+        if (used + estimatedTokens <= capPerMinute || this.inputLedger.length === 0) break;
+        const oldest = this.inputLedger[0] as { at: number; tokens: number };
+        const waitMs = Math.min(Math.max(oldest.at + 60000 - now(), 250), 65000);
+        this.deps.log?.(
+          "pacing model call " + Math.round(waitMs / 1000) + "s for input-token rate cap (" +
+            used + "+" + estimatedTokens + " > " + capPerMinute + "/min)"
+        );
+        await sleep(waitMs, signal);
+      }
+      this.inputLedger.push({ at: now(), tokens: estimatedTokens });
+    };
+    // Serialize pacing decisions so concurrent turns share the ledger
+    // coherently instead of all passing the same check at once.
+    const next = this.paceChain.then(run, run);
+    this.paceChain = next.catch(() => undefined);
+    return next;
   }
 
   /**
@@ -764,37 +927,85 @@ export class Agent {
       // step (with a prompt that says so) to break small-model loops.
       const seenCalls = new Map<string, { text: string; repeats: number }>();
       let toolsDisabled = false;
+      const turnOutcomes: { name: string; ok: boolean; text: string }[] = [];
 
-      const completeStep = async (stepSpecs: ToolSpec[]): Promise<Completion> => {
+      const completeStep = async (
+        stepSpecs: ToolSpec[],
+        dropCalls = false
+      ): Promise<Completion> => {
         let deltaEmitted = false;
-        const attempt = async (tokenBudget?: number): Promise<Completion> => {
-          const messages = this.context(session, stepSpecs, tokenBudget);
-          const request = { messages, tools: stepSpecs, signal };
+        let lastDelta = "";
+        let lastRequestTokens = 0;
+        const attempt = async (tokenBudget?: number, attemptSpecs: ToolSpec[] = stepSpecs): Promise<Completion> => {
+          const messages = this.context(session, attemptSpecs, tokenBudget);
+          lastRequestTokens = requestTokens(messages, attemptSpecs);
+          // Pace against the provider's per-minute input cap before
+          // sending: cumulative tool-turn requests are what 413.
+          await this.paceInput(lastRequestTokens, signal);
+          const request = { messages, tools: attemptSpecs, signal };
           const streaming = this.deps.provider as Partial<StreamingModelProvider>;
           const raw =
             typeof streaming.completeStreaming === "function"
               ? await streaming.completeStreaming(request, (deltaText) => {
-                  deltaEmitted = true;
-                  send({ type: "delta", sessionId, text: deltaText });
+                  // Never stream raw textual tool-call markup.
+                  const visible = stripToolCallMarkupStreaming(deltaText);
+                  if (visible.length > 0 && visible !== lastDelta) {
+                    lastDelta = visible;
+                    deltaEmitted = true;
+                    send({ type: "delta", sessionId, text: visible });
+                  }
                 })
               : await this.deps.provider.complete(request);
           const completion = normalizeCompletion(raw);
           accountUsage(completion, messages);
+          // Synthesis step: textual or structured calls are dropped
+          // (markup already stripped) so the turn always finishes.
+          // Other steps keep calls even with an empty spec list, so
+          // withheld/unknown tools get honest refusal results.
+          if (dropCalls && completion.toolCalls.length > 0) {
+            return { ...completion, toolCalls: [] };
+          }
           return completion;
         };
-        try {
-          return await attempt();
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          // Too large (413/context overflow): a single oversized
-          // request will never pass a per-minute input cap, so retry
-          // ONCE at half budget (aggressive compaction), unless text
-          // already reached the user. 429: honour retry-after (cap
-          // 20s; the model client already retried transiently), then
-          // the same compacted retry.
-          if (!deltaEmitted && (isTooLarge(error, message) || isRateLimited(error, message))) {
-            this.deps.log?.("model size/rate rejection, retrying compacted: " + message);
-            const waitMs = isRateLimited(error, message) ? retryAfterMs(error) : 0;
+        // Size/rate rejections retry with escalating shrinkage —
+        // half, then quarter budget, with tool schemas pruned to
+        // core on the last try — waiting out retry-after / the
+        // pacing window between attempts. Each retry is verifiably
+        // smaller than the request that was rejected.
+        const baseBudget = this.deps.config.agent.maxContextTokens;
+        const shrinkPlan: { budget: number; pruneSpecs: boolean }[] = [
+          { budget: Math.max(1000, Math.floor(baseBudget / 2)), pruneSpecs: false },
+          { budget: Math.max(800, Math.floor(baseBudget / 4)), pruneSpecs: true }
+        ];
+        let lastError: unknown;
+        for (let tryIndex = 0; tryIndex <= shrinkPlan.length; tryIndex += 1) {
+          try {
+            if (tryIndex === 0) return await attempt();
+            const plan = shrinkPlan[tryIndex - 1] as { budget: number; pruneSpecs: boolean };
+            const retrySpecs = plan.pruneSpecs
+              ? stepSpecs.filter((spec) => {
+                  const group = this.deps.tools.get(spec.name)?.group;
+                  return !group || group === "core" || spec.name === "tool_search";
+                })
+              : stepSpecs;
+            // Verifiably smaller than the rejected request, even
+            // when it was already under the nominal budget (the
+            // per-minute cap is cumulative, so "fits" can still 413).
+            const budget = Math.min(
+              plan.budget,
+              Math.max(400, Math.floor(lastRequestTokens * 0.75))
+            );
+            return await attempt(budget, retrySpecs);
+          } catch (error) {
+            lastError = error;
+            const message = error instanceof Error ? error.message : String(error);
+            const retryable =
+              !deltaEmitted &&
+              tryIndex < shrinkPlan.length &&
+              (isTooLarge(error, message) || isRateLimited(error, message));
+            if (!retryable) throw error;
+            this.deps.log?.("model size/rate rejection, retrying smaller: " + message);
+            const waitMs = retryAfterMs(error);
             if (waitMs > 0) {
               await new Promise<void>((resolve, reject) => {
                 const timer = setTimeout(resolve, waitMs);
@@ -808,10 +1019,11 @@ export class Agent {
                 );
               });
             }
-            return attempt(Math.max(1000, Math.floor(this.deps.config.agent.maxContextTokens / 2)));
+            // With a pacing cap configured, paceInput on the retry
+            // waits for the per-minute window to clear.
           }
-          throw error;
         }
+        throw lastError;
       };
 
       const finish = async (
@@ -892,7 +1104,12 @@ export class Agent {
             // anyway: skill-scope, excludeTools and the GitHub gate all
             // bind at invoke time, not just in the offered list. (This
             // also covers the tools-disabled loop-break step, where a
-            // named tool is refused rather than run.)
+            // named tool is refused rather than run.) A tool that is
+            // eligible but merely not offered yet (lazy groups, or a
+            // textual call naming it) is activated and run.
+            if (!toolsDisabled && !offered.has(call.name) && eligible.some((s) => s.name === call.name)) {
+              ctx.activateTools?.([call.name]);
+            }
             outcome = toolsDisabled || !offered.has(call.name)
               ? { ok: false, text: "tool " + call.name + " is not available in this conversation" }
               : await this.invokeTool(call, ctx);
@@ -901,6 +1118,7 @@ export class Agent {
               seenCalls.set(key, { text: outcome.text, repeats: 0 });
             }
           }
+          turnOutcomes.push({ name: call.name, ok: outcome.ok, text: outcome.text });
           send({
             type: "tool_result",
             sessionId,
@@ -925,15 +1143,27 @@ export class Agent {
       // instead of a canned notice. Fall back to the notice only if
       // that completion fails or comes back empty.
       try {
-        const synthesis = await completeStep([]);
+        const synthesis = await completeStep([], true);
         if (synthesis.content.trim().length > 0) {
           return await finish(synthesis.content, steps + 1, synthesis.finishReason);
         }
       } catch {
-        // Fall through to the notice; the turn's work is already stored.
+        // Synthesis failed too (e.g. provider still rejecting): wrap
+        // up gracefully from what was gathered instead of erroring
+        // after all that work.
       }
+      const gathered = turnOutcomes
+        .slice(-6)
+        .map(
+          (outcome) =>
+            "- " + outcome.name + (outcome.ok ? "" : " (failed)") + ": " +
+            outcome.text.replace(/\s+/g, " ").slice(0, 240)
+        )
+        .join("\n");
       return await finish(
-        "(stopped after " + this.deps.config.agent.maxSteps + " tool steps to avoid a loop)",
+        "I ran " + turnOutcomes.length + " tool step" + (turnOutcomes.length === 1 ? "" : "s") +
+          " and hit the step limit before finishing. Latest results:\n" + gathered +
+          "\n\nAsk me to continue and I'll pick up from there.",
         steps
       );
     } catch (error) {

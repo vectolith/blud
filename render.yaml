@@ -34,11 +34,17 @@ services:
       - key: BLUD_MODEL
         value: qwen/qwen3.8-27b
       # Groq free caps INPUT at 7,000 tokens/minute (ITPM) for this
-      # model: one request over that is a hard 413, not a queue.
-      # System prompt + tool schemas alone are ~2k, so context is
-      # capped at 3,000 (schemas counted) and replies at 800.
+      # model, CUMULATIVE across requests: a multi-step tool turn
+      # 413s mid-turn even when each request fits. Context is capped
+      # at 3,000 (schemas counted), replies at 800, and model calls
+      # are paced against the 7,000/min ledger (turns wait instead
+      # of erroring). NOTE: existing services must add
+      # BLUD_INPUT_TOKENS_PER_MINUTE=7000 in the Render dashboard —
+      # blueprint changes do not sync env into a live service.
       - key: BLUD_MAX_CONTEXT_TOKENS
         value: "3000"
+      - key: BLUD_INPUT_TOKENS_PER_MINUTE
+        value: "7000"
       - key: BLUD_MODEL_MAX_TOKENS
         value: "800"
       - key: BLUD_LOG_FORMAT

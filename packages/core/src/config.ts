@@ -32,6 +32,15 @@ export interface AgentConfig {
    */
   maxContextTokens: number;
   /**
+   * Provider input-token rate cap per minute (BLUD_INPUT_TOKENS_PER_MINUTE,
+   * e.g. Groq free tier 7000). This is CUMULATIVE across requests: a
+   * multi-step tool turn can exceed it mid-turn even when every single
+   * request fits the context budget, and the provider then 413s. When
+   * set, model calls are paced against a rolling 60s ledger so the
+   * turn waits instead of erroring. 0 disables pacing.
+   */
+  inputTokensPerMinute: number;
+  /**
    * Hard deadline for one whole turn, all steps and tools included
    * (BLUD_TURN_TIMEOUT_MS). 0 disables the deadline.
    */
@@ -197,6 +206,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       maxSteps: int(env, "BLUD_MAX_STEPS", 8),
       maxContextMessages: int(env, "BLUD_MAX_CONTEXT_MESSAGES", 40),
       maxContextTokens: int(env, "BLUD_MAX_CONTEXT_TOKENS", 24000),
+      inputTokensPerMinute: intAllowZero(env, "BLUD_INPUT_TOKENS_PER_MINUTE", 0),
       turnTimeoutMs: intAllowZero(env, "BLUD_TURN_TIMEOUT_MS", 600000)
     },
     exec: {

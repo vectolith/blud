@@ -71,10 +71,25 @@ let synthesizedCallCounter = 0;
  */
 export function normalizeCompletion(completion: Completion): Completion {
   const rawContent = (completion as { content?: unknown }).content;
-  const content = typeof rawContent === "string" ? rawContent : rawContent == null ? "" : String(rawContent);
+  const rawText = typeof rawContent === "string" ? rawContent : rawContent == null ? "" : String(rawContent);
+  // Textual tool calls (Qwen/Groq markup in content) become real calls
+  // and the markup leaves the visible text — see extractTextualToolCalls.
+  // (Defined below; function declarations hoist.)
+  const extracted = extractTextualToolCalls(rawText);
+  const content = extracted.content;
   const seen = new Set<string>();
   const toolCalls: ToolCall[] = [];
-  for (const raw of completion.toolCalls ?? []) {
+  const structured = completion.toolCalls ?? [];
+  const merged = [
+    ...structured,
+    ...extracted.toolCalls.filter(
+      (call) =>
+        !structured.some(
+          (other) => other.name === call.name && (other.arguments ?? "{}") === call.arguments
+        )
+    )
+  ];
+  for (const raw of merged) {
     const call = raw as { id?: unknown; name?: unknown; arguments?: unknown };
     const name = typeof call.name === "string" ? call.name.trim() : "";
     if (name.length === 0) continue;
@@ -161,6 +176,150 @@ export function stripReasoningStreaming(text: string): string {
     if (tail.length < tag.length && tag.startsWith(tail)) return out.slice(0, lastLt).trim();
   }
   return out;
+}
+
+/* ------------------------------------------------ textual tool calls */
+
+/**
+ * Some models (Qwen via Groq in particular) intermittently emit tool
+ * calls as TEXT instead of structured tool_calls:
+ *
+ *   <tool_call>
+ *   <function=exec>
+ *   <parameter=command>ls -la</parameter>
+ *   </function>
+ *   </tool_call>
+ *
+ * or the JSON variant `<tool_call>{"name":"exec","arguments":{...}}</tool_call>`.
+ * Left alone that markup is shown to the user verbatim and the tool
+ * never runs. extractTextualToolCalls pulls such blocks out of the
+ * content and returns them as real ToolCalls; anything that looks like
+ * tool-call markup but cannot be parsed is stripped, never surfaced.
+ * Markup inside fenced code blocks is left alone — quoting the format
+ * as an example is legitimate content.
+ */
+const TOOL_CALL_BLOCK = /<tool_call\b[^>]*>([\s\S]*?)(?:<\/tool_call\s*>|$)/gi;
+const FUNCTION_BLOCK = /<function=([A-Za-z0-9_.-]+)>([\s\S]*?)(?:<\/function\s*>|$)/gi;
+const PARAMETER_BLOCK = /<parameter=([A-Za-z0-9_.-]+)>([\s\S]*?)<\/parameter\s*>/gi;
+
+function coerceParameter(raw: string): unknown {
+  const value = raw.trim();
+  if (value === "") return "";
+  // JSON scalars/objects/arrays keep their type (timeout_ms 30000.0,
+  // flags true, lists); anything else is the literal string, which is
+  // what shell commands and paths are.
+  if (/^(?:\{|\[|"|true$|false$|null$|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$)/.test(value)) {
+    try {
+      return JSON.parse(value) as unknown;
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
+function parseToolCallInner(inner: string): ToolCall[] {
+  const calls: ToolCall[] = [];
+  // Qwen function/parameter form (one block may carry several).
+  for (const fn of inner.matchAll(FUNCTION_BLOCK)) {
+    const args: Record<string, unknown> = {};
+    for (const param of (fn[2] as string).matchAll(PARAMETER_BLOCK)) {
+      args[param[1] as string] = coerceParameter(param[2] as string);
+    }
+    calls.push({ id: "", name: fn[1] as string, arguments: JSON.stringify(args) });
+  }
+  if (calls.length > 0) return calls;
+  // JSON form: {"name": "...", "arguments"|"parameters"|"args": {...}}
+  // (arguments may itself be a JSON string).
+  const jsonStart = inner.indexOf("{");
+  const jsonEnd = inner.lastIndexOf("}");
+  if (jsonStart !== -1 && jsonEnd > jsonStart) {
+    try {
+      const parsed = JSON.parse(inner.slice(jsonStart, jsonEnd + 1)) as Record<string, unknown>;
+      const name = typeof parsed.name === "string" ? parsed.name.trim() : "";
+      if (name) {
+        let args: unknown = parsed.arguments ?? parsed.parameters ?? parsed.args ?? {};
+        if (typeof args === "string") {
+          try {
+            args = JSON.parse(args) as unknown;
+          } catch {
+            args = {};
+          }
+        }
+        if (!args || typeof args !== "object" || Array.isArray(args)) args = {};
+        calls.push({ id: "", name, arguments: JSON.stringify(args) });
+      }
+    } catch {
+      // Unparseable: caller strips the markup.
+    }
+  }
+  return calls;
+}
+
+export function extractTextualToolCalls(content: string): { content: string; toolCalls: ToolCall[] } {
+  if (!/<tool_call\b|<function=/i.test(content)) return { content, toolCalls: [] };
+  // Split out fenced code blocks; only prose segments are scanned.
+  const segments = content.split(/(```[\s\S]*?(?:```|$))/g);
+  const toolCalls: ToolCall[] = [];
+  const cleaned = segments.map((segment, index) => {
+    if (index % 2 === 1) return segment; // fenced code: untouched
+    let out = segment.replace(TOOL_CALL_BLOCK, (_match, inner: string) => {
+      toolCalls.push(...parseToolCallInner(inner));
+      return "";
+    });
+    // Bare <function=...> without the <tool_call> wrapper.
+    out = out.replace(FUNCTION_BLOCK, (_match, name: string, inner: string) => {
+      const args: Record<string, unknown> = {};
+      for (const param of inner.matchAll(PARAMETER_BLOCK)) {
+        args[param[1] as string] = coerceParameter(param[2] as string);
+      }
+      toolCalls.push({ id: "", name, arguments: JSON.stringify(args) });
+      return "";
+    });
+    // Any leftover fragments of the markup (stray closers, orphan
+    // parameter tags) are stripped too: raw tool syntax never shows.
+    out = out
+      .replace(/<\/?tool_call\b[^>]*>/gi, "")
+      .replace(/<\/?function=[^>]*>/gi, "")
+      .replace(/<parameter=[^>]*>[\s\S]*?<\/parameter\s*>/gi, "")
+      .replace(/<\/?parameter\b[^>]*>/gi, "");
+    return out;
+  });
+  const text = cleaned
+    .join("")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  // Ids are synthesized by normalizeCompletion in the agent loop.
+  return { content: text, toolCalls };
+}
+
+/** Strip tool-call markup without executing anything (stored history, no-tools steps). */
+export function stripToolCallMarkup(content: string): string {
+  return extractTextualToolCalls(content).content;
+}
+
+/**
+ * Streaming variant: cumulative text in, visible text out. Everything
+ * from the first tool-call marker onward is held back (it is either a
+ * call still arriving or markup that must never show), as is a partial
+ * marker at the tail ("<tool_c").
+ */
+export function stripToolCallMarkupStreaming(text: string): string {
+  let out = text;
+  const marker = /<tool_call\b|<function=/i.exec(out);
+  if (marker) out = out.slice(0, marker.index);
+  const lastLt = out.lastIndexOf("<");
+  if (lastLt !== -1) {
+    const tail = out.slice(lastLt).toLowerCase();
+    for (const tag of ["<tool_call>", "<function="]) {
+      if (tail.length < tag.length && tag.startsWith(tail)) {
+        out = out.slice(0, lastLt);
+        break;
+      }
+    }
+  }
+  return out.replace(/\s+$/, "");
 }
 
 /** Rough token count, used for context budgeting and unreported usage. */
@@ -711,7 +870,7 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
       const delta = choice.delta;
       if (delta?.content) {
         content += delta.content;
-        const visible = stripReasoningStreaming(content);
+        const visible = stripToolCallMarkupStreaming(stripReasoningStreaming(content));
         if (visible.length > 0 && visible !== emitted) {
           emitted = visible;
           onDelta(visible);

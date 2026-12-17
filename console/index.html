@@ -309,9 +309,17 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
 .cursor{display:inline-block;width:8px;height:1em;background:var(--accent);border-radius:2px;vertical-align:-2px;animation:blink 1s steps(1) infinite}
 @keyframes blink{50%{opacity:0}}
 /* tool chips */
-.toolChips{display:flex;flex-direction:column;gap:6px;margin:0 0 10px}
-.toolChip{border:1px solid var(--hairline);background:var(--raised);border-radius:12px;font-size:13px;overflow:hidden}
-.toolChip summary{display:flex;align-items:center;gap:8px;min-height:40px;padding:6px 12px;cursor:pointer;list-style:none;color:var(--muted);font-weight:500}
+.toolChips{display:flex;flex-direction:column;gap:4px;margin:0 0 8px}
+.toolChip{border:1px solid var(--hairline);background:var(--raised);border-radius:10px;font-size:12.5px;overflow:hidden}
+.toolChip summary{display:flex;align-items:center;gap:7px;min-height:32px;padding:3px 10px;cursor:pointer;list-style:none;color:var(--muted);font-weight:500}
+.toolGroup{border:1px solid var(--hairline);background:var(--raised);border-radius:10px;font-size:12.5px;overflow:hidden}
+.toolGroup>summary{display:flex;align-items:center;gap:7px;min-height:32px;padding:3px 10px;cursor:pointer;list-style:none;color:var(--muted);font-weight:500}
+.toolGroup>summary::-webkit-details-marker{display:none}
+.toolGroup .tSummary{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.toolGroup .tState{margin-left:auto;font-size:11.5px;display:inline-flex;align-items:center;gap:5px;flex:none}
+.toolGroup.ok .tState{color:var(--ok)}.toolGroup.fail .tState{color:var(--danger)}
+.toolGroup .spin{width:12px;height:12px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:99px;animation:spin .7s linear infinite}
+.toolGroupBody{display:flex;flex-direction:column;gap:4px;padding:4px 6px 6px;border-top:1px solid var(--hairline)}
 .toolChip summary::-webkit-details-marker{display:none}
 .toolChip .ic{width:15px;height:15px;flex:none}
 .toolChip .tName{color:var(--on);font-family:ui-monospace,Menlo,monospace;font-size:12.5px}
@@ -1445,9 +1453,7 @@ function renderRich(el, text) {
     el.appendChild(para);
   }
 }
-function toolChipsEl(tools) {
-  const wrap = document.createElement("div"); wrap.className = "toolChips";
-  for (const t of tools) {
+function toolChipEl(t) {
     const d = document.createElement("details");
     d.className = "toolChip" + (t.ok === true ? " ok" : t.ok === false ? " fail" : "");
     const sum = document.createElement("summary");
@@ -1459,8 +1465,41 @@ function toolChipsEl(tools) {
     sum.append(name, state); d.appendChild(sum);
     const detail = [t.args ? "args: " + t.args : "", t.result || ""].filter(Boolean).join("\n");
     if (detail) { const pre = document.createElement("pre"); pre.textContent = detail.slice(0, 4000); d.appendChild(pre); }
-    wrap.appendChild(d);
+    return d;
+}
+/* Consecutive tool calls collapse into one compact summary chip
+   ("8 tools · exec ×6, run_code ×2 · done") so a tool-heavy turn
+   doesn't fill the phone screen; expand for individual chips. While
+   streaming, the running tool stays visible in the summary. */
+function toolChipsEl(tools) {
+  const wrap = document.createElement("div"); wrap.className = "toolChips";
+  if (tools.length <= 2) {
+    for (const t of tools) wrap.appendChild(toolChipEl(t));
+    return wrap;
   }
+  const counts = new Map();
+  for (const t of tools) counts.set(t.name, (counts.get(t.name) || 0) + 1);
+  const breakdown = [...counts.entries()].map(([n, c]) => c > 1 ? n + " ×" + c : n).join(", ");
+  const running = tools.find((t) => t.ok === undefined);
+  const failed = tools.filter((t) => t.ok === false).length;
+  const group = document.createElement("details");
+  group.className = "toolGroup" + (running ? "" : failed ? " fail" : " ok");
+  const sum = document.createElement("summary");
+  sum.innerHTML = '<svg class="ic"><use href="#i-wrench"/></svg>';
+  const label = document.createElement("span"); label.className = "tSummary";
+  label.textContent = tools.length + " tools · " + breakdown;
+  const state = document.createElement("span"); state.className = "tState";
+  if (running) {
+    const sp = document.createElement("span"); sp.className = "spin";
+    state.append(sp, document.createTextNode(running.name + "…"));
+  } else {
+    state.textContent = failed ? failed + " failed" : "done";
+  }
+  sum.append(label, state); group.appendChild(sum);
+  const body = document.createElement("div"); body.className = "toolGroupBody";
+  for (const t of tools) body.appendChild(toolChipEl(t));
+  group.appendChild(body);
+  wrap.appendChild(group);
   return wrap;
 }
 let liveTools = [];
