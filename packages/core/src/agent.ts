@@ -1,7 +1,7 @@
 import type { Config } from "./config.js";
 import type { Store } from "./store.js";
 import type { ToolContext, ToolRegistry } from "./tools.js";
-import type { ChatMessage, CostMeter, ModelProvider, StreamingModelProvider, ToolCall } from "./model.js";
+import type { ChatMessage, CostMeter, ModelProvider, StreamingModelProvider, ToolCall, ToolSpec } from "./model.js";
 import type { SkillRegistry } from "@blud/skills";
 import { newId, nowIso } from "./ids.js";
 
@@ -37,6 +37,15 @@ export interface AgentDeps {
 }
 
 const TOOL_RESULT_CAP = 8000;
+
+function normalizeToolArgs(raw: string): string {
+  if (!raw.trim()) return "{}";
+  try {
+    return JSON.stringify(JSON.parse(raw));
+  } catch {
+    return raw.trim();
+  }
+}
 
 function cap(text: string, limit: number): string {
   return text.length <= limit ? text : text.slice(0, limit) + "\n[truncated " + (text.length - limit) + " chars]";
@@ -79,7 +88,7 @@ export class Agent {
     return this.createSession(channel, externalId, skills);
   }
 
-  systemPrompt(session: SessionRecord): string {
+  systemPrompt(session: SessionRecord, specs: ToolSpec[] = this.deps.tools.specs()): string {
     const config = this.deps.config;
     const parts = [
       config.agent.identity,
@@ -97,7 +106,17 @@ export class Agent {
       if (activation.length > 0) parts.push("", "Active skill instructions:", activation);
     }
 
-    parts.push("", "Tools you can call: " + this.deps.tools.names().join(", ") + ".");
+    if (specs.length === 0) {
+      parts.push("", "No tools are available for this request. Answer from what you already know.");
+    } else {
+      parts.push(
+        "",
+        "Tools you can call. Call them yourself whenever the user's request needs one - the user will describe what they want in plain words, not by tool name, and you must never write a tool name or tool-call syntax in a reply:",
+        ...specs.map((spec) => "- " + spec.name + ": " + spec.description.split("\n")[0].slice(0, 200)),
+        "",
+        "Rules: if the user asks for something a tool above does (for example \"list my repos\" or \"what are my GitHub repos\"), call that tool directly instead of asking how. Call each tool at most once per request with the same arguments; when you already have a tool result, use it and give the user a normal plain-text answer."
+      );
+    }
     return parts.join("\n");
   }
 
@@ -128,10 +147,10 @@ export class Agent {
     return [{ role: "system", content: summary }, ...rest];
   }
 
-  private context(session: SessionRecord): ChatMessage[] {
+  private context(session: SessionRecord, specs?: ToolSpec[]): ChatMessage[] {
     const limit = this.deps.config.agent.maxContextMessages;
     const history = this.compact(session.messages, limit);
-    return [{ role: "system", content: this.systemPrompt(session) }, ...history];
+    return [{ role: "system", content: this.systemPrompt(session, specs) }, ...history];
   }
 
   async run(
@@ -163,12 +182,32 @@ export class Agent {
           ...(options.connectionToken ? { connectionToken: options.connectionToken } : {})
         };
 
+    // GitHub tools are only offered when this account has GitHub connected,
+    // so the model never tries to call a connection that does not exist.
+    let githubConnected = false;
+    if (options.connectionToken) {
+      try {
+        githubConnected = Boolean(await options.connectionToken("github"));
+      } catch {
+        githubConnected = false;
+      }
+    }
+    const specs = this.deps.tools
+      .specs()
+      .filter((spec) => !spec.name.startsWith("github_") || githubConnected);
+
+    // A tool already called in this turn is not called again: a repeat gets a
+    // "you already have the result" reply, and the next step is sent without
+    // tools so the model has to answer in plain text instead of looping.
+    const seenCalls = new Map<string, string>();
+    let toolsDisabled = false;
+
     let steps = 0;
     try {
       for (; steps < this.deps.config.agent.maxSteps; steps += 1) {
         const request = {
-          messages: this.context(session),
-          tools: this.deps.tools.specs(),
+          messages: this.context(session, specs),
+          tools: toolsDisabled ? [] : specs,
           signal: options.signal
         };
         const streaming = this.deps.provider as Partial<StreamingModelProvider>;
@@ -195,9 +234,21 @@ export class Agent {
         session.messages.push(assistant);
         send({ type: "message", sessionId, message: assistant });
 
+        let repeated = false;
         for (const call of completion.toolCalls) {
+          const key = call.name + "|" + normalizeToolArgs(call.arguments);
+          const previous = seenCalls.get(key);
+          if (previous !== undefined) {
+            repeated = true;
+            const already = "You already called " + call.name + " with these arguments in this turn. Its result is above; do not call it again. Answer the user in plain text.";
+            send({ type: "tool_call", sessionId, id: call.id, name: call.name, arguments: call.arguments });
+            send({ type: "tool_result", sessionId, id: call.id, name: call.name, ok: true, result: already });
+            session.messages.push({ role: "tool", content: already, toolCallId: call.id, name: call.name });
+            continue;
+          }
           send({ type: "tool_call", sessionId, id: call.id, name: call.name, arguments: call.arguments });
           const outcome = await this.invokeTool(call, ctx);
+          seenCalls.set(key, outcome.text);
           send({
             type: "tool_result",
             sessionId,
@@ -213,6 +264,9 @@ export class Agent {
             name: call.name
           });
         }
+        // On a repeat, or as soon as the same step already had a repeated
+        // call, the next completion goes out without tools so it must answer.
+        if (repeated) toolsDisabled = true;
         await this.persist(session);
       }
 

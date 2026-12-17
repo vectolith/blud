@@ -206,8 +206,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
             </Text>
             <View style={[styles.connBox, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}>
               <View style={styles.connectRow}>
-                <Icon name="plug" size={20} />
-                <View style={styles.connectText}>
+                    <Icon name="github" size={20} />
+                    <View style={styles.connectText}>
                   <Text style={[typography.body, { color: palette.onSurface }]}>GitHub</Text>
                   <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
                     {ghLogin
@@ -251,7 +251,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                         accessibilityLabel="Connect GitHub"
                         style={[styles.iconButton, { backgroundColor: palette.accent, borderColor: palette.accent }]}
                       >
-                        <Icon name="plug" size={20} color={palette.accentContrast} />
+                        <Icon name="github" size={20} color={palette.accentContrast} />
                       </Pressable>
                     </View>
                   )}

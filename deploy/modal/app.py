@@ -162,12 +162,13 @@ def _start_local_llama(env: dict[str, str]) -> None:
             # Offloaded to the GPU when there is one; on CPU the flag is ignored.
             "-ngl",
             "99",
-            # The same slot layout as the Kaggle T4 notebook: 8 slots of 4096
-            # tokens, flash attention and a q8_0 KV cache.
+            # 2 slots of 16384 tokens (a 32768 total), flash attention and a q8_0
+            # KV cache. Eight 4096-token slots overflowed on one chat once a tool
+            # result was in the prompt.
             "-c",
             "32768",
             "-np",
-            "8",
+            "2",
             "-fa",
             "on",
             "-ctk",
