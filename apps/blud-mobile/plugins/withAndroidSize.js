@@ -7,7 +7,7 @@
  *   defaultConfig { ndk { abiFilters "arm64-v8a" } }
  *
  * Only the 64-bit ARM libraries ship: Expo's default would also carry armeabi-v7a,
- * x86 and x86_64 copies of every native module (React Native, llama.rn, Hermes),
+ * x86 and x86_64 copies of every native module (React Native, Hermes, Expo),
  * dead weight on the arm64-v8a phones the app runs on. Play's AAB splits by ABI
  * anyway; this also shrinks the universal sideload APK.
  *
@@ -27,11 +27,7 @@ const BLOCK =
   "        }\n" +
   "    }\n" +
   "}\n" +
-  "// llama.rn copies its Hexagon NPU libraries (five libggml-htp-*.so, ~10 MB)\n" +
-  "// into assets/ggml-hexagon at preBuild. This app does not use the NPU backend\n" +
-  "// (OpenCL GPU + CPU only), so skip the copy; llama.rn disables the Hexagon\n" +
-  "// backend on its own when the assets are absent.\n" +
-  'tasks.matching { it.name == "syncRNLlamaHtpAssets" }.configureEach { enabled = false }\n' +
+
   MARKER + " end\n";
 
 module.exports = function withAndroidSize(config) {
