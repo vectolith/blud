@@ -9,7 +9,6 @@ import { fetch as expoFetch } from "expo/fetch";
 import { useCallback, useState } from "react";
 import {
   ActivityIndicator,
-  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -22,6 +21,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Icon } from "../components/Icon";
+import { MascotBlink } from "../components/MascotBlink";
 import { getSupabaseGoogleToken, GoogleSignInCancelled } from "../lib/google";
 import { useRuntime } from "../lib/runtime";
 import { layout, radii, spacing, typography } from "../theme/tokens";
@@ -195,7 +195,7 @@ export function AuthScreen() {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Image source={require("../../assets/mascot-blob.png")} style={styles.mascot} resizeMode="contain" />
+        <MascotBlink size={96} />
         <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>Blud</Text>
         <Text style={[typography.body, styles.subtitle, { color: palette.onSurfaceMuted }]}>
           {stage === "verify" ? "Check your email." : mode === "login" ? "Sign in to continue." : "Create your account."}

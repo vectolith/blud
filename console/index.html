@@ -135,9 +135,8 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 #empty .lede { margin: 0 0 30px; color: var(--muted); font-size: 15px; line-height: 1.45; }
 #empty .model { display: none; }
 .starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; max-width: 620px; }
-.starter, .topic { display: flex; align-items: center; gap: 12px; text-align: left; color: var(--on); background: var(--raised); border: 1px solid var(--border); font: inherit; transition: border-color .15s ease, background .15s ease, transform .15s ease, box-shadow .15s ease; }
-.starter { padding: 16px 18px; border-radius: var(--r-lg); }
-.topic { padding: 14px 16px; border-radius: var(--r-md); }
+    .starter { display: flex; align-items: center; gap: 12px; text-align: left; color: var(--on); background: var(--raised); border: 1px solid var(--border); font: inherit; transition: border-color .15s ease, background .15s ease, transform .15s ease, box-shadow .15s ease; padding: 16px 18px; border-radius: var(--r-lg); }
+    .topic { color: var(--on); background: var(--raised); border: 1px solid var(--border); font: inherit; font-size: 13px; font-weight: 500; padding: 8px 16px; border-radius: var(--r-full); transition: border-color .15s ease, background .15s ease, transform .15s ease; }
 @media (hover: hover) {
   .starter:hover, .topic:hover { border-color: var(--accent); transform: translateY(-2px); box-shadow: var(--shadow); }
 }
@@ -146,9 +145,9 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .stxt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .slabel { font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
 .shint { font-size: 13px; color: var(--muted); }
-#topicsWrap { margin-top: 30px; width: 100%; max-width: 620px; }
-#topicsWrap .sectionLabel { margin: 0 0 12px; letter-spacing: .1em; }
-.topics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    #topicsWrap { margin-top: 22px; width: 100%; max-width: 620px; }
+    #topicsWrap .sectionLabel { margin: 0 0 10px; letter-spacing: .1em; }
+    .topics { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .tmeta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .tname { font-size: 15px; font-weight: 600; text-transform: capitalize; letter-spacing: -.01em; }
 .tdesc { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -191,7 +190,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
   #topbar { padding: 6px 8px; }
 }
 @media (max-width: 560px) {
-  .starters, .topics { grid-template-columns: minmax(0, 1fr); }
+  .starters { grid-template-columns: minmax(0, 1fr); }
   #empty h2 { font-size: 26px; }
   .starter { padding: 14px 16px; }
 }
@@ -658,31 +657,21 @@ async function loadHealth() {
     $("sOrigin").textContent = location.host;
   } catch { /* ignore */ }
 }
-async function loadSkills() {
-  try {
-    const r = await api("/v1/skills");
-    if (!r.ok) return;
-    const body = await r.json();
-    const list = (body.skills || []).slice(0, 4);
-    const box = $("topics");
-    box.replaceChildren();
-    $("topicsWrap").hidden = list.length === 0;
-        for (const skill of list) {
-          const b = document.createElement("button");
-          b.type = "button";
-          b.className = "topic";
-          const icon = SKILL_ICONS[skill.name] || "book";
-          b.setAttribute("aria-label", skill.name + (skill.description ? ": " + skill.description : ""));
-          b.title = skill.name + (skill.description ? " — " + skill.description : "");
-          b.innerHTML = '<span class="icwrap"><svg class="ic"><use href="#i-' + icon + '"/></svg></span><span class="tmeta"><span class="tname"></span><span class="tdesc"></span></span>';
-          b.querySelector(".tname").textContent = skill.name;
-          b.querySelector(".tdesc").textContent = skill.description || "Open";
-          b.onclick = () => { setInput(skill.name + ": "); };
-          box.appendChild(b);
-        }
-  } catch { /* ignore */ }
-}
-const SKILL_ICONS = { computer: "monitor", files: "folder", memory: "bookmark", scheduling: "calendar" };
+    const TOPICS = ["Tech", "Science", "History", "Health", "Money", "Travel"];
+    function loadTopics() {
+      const box = $("topics");
+      box.replaceChildren();
+      for (const topic of TOPICS) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "topic";
+        b.textContent = topic;
+        b.setAttribute("aria-label", "Ask about " + topic);
+        b.onclick = () => { setInput(topic + ": "); };
+        box.appendChild(b);
+      }
+      $("topicsWrap").hidden = TOPICS.length === 0;
+    }
     const STARTERS = [
       { label: "Summarize a thread", hint: "Pull out the key points", icon: "sparkle" },
       { label: "Draft a reply", hint: "Write it in your voice", icon: "pencil" },
@@ -882,8 +871,10 @@ $("q").addEventListener("input", autoGrow);
         function renderTurns(streamText) {
           log.replaceChildren();
       const showEmpty = turns.length === 0 && streamText === undefined && !busy && offlineNote === "";
-      $("empty").hidden = !showEmpty;
-      log.hidden = showEmpty;
+          $("empty").hidden = !showEmpty;
+          log.hidden = showEmpty;
+          const landingMascot = document.querySelector("#empty .mascot");
+          if (showEmpty && landingMascot) startBlink(landingMascot);
           if (offlineNote) {
             const n = document.createElement("div");
             n.className = "dim";
@@ -1198,9 +1189,9 @@ $("settingsBack").onclick = () => { setView("chat"); renderTurns(); loadSessions
           loadDrawerPlugins();
           setView("chat");
   show("main");
-  loadHealth();
-  loadSkills();
-  loadSessions();
+      loadHealth();
+      loadTopics();
+      loadSessions();
       sessionId = null;
       localStorage.removeItem(ACTIVE_STORE);
       turns = [];
