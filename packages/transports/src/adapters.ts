@@ -9,8 +9,13 @@ type Env = Record<string, string | undefined>;
 
 function need(env: Env, name: string): string {
   const value = env[name];
-  if (!value) throw new Error("channel not configured: set " + name);
+  if (!value || value.trim().length === 0) throw new Error("channel not configured: set " + name);
   return value;
+}
+
+/** True when every named variable is present and non-blank. */
+function configured(env: Env, ...names: string[]): boolean {
+  return names.every((name) => (env[name] ?? "").trim().length > 0);
 }
 
 async function readJson(response: Response): Promise<Record<string, unknown>> {
@@ -385,11 +390,9 @@ function twilioAdapter(env: Env): ChannelAdapter {
 function linearAdapter(env: Env): ChannelAdapter {
   return {
     id: "linear",
-    async verify(_headers, rawBody, _url) {
-      const secret = need(env, "LINEAR_WEBHOOK_SECRET");
-      // The route validates the signature header directly; kept here for parity.
-      void secret;
-      void rawBody;
+    async verify(headers, rawBody) {
+      // need() fails closed: an unconfigured secret must never HMAC with "".
+      verifyLinearSignature(need(env, "LINEAR_WEBHOOK_SECRET"), rawBody, headers.get("linear-signature"));
     },
     async parse(_headers, rawBody) {
       const payload = JSON.parse(rawBody) as {
@@ -427,20 +430,29 @@ function linearAdapter(env: Env): ChannelAdapter {
 }
 
 export function verifyLinearSignature(secret: string, rawBody: string, header: string | null): void {
+  if (!secret || secret.trim().length === 0) throw new Error("channel not configured: set LINEAR_WEBHOOK_SECRET");
   if (!header) throw new Error("missing linear signature");
   verifyHmacHex(secret, rawBody, header);
 }
 
+/**
+ * Adapters register only when their credentials are present. An adapter
+ * that cannot verify or send must not exist at all: webhooks for it get a
+ * 404 instead of reaching a verify() with missing secrets. The channel
+ * registry still lists every channel for the console; registration here
+ * is about what can actually receive traffic.
+ */
 export function buildAdapters(env: Env): Map<string, ChannelAdapter> {
-  const adapters: ChannelAdapter[] = [
-    slackAdapter(env),
-    googleChatAdapter(env),
-    discordAdapter(env),
-    teamsAdapter(env),
-    whatsappAdapter(env),
-    twilioAdapter(env),
-    linearAdapter(env)
-  ];
+  const adapters: ChannelAdapter[] = [];
+  if (configured(env, "SLACK_SIGNING_SECRET", "SLACK_BOT_TOKEN")) adapters.push(slackAdapter(env));
+  if (configured(env, "GOOGLE_CHAT_SERVICE_ACCOUNT_JSON")) adapters.push(googleChatAdapter(env));
+  if (configured(env, "DISCORD_PUBLIC_KEY", "DISCORD_BOT_TOKEN")) adapters.push(discordAdapter(env));
+  if (configured(env, "TEAMS_APP_ID", "TEAMS_APP_PASSWORD")) adapters.push(teamsAdapter(env));
+  if (configured(env, "WHATSAPP_APP_SECRET", "WHATSAPP_TOKEN", "WHATSAPP_PHONE_ID")) {
+    adapters.push(whatsappAdapter(env));
+  }
+  if (configured(env, "TWILIO_AUTH_TOKEN", "TWILIO_ACCOUNT_SID", "TWILIO_FROM")) adapters.push(twilioAdapter(env));
+  if (configured(env, "LINEAR_WEBHOOK_SECRET", "LINEAR_API_KEY")) adapters.push(linearAdapter(env));
   if (hasSendblueConfiguration(env)) adapters.push(new SendblueTransport({ env }));
   const imessage = createBlueBubblesTransport(env);
   if (imessage) adapters.push(imessage);

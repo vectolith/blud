@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 export const SENDBLUE_WEBHOOK_SECRET_HEADER = "x-sendblue-secret";
 
 export function verifySendblueWebhook(headers: Headers, secret: string): void {
+  if (!secret) throw new Error("sendblue: webhook secret not configured");
   const provided = headers.get(SENDBLUE_WEBHOOK_SECRET_HEADER);
   if (!provided) throw new Error("sendblue: missing webhook secret");
 

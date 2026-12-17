@@ -2,6 +2,8 @@ import type { Config } from "./config.js";
 import type { Store } from "./store.js";
 import type { ToolContext, ToolRegistry } from "./tools.js";
 import type { ChatMessage, CostMeter, ModelProvider, StreamingModelProvider, ToolCall, ToolSpec } from "./model.js";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import type { SkillRegistry } from "@blud/skills";
 import { newId, nowIso } from "./ids.js";
 
@@ -11,6 +13,12 @@ export interface SessionRecord {
   id: string;
   channel: string;
   externalId?: string;
+  /**
+   * Account that owns this session. Absent on operator, legacy (pre-tenancy)
+   * and channel-originated sessions: those are operator-only and must never
+   * be visible to, or reusable by, a signed-in account.
+   */
+  accountId?: string;
   skills: string[];
   createdAt: string;
   updatedAt: string;
@@ -67,7 +75,12 @@ export class Agent {
     return this.deps.store.get<SessionRecord>(SESSIONS, id);
   }
 
-  async createSession(channel: string, externalId?: string, skills: string[] = []): Promise<SessionRecord> {
+  async createSession(
+    channel: string,
+    externalId?: string,
+    skills: string[] = [],
+    accountId?: string
+  ): Promise<SessionRecord> {
     const session: SessionRecord = {
       id: newId("sess"),
       channel,
@@ -77,15 +90,46 @@ export class Agent {
       messages: []
     };
     if (externalId) session.externalId = externalId;
+    if (accountId) session.accountId = accountId;
     return this.deps.store.put(SESSIONS, session);
   }
 
-  /** Resolve the session bound to a channel thread, creating it on first contact. */
-  async sessionFor(channel: string, externalId: string | undefined, skills: string[] = []): Promise<SessionRecord> {
+  /**
+   * Resolve the session bound to a channel thread, creating it on first
+   * contact. Ownership is part of the match: an account session is never
+   * reused for an operator/channel turn with the same channel + externalId,
+   * and vice versa.
+   */
+  async sessionFor(
+    channel: string,
+    externalId: string | undefined,
+    skills: string[] = [],
+    accountId?: string
+  ): Promise<SessionRecord> {
     const sessions = await this.deps.store.list<SessionRecord>(SESSIONS);
-    const existing = sessions.find((session) => session.channel === channel && session.externalId === externalId);
+    const existing = sessions.find(
+      (session) =>
+        session.channel === channel &&
+        session.externalId === externalId &&
+        (session.accountId ?? undefined) === (accountId ?? undefined)
+    );
     if (existing) return existing;
-    return this.createSession(channel, externalId, skills);
+    return this.createSession(channel, externalId, skills, accountId);
+  }
+
+  /**
+   * Workspace for a session owner: accounts get an isolated directory under
+   * <workspaceDir>/accounts/<accountId>; operator/legacy/channel sessions
+   * keep the workspace root. Account ids are generated (hex), but validate
+   * before using one as a path component anyway — anything unexpected is
+   * hex-encoded so it can never traverse or collide with a plain id.
+   */
+  workspaceDirFor(accountId?: string): string {
+    if (!accountId) return this.deps.config.workspaceDir;
+    const component = /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(accountId)
+      ? accountId
+      : "id-" + Buffer.from(accountId, "utf8").toString("hex");
+    return join(this.deps.config.workspaceDir, "accounts", component);
   }
 
   systemPrompt(session: SessionRecord, specs: ToolSpec[] = this.deps.tools.specs()): string {
@@ -94,7 +138,7 @@ export class Agent {
       config.agent.identity,
       "",
       "Current time (UTC): " + nowIso(),
-      "Workspace directory: " + config.workspaceDir,
+      "Workspace directory: " + this.workspaceDirFor(session.accountId),
       "Session channel: " + session.channel,
       "",
       "Skills available:",
@@ -173,14 +217,17 @@ export class Agent {
     send({ type: "message", sessionId, message: userMessage });
     send({ type: "turn_start", sessionId });
 
+    const workspaceDir = this.workspaceDirFor(session.accountId);
+    await mkdir(workspaceDir, { recursive: true });
     const ctx: ToolContext = {
-      workspaceDir: this.deps.config.workspaceDir,
+      workspaceDir,
       store: this.deps.store,
       config: this.deps.config,
-          sessionId,
-          signal: options.signal,
-          ...(options.connectionToken ? { connectionToken: options.connectionToken } : {})
-        };
+      sessionId,
+      ...(session.accountId ? { accountId: session.accountId } : {}),
+      signal: options.signal,
+      ...(options.connectionToken ? { connectionToken: options.connectionToken } : {})
+    };
 
     // GitHub tools are only offered when this account has GitHub connected,
     // so the model never tries to call a connection that does not exist.

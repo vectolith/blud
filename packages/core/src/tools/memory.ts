@@ -5,6 +5,8 @@ const MEMORIES = "memories";
 
 interface MemoryRecord {
   id: string;
+  /** Owning account. Absent on operator/legacy memories (operator scope). */
+  accountId?: string;
   text: string;
   tags: string[];
   source: string;
@@ -58,7 +60,11 @@ function searchMemories(memories: MemoryRecord[], query: string, limit: number):
     }));
 }
 
-/** Register durable, global memories that can be recalled across sessions. */
+/**
+ * Register durable memories that can be recalled across sessions. Memories
+ * are scoped to the account that saved them; operator/legacy memories (no
+ * accountId) are only visible in operator-scope turns.
+ */
 export function registerMemoryTools(registry: ToolRegistry): void {
   registry.register({
     name: "memory_save",
@@ -78,6 +84,7 @@ export function registerMemoryTools(registry: ToolRegistry): void {
 
       const record: MemoryRecord = {
         id: newId("mem"),
+        ...(ctx.accountId ? { accountId: ctx.accountId } : {}),
         text,
         tags: tagsArg(args),
         source: "memory_save",
@@ -104,7 +111,10 @@ export function registerMemoryTools(registry: ToolRegistry): void {
       const query = stringArg(args, "query");
       const limit = Math.min(Math.max(Math.trunc(numberArg(args, "limit", 5)), 1), 20);
       const memories = await ctx.store.list<MemoryRecord>(MEMORIES);
-      return searchMemories(memories, query, limit);
+      const scoped = memories.filter(
+        (memory) => (memory.accountId ?? undefined) === (ctx.accountId ?? undefined)
+      );
+      return searchMemories(scoped, query, limit);
     }
   });
 }

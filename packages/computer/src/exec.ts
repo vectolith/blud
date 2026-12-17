@@ -1,10 +1,49 @@
 import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 
 export interface ExecOptions {
   cwd: string;
   timeoutMs: number;
   maxBytes: number;
+  /**
+   * Explicit extra environment for the child. The parent environment is
+   * NOT inherited (see scrubbedEnv); anything passed here is a deliberate
+   * decision by the caller, never an implicit leak of runtime secrets.
+   */
   env?: Record<string, string | undefined>;
+}
+
+/**
+ * Environment for model-run shell commands: an allowlist, never the
+ * runtime's own environment. BLUD_API_KEY, SMTP passwords, channel tokens
+ * and model credentials live in process.env and must not be readable by
+ * `env` in a chat turn. HOME and TMPDIR point inside the workspace so
+ * tools that write dotfiles or temp files stay in the tenant's directory.
+ */
+function scrubbedEnv(cwd: string, extra?: Record<string, string | undefined>): Record<string, string> {
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? "/usr/bin:/bin",
+    HOME: cwd,
+    TMPDIR: join(cwd, ".tmp")
+  };
+  for (const name of ["LANG", "LC_ALL", "TERM", "TZ", "USER", "LOGNAME"]) {
+    const value = process.env[name];
+    if (value) env[name] = value;
+  }
+  if (process.platform === "win32") {
+    for (const name of ["SystemRoot", "windir", "ComSpec", "PATHEXT"]) {
+      const value = process.env[name];
+      if (value) env[name] = value;
+    }
+    env.TEMP = env.TMPDIR;
+    env.TMP = env.TMPDIR;
+  }
+  for (const [name, value] of Object.entries(extra ?? {})) {
+    if (value === undefined) delete env[name];
+    else env[name] = value;
+  }
+  return env;
 }
 
 export interface ExecResult {
@@ -88,12 +127,19 @@ export function execCommand(command: string, options: ExecOptions): Promise<Exec
     const args = process.platform === "win32"
       ? ["/d", "/s", "/c", `"${command}"`]
       : ["-lc", command];
+    const env = scrubbedEnv(options.cwd, options.env);
+    try {
+      mkdirSync(env.TMPDIR as string, { recursive: true });
+    } catch {
+      // A missing TMPDIR only breaks tools that need it; the spawn below
+      // reports the real problem if cwd itself is unusable.
+    }
     const child = spawn(shell, args, {
       cwd: options.cwd,
       detached: process.platform !== "win32",
       windowsVerbatimArguments: process.platform === "win32",
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, ...options.env }
+      env
     });
 
     const out = { text: "", bytes: 0, truncated: false };

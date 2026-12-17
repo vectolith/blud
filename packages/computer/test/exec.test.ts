@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execCommand } from "@blud/computer/exec.js";
-import { resolveWithin, readTextFile, writeTextFile } from "@blud/computer/fs.js";
+import { listDir, resolveWithin, readTextFile, writeTextFile } from "@blud/computer/fs.js";
 
 async function withWorkspace(run: (dir: string) => Promise<void>): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "blud-exec-"));
@@ -63,4 +63,57 @@ test("fs tools refuse to escape the workspace", async () => {
     await writeFile(join(dir, "outside.txt"), "secret");
     assert.throws(() => resolveWithin(dir, "sub/../../outside.txt"));
   });
+});
+
+test("exec does not inherit the runtime environment", async () => {
+  await withWorkspace(async (dir) => {
+    process.env.BLUD_TEST_SECRET = "should-not-leak";
+    try {
+      const result = await execCommand(
+        `"${process.execPath}" -e "process.stdout.write(JSON.stringify({secret: process.env.BLUD_TEST_SECRET ?? null, home: process.env.HOME, tmp: process.env.TMPDIR, path: typeof process.env.PATH}))"`,
+        { cwd: dir, timeoutMs: 5000, maxBytes: 4096 }
+      );
+      assert.equal(result.code, 0, result.stderr);
+      const seen = JSON.parse(result.stdout) as { secret: string | null; home: string; tmp: string; path: string };
+      assert.equal(seen.secret, null);
+      assert.equal(seen.home, dir);
+      assert.equal(seen.tmp, join(dir, ".tmp"));
+      assert.equal(seen.path, "string");
+
+      // Explicit additions are the caller's deliberate choice and pass.
+      const explicit = await execCommand(
+        `"${process.execPath}" -e "process.stdout.write(process.env.BLUD_EXPLICIT ?? 'missing')"`,
+        { cwd: dir, timeoutMs: 5000, maxBytes: 4096, env: { BLUD_EXPLICIT: "yes" } }
+      );
+      assert.equal(explicit.stdout, "yes");
+    } finally {
+      delete process.env.BLUD_TEST_SECRET;
+    }
+  });
+});
+
+test("fs tools refuse symlink escapes but allow internal symlinks", async () => {
+  const outside = await mkdtemp(join(tmpdir(), "blud-outside-"));
+  try {
+    await writeFile(join(outside, "secret.txt"), "outside secret");
+    await withWorkspace(async (dir) => {
+      await writeTextFile(dir, "inside.txt", "inside");
+      await symlink(join(outside, "secret.txt"), join(dir, "link-out.txt"));
+      await symlink(outside, join(dir, "link-dir"));
+      await symlink(join(dir, "inside.txt"), join(dir, "link-in.txt"));
+
+      await assert.rejects(readTextFile(dir, "link-out.txt", 1024), /escapes the workspace/);
+      await assert.rejects(readTextFile(dir, "link-dir/secret.txt", 1024), /escapes the workspace/);
+      await assert.rejects(writeTextFile(dir, "link-dir/new.txt", "nope"), /escapes the workspace/);
+      await assert.rejects(writeTextFile(dir, "link-out.txt", "overwrite"), /escapes the workspace/);
+      await assert.rejects(listDir(dir, "link-dir"), /escapes the workspace/);
+
+      const internal = await readTextFile(dir, "link-in.txt", 1024);
+      assert.equal(internal.content, "inside");
+      const entries = await listDir(dir, ".");
+      assert.ok(entries.some((entry) => entry.path === "inside.txt"));
+    });
+  } finally {
+    await rm(outside, { recursive: true, force: true });
+  }
 });

@@ -1,7 +1,7 @@
 import { fetchLimited } from "@blud/computer/http.js";
 import { listDir, readTextFile, writeTextFile } from "@blud/computer/fs.js";
 import { execCommand } from "@blud/computer/exec.js";
-import { numberArg, stringArg, type ToolRegistry } from "../tools.js";
+import { numberArg, stringArg, ToolError, type ToolRegistry } from "../tools.js";
 import { mkdir } from "node:fs/promises";
 
 /** Computer tools: shell, files and HTTP, all confined to the agent workspace. */
@@ -19,7 +19,7 @@ export function registerComputerTools(registry: ToolRegistry): void {
     },
     async run(args, ctx) {
       const command = stringArg(args, "command");
-      const timeoutMs = Math.min(numberArg(args, "timeout_ms", ctx.config.exec.timeoutMs), 600000);
+      const timeoutMs = Math.min(Math.max(numberArg(args, "timeout_ms", ctx.config.exec.timeoutMs), 1), 600000);
       await mkdir(ctx.workspaceDir, { recursive: true });
       const result = await execCommand(command, {
         cwd: ctx.workspaceDir,
@@ -60,7 +60,7 @@ export function registerComputerTools(registry: ToolRegistry): void {
       required: ["path", "content"]
     },
     async run(args, ctx) {
-      return writeTextFile(ctx.workspaceDir, stringArg(args, "path"), stringArg(args, "content", ""));
+      return writeTextFile(ctx.workspaceDir, stringArg(args, "path"), stringArg(args, "content"));
     }
   });
 
@@ -73,7 +73,7 @@ export function registerComputerTools(registry: ToolRegistry): void {
       required: []
     },
     async run(args, ctx) {
-      return listDir(ctx.workspaceDir, stringArg(args, "path", "."));
+      return listDir(ctx.workspaceDir, args.path === undefined ? "." : stringArg(args, "path"));
     }
   });
 
@@ -91,16 +91,31 @@ export function registerComputerTools(registry: ToolRegistry): void {
       required: ["url"]
     },
     async run(args, ctx) {
-      const method = stringArg(args, "method", "GET") as "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
-      const headers = (args.headers && typeof args.headers === "object" ? args.headers : undefined) as
-        | Record<string, string>
-        | undefined;
+      const methods = ["GET", "POST", "PUT", "DELETE", "PATCH"] as const;
+      const method = args.method === undefined ? "GET" : stringArg(args, "method");
+      if (!(methods as readonly string[]).includes(method)) {
+        throw new ToolError("argument method must be one of " + methods.join(", "));
+      }
+      let headers: Record<string, string> | undefined;
+      if (args.headers !== undefined) {
+        if (!args.headers || typeof args.headers !== "object" || Array.isArray(args.headers)) {
+          throw new ToolError("argument headers must be an object of strings");
+        }
+        headers = {};
+        for (const [key, value] of Object.entries(args.headers as Record<string, unknown>)) {
+          if (typeof value !== "string") throw new ToolError("argument headers." + key + " must be a string");
+          headers[key] = value;
+        }
+      }
+      if (args.body !== undefined && typeof args.body !== "string") {
+        throw new ToolError("argument body must be a string");
+      }
       const result = await fetchLimited(stringArg(args, "url"), {
         timeoutMs: ctx.config.fetch.timeoutMs,
         maxBytes: ctx.config.fetch.maxBytes,
-        method,
+        method: method as (typeof methods)[number],
         headers,
-        body: typeof args.body === "string" ? args.body : undefined
+        body: args.body as string | undefined
       });
       return {
         url: result.url,

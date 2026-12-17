@@ -87,7 +87,7 @@ export function registerSkillTools(registry: ToolRegistry, skills: SkillRegistry
         code: stringArg(args, "code"),
         functions: globals,
         cwd: ctx.workspaceDir,
-        timeoutMs: Math.min(numberArg(args, "timeout_ms", ctx.config.exec.timeoutMs), 120000),
+        timeoutMs: Math.min(Math.max(numberArg(args, "timeout_ms", ctx.config.exec.timeoutMs), 1), 120000),
         maxBytes: ctx.config.exec.maxBytes
       });
       return {

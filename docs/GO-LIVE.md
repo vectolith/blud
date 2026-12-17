@@ -66,10 +66,17 @@ size/rate limits, and any public hostname.
 - Bind to loopback when the runtime is local. When it must be reachable by a
   proxy, set a non-empty `BLUD_API_KEY`, restrict the firewall, and terminate
   TLS at the proxy.
-- The API key protects one runtime; there is no account or multi-tenant layer.
-  Do not present one instance as a tenant-isolated service.
-- The computer sandbox is process isolation, not a kernel jail. Use a separate
-  host or stronger isolation boundary for untrusted workloads.
+- Two principals exist: the operator (`BLUD_API_KEY`, when set) and signed-in
+  accounts. Sessions, memories, jobs and workspaces are scoped per account;
+  operator/legacy/channel sessions are operator-only. Data export/deletion
+  and channel toggles are operator-only, and an empty `BLUD_API_KEY` disables
+  operator endpoints rather than opening the API. Channel senders are not
+  yet mapped to accounts (no sender allowlist), so a connected channel still
+  acts in the operator scope — do not connect channels you do not control.
+- Shell commands run with a scrubbed environment in the account's workspace,
+  and `run_code` runs under Node's permission model in a vm context. That is
+  capability limitation, not a kernel jail. Use a separate host or stronger
+  isolation boundary for untrusted workloads.
 - Verify the runtime user owns only its data/workspace paths and cannot write
   source, unit files, or secret directories.
 

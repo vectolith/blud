@@ -61,6 +61,14 @@ export const CHANNELS: ChannelDefinition[] = [
     capabilities: ["messages", "group-chats", "attachments"]
   },
   {
+    id: "sendblue",
+    label: "Sendblue iMessage",
+    transport: "webhook",
+    defaultEnabled: false,
+    setupRequired: true,
+    capabilities: ["messages"]
+  },
+  {
     id: "twilio",
     label: "Twilio",
     transport: "webhook",

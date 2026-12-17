@@ -20,5 +20,5 @@ export function hasSendblueConfiguration(env: SendblueEnvironment): boolean {
     "SENDBLUE_API_SECRET",
     "SENDBLUE_FROM_NUMBER",
     "SENDBLUE_WEBHOOK_SECRET"
-  ].some((name) => readString(env, name) !== undefined);
+  ].every((name) => readString(env, name) !== undefined);
 }

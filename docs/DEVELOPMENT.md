@@ -50,17 +50,23 @@ npm start                 # HTTP/SSE server on :8080 (override with BLUD_PORT)
 npm run start:check       # verify Slack tokens
 ```
 
-Key HTTP endpoints on the runtime server:
+Key HTTP endpoints on the runtime server. Two principals: the operator
+(`BLUD_API_KEY` via `x-blud-key` or bearer, only when set — an empty key
+authorizes no one) and signed-in accounts (session-token bearer). Sessions,
+memories, jobs and workspaces are scoped to the owning account;
+operator/legacy/channel sessions are operator-only, and another account's
+session answers 404, not 403.
 
-- `GET /healthz` — health and store status
-- `POST /v1/chat` — one-shot API chat turn
+- `GET /healthz` — health and store status (public)
+- `POST /v1/chat` — one-shot API chat turn (account or operator)
 - `GET/POST /v1/sessions` and `POST /v1/sessions/:id/messages` (supports `Accept: text/event-stream` SSE)
-- `GET/POST/DELETE /v1/jobs` — recurring cron jobs
-- `GET /v1/data/export` — authenticated export of durable runtime tables
-- `DELETE /v1/sessions/:id` — authenticated deletion of one session and its scratch state
-- `DELETE /v1/data` — authenticated, explicitly confirmed deletion of all durable runtime tables
-- `GET /v1/channels`, `POST|PATCH /v1/channels/:id`, `POST /v1/webhooks/:channel`
-- `GET /v1/skills`, `GET /v1/tools`
+- `GET/POST/DELETE /v1/jobs` — recurring cron jobs, scoped to the owner
+- `GET /v1/data/export` — operator-only export of durable runtime tables
+- `DELETE /v1/sessions/:id` — deletion of one owned session and its scratch state
+- `DELETE /v1/data` — operator-only, explicitly confirmed deletion of all durable runtime tables
+- `GET /v1/channels` (public bootstrap), `POST|PATCH /v1/channels/:id` (operator-only),
+  `POST /v1/webhooks/:channel` (no principal; the adapter's `verify()` authenticates it)
+- `GET /v1/skills`, `GET /v1/tools` (account or operator)
 
 The live Slack app points at a host you choose, not at this repo; see
 SLACK-APP-MIGRATION.md for the request URL and how to verify it.
@@ -76,8 +82,9 @@ For self-hosted release verification and data operations, see
 
 Every channel is an adapter in `@blud/transports`; inbound traffic arrives at
 `POST /v1/webhooks/:channel`, outbound replies go back through the same adapter.
-Adapters register themselves only when their credentials are present, and the
-console can toggle each one through `POST|PATCH /v1/channels/:id`.
+Adapters register themselves only when their credentials are present — an
+unconfigured channel has no adapter and its webhook 404s — and the operator
+can toggle each one through `POST|PATCH /v1/channels/:id`.
 
 | Channel | Transport | Environment | Notes |
 | --- | --- | --- | --- |

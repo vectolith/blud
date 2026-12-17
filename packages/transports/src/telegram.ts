@@ -30,7 +30,9 @@ export class TelegramTransport implements Transport {
   }
 
   async verify(headers: Headers, _rawBody: string, _url: string): Promise<void> {
-    if (!this.webhookSecret) return;
+    // Fail closed: without a secret_token there is no way to tell Telegram
+    // apart from anyone else who found the webhook URL.
+    if (!this.webhookSecret) throw new Error("telegram: webhook secret not configured");
     const given = headers.get("x-telegram-bot-api-secret-token");
     if (given !== this.webhookSecret) throw new Error("telegram: bad secret token");
   }

@@ -7,6 +7,12 @@ export interface ToolContext {
   store: Store;
   config: Config;
   sessionId?: string;
+  /**
+   * Account that owns the session running this turn. Undefined for operator,
+   * legacy and channel-originated sessions, which share the operator scope
+   * (workspace root, unscoped memories).
+   */
+  accountId?: string;
   signal?: AbortSignal;
   /**
    * Token for a platform the account running this turn has connected

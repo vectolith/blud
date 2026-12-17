@@ -61,7 +61,7 @@ export interface GitHubDeviceStart {
 
 export interface BludClientOptions {
   baseUrl: string;
-  /** Sent as "Authorization: Bearer <key>" when present; omitted for an unauthenticated runtime. */
+  /** Sent as "Authorization: Bearer <key>" when present: the operator API key, or an account session token. */
   apiKey?: string;
   timeoutMs?: number;
   retries?: number;

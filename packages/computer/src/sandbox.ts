@@ -3,11 +3,20 @@ import { fileURLToPath } from "node:url";
 
 /**
  * Run model-written code in a child process with a named set of functions
- * injected as globals.
+ * injected as globals. Every call travels as one JSON line each way.
  *
- * The child gets no access to the parent's module graph and no inherited
- * environment: it can call the functions it was handed and nothing else.
- * Every call travels as one JSON line each way.
+ * Isolation: the child is spawned under Node's permission model
+ * (--permission), which denies filesystem, child-process, worker, addon
+ * and network access at the runtime level; the environment is empty (not
+ * inherited); and the code itself runs in a vm context with eval/Function
+ * code generation and dynamic import disabled, with process/fetch and
+ * friends deleted from the host globals (see runner.mjs).
+ *
+ * This is capability limitation, not a jail: vm contexts are escapable by
+ * determined code via host-function constructors, and while the permission
+ * model still blocks files/network/processes after such an escape, the
+ * child runs as the same uid and could e.g. signal processes. Untrusted
+ * multi-tenant code belongs in a container or VM per tenant.
  */
 
 export type SandboxFunction = (...args: unknown[]) => Promise<unknown>;
@@ -52,12 +61,18 @@ export async function runInSandbox(options: SandboxOptions): Promise<SandboxResu
   const logs: string[] = [];
 
   return new Promise<SandboxResult>((resolve) => {
-    const child = spawn(process.execPath, ["--no-warnings", "--max-old-space-size=256", RUNNER_PATH], {
-      cwd: options.cwd,
-      detached: true,
-      stdio: ["pipe", "pipe", "pipe"],
-      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...options.env }
-    });
+    const child = spawn(
+      process.execPath,
+      ["--permission", "--no-addons", "--no-warnings", "--max-old-space-size=256", RUNNER_PATH],
+      {
+        cwd: options.cwd,
+        detached: true,
+        stdio: ["pipe", "pipe", "pipe"],
+        // Empty environment: no inherited secrets, no PATH. Callers may add
+        // explicit values via options.env; nothing in-tree does.
+        env: { ...options.env }
+      }
+    );
 
     let settled = false;
     let timedOut = false;

@@ -42,7 +42,7 @@ function tools(): ToolRegistry {
 
 for (const [name, makeFixture] of [["file", fileFixture], ["sqlite", sqliteFixture]] as const) {
   describe("memory tools: " + name, () => {
-    it("saves and searches globally across sessions", async () => {
+    it("saves and searches across sessions within the operator scope", async () => {
       const fixture = await makeFixture();
       try {
         const registry = tools();

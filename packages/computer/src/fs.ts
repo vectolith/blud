@@ -1,5 +1,5 @@
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
+import { lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 
 export class PathGuardError extends Error {}
 
@@ -17,6 +17,53 @@ export function resolveWithin(root: string, requested: string): string {
   return target;
 }
 
+function isWithin(base: string, target: string): boolean {
+  return target === base || target.startsWith(base + sep);
+}
+
+/**
+ * Realpath of the nearest existing ancestor of `path`, with the
+ * not-yet-existing remainder appended back. Lets us check where a write
+ * target will really land before its parent directories are created.
+ */
+async function realpathNearest(path: string): Promise<string> {
+  let current = path;
+  const remainder: string[] = [];
+  for (;;) {
+    try {
+      const real = await realpath(current);
+      return remainder.length === 0 ? real : join(real, ...remainder.reverse());
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return path;
+      remainder.push(relative(parent, current));
+      current = parent;
+    }
+  }
+}
+
+/**
+ * Like resolveWithin, but symlink-aware: the real location of the target
+ * (or of its nearest existing ancestor, for write targets that do not exist
+ * yet) must stay inside the real workspace root. A symlink planted in the
+ * workspace therefore cannot redirect reads, writes or listings outside it.
+ * Symlinks that stay inside the workspace keep working.
+ *
+ * Residual risk: a symlink swapped in between this check and the actual
+ * open (TOCTOU) is not covered; closing that needs openat2-style dirfd
+ * traversal, which Node does not expose. The workspace is per-account, so
+ * the swap would have to come from the same account's own shell.
+ */
+export async function resolveWithinReal(root: string, requested: string): Promise<string> {
+  const target = resolveWithin(root, requested);
+  const realRoot = await realpathNearest(resolve(root));
+  const realTarget = await realpathNearest(target);
+  if (!isWithin(realRoot, realTarget)) {
+    throw new PathGuardError("path escapes the workspace: " + requested);
+  }
+  return target;
+}
+
 export interface FileEntry {
   path: string;
   type: "file" | "dir" | "other";
@@ -24,12 +71,14 @@ export interface FileEntry {
 }
 
 export async function listDir(root: string, requested: string): Promise<FileEntry[]> {
-  const target = resolveWithin(root, requested);
+  const target = await resolveWithinReal(root, requested);
   const entries = await readdir(target, { withFileTypes: true });
   const out: FileEntry[] = [];
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     const full = join(target, entry.name);
-    const info = await stat(full).catch(() => undefined);
+    // lstat, not stat: a symlinked entry must not leak the size (or type)
+    // of a file outside the workspace.
+    const info = await lstat(full).catch(() => undefined);
     out.push({
       path: entry.name + (entry.isDirectory() ? "/" : ""),
       type: entry.isDirectory() ? "dir" : entry.isFile() ? "file" : "other",
@@ -40,7 +89,7 @@ export async function listDir(root: string, requested: string): Promise<FileEntr
 }
 
 export async function readTextFile(root: string, requested: string, maxBytes: number): Promise<{ path: string; content: string; truncated: boolean; bytes: number }> {
-  const target = resolveWithin(root, requested);
+  const target = await resolveWithinReal(root, requested);
   const info = await stat(target);
   if (!info.isFile()) throw new PathGuardError("not a regular file: " + requested);
   const buffer = await readFile(target);
@@ -50,8 +99,11 @@ export async function readTextFile(root: string, requested: string, maxBytes: nu
 }
 
 export async function writeTextFile(root: string, requested: string, content: string): Promise<{ path: string; bytes: number }> {
-  const target = resolveWithin(root, requested);
+  const target = await resolveWithinReal(root, requested);
   await mkdir(dirname(target), { recursive: true });
+  // Re-check after creating parents: if the target itself exists as a
+  // symlink, its real location must still be inside the workspace.
+  await resolveWithinReal(root, requested);
   const buffer = Buffer.from(content, "utf8");
   await writeFile(target, buffer);
   return { path: requested, bytes: buffer.length };

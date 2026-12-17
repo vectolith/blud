@@ -1,0 +1,52 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { buildAdapters, verifyLinearSignature } from "@blud/transports/adapters.js";
+
+test("adapters register only when fully configured", () => {
+  assert.equal(buildAdapters({}).size, 0);
+
+  // Partial credentials register nothing (and must not throw).
+  assert.equal(buildAdapters({ SLACK_SIGNING_SECRET: "s" }).has("slack"), false);
+  assert.equal(buildAdapters({ LINEAR_WEBHOOK_SECRET: "s" }).has("linear"), false);
+  assert.equal(buildAdapters({ WHATSAPP_APP_SECRET: "s", WHATSAPP_TOKEN: "t" }).has("whatsapp"), false);
+  assert.equal(buildAdapters({ SENDBLUE_API_KEY: "k" }).has("sendblue"), false);
+  assert.equal(buildAdapters({ SLACK_SIGNING_SECRET: "  ", SLACK_BOT_TOKEN: "t" }).has("slack"), false);
+
+  const configured = buildAdapters({
+    SLACK_SIGNING_SECRET: "s",
+    SLACK_BOT_TOKEN: "t",
+    LINEAR_WEBHOOK_SECRET: "s",
+    LINEAR_API_KEY: "k",
+    DISCORD_PUBLIC_KEY: "p",
+    DISCORD_BOT_TOKEN: "t",
+    TEAMS_APP_ID: "id",
+    TEAMS_APP_PASSWORD: "pw",
+    WHATSAPP_APP_SECRET: "s",
+    WHATSAPP_TOKEN: "t",
+    WHATSAPP_PHONE_ID: "123",
+    TWILIO_AUTH_TOKEN: "t",
+    TWILIO_ACCOUNT_SID: "sid",
+    TWILIO_FROM: "+15125550100",
+    GOOGLE_CHAT_SERVICE_ACCOUNT_JSON: "{}"
+  });
+  assert.deepEqual(
+    [...configured.keys()].sort(),
+    ["discord", "google-chat", "linear", "ms-teams", "slack", "twilio", "whatsapp"]
+  );
+});
+
+test("linear signature verification fails closed without a secret", async () => {
+  const body = JSON.stringify({ action: "create" });
+  const emptyKeySignature = createHmac("sha256", "").update(body, "utf8").digest("hex");
+  assert.throws(() => verifyLinearSignature("", body, emptyKeySignature), /not configured/);
+  assert.throws(() => verifyLinearSignature("secret", body, null), /missing linear signature/);
+  assert.throws(() => verifyLinearSignature("secret", body, emptyKeySignature), /signature mismatch/);
+  const good = createHmac("sha256", "secret").update(body, "utf8").digest("hex");
+  assert.doesNotThrow(() => verifyLinearSignature("secret", body, good));
+
+  const adapter = buildAdapters({ LINEAR_WEBHOOK_SECRET: "secret", LINEAR_API_KEY: "k" }).get("linear");
+  assert.ok(adapter);
+  await assert.rejects(adapter.verify(new Headers(), body, "http://localhost/v1/webhooks/linear"));
+  await adapter.verify(new Headers({ "linear-signature": good }), body, "http://localhost/v1/webhooks/linear");
+});

@@ -18,7 +18,8 @@ import { registerComputerTools } from "@blud/core/tools/builtin.js";
 import { registerMemoryTools } from "@blud/core/tools/memory.js";
 import { registerSkillTools } from "@blud/core/tools/skills-tools.js";
 import { registerGitHubTools } from "@blud/core/tools/github.js";
-import { createRuntimeServer, JOBS, type JobRecord } from "./server.js";
+import { Connections } from "./connections.js";
+import { createRuntimeServer, runCronJob, JOBS, type CronJobDeps, type JobRecord } from "./server.js";
 
 /** Minimal .env loader: KEY=value lines, # comments, optional quotes. */
 async function loadEnvFile(path: string): Promise<void> {
@@ -99,6 +100,10 @@ async function main(): Promise<void> {
 
   const scheduler = new Scheduler({ onError: (id, error) => log("scheduler " + id + " failed: " + String(error)) });
 
+  // One connections store shared with the server, so cron turns resolve
+  // the job owner's GitHub token from the same place sign-in writes to.
+  const connections = new Connections(join(config.dataDir, "connections.db"));
+
   tools.register({
     name: "schedule_create",
     description: "Create a recurring cron job that runs a prompt on this agent. 5-field cron expression.",
@@ -111,23 +116,21 @@ async function main(): Promise<void> {
       },
       required: ["expression", "prompt"]
     },
-    async run(args) {
+    async run(args, ctx) {
       const expression = stringArg(args, "expression");
       const prompt = stringArg(args, "prompt");
       const job: JobRecord = {
         id: newId("job"),
+        // The job belongs to whoever's turn created it; its cron runs get
+        // that account's workspace, memories and GitHub token, nobody else's.
+        ...(ctx.accountId ? { accountId: ctx.accountId } : {}),
         name: stringArg(args, "name", "job"),
         expression,
         prompt,
         enabled: true,
         createdAt: nowIso()
       };
-      scheduler.schedule(job.id, expression, async () => {
-        const session = await agent.sessionFor("cron", job.id, ["computer", "scheduling"]);
-        await agent.run(session.id, job.prompt, () => undefined);
-        job.lastRunAt = nowIso();
-        await store.put(JOBS, job);
-      });
+      scheduler.schedule(job.id, expression, () => runCronJob(cronDeps, job.id));
       await store.put(JOBS, job);
       return { jobId: job.id, expression };
     }
@@ -145,18 +148,19 @@ async function main(): Promise<void> {
             });
 
   const agent = new Agent({ config, store, tools, provider, skills });
+  const cronDeps: CronJobDeps = {
+    store,
+    agent,
+    log,
+    connectionTokenForAccount: (accountId) => async (provider) => connections.token(accountId, provider)
+  };
   const channels = new ChannelRegistry(store);
   const adapters = buildAdapters(process.env);
 
   for (const job of await store.list<JobRecord>(JOBS)) {
     if (!job.enabled) continue;
     try {
-      scheduler.schedule(job.id, job.expression, async () => {
-        const session = await agent.sessionFor("cron", job.id, ["computer", "scheduling"]);
-        await agent.run(session.id, job.prompt, () => undefined);
-        job.lastRunAt = nowIso();
-        await store.put(JOBS, job);
-      });
+      scheduler.schedule(job.id, job.expression, () => runCronJob(cronDeps, job.id));
     } catch (error) {
       log("skipping invalid cron job " + job.id + ": " + String(error));
     }
@@ -173,7 +177,8 @@ async function main(): Promise<void> {
     adapters,
     scheduler,
     consoleDir: join(root, "console"),
-    log
+    log,
+    connections
   });
 
   // Socket mode: no inbound HTTP at all, so it rides the same agent loop here
@@ -226,7 +231,9 @@ async function main(): Promise<void> {
     log("model: " + provider.name + (provider.name === "echo" ? "" : " (" + config.model.model + ")"));
     log("skills: " + skills.listSkills().map((skill) => skill.name).join(", "));
     log("tools: " + tools.names().join(", "));
-    if (config.apiKey.length === 0) log("warning: BLUD_API_KEY is empty, the API is unauthenticated");
+    if (config.apiKey.length === 0) {
+      log("warning: BLUD_API_KEY is empty, operator endpoints are disabled (account sign-in still works)");
+    }
   });
 
   const shutdown = (signal: string) => {

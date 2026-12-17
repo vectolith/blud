@@ -33,8 +33,11 @@ key: one build serves unlimited users.
 
 - Node 26, the version the repo's `engines` asks for.
 - A running runtime for accounts and sessions. See the root README: `.env`,
-  `npm run build`, `npm start`. Leave `BLUD_API_KEY` unset: the runtime's API is
-  then unauthenticated, and the app needs no key.
+  `npm run build`, `npm start`. The app signs in with an account and needs no
+  API key; `BLUD_API_KEY` is the operator credential (data export/deletion,
+  channel toggles) and should be set to a real secret on any reachable
+  deployment. Leaving it unset disables operator endpoints — it never makes
+  the API unauthenticated.
 - A native build (dev client or APK): llama.rn is a native module, so **Expo Go
   cannot run it**. `npm start` alone will fail on the llama.rn import.
 

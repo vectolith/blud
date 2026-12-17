@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { appendFileSync, createReadStream, existsSync, mkdirSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, resolve } from "node:path";
@@ -9,9 +10,8 @@ import type { SkillRegistry } from "@blud/skills";
 import type { Scheduler } from "@blud/core/scheduler.js";
 import type { ChannelAdapter } from "@blud/transport";
 import type { ChannelRegistry } from "./channel-registry.js";
-import { verifyLinearSignature } from "@blud/transports/adapters.js";
 import { newId, nowIso } from "@blud/core/ids.js";
-import { Accounts, accountInputProblem } from "./accounts.js";
+import { Accounts, accountInputProblem, type Account } from "./accounts.js";
 import { Connections, pollGitHubDeviceFlow, startGitHubDeviceFlow, verifyGitHubToken } from "./connections.js";
 import { SUPABASE_URL_DEFAULT, verifySupabaseToken } from "./supabase.js";
 import { sendMail } from "./smtp.js";
@@ -20,6 +20,8 @@ const MAX_BODY_BYTES = 1024 * 1024;
 
 export interface JobRecord {
   id: string;
+  /** Owning account. Absent on operator/legacy jobs (operator-only). */
+  accountId?: string;
   name: string;
   expression: string;
   prompt: string;
@@ -46,6 +48,76 @@ export interface ServerDeps {
   log: (message: string) => void;
   /** Sends the sign-up verification code. Defaults to SMTP using config.mail. */
   sendVerificationCode?: (email: string, code: string) => Promise<void>;
+  /**
+   * Shared connections store. main.ts passes its own instance so cron jobs
+   * it schedules/restores resolve the job owner's tokens from the same
+   * store the server writes to. Defaults to a fresh store beside the data.
+   */
+  connections?: Connections;
+}
+
+export interface CronJobDeps {
+  store: Store;
+  agent: Agent;
+  log: (message: string) => void;
+  /** Token resolver for a job owner's platform connections, if available. */
+  connectionTokenForAccount?: (
+    accountId: string
+  ) => (provider: string) => Promise<string | undefined>;
+}
+
+/**
+ * The one cron runner, used by the jobs API, the schedule_create tool and
+ * startup restore alike. The turn runs in a session owned by the job's
+ * account (so workspace, memories and GitHub token are the owner's);
+ * operator/legacy jobs run in the operator scope with no account token.
+ */
+export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void> {
+  const job = await deps.store.get<JobRecord>(JOBS, jobId);
+  if (!job || !job.enabled) return;
+  deps.log("cron firing " + job.name + " (" + job.expression + ")");
+  const session = await deps.agent.sessionFor("cron", job.id, ["computer", "scheduling"], job.accountId);
+  const connectionToken =
+    job.accountId && deps.connectionTokenForAccount
+      ? deps.connectionTokenForAccount(job.accountId)
+      : undefined;
+  await deps.agent.run(
+    session.id,
+    job.prompt,
+    () => undefined,
+    connectionToken ? { connectionToken } : {}
+  );
+  // Only stamp lastRunAt if the job still exists: a delete during the run
+  // must not resurrect it.
+  const current = await deps.store.get<JobRecord>(JOBS, jobId);
+  if (current) {
+    current.lastRunAt = nowIso();
+    await deps.store.put(JOBS, current);
+  }
+}
+
+/**
+ * Who is calling: the operator (BLUD_API_KEY, when set and presented
+ * correctly), a signed-in account, or nobody. An empty API key authorizes
+ * no one, and an account token never acts as the operator.
+ */
+type Principal =
+  | { kind: "operator" }
+  | { kind: "account"; account: Account }
+  | { kind: "anonymous" };
+
+function keyMatches(supplied: string, expected: string): boolean {
+  const suppliedBytes = Buffer.from(supplied, "utf8");
+  const expectedBytes = Buffer.from(expected, "utf8");
+  return suppliedBytes.length === expectedBytes.length && timingSafeEqual(suppliedBytes, expectedBytes);
+}
+
+function sessionVisible(who: Principal, session: SessionRecord): boolean {
+  return who.kind === "operator" || (who.kind === "account" && session.accountId === who.account.id);
+}
+
+function jobVisible(who: Principal, job: JobRecord): boolean {
+  return who.kind === "operator" || (who.kind === "account" && job.accountId === who.account.id);
 }
 
 const MIME: Record<string, string> = {
@@ -93,7 +165,13 @@ export function createRuntimeServer(deps: ServerDeps): Server {
   const accounts = new Accounts(join(config.dataDir, "accounts.db"));
   // Platform connections (GitHub, ...) per signed-in account: tokens are only
   // looked up here when a tool runs for a turn that account owns.
-  const connections = new Connections(join(config.dataDir, "connections.db"));
+  const connections = deps.connections ?? new Connections(join(config.dataDir, "connections.db"));
+  const cronDeps: CronJobDeps = {
+    store,
+    agent,
+    log: deps.log,
+    connectionTokenForAccount: (accountId) => async (provider) => connections.token(accountId, provider)
+  };
   const githubClientId = (process.env.GITHUB_CLIENT_ID ?? "").trim();
   const loginAttempts = new Map<string, { count: number; resetAt: number }>();
   const LOGIN_WINDOW_MS = 15 * 60 * 1000;
@@ -124,13 +202,14 @@ export function createRuntimeServer(deps: ServerDeps): Server {
       );
     });
 
-      const authorized = (req: IncomingMessage): boolean => {
-        const token = bearer(req);
-        if (accounts.authenticate(token)) return true;
-        if (config.apiKey.length === 0) return true;
-        const header = req.headers["x-blud-key"];
-        const supplied = typeof header === "string" ? header : token;
-        return supplied === config.apiKey;
+      const principal = (req: IncomingMessage): Principal => {
+        if (config.apiKey.length > 0) {
+          const header = req.headers["x-blud-key"];
+          if (typeof header === "string" && keyMatches(header, config.apiKey)) return { kind: "operator" };
+          if (keyMatches(bearer(req), config.apiKey)) return { kind: "operator" };
+        }
+        const account = accounts.authenticate(bearer(req));
+        return account ? { kind: "account", account } : { kind: "anonymous" };
       };
 
       // A signed-in account that has not turned sharing off gets its prompt/answer
@@ -151,10 +230,15 @@ export function createRuntimeServer(deps: ServerDeps): Server {
       };
 
   // Per-request token resolver handed to the agent: a turn may only use the
-  // connections of the account that owns the request.
-  const connectionTokenFor = (req: IncomingMessage): ((provider: string) => Promise<string | undefined>) => {
+  // connections of the account that owns the session, and only when that
+  // same account is the caller. Operator/channel turns get no token.
+  const runOptionsFor = (
+    req: IncomingMessage,
+    session: SessionRecord
+  ): { connectionToken?: (provider: string) => Promise<string | undefined> } => {
     const account = accounts.authenticate(bearer(req));
-    return async (provider: string) => (account ? connections.token(account.id, provider) : undefined);
+    if (!account || !session.accountId || session.accountId !== account.id) return {};
+    return { connectionToken: async (provider: string) => connections.token(account.id, provider) };
   };
 
   const serveStatic = (res: ServerResponse, pathname: string): boolean => {
@@ -535,12 +619,30 @@ export function createRuntimeServer(deps: ServerDeps): Server {
             return;
           }
 
-          // Channel metadata is the console's bootstrap and holds no secrets.
+          // Everything below needs a principal, except channel metadata
+          // (the console's bootstrap, holds no secrets) and channel
+          // webhooks, whose providers cannot present our credentials and
+          // are authenticated by the adapter's own verify() instead.
+          const who = principal(req);
+          const channelMatch = /^\/v1\/channels\/([a-z0-9-]+)$/.exec(path);
+          const webhookMatch = /^\/v1\/webhooks\/([a-z0-9-]+)$/.exec(path);
+          const webhookChannel = webhookMatch ? webhookMatch[1] : slackAlias ? "slack" : undefined;
           const publicRead = method === "GET" && path === "/v1/channels";
-          if (!publicRead && !slackAlias && !authorized(req)) {
-        json(res, 401, { error: "missing or invalid api key" });
-        return;
-      }
+          const isWebhook = method === "POST" && webhookChannel !== undefined;
+          if (!publicRead && !isWebhook && who.kind === "anonymous") {
+            json(res, 401, { error: "sign in first" });
+            return;
+          }
+          // Operator-only surface: channel toggles and whole-runtime data
+          // export/deletion. Accounts get 403, never operator powers.
+          const operatorOnly =
+            (channelMatch !== null && (method === "POST" || method === "PATCH")) ||
+            (path === "/v1/data/export" && method === "GET") ||
+            (path === "/v1/data" && method === "DELETE");
+          if (operatorOnly && who.kind !== "operator") {
+            json(res, 403, { error: "operator api key required" });
+            return;
+          }
 
       /* ---- channels */
 
@@ -549,7 +651,6 @@ export function createRuntimeServer(deps: ServerDeps): Server {
         return;
       }
 
-      const channelMatch = /^\/v1\/channels\/([a-z0-9-]+)$/.exec(path);
       if (channelMatch && (method === "POST" || method === "PATCH")) {
         const body = JSON.parse(await readBody(req)) as { enabled?: boolean };
         if (typeof body.enabled !== "boolean") {
@@ -576,19 +677,22 @@ export function createRuntimeServer(deps: ServerDeps): Server {
       /* ---- sessions */
 
       if (path === "/v1/sessions" && method === "GET") {
-        const sessions = (await agent.listSessions()).filter((session) => session.messages.length > 0).slice(0, 50).map((session) => {
-          const firstUser = session.messages.find((message) => message.role === "user");
-          const preview = firstUser
-            ? firstUser.content.replace(/\s+/g, " ").trim().slice(0, 80)
-            : "";
-          return {
-            id: session.id,
-            channel: session.channel,
-            updatedAt: session.updatedAt,
-            messages: session.messages.length,
-            preview
-          };
-        });
+        const sessions = (await agent.listSessions())
+          .filter((session) => sessionVisible(who, session) && session.messages.length > 0)
+          .slice(0, 50)
+          .map((session) => {
+            const firstUser = session.messages.find((message) => message.role === "user");
+            const preview = firstUser
+              ? firstUser.content.replace(/\s+/g, " ").trim().slice(0, 80)
+              : "";
+            return {
+              id: session.id,
+              channel: session.channel,
+              updatedAt: session.updatedAt,
+              messages: session.messages.length,
+              preview
+            };
+          });
         json(res, 200, { sessions });
         return;
       }
@@ -599,7 +703,12 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           json(res, 400, { error: "channel is required" });
           return;
         }
-        const session = await agent.createSession(body.channel, body.externalId, body.skills ?? []);
+        const session = await agent.createSession(
+          body.channel,
+          body.externalId,
+          body.skills ?? [],
+          who.kind === "account" ? who.account.id : undefined
+        );
         json(res, 201, { session: { id: session.id, channel: session.channel } });
         return;
       }
@@ -607,7 +716,8 @@ export function createRuntimeServer(deps: ServerDeps): Server {
       const sessionMatch = /^\/v1\/sessions\/([A-Za-z0-9_-]+)$/.exec(path);
       if (sessionMatch && method === "GET") {
         const session = await agent.getSession(sessionMatch[1] as string);
-        if (!session) {
+        // 404, not 403: another account's session must not be enumerable.
+        if (!session || !sessionVisible(who, session)) {
           json(res, 404, { error: "unknown session" });
           return;
         }
@@ -618,7 +728,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
       if (sessionMatch && method === "DELETE") {
         const sessionId = sessionMatch[1] as string;
         const session = await agent.getSession(sessionId);
-        if (!session) {
+        if (!session || !sessionVisible(who, session)) {
           json(res, 404, { error: "unknown session" });
           return;
         }
@@ -665,13 +775,18 @@ export function createRuntimeServer(deps: ServerDeps): Server {
       if (messageMatch && method === "POST") {
         const sessionId = messageMatch[1] as string;
         const body = JSON.parse(await readBody(req)) as { text?: string };
+        const session = await agent.getSession(sessionId);
+        if (!session || !sessionVisible(who, session)) {
+          json(res, 404, { error: "unknown session" });
+          return;
+        }
         if (typeof body.text !== "string" || body.text.trim().length === 0) {
           json(res, 400, { error: "text is required" });
           return;
         }
         const wantsStream = (req.headers.accept ?? "").includes("text/event-stream");
         if (!wantsStream) {
-          const events: AgentEvent[] = await agent.run(sessionId, body.text, () => undefined, { connectionToken: connectionTokenFor(req) });
+          const events: AgentEvent[] = await agent.run(sessionId, body.text, () => undefined, runOptionsFor(req, session));
           const lastReply = [...events].reverse().find(
             (event): event is Extract<AgentEvent, { type: "message" }> => event.type === "message" && event.message.role === "assistant"
           );
@@ -701,7 +816,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           if (!res.writableEnded) res.write(":ping\n\n");
         }, 5000);
         try {
-          await agent.run(sessionId, body.text, send, { connectionToken: connectionTokenFor(req) });
+          await agent.run(sessionId, body.text, send, runOptionsFor(req, session));
           shareTurn(req, body.text, reply);
           res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
         } catch (error) {
@@ -723,8 +838,13 @@ export function createRuntimeServer(deps: ServerDeps): Server {
         }
         const session = body.sessionId
           ? await agent.getSession(body.sessionId)
-          : await agent.createSession("api", undefined, body.skills ?? []);
-        if (!session) {
+          : await agent.createSession(
+              "api",
+              undefined,
+              body.skills ?? [],
+              who.kind === "account" ? who.account.id : undefined
+            );
+        if (!session || !sessionVisible(who, session)) {
           json(res, 404, { error: "unknown session" });
           return;
         }
@@ -747,7 +867,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
                   if (res.writableEnded) return;
                   res.write("event: " + event.type + "\n");
                   res.write("data: " + JSON.stringify(event) + "\n\n");
-                }, { connectionToken: connectionTokenFor(req) });
+                }, runOptionsFor(req, session));
                 shareTurn(req, body.text, reply);
                 res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
               } catch (error) {
@@ -759,7 +879,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           return;
         }
 
-        const events: AgentEvent[] = await agent.run(session.id, body.text, () => undefined, { connectionToken: connectionTokenFor(req) });
+        const events: AgentEvent[] = await agent.run(session.id, body.text, () => undefined, runOptionsFor(req, session));
         const replies = events.filter((event): event is Extract<AgentEvent, { type: "message" }> => event.type === "message");
         const last = [...replies].reverse().find((event) => event.message.role === "assistant");
         shareTurn(req, body.text, last ? last.message.content : "");
@@ -775,7 +895,12 @@ export function createRuntimeServer(deps: ServerDeps): Server {
       /* ---- scheduler jobs */
 
       if (path === "/v1/jobs" && method === "GET") {
-        json(res, 200, { jobs: await store.list<JobRecord>(JOBS), scheduled: scheduler.list() });
+        const jobs = (await store.list<JobRecord>(JOBS)).filter((job) => jobVisible(who, job));
+        const visibleIds = new Set(jobs.map((job) => job.id));
+        json(res, 200, {
+          jobs,
+          scheduled: scheduler.list().filter((entry) => visibleIds.has(entry.id))
+        });
         return;
       }
 
@@ -787,6 +912,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
         }
         const job: JobRecord = {
           id: newId("job"),
+          ...(who.kind === "account" ? { accountId: who.account.id } : {}),
           name: body.name ?? "job",
           expression: body.expression,
           prompt: body.prompt,
@@ -794,7 +920,7 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           createdAt: nowIso()
         };
         try {
-          scheduler.schedule(job.id, job.expression, () => runJob(job.id));
+          scheduler.schedule(job.id, job.expression, () => runCronJob(cronDeps, job.id));
         } catch (error) {
           json(res, 400, { error: "invalid cron expression: " + (error as Error).message });
           return;
@@ -807,16 +933,19 @@ export function createRuntimeServer(deps: ServerDeps): Server {
       const jobMatch = /^\/v1\/jobs\/([A-Za-z0-9_-]+)$/.exec(path);
       if (jobMatch && method === "DELETE") {
         const id = jobMatch[1] as string;
+        const job = await store.get<JobRecord>(JOBS, id);
+        if (!job || !jobVisible(who, job)) {
+          json(res, 404, { removed: false });
+          return;
+        }
         scheduler.unschedule(id);
         const existed = await store.remove(JOBS, id);
         json(res, existed ? 200 : 404, { removed: existed });
         return;
       }
 
-      /* ---- channel webhooks */
+      /* ---- channel webhooks (adapter-verified, no principal required) */
 
-      const webhookMatch = /^\/v1\/webhooks\/([a-z0-9-]+)$/.exec(path);
-      const webhookChannel = webhookMatch ? webhookMatch[1] : slackAlias ? "slack" : undefined;
       if (webhookChannel && method === "POST") {
         const channelId = webhookChannel;
         const adapter = adapters.get(channelId);
@@ -836,21 +965,11 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           else if (Array.isArray(value)) headers.set(key, value.join(","));
         }
 
-        if (channelId === "linear") {
-          const secret = process.env.LINEAR_WEBHOOK_SECRET ?? "";
-          try {
-            verifyLinearSignature(secret, raw, headers.get("linear-signature"));
-          } catch (error) {
-            json(res, 401, { error: (error as Error).message });
-            return;
-          }
-        } else {
-          try {
-            await adapter.verify(headers, raw, "http://" + (req.headers.host ?? "localhost") + path + url.search);
-          } catch (error) {
-            json(res, 401, { error: (error as Error).message });
-            return;
-          }
+        try {
+          await adapter.verify(headers, raw, "http://" + (req.headers.host ?? "localhost") + path + url.search);
+        } catch (error) {
+          json(res, 401, { error: (error as Error).message });
+          return;
         }
 
         const handshake = adapter.handshake?.(raw);
@@ -867,6 +986,9 @@ export function createRuntimeServer(deps: ServerDeps): Server {
 
         const inbound = await adapter.parse(headers, raw);
         for (const message of inbound) {
+          // Channel-originated sessions are operator-owned (no accountId)
+          // and the turn gets no connection token: a channel sender must
+          // never act with some account's GitHub credentials.
           const session = await agent.sessionFor(message.channel, message.externalId, ["computer"]);
           let reply = "";
           await agent.run(session.id, message.text, (event) => {
@@ -889,16 +1011,6 @@ export function createRuntimeServer(deps: ServerDeps): Server {
       json(res, 500, { error: message });
     }
   });
-
-  async function runJob(jobId: string): Promise<void> {
-    const job = await store.get<JobRecord>(JOBS, jobId);
-    if (!job || !job.enabled) return;
-    deps.log("cron firing " + job.name + " (" + job.expression + ")");
-    const session = await agent.sessionFor("cron", job.id, ["computer", "scheduling"]);
-    await agent.run(session.id, job.prompt, () => undefined);
-    job.lastRunAt = nowIso();
-    await store.put(JOBS, job);
-  }
 
   server.on("clientError", (_error, socket) => {
     if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
