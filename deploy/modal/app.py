@@ -48,7 +48,7 @@ MODEL_URL = (
     "ash-prime-Q6_K.gguf"
 )
 MODEL_PATH = "/models/ash-prime-Q6_K.gguf"
-MODEL_ALIAS = "ash-prime-Q6_K"
+MODEL_ALIAS = "blud"
 
 app = modal.App("blud-ash-prime")
 

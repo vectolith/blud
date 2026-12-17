@@ -49,12 +49,9 @@ const SKILL_ICONS: Record<string, IconName> = {
 };
 
 /** The runtime reports its model label; blud's label reads a little friendlier. */
-function modelLabel(model: string): string {
-  const ash = /^ash-prime(?:[-_](.+))?$/i.exec(model.trim());
-  if (!ash) return model;
-  const quant = ash[1];
-  return quant ? "blud · " + quant : "blud";
-}
+    function modelLabel(_model: string): string {
+      return "blud";
+    }
 
 export interface HomeScreenProps {
   onOpenSettings: () => void;
