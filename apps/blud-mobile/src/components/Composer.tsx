@@ -38,7 +38,7 @@ export function Composer({
       style={[
         styles.wrap,
         {
-          backgroundColor: palette.surfaceInset,
+          backgroundColor: palette.surfaceRaised,
           borderColor: focused ? palette.ring : palette.border
         }
       ]}
@@ -60,9 +60,9 @@ export function Composer({
           onPress={onStop}
           accessibilityRole="button"
           accessibilityLabel="Stop reply"
-          style={[styles.send, { backgroundColor: palette.accent }]}
+          style={[styles.send, { backgroundColor: palette.onSurface }]}
         >
-          <Icon name="stop" size={18} color={palette.accentContrast} />
+          <Icon name="stop" size={18} color={palette.surface} />
         </Pressable>
       ) : (
         <Pressable
@@ -85,12 +85,12 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
     borderWidth: 1,
     borderRadius: 28,
-    paddingLeft: 14,
+    paddingLeft: 16,
     paddingRight: spacing.sm,
     paddingVertical: 4,
     gap: spacing.sm
   },
-  input: { flex: 1, maxHeight: 120, paddingTop: spacing.sm, paddingBottom: spacing.sm },
+  input: { flex: 1, maxHeight: 140, paddingTop: 10, paddingBottom: 10, fontSize: 16, lineHeight: 22 },
   send: {
     width: 40,
     height: 40,

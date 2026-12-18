@@ -86,6 +86,17 @@ const layoutChecks = [
   [/id="send"[^>]*><svg class="ic sendIcon"/, "send button carries send icon"],
   [/class="ic stopIcon" hidden/, "send button carries stop icon (morph)"],
   [/sendBtn\.classList\.toggle\("isStop", next\)/, "send morphs to stop when busy"],
+  // Top-tier chat layout: flat neutral surfaces, plain-text assistant
+  // turns, soft user bubbles, prominent rounded composer, grouped drawer.
+  [/--surface:#262624/, "neutral dark surface"],
+  [/--surface:#FAF9F7/, "neutral light surface"],
+  [/body\{background:var\(--surface\)/, "flat page background (no decorative blooms)"],
+  [/\.b\{font-size:16px;line-height:1\.7/, "assistant plain-text column type"],
+  [/\.u\{background:var\(--raised\);color:var\(--on\)/, "soft neutral user bubble"],
+  [/#composer\{border-radius:28px/, "prominent rounded composer"],
+  [/#q\{font-size:16px/, "composer 16px (no iOS focus zoom)"],
+  [/"Previous 7 days"/, "drawer date grouping"],
+  [/#scrollBottom\{left:50%/, "centered scroll-to-bottom"],
 ];
 for (const [pattern, label] of layoutChecks) {
   if (!pattern.test(html)) {

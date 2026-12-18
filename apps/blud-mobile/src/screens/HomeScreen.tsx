@@ -184,7 +184,7 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
                   onPress={() => setDraft(starter.label)}
                   accessibilityRole="button"
                   accessibilityLabel={starter.label}
-                  style={[styles.starter, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}
+                  style={[styles.starter, { borderColor: palette.border }]}
                 >
                   <Icon name={starter.icon} size={15} color={palette.onSurface} />
                   <Text numberOfLines={1} style={[styles.starterLabel, { color: palette.onSurface }]}>
@@ -202,7 +202,7 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
                   onPress={() => setDraft(topic + ": ")}
                   accessibilityRole="button"
                   accessibilityLabel={"Ask about " + topic}
-                  style={[styles.pill, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}
+                  style={[styles.pill, { borderColor: palette.border }]}
                 >
                   <Text style={[styles.pillText, { color: palette.onSurface }]}>{topic}</Text>
                 </Pressable>

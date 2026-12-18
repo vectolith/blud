@@ -167,7 +167,7 @@ function MarkdownText({ text, color }: { text: string; color: string }) {
       </Text>
     );
   }
-  return <View style={{ gap: 4 }}>{blocks}</View>;
+  return <View style={{ gap: 8 }}>{blocks}</View>;
 }
 
 export interface ConversationScreenProps {
@@ -525,8 +525,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center"
   },
-      list: { paddingHorizontal: layout.gutter, paddingVertical: spacing.md, gap: spacing.md, width: "100%", maxWidth: 700, alignSelf: "center" },
-      bubble: { maxWidth: "82%", padding: spacing.md, borderRadius: radii.md },
+      list: { paddingHorizontal: layout.gutter, paddingVertical: spacing.lg, gap: spacing.xl, width: "100%", maxWidth: 700, alignSelf: "center" },
+      bubble: { maxWidth: "85%", paddingHorizontal: spacing.lg, paddingVertical: 10, borderRadius: 20 },
   assistantTurn: { alignSelf: "stretch", paddingVertical: 2 },
   userBubble: { alignSelf: "flex-end" },
   assistantBubble: { alignSelf: "flex-start" },

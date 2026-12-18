@@ -1,6 +1,10 @@
 /**
  * Blud mobile theme tokens.
  *
+ * Palette refreshed 2026-12-18 to the calm neutral system shared with
+ * the web console (flat surfaces, no decorative blooms; aurora stops
+ * are flat surface tones). Historical sampling notes follow.
+ *
  * PROVISIONAL PALETTE. Every hex for both schemes is listed below, and the
  * whole set is a starting point for a designer to correct, not a finished
  * system. Nothing here is a brand decision.
@@ -78,43 +82,43 @@ export interface Palette {
 
 export const palettes: Record<ColorSchemeName, Palette> = {
   dark: {
-    surface: "#050F18", // phone mock: page background between the cards
-    surfaceRaised: "#151F29", // phone mock: topic card and assistant bubble fill
-    surfaceInset: "#111A21", // phone mock: composer field interior
-    onSurface: "#FFFFFF", // phone mock: headline glyphs; named in the brief as text #FFFFFF
-    onSurfaceMuted: "#949A9F", // phone mock: answer body text
-    border: "#3B3E3F", // Warp: chip stroke
-    accent: "#2599F8", // phone mock: send disc; unchanged, the disc stays this bright
-    accentContrast: "#FFFFFF", // was #EAFBFF at 2.82:1; white measures 3.00:1 on the disc
-    ring: "#0092FF", // phone mock: composer focus ring
+    surface: "#262624", // neutral warm page background (matches web console)
+    surfaceRaised: "#30302E", // user bubble / composer fill
+    surfaceInset: "#1F1F1D", // wells, search field
+    onSurface: "#FFFFFF",
+    onSurfaceMuted: "#B3AFA6",
+    border: "#45443F", // decorative hairline
+    accent: "#5EB8FF", // send disc / links
+    accentContrast: "#04263F", // dark glyph on the bright accent disc
+    ring: "#5EB8FF", // focus ring
     orb: ["#F179A4", "#FF3B4C", "#F10802", "#02CEED", "#23A1FD", "#1D03D8", "#9204AE"],
-    aurora: ["#383443", "#21374C", "#050F18"] // phone mock: purple bloom, teal bloom, base
+    aurora: ["#262624", "#262624", "#262624"] // flat: no decorative bloom
   },
   light: {
-    surface: "#F1F4F7", // derived: off-white, not pure white
-    surfaceRaised: "#FBFCFD", // derived: cards sit a step above the page
-    surfaceInset: "#E9EDF1", // derived: input wells recess below it
-    onSurface: "#0B141C", // derived: dark end of the same hue
-    onSurfaceMuted: "#59636D", // derived
-    border: "#CBD3DB", // derived
-    accent: "#0B6FD0", // derived: the dark accent darkened until it reads on white
+    surface: "#FAF9F7", // derived: off-white, not pure white
+    surfaceRaised: "#FFFFFF", // derived: cards sit a step above the page
+    surfaceInset: "#F0EEE9", // derived: input wells recess below it
+    onSurface: "#1F1E1B", // derived: dark end of the same hue
+    onSurfaceMuted: "#67635B", // derived
+    border: "#D8D3C8", // derived
+    accent: "#0B5FA5", // derived: the dark accent darkened until it reads on white
     accentContrast: "#FFFFFF", // derived
-    ring: "#0A7BDE", // derived
+    ring: "#0B5FA5", // derived
     orb: ["#E9A0C0", "#FF6A78", "#FF4A3D", "#3AD3EE", "#5EB3FF", "#4A5BE8", "#B36BE0"],
-    aurora: ["#E7E3F1", "#D8E7F4", "#F1F4F7"]
+    aurora: ["#FAF9F7", "#FAF9F7", "#FAF9F7"]
   }
 };
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
 
-export const radii = { sm: 12, md: 18, lg: 26, pill: 999 } as const;
+export const radii = { sm: 12, md: 20, lg: 28, pill: 999 } as const;
 
 export const typography = {
-  display: { fontSize: 26, lineHeight: 32, fontWeight: "700" },
+  display: { fontSize: 28, lineHeight: 34, fontWeight: "600" },
   title: { fontSize: 17, lineHeight: 23, fontWeight: "600" },
-  body: { fontSize: 15, lineHeight: 21, fontWeight: "400" },
+  body: { fontSize: 16, lineHeight: 24, fontWeight: "400" },
   caption: { fontSize: 12, lineHeight: 16, fontWeight: "500" }
 } as const;
 
 /** The layout column is sized for a 375px-wide phone and grows from there. */
-export const layout = { gutter: 20, maxWidth: 560 } as const;
+export const layout = { gutter: 16, maxWidth: 700 } as const;
