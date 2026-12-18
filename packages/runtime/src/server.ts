@@ -1,5 +1,6 @@
-import { timingSafeEqual } from "node:crypto";
-import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { createReadStream, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { mkdir, open, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
@@ -10,7 +11,7 @@ import type { Config } from "@blud/core/config.js";
 import type { Entity, Store } from "@blud/core/store.js";
 import type { ToolRegistry } from "@blud/core/tools.js";
 import type { SkillRegistry } from "@blud/skills";
-import type { Scheduler } from "@blud/core/scheduler.js";
+import { parseCron, type Scheduler } from "@blud/core/scheduler.js";
 import type { ChannelAdapter, InboundMessage } from "@blud/transport";
 import type { ChannelRegistry } from "./channel-registry.js";
 import { newId, nowIso } from "@blud/core/ids.js";
@@ -87,6 +88,19 @@ export interface JobRecord {
   enabled: boolean;
   createdAt: string;
   lastRunAt?: string;
+  kind?: string;
+  lastError?: string;
+  /** Daily run accounting (UTC day + count) for frequency caps. */
+  runDay?: string;
+  runsToday?: number;
+  /** Reminder retry attempts. */
+  attempts?: number;
+}
+
+/** Estimated fires/day upper bound for a cron expression. */
+export function cronFiresPerDay(expression: string): number {
+  const parsed = parseCron(expression);
+  return parsed.minutes.size * parsed.hours.size;
 }
 
 export const JOBS = "jobs";
@@ -185,6 +199,11 @@ export interface CronJobDeps {
    * Without it, results live only in the cron session transcript.
    */
   deliverResult?: (job: JobRecord, resultText: string) => Promise<void>;
+  /** Shared concurrent-turn gate; cron turns count against it. */
+  turnGate?: TurnGate;
+  /** Per-account daily budget check+record; false = exhausted. */
+  budget?: (accountKey: string) => boolean;
+  maxRunsPerDay?: number;
 }
 
 /**
@@ -196,46 +215,92 @@ export interface CronJobDeps {
 export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void> {
   const job = await deps.store.get<JobRecord>(JOBS, jobId);
   if (!job || !job.enabled) return;
-  deps.log("cron firing " + job.name + " (" + job.expression + ")");
-  // Fresh session per run, as skills/scheduling.md promises: the prompt
-  // stands alone, with no memory of previous runs (durable memories and
-  // the workspace still carry over). Owner-scoped like the job.
-  const session = await deps.agent.createSession(
-    "cron",
-    job.id + ":" + nowIso(),
-    ["computer", "scheduling", "github", "web", "personal", "documents"],
-    job.accountId
-  );
-  const connectionToken =
-    job.accountId && deps.connectionTokenForAccount
-      ? deps.connectionTokenForAccount(job.accountId)
-      : undefined;
-  let resultText = "";
-  await countedRun(
-    deps.counters,
-    deps.agent,
-    session.id,
-    job.prompt,
-    (event) => {
-      if (event.type === "message" && event.message.role === "assistant" && event.message.content) {
-        resultText = event.message.content;
-      }
-    },
-    connectionToken ? { connectionToken } : {}
-  );
-  if (deps.deliverResult && resultText) {
-    try {
-      await deps.deliverResult(job, resultText);
-    } catch (error) {
-      deps.log("cron result delivery failed for " + job.name + ": " + String(error));
-    }
+  const accountKey = job.accountId ?? "operator";
+  const today = new Date().toISOString().slice(0, 10);
+  const runsToday = job.runDay === today ? (job.runsToday ?? 0) : 0;
+  const maxRuns = deps.maxRunsPerDay ?? 300;
+  if (job.kind !== "reminder" && runsToday >= maxRuns) {
+    deps.log("cron job " + job.name + " skipped: daily run cap (" + maxRuns + ") reached");
+    return;
   }
-  // Only stamp lastRunAt if the job still exists: a delete during the run
-  // must not resurrect it.
-  const current = await deps.store.get<JobRecord>(JOBS, jobId);
-  if (current) {
-    current.lastRunAt = nowIso();
-    await deps.store.put(JOBS, current);
+  if (deps.budget && !deps.budget(accountKey)) {
+    deps.log("cron job " + job.name + " skipped: per-account daily budget exhausted");
+    return;
+  }
+  const release = deps.turnGate ? deps.turnGate.acquire(accountKey) : () => undefined;
+  if (!release) {
+    deps.log("cron job " + job.name + " skipped: turn gate full");
+    throw new Error("turn gate full");
+  }
+  try {
+    deps.log("cron firing " + job.name + " (" + job.expression + ")");
+    const session = await deps.agent.createSession(
+      "cron",
+      job.id + ":" + nowIso(),
+      ["computer", "scheduling", "github", "web", "personal", "documents"],
+      job.accountId
+    );
+    const connectionToken =
+      job.accountId && deps.connectionTokenForAccount
+        ? deps.connectionTokenForAccount(job.accountId)
+        : undefined;
+    let resultText = "";
+    let turnError: string | undefined;
+    try {
+      await countedRun(
+        deps.counters,
+        deps.agent,
+        session.id,
+        job.prompt,
+        (event) => {
+          if (event.type === "message" && event.message.role === "assistant" && event.message.content) {
+            resultText = event.message.content;
+          }
+          if (event.type === "error") turnError = event.message;
+        },
+        connectionToken ? { connectionToken } : {}
+      );
+      if (turnError) throw new Error(turnError);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const current = await deps.store.get<JobRecord>(JOBS, jobId).catch(() => undefined);
+      if (current) {
+        current.lastError = message.slice(0, 500);
+        current.lastRunAt = nowIso();
+        current.runDay = today;
+        current.runsToday = runsToday + 1;
+        await deps.store.put(JOBS, current).catch(() => undefined);
+      }
+      if (deps.deliverResult) {
+        await deps.deliverResult(job, "Scheduled task \"" + job.name + "\" failed: " + message.slice(0, 300))
+          .catch(() => undefined);
+      }
+      throw error;
+    }
+    if (deps.deliverResult && resultText) {
+      try {
+        await deps.deliverResult(job, resultText);
+      } catch (error) {
+        deps.log("cron result delivery failed for " + job.name + ": " + String(error));
+      }
+    }
+    const current = await deps.store.get<JobRecord>(JOBS, jobId);
+    if (current) {
+      current.lastRunAt = nowIso();
+      delete current.lastError;
+      current.runDay = today;
+      current.runsToday = runsToday + 1;
+      await deps.store.put(JOBS, current);
+    }
+    // Retention: keep only the newest 20 cron sessions per job.
+    try {
+      const mine = (await deps.store.list<SessionRecord>("sessions"))
+        .filter((row) => row.channel === "cron" && (row.externalId ?? "").startsWith(job.id + ":"))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      for (const old of mine.slice(20)) await deps.store.remove("sessions", old.id);
+    } catch { /* retention is best-effort */ }
+  } finally {
+    release();
   }
 }
 
@@ -452,6 +517,13 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS", 8),
       envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS_PER_ACCOUNT", 2)
     );
+  cronDeps.turnGate = turnGate;
+  cronDeps.budget = (accountKey) =>
+    limiter.hit(
+      "cron-day|" + accountKey,
+      envLimit(config.env, "BLUD_CRON_RUNS_PER_ACCOUNT_PER_DAY", 500),
+      24 * 60 * 60 * 1000
+    ).allowed;
   // Webhook dedupe (provider message ids) and async processing queue.
   // Ack-first dispatch: verify+parse+dedupe happen synchronously, the
   // provider gets its 200/deferred answer immediately, turns run after.
@@ -480,6 +552,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     state: "pending" | "done";
     at: number;
     sessionId: string;
+    principalKey?: string;
+    bodyHash?: string;
     status?: number;
     body?: unknown;
     events?: AgentEvent[];
@@ -489,7 +563,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     kind: "idempotency";
   }
   const idempotency = new Map<string, IdempotencyRecord>();
-  const IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
+  const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+  const IDEMPOTENCY_PENDING_LEASE_MS = 15 * 60 * 1000;
+  const idempotencyExpiry = (record: IdempotencyRecord): number =>
+    record.at + (record.state === "pending" ? IDEMPOTENCY_PENDING_LEASE_MS : IDEMPOTENCY_TTL_MS);
   const idempotencyBackend = storeStateBackend<IdempotencyEntry>(store, "idempotency");
   const idempotencyWriter = new StateWriter((error) =>
     deps.log("idempotency state write failed: " + (error instanceof Error ? error.message : String(error)))
@@ -506,7 +583,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       id,
       kind: "idempotency",
       ...record,
-      expiresAt: record.at + IDEMPOTENCY_TTL_MS
+      expiresAt: idempotencyExpiry(record)
     };
     idempotencyWriter.write(() => idempotencyBackend.put(entry));
     // Enforce the cap on insert, not just on the minute timer: a
@@ -517,7 +594,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   const idempotencyGet = (id: string): IdempotencyRecord | undefined => {
     const record = idempotency.get(id);
     if (!record) return undefined;
-    if (Date.now() - record.at > IDEMPOTENCY_TTL_MS) {
+    if (Date.now() > idempotencyExpiry(record)) {
       idempotencyForgetId(id);
       return undefined;
     }
@@ -526,7 +603,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   const idempotencyPrune = (): void => {
     const now = Date.now();
     for (const [id, record] of idempotency) {
-      if (now - record.at > IDEMPOTENCY_TTL_MS) idempotencyForgetId(id);
+      if (now > idempotencyExpiry(record)) idempotencyForgetId(id);
     }
     while (idempotency.size > 1000) {
       idempotencyForgetId(idempotency.keys().next().value as string);
@@ -544,9 +621,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     const live = entries
       .filter(
         (entry) =>
-          entry.state === "done" &&
+          (entry.state === "done" || entry.state === "pending") &&
           typeof entry.at === "number" &&
-          now - entry.at <= IDEMPOTENCY_TTL_MS
+          now <= idempotencyExpiry(entry)
       )
       .sort((a, b) => a.at - b.at);
     const liveIds = new Set(live.map((entry) => entry.id));
@@ -861,11 +938,36 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
    * closed tab stops burning model/tool time), or null after answering
    * 429. `callerKey` is the account id, "operator", or a channel scope.
    */
+  const deletedAccounts = new Set<string>();
+  // Per-session mutex shared by regenerate/edit (truncate+rerun) and
+  // ordinary message/chat/webhook turns: one lock path, so the two
+  // can never interleave on a transcript. Entries are dropped when
+  // the chain drains so the map cannot grow per session forever.
+  const sessionLocks = new Map<string, Promise<unknown>>();
+  const withSessionLock = async <T,>(id: string, fn: () => Promise<T>): Promise<T> => {
+    const previous = sessionLocks.get(id) ?? Promise.resolve();
+    let releaseLock!: () => void;
+    const mine = new Promise<void>((resolvePromise) => { releaseLock = resolvePromise; });
+    const chained = previous.then(() => mine);
+    sessionLocks.set(id, chained);
+    await previous.catch(() => undefined);
+    try {
+      return await fn();
+    } finally {
+      releaseLock();
+      if (sessionLocks.get(id) === chained) sessionLocks.delete(id);
+    }
+  };
+  const activeTurns = new Map<string, Set<AbortController>>();
   const acquireTurn = (
     req: IncomingMessage,
     res: ServerResponse,
     callerKey: string
   ): { release: () => void; signal: AbortSignal } | null => {
+    if (deletedAccounts.has(callerKey)) {
+      json(res, 403, { error: "account deleted" });
+      return null;
+    }
     const byCaller = limiter.check("chat|" + callerKey, limits.chatPerMinute);
     if (!byCaller.allowed) {
       tooMany(res, byCaller.retryAfterMs, "too many messages, slow down a little");
@@ -887,7 +989,19 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     res.on("close", () => {
       if (!res.writableEnded) controller.abort();
     });
-    return { release, signal: controller.signal };
+    let controllers = activeTurns.get(callerKey);
+    if (!controllers) { controllers = new Set(); activeTurns.set(callerKey, controllers); }
+    controllers.add(controller);
+    let released = false;
+    return {
+      release: () => {
+        if (released) return;
+        released = true;
+        controllers.delete(controller);
+        release();
+      },
+      signal: controller.signal
+    };
   };
 
   const jsonLogs = (config.env.BLUD_LOG_FORMAT ?? "").trim().toLowerCase() === "json";
@@ -903,9 +1017,15 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   // Deep-health model probe, cached so a monitoring loop cannot hammer
   // the model endpoint. Shallow /healthz never probes anything.
   let deepCache: { at: number; ok: boolean; detail: string } | undefined;
+  let deepInFlight: Promise<{ ok: boolean; detail: string }> | undefined;
   const probeModel = async (): Promise<{ ok: boolean; detail: string }> => {
     if (config.model.provider === "echo") return { ok: true, detail: "echo provider" };
-    if (deepCache && Date.now() - deepCache.at < 5000) return deepCache;
+    if (deepCache && Date.now() - deepCache.at < 30000) return deepCache;
+    if (deepInFlight) return deepInFlight;
+    deepInFlight = probeModelUncached().finally(() => { deepInFlight = undefined; });
+    return deepInFlight;
+  };
+  const probeModelUncached = async (): Promise<{ ok: boolean; detail: string }> => {
     let result: { ok: boolean; detail: string };
     try {
       const response = await fetch(config.model.baseUrl.replace(/\/+$/, "") + "/models", {
@@ -922,32 +1042,159 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     return result;
   };
 
-  const serveStatic = (res: ServerResponse, pathname: string): boolean => {
-    const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
-    if (relative.includes("..") || relative.includes("\0")) return false;
+  /* ---- static console files ----
+   * The console is a fixed set of shipped files, so it is read ONCE
+   * at boot into an in-memory map (body + pre-gzipped variant +
+   * content-hash etag): no sync fs, no path resolution and no
+   * compression work per request. Trade-off: editing console/
+   * needs a restart to take effect, same as any shipped asset.
+   * A symlink inside the console dir must not serve files outside
+   * it, so every entry is realpath-checked against the root here.
+   */
+  interface StaticFile {
+    body: Buffer;
+    gzip?: Buffer;
+    etag: string;
+    type: string;
+    cache: string;
+    modified: string;
+  }
+  const COMPRESSIBLE = new Set([".html", ".css", ".js", ".json", ".svg"]);
+  const staticFiles = new Map<string, StaticFile>();
+  try {
     const root = resolve(consoleDir);
-    const target = resolve(join(root, relative));
-    if (target !== root && !target.startsWith(root + sep)) return false;
-    if (!existsSync(target) || !statSync(target).isFile()) return false;
-    // A symlink inside the console dir must not serve files outside it.
+    const realRoot = realpathSync(root);
+    const walk = (dir: string, prefix: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith(".")) continue;
+        const full = join(dir, entry.name);
+        const key = prefix + "/" + entry.name;
+        if (entry.isDirectory()) {
+          walk(full, key);
+          continue;
+        }
+        if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+        const real = realpathSync(full);
+        if (real !== realRoot && !real.startsWith(realRoot + sep)) continue;
+        const stat = statSync(real);
+        if (!stat.isFile()) continue;
+        const body = readFileSync(real);
+        const ext = extname(entry.name).toLowerCase();
+        // HTML, the service worker and the manifest must revalidate
+        // every load (a stale shell pins users to an old console);
+        // etag 304s make that cheap. Icons/mascot art are stable
+        // URLs, so a day of caching plus revalidation is safe.
+        const revalidate = ext === ".html" || entry.name === "sw.js" || entry.name === "manifest.json";
+        staticFiles.set(key, {
+          body,
+          gzip: COMPRESSIBLE.has(ext) && body.length >= 1024 ? gzipSync(body, { level: 6 }) : undefined,
+          etag: '"' + createHash("sha256").update(body).digest("hex").slice(0, 32) + '"',
+          type: MIME[ext] ?? "application/octet-stream",
+          cache: revalidate ? "no-cache" : "public, max-age=86400",
+          modified: stat.mtime.toUTCString()
+        });
+      }
+    };
+    walk(root, "");
+  } catch (error) {
+    deps.log("console static files unavailable: " + (error instanceof Error ? error.message : String(error)));
+  }
+
+  // The console is one inline-script HTML file, so script/style need
+  // 'unsafe-inline'; everything else is locked to self. img/media
+  // allow data:/blob: for attachment thumbnails and generated
+  // artifact images. connect-src adds the Supabase auth origin the
+  // console fetches directly (SUPABASE_URL in console/index.html —
+  // keep the two in sync). frame-src blob:/data: covers sandboxed
+  // srcdoc artifact frames and the same-origin app preview.
+  const CONSOLE_CSP = [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "media-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "connect-src 'self' https://ayckgdgzmpdxeyygirzc.supabase.co",
+    "frame-src 'self' blob: data:",
+    "worker-src 'self' blob:",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'"
+  ].join("; ");
+
+  const serveStatic = (req: IncomingMessage, res: ServerResponse, pathname: string): boolean => {
+    let key = pathname === "/" ? "/index.html" : pathname;
     try {
-      const realRoot = realpathSync(root);
-      const realTarget = realpathSync(target);
-      if (realTarget !== realRoot && !realTarget.startsWith(realRoot + sep)) return false;
+      key = decodeURIComponent(key);
     } catch {
       return false;
     }
-    res.writeHead(200, {
-      "content-type": MIME[extname(target)] ?? "application/octet-stream",
+    const file = staticFiles.get(key);
+    if (!file) return false;
+    const acceptEncoding = String(req.headers["accept-encoding"] ?? "");
+    const wantsGzip = acceptEncoding
+      .split(",")
+      .some((part) => {
+        const [token, ...params] = part.trim().split(";");
+        return token === "gzip" && !params.some((param) => /^\s*q=0(\.0+)?\s*$/.test(param));
+      });
+    const gzipped = wantsGzip && file.gzip !== undefined;
+    const etag = gzipped ? file.etag.slice(0, -1) + '-gz"' : file.etag;
+    const headers: Record<string, string> = {
+      "content-type": file.type,
+      "cache-control": file.cache,
+      etag,
+      "last-modified": file.modified,
+      vary: "Accept-Encoding",
+      "content-security-policy": CONSOLE_CSP,
       "x-content-type-options": "nosniff",
-      "referrer-policy": "no-referrer"
-    });
-    createReadStream(target).pipe(res);
+      "x-frame-options": "DENY",
+      "referrer-policy": "no-referrer",
+      "cross-origin-opener-policy": "same-origin",
+      "cross-origin-resource-policy": "same-origin",
+      // Microphone stays available to self (voice input); the rest
+      // of the powerful features the console never uses are off.
+      "permissions-policy":
+        "camera=(), microphone=(self), geolocation=(), payment=(), usb=(), display-capture=(), interest-cohort=()"
+    };
+    // HSTS only over HTTPS (direct or via the TLS proxy's forwarded
+    // proto): sending it over plain HTTP is ignored by browsers and
+    // would strand a local http deployment if it ever took effect.
+    const forwardedProto = String(req.headers["x-forwarded-proto"] ?? "").split(",")[0]?.trim();
+    if (forwardedProto === "https") {
+      headers["strict-transport-security"] = "max-age=31536000; includeSubDomains";
+    }
+    if (key === "/sw.js") headers["service-worker-allowed"] = "/";
+    const ifNoneMatch = String(req.headers["if-none-match"] ?? "");
+    const fresh = ifNoneMatch
+      .split(",")
+      .some((candidate) => {
+        const value = candidate.trim().replace(/^W\//, "");
+        return value === "*" || value === etag;
+      });
+    if (fresh) {
+      res.writeHead(304, headers);
+      res.end();
+      return true;
+    }
+    const body = gzipped && file.gzip ? file.gzip : file.body;
+    headers["content-length"] = String(body.length);
+    if (gzipped) headers["content-encoding"] = "gzip";
+    res.writeHead(200, headers);
+    res.end(req.method === "HEAD" ? undefined : body);
     return true;
   };
 
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", "http://" + (req.headers.host ?? "localhost"));
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://" + (req.headers.host ?? "localhost"));
+    } catch {
+      json(res, 400, { error: "bad request URL" });
+      return;
+    }
       const path = url.pathname.replace(/\/+$/, "") || "/";
     const method = req.method ?? "GET";
     // Request id: propagate a sane caller-supplied x-request-id, else
@@ -1055,8 +1302,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         return;
       }
 
-      if (method === "GET" && !path.startsWith("/v1/")) {
-        if (serveStatic(res, path)) return;
+      if ((method === "GET" || method === "HEAD") && !path.startsWith("/v1/")) {
+        if (serveStatic(req, res, path)) return;
       }
 
       // The live Slack app posts to /api/slack/events. Keep that path and the
@@ -1110,7 +1357,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             // the paths either. A mail failure is logged, not answered:
             // reporting it only for registerable emails would reopen
             // the oracle, and the user can simply ask again.
-            const outcome = accounts.registerAttempt(email, password);
+            const outcome = await accounts.registerAttempt(email, password);
             if (outcome === "verified") {
               deps.log("register attempt for an already-verified email; no code sent");
             } else if (
@@ -1214,7 +1461,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             if (started.ok) limiter.record("resend|" + email, 24 * 60 * 60 * 1000);
             if (!started.ok) {
               if (started.reason === "cooldown") {
-                json(res, 429, { error: "wait a minute before requesting another code" });
+                json(res, 200, { pending: true, message: "if that account needs verification, a new code is on its way" });
                 return;
               }
               // Unknown or already-verified accounts get the same answer, so this
@@ -1226,10 +1473,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               await sendVerificationCode(email, started.code);
             } catch (error) {
               deps.log("verification email failed: " + (error instanceof Error ? error.message : String(error)));
-              json(res, 502, { error: "could not send the verification email, try again" });
-              return;
             }
-            json(res, 200, { pending: true, message: "a new code is on its way" });
+            json(res, 200, { pending: true, message: "if that account needs verification, a new code is on its way" });
             return;
           }
 
@@ -1302,7 +1547,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               tooMany(res, attempt.retryAfterMs, "too many attempts, try again later");
               return;
             }
-            if (!accounts.resetPassword(email, code, password)) {
+            if (!await accounts.resetPassword(email, code, password)) {
               limiter.record(key, LOGIN_WINDOW_MS);
               json(res, 400, { error: "the code is wrong or has expired" });
               return;
@@ -1328,9 +1573,12 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               tooMany(res, attempt.retryAfterMs, "too many attempts, try again later");
               return;
             }
-            const result = accounts.login(email, password);
+            const result = await accounts.login(email, password);
             if (!result.ok) {
               if (result.reason === "unverified") {
+                // Only reached with the correct password (accounts.ts
+                // checks it first), so this is not an enumeration
+                // oracle; it routes the owner to verification.
                 json(res, 403, {
                   error: "confirm your email first - enter the 6-digit code we emailed you",
                   code: "email_unverified"
@@ -1475,12 +1723,13 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               tooMany(res, attempt.retryAfterMs, "too many attempts, try again later");
               return;
             }
-            if (!accounts.changePassword(account.id, currentPassword, newPassword, bearer(req))) {
+            if (!await accounts.changePassword(account.id, currentPassword, newPassword, bearer(req))) {
               limiter.record(key, LOGIN_WINDOW_MS);
               json(res, 401, { error: "current password is wrong" });
               return;
             }
             limiter.clear(key);
+            workspaceApi.invalidateScope(account.id);
             json(res, 200, { changed: true, message: "password changed - other sessions were signed out" });
             return;
           }
@@ -1605,7 +1854,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                 tooMany(res, attempt.retryAfterMs, "too many attempts, try again later");
                 return;
               }
-              reauthed = typeof body.password === "string" && accounts.checkPassword(account.id, body.password);
+              reauthed = typeof body.password === "string" && await accounts.checkPassword(account.id, body.password);
               if (!reauthed) limiter.record(key, LOGIN_WINDOW_MS);
             } else if (typeof body.googleAccessToken === "string" && body.googleAccessToken.length > 0) {
               const googleLimit = limiter.hit("google|" + clientIp(req), limits.googlePer15Minutes, LOGIN_WINDOW_MS);
@@ -1630,9 +1879,19 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               });
               return;
             }
-            // Cascade: owned sessions + scratch state, memories, jobs
-            // (unscheduled first), connections, workspace, shared turns,
-            // then the account row and its tokens.
+            // Tombstone + revoke FIRST: no new turn/persist for this
+            // account from here on, in-flight turns abort, jobs stop.
+            deletedAccounts.add(account.id);
+            accounts.revokeAllSessions(account.id);
+            workspaceApi.invalidateScope(account.id);
+            for (const controller of activeTurns.get(account.id) ?? []) {
+              controller.abort(new Error("account deleted"));
+            }
+            for (const job of (await store.list<JobRecord>(JOBS)).filter((row) => row.accountId === account.id)) {
+              scheduler.unschedule(job.id);
+            }
+            // Cascade: owned sessions + scratch state, memories, jobs,
+            // connections, workspace, shared turns, then account row.
             const ownedSessions = (await store.list<SessionRecord>("sessions")).filter((row) => row.accountId === account.id);
             for (const session of ownedSessions) {
               await store.remove("sessions", session.id);
@@ -1826,7 +2085,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           }
 
           if (path === "/v1/auth/logout" && method === "POST") {
+            const loggingOut = accounts.authenticate(bearer(req));
             accounts.logout(bearer(req));
+            if (loggingOut) workspaceApi.invalidateScope(loggingOut.id);
             res.writeHead(204);
             res.end();
             return;
@@ -1966,15 +2227,24 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         // ?q= full-text search over own sessions (title + message
         // bodies); ?archived=1 lists archived only, ?archived=all
         // lists everything, default hides archived. ?limit= ≤ 200.
-        const query = (url.searchParams.get("q") ?? "").trim().toLocaleLowerCase();
+        const query = (url.searchParams.get("q") ?? "").trim().slice(0, 200).toLocaleLowerCase();
+        const offset = Math.max(0, Math.trunc(Number(url.searchParams.get("offset"))) || 0);
         const archivedParam = url.searchParams.get("archived");
         const limit = Math.min(
           200,
           Math.max(1, Math.trunc(Number(url.searchParams.get("limit"))) || 50)
         );
         const meta = await allSessionMeta();
-        const sessions = (await agent.listSessions())
-          .filter((session) => sessionVisible(who, session) && session.messages.length > 0)
+        // Store-level projection: scoped summaries only, message
+        // bodies never loaded for a list/search (searchMatch is
+        // computed store-side). Meta merge + pinned sort + slice
+        // happen here on the summaries.
+        const summaries = await agent.listSessionSummaries({
+          ...(who.kind === "account" ? { accountId: who.account.id } : {}),
+          ...(query ? { query } : {})
+        });
+        const sessions = summaries
+          .filter((session) => session.messageCount > 0)
           .filter((session) => {
             const archived = meta.get(session.id)?.archived ?? false;
             if (archivedParam === "1") return archived;
@@ -1984,36 +2254,27 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           .filter((session) => {
             if (!query) return true;
             const title = meta.get(session.id)?.title ?? "";
-            return (
-              title.toLocaleLowerCase().includes(query) ||
-              session.messages.some((message) =>
-                message.content.toLocaleLowerCase().includes(query)
-              )
-            );
+            return title.toLocaleLowerCase().includes(query) || session.searchMatch === true;
           })
-          // Pinned first; listSessions order (updatedAt desc) otherwise.
+          // Pinned first; summary order (updatedAt desc) otherwise.
           .sort(
             (a, b) =>
               Number(meta.get(b.id)?.pinned ?? false) - Number(meta.get(a.id)?.pinned ?? false)
           )
-          .slice(0, limit)
+          .slice(offset, offset + limit)
           .map((session) => {
-            const firstUser = session.messages.find((message) => message.role === "user");
-            const preview = firstUser
-              ? firstUser.content.replace(/\s+/g, " ").trim().slice(0, 80)
-              : "";
             const row = meta.get(session.id);
             return {
               id: session.id,
               channel: session.channel,
-              title: row?.title ?? preview,
+              title: row?.title ?? session.preview,
               pinned: row?.pinned ?? false,
               archived: row?.archived ?? false,
               projectId: row?.projectId ?? null,
               createdAt: session.createdAt,
               updatedAt: session.updatedAt,
-              messages: session.messages.length,
-              preview
+              messages: session.messageCount,
+              preview: session.preview
             };
           });
         json(res, 200, { sessions });
@@ -2024,6 +2285,15 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         const body = await readJson(req) as { channel?: string; externalId?: string; skills?: string[] };
         if (typeof body.channel !== "string") {
           json(res, 400, { error: "channel is required" });
+          return;
+        }
+        const ownCount = (
+          await agent.listSessionSummaries(
+            who.kind === "account" ? { accountId: who.account.id } : {}
+          )
+        ).length;
+        if (ownCount >= envLimit(config.env, "BLUD_MAX_SESSIONS_PER_ACCOUNT", 500)) {
+          json(res, 413, { error: "session limit reached — delete some chats first" });
           return;
         }
         const session = await agent.createSession(
@@ -2211,11 +2481,12 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
 
       // Regenerate / edit-and-rerun: truncate the stored transcript at
       // a user message, then run that (or the edited) text as a fresh
-      // turn, SSE when asked. Note: truncation happens outside the
-      // agent's per-session turn lock (no core API for it), so a turn
-      // already running on this session can interleave — the console
-      // only offers these when idle. Attachments stored on the
-      // original user message ride along on the rerun.
+      // turn, SSE when asked. The whole truncate+rerun runs under
+      // withSessionLock, and ordinary message/chat/webhook turns take
+      // the SAME lock around runTurn, so a regenerate can never
+      // truncate under a running turn (or vice versa) — truncation
+      // itself is outside the agent's internal lock, hence this one.
+      // Attachments stored on the original user message ride along.
       const rerunTurn = async (
         session: SessionRecord,
         truncateAt: number,
@@ -2224,6 +2495,20 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       ): Promise<void> => {
         const turn = acquireTurn(req, res, who.kind === "account" ? who.account.id : "operator");
         if (!turn) return;
+        // Retain the old transcript until the rerun succeeds: on
+        // failure it is restored, so regenerate never destroys the
+        // previous answer for a failed attempt.
+        const originalMessages = session.messages;
+        let rerunOk = false;
+        const restoreOriginal = async (): Promise<void> => {
+          if (rerunOk) return;
+          const current = await agent.getSession(session.id).catch(() => undefined);
+          if (current) {
+            current.messages = originalMessages;
+            current.updatedAt = nowIso();
+            await store.put("sessions", current).catch(() => undefined);
+          }
+        };
         session.messages = session.messages.slice(0, truncateAt);
         session.updatedAt = nowIso();
         await store.put("sessions", session);
@@ -2251,6 +2536,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               session.id,
               text,
               (event) => {
+                if (event.type === "message" && event.message.role === "assistant") rerunOk = true;
                 if (res.writableEnded) return;
                 res.write("event: " + event.type + "\n");
                 res.write("data: " + JSON.stringify(event) + "\n\n");
@@ -2266,6 +2552,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             }
           } finally {
             clearInterval(heartbeat);
+            await restoreOriginal();
             turn.release();
           }
           res.end();
@@ -2278,8 +2565,11 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             () => undefined,
             options as Parameters<Agent["run"]>[3]
           );
+          rerunOk = events.some((e) => e.type === "message" && e.message.role === "assistant") &&
+            !events.some((e) => e.type === "error");
           json(res, 200, { sessionId: session.id, events });
         } finally {
+          await restoreOriginal();
           turn.release();
         }
       };
@@ -2302,12 +2592,12 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           json(res, 400, { error: "nothing to regenerate" });
           return;
         }
-        await rerunTurn(
+        await withSessionLock(session.id, () => rerunTurn(
           session,
           lastUser,
           session.messages[lastUser]?.content ?? "",
           session.messages[lastUser]?.attachments
-        );
+        ));
         return;
       }
 
@@ -2340,7 +2630,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           json(res, 400, { error: "text is required" });
           return;
         }
-        await rerunTurn(session, index, body.text, session.messages[index]?.attachments);
+        const editText = body.text;
+        await withSessionLock(session.id, () => rerunTurn(session, index, editText, session.messages[index]?.attachments));
         return;
       }
 
@@ -3106,11 +3397,17 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           json(res, 400, { error: "idempotency-key too long" });
           return;
         }
+        const principalKey = who.kind === "account" ? who.account.id : "operator";
+        const bodyHash = createHash("sha256").update(JSON.stringify(body)).digest("hex");
         const idemStoreKey = idempotencyKey
-          ? stateKeyId("idempotency", sessionId + ":" + idempotencyKey)
+          ? stateKeyId("idempotency", principalKey + ":" + sessionId + ":" + idempotencyKey)
           : undefined;
         if (idemStoreKey) {
           const existing = idempotencyGet(idemStoreKey);
+          if (existing && existing.bodyHash && existing.bodyHash !== bodyHash) {
+            json(res, 422, { error: "idempotency-key was already used with a different request body" });
+            return;
+          }
           if (existing?.state === "pending") {
             json(res, 409, { error: "a request with this idempotency-key is already in progress" });
             return;
@@ -3140,7 +3437,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             return;
           }
           // Synchronous check-and-set: no await between get and set.
-          idempotencySet(idemStoreKey, { state: "pending", at: Date.now(), sessionId });
+          idempotencySet(idemStoreKey, { state: "pending", at: Date.now(), sessionId, principalKey, bodyHash });
           idempotencyPrune();
           // The pending marker must be durable before the turn runs,
           // so a restart mid-turn is distinguishable from never-seen
@@ -3158,6 +3455,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               state: "done",
               at: Date.now(),
               sessionId,
+              principalKey,
+              bodyHash,
               status,
               // body is { events } in both callers; storing both
               // doubled every replay record in RAM and on disk.
@@ -3185,15 +3484,17 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
         if (!wantsStream) {
           try {
-            const events: AgentEvent[] = await runTurn(sessionId, body.text, () => undefined, {
-              ...runOptionsFor(req, session),
-              signal: turn.signal
-            });
+            const events: AgentEvent[] = await withSessionLock(sessionId, () =>
+              runTurn(sessionId, body.text as string, () => undefined, {
+                ...runOptionsFor(req, session),
+                signal: turn.signal
+              })
+            );
             const lastReply = [...events].reverse().find(
               (event): event is Extract<AgentEvent, { type: "message" }> => event.type === "message" && event.message.role === "assistant"
             );
             shareTurn(req, body.text, lastReply ? lastReply.message.content : "");
-            if (events.some((event) => event.type === "error")) await idemForget();
+            if (events.some((event) => event.type === "error") && !events.some((event) => event.type === "tool_call")) await idemForget(); else if (events.some((event) => event.type === "error")) await idemDone(200, { events }, events);
             else await idemDone(200, { events }, events);
             json(res, 200, { events });
           } catch (error) {
@@ -3236,13 +3537,15 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           if (!res.writableEnded) res.write(":ping\n\n");
         }, 5000);
         try {
-          await runTurn(sessionId, body.text, send, {
-            ...runOptionsFor(req, session),
-            signal: turn.signal
-          });
+          await withSessionLock(sessionId, () =>
+            runTurn(sessionId, body.text as string, send, {
+              ...runOptionsFor(req, session),
+              signal: turn.signal
+            })
+          );
           shareTurn(req, body.text, reply);
           const ms = Date.now() - startedAt;
-          if (collected.some((event) => event.type === "error")) await idemForget();
+          if (collected.some((event) => event.type === "error") && !collected.some((event) => event.type === "tool_call")) await idemForget(); else if (collected.some((event) => event.type === "error")) await idemDone(200, { events: collected }, collected, ms);
           else await idemDone(200, { events: collected }, collected, ms);
           if (!res.writableEnded) res.write("event: done\ndata: {\"ms\":" + ms + "}\n\n");
         } catch (error) {
@@ -3382,16 +3685,18 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           }, 5000);
           let reply = "";
           try {
-            await runTurn(
-              session.id,
-              text,
-              (event) => {
-                if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
-                if (res.writableEnded) return;
-                res.write("event: " + event.type + "\n");
-                res.write("data: " + JSON.stringify(event) + "\n\n");
-              },
-              runOptions
+            await withSessionLock(session.id, () =>
+              runTurn(
+                session.id,
+                text,
+                (event) => {
+                  if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
+                  if (res.writableEnded) return;
+                  res.write("event: " + event.type + "\n");
+                  res.write("data: " + JSON.stringify(event) + "\n\n");
+                },
+                runOptions
+              )
             );
             shareTurn(req, text, reply);
             if (!res.writableEnded) {
@@ -3410,7 +3715,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
 
         try {
-          const events: AgentEvent[] = await runTurn(session.id, text, () => undefined, runOptions);
+          const events: AgentEvent[] = await withSessionLock(session.id, () =>
+            runTurn(session.id, text, () => undefined, runOptions)
+          );
           const replies = events.filter((event): event is Extract<AgentEvent, { type: "message" }> => event.type === "message");
           const last = [...replies].reverse().find((event) => event.message.role === "assistant");
           shareTurn(req, text, last ? last.message.content : "");
@@ -3446,6 +3753,15 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
         if (body.prompt.length > 8000 || (body.name !== undefined && (typeof body.name !== "string" || body.name.length > 200))) {
           json(res, 400, { error: "prompt is too long (max 8000 chars)" });
+          return;
+        }
+        try {
+          if (cronFiresPerDay(body.expression) > 288) {
+            json(res, 400, { error: "expression fires too often (max every 5 minutes)" });
+            return;
+          }
+        } catch {
+          json(res, 400, { error: "invalid cron expression" });
           return;
         }
         const ownJobs = (await store.list<JobRecord>(JOBS)).filter((job) => jobVisible(who, job) && (who.kind !== "operator" || !job.accountId));
@@ -3598,6 +3914,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           release: () => void;
         }
         const candidates: { message: InboundMessage; scope: string }[] = [];
+        const seenInBatch = new Set<string>();
         let dropped = 0;
         let duplicates = 0;
         const pendingByScope = new Map<string, number>();
@@ -3612,10 +3929,12 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             );
             continue;
           }
-          if (message.dedupeId && webhookDedupe.has(channelId + ":" + message.dedupeId)) {
+          if (message.dedupeId && (seenInBatch.has(message.dedupeId) || webhookDedupe.has(channelId + ":" + message.dedupeId))) {
             duplicates += 1;
             continue;
           }
+          if (message.dedupeId) seenInBatch.add(message.dedupeId);
+          if (candidates.length >= 50) { dropped += 1; continue; }
           // Each sender runs in their own scope: isolated workspace and
           // memories, no account privileges, no connection token, and no
           // schedule_create (unattended recurring turns are not a channel
@@ -3632,20 +3951,25 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
 
         const queued: QueuedTurn[] = [];
+        const markedKeys: string[] = [];
         for (const candidate of candidates) {
+          // Atomic check-and-mark (synchronous, no await in between):
+          // a concurrent delivery of the same event loses here.
+          if (candidate.message.dedupeId) {
+            const key = channelId + ":" + candidate.message.dedupeId;
+            if (webhookDedupe.checkAndMark(key)) { duplicates += 1; continue; }
+            markedKeys.push(key);
+          }
           const release = turnGate.acquire(candidate.scope);
           if (!release) {
             for (const held of queued) held.release();
-            // Busy: 429 lets the provider retry instead of losing it.
-            // Nothing was marked deduped or rate-recorded, so the retry
-            // delivers the whole batch again.
+            for (const key of markedKeys) webhookDedupe.delete(key);
             tooMany(res, 5000, "busy");
             return;
           }
           queued.push({ ...candidate, release });
         }
         for (const turn of queued) {
-          if (turn.message.dedupeId) webhookDedupe.mark(channelId + ":" + turn.message.dedupeId);
           limiter.record("chat|" + turn.scope, 60 * 1000);
         }
         // Dedupe marks and rate records must be durable before the
@@ -3659,7 +3983,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             const session = await agent.sessionFor(channelId, message.externalId, ["computer"], scope);
             let reply = "";
             let turnError: string | undefined;
-            await runTurn(
+            await withSessionLock(session.id, () => runTurn(
               session.id,
               message.text,
               (event) => {
@@ -3669,7 +3993,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                 if (event.type === "error") turnError = event.message;
               },
               { excludeTools: ["schedule_create", "reminder_create", "schedule_list", "schedule_delete", "delegate", "delegate_parallel"] }
-            );
+            ));
             if (turnError) throw new Error(turnError);
             if (reply.trim().length > 0) await adapter.send(message.replyTo, reply, message.threadId);
             else throw new Error("empty reply");
@@ -3697,7 +4021,12 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             release();
           }
         };
-        for (const turn of queued) trackWebhook(processTurn(turn));
+        // Chunked processing: at most 10 turns start at once.
+        trackWebhook((async () => {
+          for (let i = 0; i < queued.length; i += 10) {
+            await Promise.allSettled(queued.slice(i, i + 10).map((turn) => processTurn(turn)));
+          }
+        })());
 
         // Discord's deferred response (ack.process) is the whole body;
         // other providers get the accepted/dropped accounting.
@@ -3727,6 +4056,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     }
   });
 
+  server.headersTimeout = 30_000;
+  server.requestTimeout = 0; // streaming turns are long; headers bounded above
+  server.keepAliveTimeout = 10_000;
+  server.maxConnections = envLimit(config.env, "BLUD_MAX_CONNECTIONS", 256);
   server.on("clientError", (_error, socket) => {
     if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
   });

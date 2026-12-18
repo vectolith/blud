@@ -158,7 +158,8 @@ export class SlackDelivery {
     this.base = (options.apiBase ?? "https://slack.com/api").replace(/\/+$/, "");
     this.limit = options.chunkLimit ?? DEFAULT_LIMIT;
     this.retries = options.retries ?? 3;
-    this.fetcher = options.fetch ?? fetch;
+    const baseFetch = options.fetch ?? fetch;
+    this.fetcher = ((url: string, init: RequestInit = {}) => baseFetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(15000) })) as typeof fetch;
   }
 
   private async api(method: string, body: Record<string, unknown>): Promise<SlackApiResponse> {

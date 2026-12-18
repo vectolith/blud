@@ -342,45 +342,63 @@ export async function notifyAccount(
       (sub) => (sub.accountId ?? undefined) === (accountId ?? undefined)
     );
     if (subscriptions.length === 0) return counts;
+    subscriptions.splice(200); // hard cap per notify
     const vapid = await ensureVapidKeys(deps.store);
-    const body = Buffer.from(
-      JSON.stringify({ title: payload.title, body: payload.body, url: payload.url ?? "/", ...(payload.tag ? { tag: payload.tag } : {}) }),
-      "utf8"
-    );
+    // Push services cap payloads (~4KB encrypted); truncate fields so
+    // an oversized title/body never makes every delivery fail.
+    const capped = {
+      title: String(payload.title ?? "").slice(0, 200),
+      body: String(payload.body ?? "").slice(0, 1000),
+      url: String(payload.url ?? "/").slice(0, 500),
+      ...(payload.tag ? { tag: String(payload.tag).slice(0, 100) } : {})
+    };
+    const body = Buffer.from(JSON.stringify(capped), "utf8");
+    if (body.length > 3500) return counts;
     const fetchImpl = deps.fetchImpl ?? defaultFetch;
-    for (const sub of subscriptions) {
-      try {
-        const audience = new URL(sub.endpoint).origin;
-        const jwt = vapidJwt(vapid, audience, deps.subject);
-        const response = await fetchImpl(sub.endpoint, {
-          method: "POST",
-          headers: {
-            authorization: "vapid t=" + jwt + ", k=" + vapid.publicKey,
-            "content-encoding": "aes128gcm",
-            "content-type": "application/octet-stream",
-            ttl: "86400",
-            urgency: "normal"
-          },
-          body: encryptPushPayload(sub, body),
-          signal: AbortSignal.timeout(10_000)
-        });
-        if (response.status === 404 || response.status === 410) {
-          await deps.store.remove(PUSH_SUBSCRIPTIONS_TABLE, sub.id);
-          counts.pruned += 1;
-        } else if (response.status >= 200 && response.status < 300) {
-          counts.sent += 1;
-        } else {
+    // Bounded parallelism: sequential delivery to many subscriptions
+    // could stall a cron turn for 10s x N.
+    const CONCURRENCY = 8;
+    let cursor = 0;
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        const sub = subscriptions[cursor++];
+        if (!sub) return;
+        try {
+          const audience = new URL(sub.endpoint).origin;
+          const jwt = vapidJwt(vapid, audience, deps.subject);
+          const response = await fetchImpl(sub.endpoint, {
+            method: "POST",
+            headers: {
+              authorization: "vapid t=" + jwt + ", k=" + vapid.publicKey,
+              "content-encoding": "aes128gcm",
+              "content-type": "application/octet-stream",
+              ttl: "86400",
+              urgency: "normal"
+            },
+            body: encryptPushPayload(sub, body),
+            signal: AbortSignal.timeout(10_000)
+          });
+          if (response.status === 404 || response.status === 410) {
+            await deps.store.remove(PUSH_SUBSCRIPTIONS_TABLE, sub.id);
+            counts.pruned += 1;
+          } else if (response.status >= 200 && response.status < 300) {
+            counts.sent += 1;
+          } else {
+            counts.failed += 1;
+            deps.log?.("push delivery answered " + response.status + " for subscription " + sub.id);
+          }
+        } catch (error) {
           counts.failed += 1;
-          deps.log?.("push delivery answered " + response.status + " for subscription " + sub.id);
+          deps.log?.(
+            "push delivery failed for subscription " + sub.id + ": " +
+              (error instanceof Error ? error.message : String(error))
+          );
         }
-      } catch (error) {
-        counts.failed += 1;
-        deps.log?.(
-          "push delivery failed for subscription " + sub.id + ": " +
-            (error instanceof Error ? error.message : String(error))
-        );
       }
-    }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(CONCURRENCY, subscriptions.length) }, () => worker())
+    );
   } catch (error) {
     deps.log?.("push notify failed: " + (error instanceof Error ? error.message : String(error)));
   }

@@ -174,7 +174,9 @@ export function extractPdfText(bytes: Buffer): string {
   const latin = bytes.toString("latin1");
   const pieces: string[] = [];
   let cursor = 0;
-  while (cursor < latin.length) {
+  let streams = 0;
+  while (cursor < latin.length && streams < 200) {
+    streams += 1;
     const start = latin.indexOf("stream", cursor);
     if (start === -1) break;
     // "endstream" contains "stream"; skip those matches.
@@ -193,9 +195,9 @@ export function extractPdfText(bytes: Buffer): string {
     const raw = bytes.subarray(dataStart, dataEnd);
     let content: string;
     try {
-      content = inflateSync(raw).toString("latin1");
+      content = inflateSync(raw, { maxOutputLength: 4 * 1024 * 1024 }).toString("latin1");
     } catch {
-      content = raw.toString("latin1");
+      content = raw.length <= 4 * 1024 * 1024 ? raw.toString("latin1") : "";
     }
     pieces.push(...pdfStreamText(content));
     cursor = end + 9;

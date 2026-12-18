@@ -113,7 +113,7 @@ test("textual tool call: every markup variant parses or strips, never leaks", ()
     ["<tool_call>garbage</tool_call>done", ""]
   ];
   for (const [input, expectedName] of variants) {
-    const { content, toolCalls } = extractTextualToolCalls(input);
+    const { content, toolCalls } = extractTextualToolCalls(input, new Set(["exec"]));
     assert.doesNotMatch(
       content,
       /<\/?(?:tool_call|function|invoke|parameter)\b|<function=|<parameter=|\[TOOL_CALL\]/,

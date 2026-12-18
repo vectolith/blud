@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { assertPublicHttpUrl, isBlockedAddress } from "@blud/computer/http.js";
+import { jailHealth } from "@blud/computer/jail.js";
 
 import { ToolError } from "./tools.js";
 
@@ -101,6 +102,12 @@ export interface BrowserStatus {
   sessions: number;
   maxSessions: number;
   idleMs: number;
+  /**
+   * Bubblewrap jail state. Operator health also wires jailHealth()
+   * directly (main.ts); this copy keeps browserStatus() consumers
+   * self-contained.
+   */
+  jail: ReturnType<typeof jailHealth>;
 }
 
 export const BROWSER_NOT_CONFIGURED =
@@ -298,9 +305,12 @@ const METADATA_HOSTS = new Set([
 /**
  * Synchronous host check for Fetch interception: true when a page
  * request must be refused. Covers localhost/*.localhost, *.local
- * (mDNS), cloud metadata names, and blocked IP literals (private,
- * loopback, link-local incl. 169.254.169.254, CGNAT, reserved, and
- * IPv6 forms embedding those). Public hostnames pass here; their DNS
+ * (mDNS), *.internal and friends, cloud metadata names, and blocked
+ * IP literals via isBlockedAddress (private, loopback, link-local
+ * incl. 169.254.169.254, CGNAT 100.64.0.0/10, benchmarking
+ * 198.18.0.0/15, documentation/reserved/multicast, and IPv6 forms —
+ * ULA, link-local, mapped/compatible/NAT64/6to4 embeddings of the
+ * above). Public hostnames pass here; their DNS
  * answers are the provider browser's business (rebinding residual).
  * Non-http(s)/ws(s) schemes are refused except page-internal ones.
  */
@@ -320,6 +330,14 @@ export function isBlockedBrowserRequestUrl(rawUrl: string): boolean {
   if (host === "") return true;
   if (host === "localhost" || host.endsWith(".localhost")) return true;
   if (host.endsWith(".local")) return true;
+  // Internal-only naming: *.internal (cloud/service discovery),
+  // *.home.arpa (RFC 8375 home networks), *.intranet/*.corp/*.lan
+  // (common split-horizon names that only resolve inside a network).
+  if (
+    host === "internal" || host.endsWith(".internal") ||
+    host.endsWith(".home.arpa") || host.endsWith(".intranet") ||
+    host.endsWith(".corp") || host.endsWith(".lan")
+  ) return true;
   if (METADATA_HOSTS.has(host)) return true;
   if (isIP(host) !== 0) return isBlockedAddress(host);
   return false;
@@ -373,15 +391,28 @@ const EVAL_BLOCKED: { pattern: RegExp; what: string }[] = [
   { pattern: /\bimportScripts\b/, what: "importScripts" },
   { pattern: /\bimport\s*\(/, what: "dynamic import()" },
   { pattern: /\bsendBeacon\b/, what: "navigator.sendBeacon" },
-  { pattern: /\bconstructor\b/, what: "constructor access" }
+  { pattern: /\bconstructor\b/, what: "constructor access" },
+  { pattern: /__proto__|\bprototype\b/, what: "prototype access" },
+  { pattern: /\bglobalThis\b/, what: "globalThis" },
+  { pattern: /\b(?:window|document|navigator|location)\s*\[/, what: "bracket access on window/document" },
+  { pattern: /\[\s*["'`](?:cookie|localStorage|sessionStorage|indexedDB)["'`]\s*\]/, what: "bracket access to storage/cookies" },
+  { pattern: /\bReflect\b|\bProxy\b/, what: "Reflect/Proxy" }
 ];
 
 /**
  * Best-effort guard for browser_eval: the expression runs in the page,
  * so credential/storage exfiltration and network calls are refused by
- * pattern. This is a seatbelt, not a sandbox — obfuscated access can
- * evade regexes; the real protections are the type-refusals, the
- * request interception, and not signing in as the user.
+ * pattern. LIMITS, plainly: this is a seatbelt, not a sandbox. The
+ * expression executes with full page privileges; string concatenation
+ * ("doc" + "ument"), computed property names built at runtime,
+ * page-defined helpers, and any API not named above can evade these
+ * regexes, and a hostile page can lie about everything eval returns.
+ * The real protections are: sessions are never signed in as the user,
+ * password/card typing is refused, every request (including popup/
+ * worker sessions) is Fetch-intercepted against private addresses,
+ * downloads are denied, and results are size-capped. Do not treat a
+ * passing expression as proof of safety, and do not eval against a
+ * page holding credentials you care about.
  */
 export function assertSafeEvalExpression(expression: string): void {
   if (expression.trim() === "") throw new ToolError("browser_eval: expression must not be empty");
@@ -676,6 +707,29 @@ interface LocalBrowser {
   userDataDir: string;
 }
 
+/**
+ * Environment for a locally spawned Chromium: an allowlist, never the
+ * runtime's own environment. The browser renders untrusted pages; a
+ * renderer escape or a --dump-dom style leak must not find
+ * BLUD_API_KEY, model keys, SMTP passwords or provider tokens in its
+ * environment. HOME/TMPDIR point at the throwaway profile dir.
+ */
+export function scrubbedChromiumEnv(
+  env: Record<string, string | undefined>,
+  userDataDir: string
+): Record<string, string> {
+  const out: Record<string, string> = {
+    PATH: env.PATH ?? "/usr/bin:/bin",
+    HOME: userDataDir,
+    TMPDIR: userDataDir
+  };
+  for (const name of ["LANG", "LC_ALL", "TZ", "DISPLAY", "XAUTHORITY", "FONTCONFIG_PATH"]) {
+    const value = env[name];
+    if (value) out[name] = value;
+  }
+  return out;
+}
+
 async function spawnLocalChromium(
   chromiumPath: string,
   spawnFn: BrowserSpawnFn,
@@ -697,7 +751,7 @@ async function spawnLocalChromium(
   args.push("about:blank");
   let child: BrowserChildProcess;
   try {
-    child = spawnFn(chromiumPath, args, { stdio: ["ignore", "ignore", "pipe"], env });
+    child = spawnFn(chromiumPath, args, { stdio: ["ignore", "ignore", "pipe"], env: scrubbedChromiumEnv(env, userDataDir) });
   } catch {
     await rm(userDataDir, { recursive: true, force: true }).catch(() => undefined);
     throw new BrowserConnectionError("failed to launch local Chromium at " + chromiumPath);
@@ -948,9 +1002,17 @@ export interface BrowserManagerOptions {
 
 const BLOCKED_URL_PATTERNS = [
   "*://localhost/*", "*://*.localhost/*", "*://*.local/*",
+  "*://*.internal/*", "*://*.home.arpa/*", "*://*.intranet/*", "*://*.corp/*", "*://*.lan/*",
   "*://metadata/*", "*://metadata.google.internal/*", "*://instance-data/*",
   "*://127.*", "*://10.*", "*://192.168.*", "*://169.254.*", "*://0.*",
-  ...Array.from({ length: 16 }, (_unused, index) => "*://172." + (16 + index) + ".*")
+  ...Array.from({ length: 16 }, (_unused, index) => "*://172." + (16 + index) + ".*"),
+  // CGNAT 100.64.0.0/10 and benchmarking 198.18.0.0/15.
+  ...Array.from({ length: 64 }, (_unused, index) => "*://100." + (64 + index) + ".*"),
+  "*://198.18.*", "*://198.19.*",
+  // IPv6 literals (best-effort globs; Fetch interception with
+  // isBlockedAddress is the authoritative check).
+  "*://[::1]*", "*://[::]*", "*://[fe8*", "*://[fe9*", "*://[fea*", "*://[feb*",
+  "*://[fc*", "*://[fd*", "*://[ff*", "*://[::ffff:*", "*://[64:ff9b:*", "*://[2001:db8:*"
 ];
 
 const PASSWORD_REFUSAL =
@@ -966,6 +1028,8 @@ class BrowserSession {
   readonly createdAt: number;
   idleTimer: unknown;
   closed = false;
+  /** Auto-attached child sessions (popups, workers, iframes). */
+  readonly childSessionIds = new Set<string>();
 
   constructor(
     readonly scope: string,
@@ -1296,7 +1360,8 @@ export class BrowserManager {
       providers,
       sessions: [...this.sessions.values()].filter((session) => !session.closed).length,
       maxSessions: this.config.maxSessions,
-      idleMs: this.config.idleMs
+      idleMs: this.config.idleMs,
+      jail: jailHealth()
     };
   }
 
@@ -1409,6 +1474,21 @@ export class BrowserManager {
         { patterns: [{ urlPattern: "*", requestStage: "Request" }] },
         sessionId
       );
+      // Intercept EVERY session, not just the main page: popups,
+      // dedicated/shared/service workers and cross-process iframes
+      // get their own CDP sessions, and without auto-attach their
+      // requests bypass Fetch interception entirely (a popup to
+      // 169.254.169.254 would sail through). waitForDebuggerOnStart
+      // pauses each new target until wireSessionEvents has enabled
+      // Fetch interception on it and released it. Browser-level
+      // (popups) and page-level (workers/iframes); page-level
+      // endpoints only get the latter. Best effort: a provider that
+      // rejects setAutoAttach still gets main-page interception.
+      const autoAttach = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
+      if (!pageLevel) {
+        await client.send("Target.setAutoAttach", autoAttach, undefined, 5_000).catch(() => undefined);
+      }
+      await client.send("Target.setAutoAttach", autoAttach, sessionId, 5_000).catch(() => undefined);
       await client
         .send(
           "Emulation.setDeviceMetricsOverride",
@@ -1439,32 +1519,83 @@ export class BrowserManager {
 
   private wireSessionEvents(session: BrowserSession): void {
     const { client, sessionId } = session;
+    const belongs = (eventSessionId?: string): boolean =>
+      !sessionId ||
+      !eventSessionId ||
+      eventSessionId === sessionId ||
+      session.childSessionIds.has(eventSessionId);
     client.on("Fetch.requestPaused", (params, eventSessionId) => {
-      if (sessionId && eventSessionId && eventSessionId !== sessionId) return;
+      if (!belongs(eventSessionId)) return;
       const requestId = typeof params.requestId === "string" ? params.requestId : "";
       if (!requestId) return;
       const request = asRecord(params.request);
       const url = typeof request?.url === "string" ? request.url : "";
+      // Answer on the session the request paused on (main, popup or
+      // worker), not blindly on the main page session.
+      const answerSession = eventSessionId ?? sessionId;
       if (isBlockedBrowserRequestUrl(url)) {
         void client
           .send(
             "Fetch.failRequest",
             { requestId, errorReason: "BlockedByClient" },
-            sessionId,
+            answerSession,
             5_000
           )
           .catch(() => undefined);
       } else {
         void client
-          .send("Fetch.continueRequest", { requestId }, sessionId, 5_000)
+          .send("Fetch.continueRequest", { requestId }, answerSession, 5_000)
           .catch(() => undefined);
       }
     });
     client.on("Page.javascriptDialogOpening", (_params, eventSessionId) => {
-      if (sessionId && eventSessionId && eventSessionId !== sessionId) return;
+      if (!belongs(eventSessionId)) return;
       void client
-        .send("Page.handleJavaScriptDialog", { accept: false }, sessionId, 5_000)
+        .send("Page.handleJavaScriptDialog", { accept: false }, eventSessionId ?? sessionId, 5_000)
         .catch(() => undefined);
+    });
+    // New target (popup/worker/iframe) auto-attached and paused via
+    // waitForDebuggerOnStart: arm the same interception on it, arm
+    // auto-attach for ITS children, then release it. If arming fails
+    // the target is still released (a wedged popup helps no one) —
+    // Network.setBlockedURLs on the parent remains as backstop.
+    client.on("Target.attachedToTarget", (params) => {
+      const childSessionId = typeof params.sessionId === "string" ? params.sessionId : "";
+      if (!childSessionId || childSessionId === sessionId) return;
+      if (session.childSessionIds.has(childSessionId)) return;
+      session.childSessionIds.add(childSessionId);
+      void (async () => {
+        try {
+          await client.send("Network.enable", {}, childSessionId, 5_000).catch(() => undefined);
+          await client
+            .send("Network.setBlockedURLs", { urls: BLOCKED_URL_PATTERNS }, childSessionId, 5_000)
+            .catch(() => undefined);
+          await client
+            .send(
+              "Fetch.enable",
+              { patterns: [{ urlPattern: "*", requestStage: "Request" }] },
+              childSessionId,
+              5_000
+            )
+            .catch(() => undefined);
+          await client
+            .send(
+              "Target.setAutoAttach",
+              { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
+              childSessionId,
+              5_000
+            )
+            .catch(() => undefined);
+        } finally {
+          await client
+            .send("Runtime.runIfWaitingForDebugger", {}, childSessionId, 5_000)
+            .catch(() => undefined);
+        }
+      })();
+    });
+    client.on("Target.detachedFromTarget", (params) => {
+      const detached = typeof params.sessionId === "string" ? params.sessionId : "";
+      if (detached) session.childSessionIds.delete(detached);
     });
   }
 

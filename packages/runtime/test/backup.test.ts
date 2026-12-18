@@ -16,7 +16,7 @@ import {
 
 const KEY = Buffer.alloc(32, 7).toString("base64");
 const ENV = {
-  BLUD_BACKUP_GITHUB_REPO: "vectolith/blud-backups",
+  BLUD_BACKUP_GITHUB_REPO: "owner/example-backups",
   BLUD_BACKUP_GITHUB_TOKEN: "github_pat_test",
   BLUD_BACKUP_KEY: KEY
 };
@@ -40,7 +40,7 @@ function fakeGithub() {
   const state: { blob?: Buffer; sha?: string; puts: any[]; gets: number } = { puts: [], gets: 0 };
   let version = 0;
   const fetchFn = (async (url: string, init: any = {}) => {
-    assert.match(String(url), /api\.github\.com\/repos\/vectolith\/blud-backups\/contents\/blud-snapshot\.enc/);
+    assert.match(String(url), /api\.github\.com\/repos\/owner\/example-backups\/contents\/blud-snapshot\.enc/);
     assert.equal(init.headers.authorization, "Bearer github_pat_test");
     if ((init.method ?? "GET") === "PUT") {
       const body = JSON.parse(init.body);

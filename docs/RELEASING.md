@@ -19,8 +19,9 @@ deploy procedures that already exist.
 
 ## Cutting a release
 
-1. `npm run check` green on `main`; CI (including Docker and mobile
-   jobs) green on the exact commit.
+1. `npm run check` green on `main`; CI green on the exact commit
+   (typecheck/build/test/dependency-cruiser + SQLite restart smoke;
+   the Mobile workflow runs on pushes touching the app/packages).
 2. Bump the version in: root `package.json`, every
    `packages/*/package.json`, `apps/blud-mobile/package.json`, and
    `expo.version` in `apps/blud-mobile/app.json`. Bump mobile build
@@ -42,17 +43,20 @@ separate decision (names, provenance, support surface) — do not
 - **Modal (hosted):** bump `REPO_SHA` in `deploy/modal/app.py` to the
   release commit in a follow-up commit (the pin cannot point at the
   commit that changes it), `modal deploy deploy/modal/app.py`, then
-  `bash deploy/modal/smoke.sh`. CI warns when the pin lags `main`.
+  `BLUD_SMOKE_BASE=<your Modal URL> bash deploy/modal/smoke.sh`.
+  (No CI job checks the pin's freshness yet — check it by eye.)
 - **Docker:** build from the tagged commit; the image pins Node by
   tag + digest. Compose binds loopback by default — proxy TLS in
   front. Verify `/healthz?deep=1` and the console after rollout.
 - **systemd:** build on the host from the tagged commit, install
   `deploy/blud.service` (runs as `blud:blud`), restart, verify deep
   health. See docs/GO-LIVE.md for provisioning.
-- **Mobile:** dispatch the Mobile workflow with `ios_release` /
-  `android_release` inputs. Those jobs fail loudly when signing
-  secrets are missing — that is intentional; add the secrets (see
-  the workflow env lists) rather than bypassing the check. Upload
+- **Mobile:** dispatch the Mobile workflow (it takes no inputs;
+  dispatching also runs its lockfile job and the iOS/Android release
+  jobs). The release jobs skip green, building nothing, when their
+  signing secrets are missing — check the run summary for the
+  skipped notice and add the secrets (see the workflow env lists)
+  before expecting artifacts. Upload
   the signed artifacts to App Store Connect / Play Console manually
   until store upload automation exists.
 

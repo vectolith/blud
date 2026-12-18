@@ -5,7 +5,8 @@
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
+import { promisify } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import { applySqliteMemoryPragmas } from "@blud/core/store_sqlite.js";
 
@@ -68,6 +69,13 @@ interface SessionRow {
 
 const SESSION_DAYS = 30;
 const KEY_LEN = 64;
+/** Passwords longer than this are refused at set time and never hashed whole. */
+export const PASSWORD_MAX_CHARS = 256;
+/** Live sessions per account; older ones are revoked beyond this. */
+export const MAX_SESSIONS_PER_ACCOUNT = 20;
+/** Concurrent scrypt operations (each is deliberately expensive). */
+const SCRYPT_CONCURRENCY = 2;
+const SCRYPT_QUEUE_MAX = 128;
 const CODE_TTL_MS = 15 * 60 * 1000;
 const CODE_RESEND_COOLDOWN_MS = 60 * 1000;
 /** Failed code guesses (any source IP) before the code is burned. */
@@ -79,18 +87,64 @@ function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-function hashPassword(password: string): string {
+const scryptAsync = promisify(scrypt) as (
+  password: string,
+  salt: string,
+  keylen: number
+) => Promise<Buffer>;
+
+/**
+ * Bounded-concurrency gate for scrypt: hashing is intentionally
+ * expensive, and the synchronous form blocked the whole event loop
+ * (every other account's chat) for its duration. At most
+ * SCRYPT_CONCURRENCY run at once on the libuv threadpool; excess
+ * callers queue (bounded — beyond the cap the attempt is refused
+ * rather than queued into a memory/time sink).
+ */
+let scryptRunning = 0;
+const scryptWaiters: (() => void)[] = [];
+async function scryptBounded(password: string, salt: string, keylen: number): Promise<Buffer> {
+  if (scryptRunning >= SCRYPT_CONCURRENCY) {
+    if (scryptWaiters.length >= SCRYPT_QUEUE_MAX) {
+      throw new Error("too many authentication attempts in flight; retry shortly");
+    }
+    await new Promise<void>((resolve) => scryptWaiters.push(resolve));
+  } else {
+    scryptRunning += 1;
+  }
+  try {
+    // Cap the hashed input: real passwords are at most
+    // PASSWORD_MAX_CHARS (enforced when set), so a longer candidate
+    // can never match; hashing its first 256 chars keeps the timing
+    // shape without letting a megabyte password burn CPU.
+    return await scryptAsync(password.slice(0, PASSWORD_MAX_CHARS), salt, keylen);
+  } finally {
+    const next = scryptWaiters.shift();
+    if (next) next();
+    else scryptRunning -= 1;
+  }
+}
+
+async function hashPassword(password: string): Promise<string> {
+  if (password.length > PASSWORD_MAX_CHARS) {
+    throw new Error("password must be at most " + PASSWORD_MAX_CHARS + " characters");
+  }
   const salt = randomBytes(16).toString("hex");
-  const hash = scryptSync(password, salt, KEY_LEN).toString("hex");
+  const hash = (await scryptBounded(password, salt, KEY_LEN)).toString("hex");
   return salt + ":" + hash;
 }
 
-function verifyPassword(password: string, stored: string): boolean {
+async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const [salt, hash] = stored.split(":");
   if (!salt || !hash) return false;
   const expected = Buffer.from(hash, "hex");
-  const actual = scryptSync(password, salt, expected.length);
-  return expected.length === actual.length && timingSafeEqual(expected, actual);
+  if (expected.length === 0 || expected.length > 1024) return false;
+  const actual = await scryptBounded(password, salt, expected.length);
+  return (
+    password.length <= PASSWORD_MAX_CHARS &&
+    expected.length === actual.length &&
+    timingSafeEqual(expected, actual)
+  );
 }
 
 /**
@@ -126,11 +180,15 @@ const DUMMY_PASSWORD_HASH =
 export function accountInputProblem(email: string, password: string): string | null {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return "enter a valid email address";
   if (password.length < 8) return "password must be at least 8 characters";
+  if (password.length > PASSWORD_MAX_CHARS) {
+    return "password must be at most " + PASSWORD_MAX_CHARS + " characters";
+  }
   return null;
 }
 
 export class Accounts {
   private readonly db: DatabaseSync;
+  private txDepth = 0;
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
@@ -179,6 +237,13 @@ export class Accounts {
     this.db.exec(
       "CREATE UNIQUE INDEX IF NOT EXISTS accounts_google_sub ON accounts(google_sub) WHERE google_sub IS NOT NULL"
     );
+    // Session lookups/caps/cleanup are all per-account or by expiry;
+    // without these they scan every session ever issued.
+    this.db.exec(
+      "CREATE INDEX IF NOT EXISTS sessions_account ON sessions(account_id, revoked_at, expires_at);" +
+        "CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at)"
+    );
+    this.cleanupExpiredSessions();
       // Only accounts whose sharing is actually on need the one-time
       // "this used to be on by default" notice.
       if (added.some((definition) => definition.startsWith("sharing_notice_seen"))) {
@@ -190,8 +255,40 @@ export class Accounts {
       }
   }
 
+  /**
+   * Run fn in a transaction (re-entrant: nested calls join the outer
+   * transaction). Multi-write transitions — verify+revoke+session,
+   * reset+revoke, delete account+sessions — must not half-apply if
+   * the process dies between writes.
+   */
+  private tx<T>(fn: () => T): T {
+    if (this.txDepth > 0) return fn();
+    this.db.exec("BEGIN IMMEDIATE");
+    this.txDepth += 1;
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      try { this.db.exec("ROLLBACK"); } catch { /* already rolled back */ }
+      throw error;
+    } finally {
+      this.txDepth -= 1;
+    }
+  }
+
+  /** Delete expired sessions (and long-revoked ones); returns rows removed. */
+  cleanupExpiredSessions(now: Date = new Date()): number {
+    const result = this.db
+      .prepare(
+        "DELETE FROM sessions WHERE expires_at <= ? OR (revoked_at IS NOT NULL AND revoked_at <= ?)"
+      )
+      .run(now.toISOString(), new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString());
+    return Number(result.changes);
+  }
+
   /** Create the account row. No session is issued until the emailed code is confirmed. */
-  register(email: string, password: string): Account | null {
+  async register(email: string, password: string): Promise<Account | null> {
     const existing = this.db.prepare("SELECT id FROM accounts WHERE email = ?").get(email);
     if (existing) return null;
     const id = randomBytes(16).toString("hex");
@@ -200,7 +297,7 @@ export class Accounts {
         .prepare(
           "INSERT INTO accounts (id, email, password_hash, created_at, email_verified, sharing, sharing_notice_seen) VALUES (?, ?, ?, ?, 0, 0, 1)"
         )
-        .run(id, email, hashPassword(password), new Date().toISOString());
+        .run(id, email, await hashPassword(password), new Date().toISOString());
     } catch {
       return null;
     }
@@ -224,18 +321,18 @@ export class Accounts {
    *   no code — mailing one would turn this endpoint into a way to
    *   spam (or probe) registered addresses.
    */
-  registerAttempt(email: string, password: string): "created" | "unverified" | "verified" {
+  async registerAttempt(email: string, password: string): Promise<"created" | "unverified" | "verified"> {
     const row = this.db
       .prepare("SELECT email_verified FROM accounts WHERE email = ?")
       .get(email) as { email_verified: number } | undefined;
     if (row) {
-      hashPassword(password); // discarded: comparable work in every path
+      await hashPassword(password); // discarded: comparable work in every path
       return row.email_verified ? "verified" : "unverified";
     }
-    if (this.register(email, password)) return "created";
+    if (await this.register(email, password)) return "created";
     // Lost an insert race: re-read and report the winner's state,
     // still paying the hash so this path costs the same.
-    hashPassword(password);
+    await hashPassword(password);
     const winner = this.db
       .prepare("SELECT email_verified FROM accounts WHERE email = ?")
       .get(email) as { email_verified: number } | undefined;
@@ -295,16 +392,21 @@ export class Accounts {
       this.burnCodeAfterFailedAttempt(row.id, "verify", row.verify_attempts);
       return { ok: false, reason: "invalid" };
     }
-    this.db
-      .prepare(
-        "UPDATE accounts SET email_verified = 1, password_hash = ?, verify_code_hash = NULL, " +
-          "verify_expires_at = NULL, verify_sent_at = NULL, verify_attempts = 0 WHERE id = ?"
-      )
-      .run(NO_PASSWORD, row.id);
-    // No session should exist pre-verification; revoke defensively so
-    // verification is also a clean session boundary.
-    this.revokeAllSessions(row.id);
-    return { ok: true, session: this.createSession({ id: row.id, email: row.email }) };
+    // Verified + password wiped + old sessions revoked + new session:
+    // one transaction, never a half-applied boundary.
+    const session = this.tx(() => {
+      this.db
+        .prepare(
+          "UPDATE accounts SET email_verified = 1, password_hash = ?, verify_code_hash = NULL, " +
+            "verify_expires_at = NULL, verify_sent_at = NULL, verify_attempts = 0 WHERE id = ?"
+        )
+        .run(NO_PASSWORD, row.id);
+      // No session should exist pre-verification; revoke defensively so
+      // verification is also a clean session boundary.
+      this.revokeAllSessions(row.id);
+      return this.createSession({ id: row.id, email: row.email });
+    });
+    return { ok: true, session };
   }
 
   /**
@@ -316,26 +418,28 @@ export class Accounts {
   private burnCodeAfterFailedAttempt(
     accountId: string,
     kind: "verify" | "reset",
-    attemptsSoFar: number
+    _attemptsSoFar?: number
   ): void {
-    const attempts = (attemptsSoFar ?? 0) + 1;
-    if (attempts >= CODE_MAX_ATTEMPTS) {
+    // Atomic increment in SQL: concurrent guesses cannot each read
+    // the same count and write back count+1, slipping past the cap.
+    const column = kind === "verify" ? "verify_attempts" : "reset_attempts";
+    const hashColumn = kind === "verify" ? "verify_code_hash" : "reset_code_hash";
+    const expiryColumn = kind === "verify" ? "verify_expires_at" : "reset_expires_at";
+    this.tx(() => {
       this.db
-        .prepare(
-          kind === "verify"
-            ? "UPDATE accounts SET verify_code_hash = NULL, verify_expires_at = NULL, verify_attempts = ? WHERE id = ?"
-            : "UPDATE accounts SET reset_code_hash = NULL, reset_expires_at = NULL, reset_attempts = ? WHERE id = ?"
-        )
-        .run(attempts, accountId);
-    } else {
-      this.db
-        .prepare(
-          kind === "verify"
-            ? "UPDATE accounts SET verify_attempts = ? WHERE id = ?"
-            : "UPDATE accounts SET reset_attempts = ? WHERE id = ?"
-        )
-        .run(attempts, accountId);
-    }
+        .prepare("UPDATE accounts SET " + column + " = " + column + " + 1 WHERE id = ?")
+        .run(accountId);
+      const row = this.db
+        .prepare("SELECT " + column + " AS attempts FROM accounts WHERE id = ?")
+        .get(accountId) as { attempts: number } | undefined;
+      if ((row?.attempts ?? 0) >= CODE_MAX_ATTEMPTS) {
+        this.db
+          .prepare(
+            "UPDATE accounts SET " + hashColumn + " = NULL, " + expiryColumn + " = NULL WHERE id = ?"
+          )
+          .run(accountId);
+      }
+    });
   }
 
   /**
@@ -352,6 +456,10 @@ export class Accounts {
    * the email is already bound to a different Google identity.
    */
   signInWithGoogle(email: string, sub?: string): AuthSession | null {
+    return this.tx(() => this.signInWithGoogleTx(email, sub));
+  }
+
+  private signInWithGoogleTx(email: string, sub?: string): AuthSession | null {
     const normalised = email.trim().toLowerCase();
     const boundSub = sub && sub.length > 0 ? sub : null;
     if (boundSub) {
@@ -405,7 +513,7 @@ export class Accounts {
     return this.createSession({ id, email: normalised });
   }
 
-  login(email: string, password: string): LoginResult {
+  async login(email: string, password: string): Promise<LoginResult> {
     const row = this.db
       .prepare("SELECT id, email, password_hash, email_verified FROM accounts WHERE email = ?")
       .get(email) as unknown as AccountRow | undefined;
@@ -413,7 +521,7 @@ export class Accounts {
     // emails and Google-only accounts — so timing cannot enumerate
     // which emails have password accounts.
     const stored = row && row.password_hash.includes(":") ? row.password_hash : DUMMY_PASSWORD_HASH;
-    const passwordOk = verifyPassword(password, stored) && Boolean(row?.password_hash.includes(":"));
+    const passwordOk = (await verifyPassword(password, stored)) && Boolean(row?.password_hash.includes(":"));
     if (!row || !passwordOk) return { ok: false, reason: "invalid" };
     if (!row.email_verified) return { ok: false, reason: "unverified" };
     return { ok: true, session: this.createSession({ id: row.id, email: row.email }) };
@@ -428,7 +536,10 @@ export class Accounts {
       )
       .get(sha256(token)) as unknown as SessionRow | undefined;
     if (!row || row.revoked_at !== null) return null;
-    if (Date.parse(row.expires_at) <= Date.now()) return null;
+    if (Date.parse(row.expires_at) <= Date.now()) {
+      this.db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(sha256(token));
+      return null;
+    }
     return { id: row.account_id, email: row.email };
   }
 
@@ -485,12 +596,12 @@ export class Accounts {
   }
 
   /** Password check for re-authentication (change/delete). Google-only accounts have none. */
-  checkPassword(accountId: string, password: string): boolean {
+  async checkPassword(accountId: string, password: string): Promise<boolean> {
     const row = this.db.prepare("SELECT password_hash FROM accounts WHERE id = ?").get(accountId) as
       | { password_hash: string }
       | undefined;
     if (!row || !row.password_hash.includes(":")) {
-      verifyPassword(password, DUMMY_PASSWORD_HASH);
+      await verifyPassword(password, DUMMY_PASSWORD_HASH);
       return false;
     }
     return verifyPassword(password, row.password_hash);
@@ -546,7 +657,7 @@ export class Accounts {
    * is revoked — a reset is also the "someone may have my password" lever —
    * and no new session is issued; the user signs in with the new password.
    */
-  resetPassword(email: string, code: string, newPassword: string): boolean {
+  async resetPassword(email: string, code: string, newPassword: string): Promise<boolean> {
     const row = this.db
       .prepare("SELECT id, email, reset_code_hash, reset_expires_at, reset_attempts FROM accounts WHERE email = ?")
       .get(email) as
@@ -558,26 +669,33 @@ export class Accounts {
       this.burnCodeAfterFailedAttempt(row.id, "reset", row.reset_attempts);
       return false;
     }
-    this.db
-      .prepare(
-        "UPDATE accounts SET password_hash = ?, email_verified = 1, reset_code_hash = NULL, " +
-          "reset_expires_at = NULL, reset_sent_at = NULL, reset_attempts = 0, verify_code_hash = NULL, " +
-          "verify_expires_at = NULL, verify_sent_at = NULL WHERE id = ?"
-      )
-      .run(hashPassword(newPassword), row.id);
-    this.revokeAllSessions(row.id);
+    const passwordHash = await hashPassword(newPassword);
+    this.tx(() => {
+      this.db
+        .prepare(
+          "UPDATE accounts SET password_hash = ?, email_verified = 1, reset_code_hash = NULL, " +
+            "reset_expires_at = NULL, reset_sent_at = NULL, reset_attempts = 0, verify_code_hash = NULL, " +
+            "verify_expires_at = NULL, verify_sent_at = NULL WHERE id = ?"
+        )
+        .run(passwordHash, row.id);
+      this.revokeAllSessions(row.id);
+    });
     return true;
   }
 
   /** Change password with the current one; other sessions are revoked, this one stays. */
-  changePassword(accountId: string, currentPassword: string, newPassword: string, keepToken: string): boolean {
-    if (!this.checkPassword(accountId, currentPassword)) return false;
-    this.db.prepare("UPDATE accounts SET password_hash = ? WHERE id = ?").run(hashPassword(newPassword), accountId);
-    this.revokeAllSessions(accountId, keepToken);
+  async changePassword(accountId: string, currentPassword: string, newPassword: string, keepToken: string): Promise<boolean> {
+    if (!(await this.checkPassword(accountId, currentPassword))) return false;
+    const passwordHash = await hashPassword(newPassword);
+    this.tx(() => {
+      this.db.prepare("UPDATE accounts SET password_hash = ? WHERE id = ?").run(passwordHash, accountId);
+      this.revokeAllSessions(accountId, keepToken);
+    });
     return true;
   }
 
   listSessions(accountId: string, currentToken: string): AccountSessionInfo[] {
+    this.cleanupExpiredSessions();
     const rows = this.db
       .prepare(
         "SELECT token_hash, created_at, expires_at FROM sessions WHERE account_id = ? AND revoked_at IS NULL ORDER BY created_at DESC"
@@ -627,20 +745,40 @@ export class Accounts {
 
   /** Delete the account row and all its session tokens. Caller cascades the rest. */
   deleteAccount(accountId: string): boolean {
-    this.db.prepare("DELETE FROM sessions WHERE account_id = ?").run(accountId);
-    const result = this.db.prepare("DELETE FROM accounts WHERE id = ?").run(accountId);
-    return Number(result.changes) > 0;
+    return this.tx(() => {
+      this.db.prepare("DELETE FROM sessions WHERE account_id = ?").run(accountId);
+      const result = this.db.prepare("DELETE FROM accounts WHERE id = ?").run(accountId);
+      return Number(result.changes) > 0;
+    });
   }
 
   private createSession(account: Account): AuthSession {
-    const token = randomBytes(32).toString("hex");
-    const now = new Date();
-    const expires = new Date(now.getTime() + SESSION_DAYS * 24 * 60 * 60 * 1000);
-    this.db
-      .prepare(
-        "INSERT INTO sessions (token_hash, account_id, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, NULL)"
-      )
-      .run(sha256(token), account.id, now.toISOString(), expires.toISOString());
-    return { token, account };
+    return this.tx(() => {
+      const token = randomBytes(32).toString("hex");
+      const now = new Date();
+      const expires = new Date(now.getTime() + SESSION_DAYS * 24 * 60 * 60 * 1000);
+      this.cleanupExpiredSessions(now);
+      this.db
+        .prepare(
+          "INSERT INTO sessions (token_hash, account_id, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, NULL)"
+        )
+        .run(sha256(token), account.id, now.toISOString(), expires.toISOString());
+      // Per-account cap: revoke the oldest live sessions beyond it,
+      // so a login flood (or a leaked password) cannot mint unbounded
+      // concurrent sessions. The just-created session is newest and
+      // always survives.
+      const live = this.db
+        .prepare(
+          "SELECT token_hash FROM sessions WHERE account_id = ? AND revoked_at IS NULL " +
+            "AND expires_at > ? ORDER BY created_at DESC, rowid DESC"
+        )
+        .all(account.id, now.toISOString()) as unknown as { token_hash: string }[];
+      for (const excess of live.slice(MAX_SESSIONS_PER_ACCOUNT)) {
+        this.db
+          .prepare("UPDATE sessions SET revoked_at = ? WHERE token_hash = ?")
+          .run(now.toISOString(), excess.token_hash);
+      }
+      return { token, account };
+    });
   }
 }

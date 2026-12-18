@@ -404,20 +404,20 @@ test("dedupe: read after write is fresh, failures retry, true loops stop", async
   }
 });
 
-test("dedupe: identical successful repeats return cache, then tools disable with honest prompt", async () => {
+test("dedupe: identical read-only repeats return cache, then tools disable with honest prompt", async () => {
   let executions = 0;
   const { provider, requests } = recordingProvider([
-    toolCall("1", "ping", { a: 1, b: 2 }),
-    toolCall("2", "ping", '{"b":2,  "a":1}'), // canonical-equal
-    toolCall("3", "ping", { a: 1, b: 2 }),
-    toolCall("4", "ping", { a: 1, b: 2 }),
+    toolCall("1", "fs_read", { path: "a.txt" }),
+    toolCall("2", "fs_read", '{"path":  "a.txt"}'), // canonical-equal
+    toolCall("3", "fs_read", { path: "a.txt" }),
+    toolCall("4", "fs_read", { path: "a.txt" }),
     { content: "final answer", toolCalls: [] }
   ]);
   const h = await harness(provider);
   try {
     h.tools.register({
-      name: "ping",
-      description: "ping",
+      name: "fs_read",
+      description: "read",
       parameters: { type: "object", properties: {} },
       async run() {
         executions += 1;
@@ -438,6 +438,52 @@ test("dedupe: identical successful repeats return cache, then tools disable with
     assert.match(system, /No tools are available/);
     assert.doesNotMatch(system, /Tools you can call/);
     assert.ok(events.some((e) => e.type === "message" && e.message.content === "final answer"));
+  } finally {
+    await h.cleanup();
+  }
+});
+
+
+test("dedupe: identical writes are never deduped and invalidate cached reads", async () => {
+  let writes = 0;
+  let reads = 0;
+  const { provider } = recordingProvider([
+    toolCall("1", "fs_read", { path: "a.txt" }),
+    toolCall("2", "fs_write", { path: "a.txt", content: "x" }),
+    toolCall("3", "fs_write", { path: "a.txt", content: "x" }),
+    toolCall("4", "fs_write", { path: "a.txt", content: "x" }),
+    toolCall("5", "fs_read", { path: "a.txt" }),
+    { content: "done", toolCalls: [] }
+  ]);
+  const h = await harness(provider);
+  try {
+    h.tools.register({
+      name: "fs_read",
+      description: "read",
+      parameters: { type: "object", properties: { path: { type: "string" } } },
+      async run() {
+        reads += 1;
+        return { reads };
+      }
+    });
+    h.tools.register({
+      name: "fs_write",
+      description: "write",
+      parameters: { type: "object", properties: {} },
+      async run() {
+        writes += 1;
+        return { writes };
+      }
+    });
+    const session = await h.agent.createSession("api");
+    const events = await h.agent.run(session.id, "go", () => undefined);
+    assert.equal(writes, 3, "every identical write executed (a repeat may be intended)");
+    assert.equal(reads, 2, "write invalidated the cached read");
+    const results = events.filter((e) => e.type === "tool_result");
+    assert.ok(
+      results.every((e) => e.type !== "tool_result" || !/cached result/.test(e.result)),
+      "no result served from cache"
+    );
   } finally {
     await h.cleanup();
   }
@@ -739,8 +785,8 @@ test("usage accumulates across steps into turn_end", async () => {
   const h = await harness(provider);
   try {
     h.tools.register({
-      name: "ping",
-      description: "ping",
+      name: "fs_read",
+      description: "read",
       parameters: { type: "object", properties: {} },
       async run() {
         return { pong: true };
@@ -766,8 +812,8 @@ test("maxSteps exhaustion synthesizes a final answer", async () => {
   const h = await harness(provider, { env: { BLUD_MAX_STEPS: "1" } });
   try {
     h.tools.register({
-      name: "ping",
-      description: "ping",
+      name: "fs_read",
+      description: "read",
       parameters: { type: "object", properties: {} },
       async run() {
         return { pong: true };
@@ -1030,6 +1076,21 @@ test("config validation: invalid enums/numbers fail, empty counts as unset", () 
   assert.equal(config.model.provider, "openai");
   assert.equal(config.store.kind, "sqlite");
   assert.equal(config.agent.maxContextTokens, 24000);
+  // Strings are trimmed; numeric settings have per-setting ceilings.
+  assert.equal(loadConfig({ BLUD_MODEL: "  model-x  " }).model.model, "model-x");
+  assert.throws(() => loadConfig({ BLUD_MAX_STEPS: "999999" }), /BLUD_MAX_STEPS must be at most/);
+  assert.throws(() => loadConfig({ BLUD_PORT: "65536" }), /BLUD_PORT must be at most 65535/);
+  assert.throws(() => loadConfig({ BLUD_EXEC_MAX_BYTES: "999999999999" }), /BLUD_EXEC_MAX_BYTES/);
+  // Timers clamp (with a warning) instead of overflowing setTimeout.
+  assert.equal(
+    loadConfig({ BLUD_MODEL_TIMEOUT_MS: "999999999999" }).model.timeoutMs,
+    3_600_000
+  );
+  assert.ok(loadConfig({ BLUD_TURN_TIMEOUT_MS: "999999999999" }).agent.turnTimeoutMs <= 2_147_483_647);
+  // Cross-field: exec default timeout clamps to its ceiling.
+  const exec = loadConfig({ BLUD_EXEC_MAX_TIMEOUT_MS: "150" }).exec;
+  assert.equal(exec.timeoutMs, 150);
+  assert.equal(exec.maxTimeoutMs, 150);
 });
 
 test("assertBootConfig: key required for remote models, loopback and echo exempt", () => {

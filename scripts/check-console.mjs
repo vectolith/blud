@@ -3,6 +3,7 @@
 // The console ships as one HTML file with no build step, so a typo in
 // its inline JS would otherwise reach users uncaught. Compilation
 // only (vm.Script) — nothing is executed.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,9 +44,21 @@ const layoutChecks = [
   [/visualViewport/, "visualViewport height sync"],
   [/#log,#empty\{flex:1 1 auto;min-height:0;overflow-y:auto/, "scroll region shrinkable (min-height:0)"],
   [/#composerWrap\{flex:none/, "composer in-flow flex:none"],
-  [/#composerWrap\{[^}]*env\(safe-area-inset-bottom\)/, "composer safe-area padding"],
+  // Safe-area bottom padding may be direct env() or via the
+  // --safe-bottom custom property (defined from env() below).
+  [/#composerWrap\{[^}]*(env\(safe-area-inset-bottom\)|var\(--safe-bottom\))/, "composer safe-area padding"],
+  [/--safe-bottom:env\(safe-area-inset-bottom\)/, "--safe-bottom from env(safe-area-inset-bottom)"],
   [/#topbar\{flex:none\}/, "header fixed-height flex:none"],
   [/interactive-widget=resizes-content/, "viewport resizes-content"],
+  // Composer flush: shell anchored at top:0, never offsetTop-shifted.
+  [/body\{position:fixed;left:0;right:0;top:0;/, "body anchored top:0"],
+  [/--vv-height:100dvh;--vv-top:0px/, "visual-viewport vars for overlays"],
+  [/\.overlayWrap,#view-settings,#confirmWrap,#voiceWrap,#diffWrap\{top:var\(--vv-top\);height:var\(--vv-height\)/, "overlays anchored to visual viewport"],
+  // Compact empty state fits a phone viewport: small mascot, 2-col starters.
+  [/#empty \.mascot\{width:44px;height:44px/, "compact empty-state mascot"],
+  [/\.starters\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\);gap:7px\}/, "compact 2-column starters"],
+  [/--tap: 44px/, "44px tap targets"],
+  [/forced-colors:active/, "forced-colors support"],
 ];
 for (const [pattern, label] of layoutChecks) {
   if (!pattern.test(html)) {
@@ -57,5 +70,64 @@ if (/#composerWrap\{[^}]*position:(fixed|absolute)/.test(html)) {
   console.error("console layout invariant broken: composer must not be fixed/absolute");
   process.exit(1);
 }
+for (const [pattern, label] of [
+  [/top:var\(--app-offset\)/, "body must not be offsetTop-shifted (gap below disclaimer)"],
+  [/showTools|Show tool activity|toolChip/, "tool activity must never be shown"],
+  [/maybeAutoOpenArtifacts/, "artifacts must never auto-open"],
+  [/error: http/, "raw http status errors must not reach the user"],
+]) {
+  if (pattern.test(html)) {
+    console.error(`console invariant broken: ${label}`);
+    process.exit(1);
+  }
+}
+// Drawer lists chats before projects.
+if (html.indexOf('id="drawerList"') > html.indexOf('id="dProjects"')) {
+  console.error("console layout invariant broken: drawer must list chats before projects");
+  process.exit(1);
+}
+// Service-worker version embeds the shell content hash.
+const shellHash = createHash("sha256").update(html).digest("hex").slice(0, 12);
+const sw = readFileSync(join(root, "console", "sw.js"), "utf8");
+if (!sw.includes(`blud-shell-${shellHash}`)) {
+  console.error(`console/sw.js SHELL_VERSION must embed the index.html hash blud-shell-${shellHash}`);
+  process.exit(1);
+}
 
 console.log(`console scripts parse (${checked} inline + sw.js), layout invariants ok`);
+
+// CSP compatibility (server.ts serves the console with a restrictive
+// Content-Security-Policy): every subresource the static HTML loads
+// must be same-origin or data:/blob:, inline script/style must stay
+// allowed by the policy, and the Supabase auth origin the console
+// fetches directly must be the one connect-src allows. A mismatch
+// here means a console that loads blank in production.
+const serverTs = readFileSync(join(root, "packages", "runtime", "src", "server.ts"), "utf8");
+for (const directive of [
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "frame-ancestors 'none'",
+  "object-src 'none'"
+]) {
+  if (!serverTs.includes(directive)) {
+    console.error(`console CSP directive missing in server.ts: ${directive}`);
+    process.exit(1);
+  }
+}
+const supabase = html.match(/const SUPABASE_URL = "(https:\/\/[^"]+)"/);
+if (!supabase) {
+  console.error("SUPABASE_URL not found in console/index.html — CSP check is broken");
+  process.exit(1);
+}
+if (!serverTs.includes(`connect-src 'self' ${supabase[1]}`)) {
+  console.error(`console CSP connect-src does not allow the console's SUPABASE_URL ${supabase[1]}`);
+  process.exit(1);
+}
+for (const match of html.matchAll(/<(?:script|link|img|iframe|audio|video|source)\b[^>]*\b(?:src|href)="([^"]*)"/g)) {
+  const url = match[1];
+  if (url.startsWith("/") || url.startsWith("#") || url.startsWith("data:") || url.startsWith("blob:")) continue;
+  console.error(`console loads a subresource the CSP would block: ${url}`);
+  process.exit(1);
+}
+console.log("console CSP compatibility ok");

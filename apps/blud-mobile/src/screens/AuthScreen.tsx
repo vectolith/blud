@@ -6,7 +6,7 @@
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
 import { fetch as expoFetch } from "expo/fetch";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -14,6 +14,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View
@@ -23,7 +24,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "../components/Icon";
 import { MascotBlink } from "../components/MascotBlink";
 import { getSupabaseGoogleToken, GoogleSignInCancelled } from "../lib/google";
-import { useRuntime } from "../lib/runtime";
+import { baseUrlProblem } from "../lib/client";
+import { formatError } from "../lib/errors";
+import { defaultBaseUrl, useRuntime } from "../lib/runtime";
 import { layout, radii, spacing, typography } from "../theme/tokens";
 import { useTheme } from "../theme/theme";
 
@@ -36,12 +39,20 @@ interface AuthResponseBody {
   code?: unknown;
   pending?: unknown;
   message?: unknown;
+  passwordResetRequired?: unknown;
+}
+
+function friendlyAuthError(body: AuthResponseBody | null, status: number, fallback: string): string {
+  return formatError({
+    status,
+    message: typeof body?.error === "string" ? body.error : fallback
+  });
 }
 
 export function AuthScreen() {
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
-  const { config, signIn } = useRuntime();
+  const { config, signIn, save, allowInsecureHttp } = useRuntime();
 
   const [mode, setMode] = useState<Mode>("login");
   const [stage, setStage] = useState<"credentials" | "verify" | "reset-request" | "reset-confirm">("credentials");
@@ -51,10 +62,52 @@ export function AuthScreen() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [serverUrl, setServerUrl] = useState(config.baseUrl);
+  const [allowHttp, setAllowHttp] = useState(allowInsecureHttp);
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  useEffect(() => { setServerUrl(config.baseUrl); }, [config.baseUrl]);
+  useEffect(() => { setAllowHttp(allowInsecureHttp); }, [allowInsecureHttp]);
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((value) => Math.max(0, value - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
 
   const baseUrl = config.baseUrl.trim().replace(/\/+$/, "");
 
+  const serverProblem = useCallback((): string | null => {
+    if (baseUrl.length === 0) return "Set your server below first.";
+    return baseUrlProblem(baseUrl, allowInsecureHttp);
+  }, [baseUrl, allowInsecureHttp]);
+
+  const saveServer = useCallback(async () => {
+    const next = serverUrl.trim().replace(/\/+$/, "");
+    if (next.length === 0) {
+      setError("Enter a server URL, or reset to the default server.");
+      return;
+    }
+    const problem = baseUrlProblem(next, allowHttp);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setError("");
+    await save({ baseUrl: next }, allowHttp);
+    setNotice("Server saved.");
+  }, [allowHttp, save, serverUrl]);
+
+  const resetServer = useCallback(async () => {
+    setError("");
+    await save({ baseUrl: defaultBaseUrl }, false);
+    setServerUrl(defaultBaseUrl);
+    setAllowHttp(false);
+    setNotice(defaultBaseUrl ? "Back on the default server." : "Server cleared — enter your server URL.");
+  }, [save]);
+
   const resend = useCallback(async (targetEmail: string) => {
+    if (resendCooldown > 0) return;
+    setResendCooldown(30);
     try {
       await expoFetch(baseUrl + "/v1/auth/resend", {
         method: "POST",
@@ -65,10 +118,17 @@ export function AuthScreen() {
     } catch {
       // The user can tap "Send a new code" again.
     }
-  }, [baseUrl]);
+  }, [baseUrl, resendCooldown]);
 
   const verify = useCallback(async () => {
     const trimmedEmail = email.trim().toLowerCase();
+    if (trimmedEmail.length === 0) {
+      setError("Enter your email first.");
+      setStage("credentials");
+      return;
+    }
+    const problem = serverProblem();
+    if (problem) { setError(problem); return; }
     const trimmedCode = code.trim();
     if (!/^\d{6}$/.test(trimmedCode)) {
       setError("Enter the 6-digit code from the email.");
@@ -85,7 +145,7 @@ export function AuthScreen() {
       });
       const body = (await response.json().catch(() => null)) as AuthResponseBody | null;
       if (!response.ok) {
-        setError(typeof body?.error === "string" ? body.error : "The runtime refused (" + response.status + ").");
+        setError(friendlyAuthError(body, response.status, "Something went wrong — please try again."));
         return;
       }
       const token = typeof body?.token === "string" ? body.token : "";
@@ -93,14 +153,27 @@ export function AuthScreen() {
         setError("The runtime did not return a session.");
         return;
       }
+      if (body?.passwordResetRequired) {
+        // The pre-verification password was invalidated: set a real one
+        // via a reset code before signing in.
+        setCode("");
+        setPassword("");
+        setNotice("Email verified. For your security, set your password now — we will send a 6-digit code to " + trimmedEmail + ".");
+        setStage("reset-request");
+        return;
+      }
       const accountEmail = typeof body?.account?.email === "string" ? body.account.email : trimmedEmail;
+      if (accountEmail.trim().length === 0) {
+        setError("The runtime did not return an account email.");
+        return;
+      }
       await signIn({ token, email: accountEmail });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(formatError({ message: caught instanceof Error ? caught.message : String(caught) }));
     } finally {
       setBusy(false);
     }
-  }, [baseUrl, code, email, signIn]);
+  }, [baseUrl, code, email, serverProblem, signIn]);
 
   const submit = useCallback(async () => {
     const trimmedEmail = email.trim().toLowerCase();
@@ -112,6 +185,8 @@ export function AuthScreen() {
       setError("Password must be at least 8 characters.");
       return;
     }
+    const problem = serverProblem();
+    if (problem) { setError(problem); return; }
     setError("");
     setBusy(true);
     try {
@@ -145,7 +220,13 @@ export function AuthScreen() {
         return;
       }
       if (!response.ok) {
-        setError(typeof body?.error === "string" ? body.error : "The runtime refused (" + response.status + ").");
+        setError(friendlyAuthError(body, response.status, "Something went wrong — please try again."));
+        return;
+      }
+      if (body?.passwordResetRequired) {
+        setPassword("");
+        setNotice("For your security, set your password now — we will send a 6-digit code to " + trimmedEmail + ".");
+        setStage("reset-request");
         return;
       }
       const token = typeof body?.token === "string" ? body.token : "";
@@ -154,15 +235,21 @@ export function AuthScreen() {
         setError("The runtime did not return a session.");
         return;
       }
+      if (accountEmail.trim().length === 0) {
+        setError("The runtime did not return an account email.");
+        return;
+      }
       await signIn({ token, email: accountEmail });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(formatError({ message: caught instanceof Error ? caught.message : String(caught) }));
     } finally {
       setBusy(false);
     }
-  }, [baseUrl, email, mode, password, resend, signIn]);
+  }, [baseUrl, email, mode, password, resend, serverProblem, signIn]);
 
   const google = useCallback(async () => {
+    const problem = serverProblem();
+    if (problem) { setError(problem); return; }
     setError("");
     setBusy(true);
     try {
@@ -175,7 +262,7 @@ export function AuthScreen() {
       });
       const body = (await response.json().catch(() => null)) as AuthResponseBody | null;
       if (!response.ok) {
-        setError(typeof body?.error === "string" ? body.error : "The runtime refused the Google sign-in (" + response.status + ").");
+        setError(friendlyAuthError(body, response.status, "Google sign-in failed — please try again."));
         return;
       }
       const token = typeof body?.token === "string" ? body.token : "";
@@ -184,14 +271,18 @@ export function AuthScreen() {
         return;
       }
       const accountEmail = typeof body?.account?.email === "string" ? body.account.email : "";
+      if (accountEmail.trim().length === 0) {
+        setError("The runtime did not return an account email.");
+        return;
+      }
       await signIn({ token, email: accountEmail });
     } catch (caught) {
       if (caught instanceof GoogleSignInCancelled) return;
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(formatError({ message: caught instanceof Error ? caught.message : String(caught) }));
     } finally {
       setBusy(false);
     }
-  }, [baseUrl, signIn]);
+  }, [baseUrl, serverProblem, signIn]);
 
   const requestReset = useCallback(async () => {
     const trimmedEmail = email.trim().toLowerCase();
@@ -199,26 +290,41 @@ export function AuthScreen() {
       setError("Enter your email first.");
       return;
     }
+    const problem = serverProblem();
+    if (problem) { setError(problem); return; }
+    if (resendCooldown > 0) {
+      setError("Wait " + resendCooldown + "s before requesting another code.");
+      return;
+    }
     setError("");
     setBusy(true);
     try {
-      await expoFetch(baseUrl + "/v1/auth/password-reset/request", {
+      const response = await expoFetch(baseUrl + "/v1/auth/password-reset/request", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email: trimmedEmail }),
         signal: AbortSignal.timeout(15000)
       });
+      if (response.status === 429) {
+        setError("Too many reset codes requested — wait a moment and try again.");
+        return;
+      }
+      if (response.status >= 500) {
+        setError("blud hit a server hiccup — please try again.");
+        return;
+      }
+      setResendCooldown(30);
       // The server answers the same whether or not the account exists.
       setCode("");
       setPassword("");
       setNotice("If that email has an account, a 6-digit reset code is on its way to " + trimmedEmail + ".");
       setStage("reset-confirm");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(formatError({ message: caught instanceof Error ? caught.message : String(caught) }));
     } finally {
       setBusy(false);
     }
-  }, [baseUrl, email]);
+  }, [baseUrl, email, resendCooldown, serverProblem]);
 
   const confirmReset = useCallback(async () => {
     const trimmedEmail = email.trim().toLowerCase();
@@ -241,7 +347,7 @@ export function AuthScreen() {
       });
       const body = (await response.json().catch(() => null)) as AuthResponseBody | null;
       if (!response.ok) {
-        setError(typeof body?.error === "string" ? body.error : "The runtime refused (" + response.status + ").");
+        setError(friendlyAuthError(body, response.status, "Something went wrong — please try again."));
         return;
       }
       setPassword("");
@@ -250,7 +356,7 @@ export function AuthScreen() {
       setStage("credentials");
       setNotice("Password updated. Sign in with the new password.");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(formatError({ message: caught instanceof Error ? caught.message : String(caught) }));
     } finally {
       setBusy(false);
     }
@@ -286,6 +392,7 @@ export function AuthScreen() {
                 ? "Enter your email and we will send a reset code if it has an account."
                 : notice}
             </Text>
+            <Text style={[typography.caption, styles.fieldLabel, { color: palette.onSurfaceMuted }]}>Email</Text>
             <TextInput
               value={email}
               onChangeText={setEmail}
@@ -300,6 +407,7 @@ export function AuthScreen() {
             />
             {stage === "reset-confirm" ? (
               <>
+                <Text style={[typography.caption, styles.fieldLabel, { color: palette.onSurfaceMuted }]}>Password reset code</Text>
                 <TextInput
                   value={code}
                   onChangeText={setCode}
@@ -312,6 +420,7 @@ export function AuthScreen() {
                   style={[typography.body, styles.input, { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
                   accessibilityLabel="Password reset code"
                 />
+                <Text style={[typography.caption, styles.fieldLabel, { color: palette.onSurfaceMuted }]}>New password</Text>
                 <TextInput
                   value={password}
                   onChangeText={setPassword}
@@ -337,6 +446,7 @@ export function AuthScreen() {
                 style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
               >
                 <Icon name="back" />
+                <Text style={[styles.actionLabel, { color: palette.onSurfaceMuted }]}>Back</Text>
               </Pressable>
               <Pressable
                 onPress={() => void (stage === "reset-request" ? requestReset() : confirmReset())}
@@ -346,12 +456,16 @@ export function AuthScreen() {
                 style={[styles.primaryButton, { backgroundColor: palette.accent, opacity: busy ? 0.6 : 1 }]}
               >
                 {busy ? <ActivityIndicator color={palette.accentContrast} /> : <Icon name="check" color={palette.accentContrast} />}
+                <Text style={[styles.actionLabel, { color: palette.accentContrast }]}>
+                  {stage === "reset-request" ? "Send code" : "Set password"}
+                </Text>
               </Pressable>
             </View>
           </>
         ) : stage === "verify" ? (
           <>
             <Text style={[typography.body, styles.subtitle, { color: palette.onSurfaceMuted }]}>{notice}</Text>
+            <Text style={[typography.caption, styles.fieldLabel, { color: palette.onSurfaceMuted }]}>Verification code</Text>
             <TextInput
               value={code}
               onChangeText={setCode}
@@ -385,15 +499,19 @@ export function AuthScreen() {
                 style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
               >
                 <Icon name="back" />
+                <Text style={[styles.actionLabel, { color: palette.onSurfaceMuted }]}>Back</Text>
               </Pressable>
               <Pressable
                 onPress={() => void resend(email.trim().toLowerCase())}
-                disabled={busy}
+                disabled={busy || resendCooldown > 0}
                 accessibilityRole="button"
                 accessibilityLabel="Send a new code"
                 style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
               >
                 <Icon name="refresh" />
+                <Text style={[styles.actionLabel, { color: palette.onSurfaceMuted }]}>
+                  {resendCooldown > 0 ? resendCooldown + "s" : "Resend"}
+                </Text>
               </Pressable>
               <Pressable
                 onPress={() => void verify()}
@@ -407,11 +525,13 @@ export function AuthScreen() {
                 ) : (
                   <Icon name="check" color={palette.accentContrast} />
                 )}
+                <Text style={[styles.actionLabel, { color: palette.accentContrast }]}>Verify</Text>
               </Pressable>
             </View>
           </>
         ) : (
           <>
+            <Text style={[typography.caption, styles.fieldLabel, { color: palette.onSurfaceMuted }]}>Email</Text>
             <TextInput
               value={email}
               onChangeText={setEmail}
@@ -429,6 +549,7 @@ export function AuthScreen() {
               ]}
               accessibilityLabel="Email"
             />
+            <Text style={[typography.caption, styles.fieldLabel, { color: palette.onSurfaceMuted }]}>Password</Text>
             <TextInput
               value={password}
               onChangeText={setPassword}
@@ -473,6 +594,9 @@ export function AuthScreen() {
                 style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
               >
                 <Icon name="swap" />
+                <Text style={[styles.actionLabel, { color: palette.onSurfaceMuted }]}>
+                  {mode === "login" ? "Create" : "Sign in"}
+                </Text>
               </Pressable>
               <Pressable
                 onPress={() => void google()}
@@ -482,6 +606,7 @@ export function AuthScreen() {
                 style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
               >
                 <Icon name="google" />
+                <Text style={[styles.actionLabel, { color: palette.onSurfaceMuted }]}>Google</Text>
               </Pressable>
               <Pressable
                 onPress={() => void submit()}
@@ -495,6 +620,56 @@ export function AuthScreen() {
                 ) : (
                   <Icon name={mode === "login" ? "login" : "userPlus"} color={palette.accentContrast} />
                 )}
+                <Text style={[styles.actionLabel, { color: palette.accentContrast }]}>
+                  {mode === "login" ? "Sign in" : "Create"}
+                </Text>
+              </Pressable>
+            </View>
+            <Text style={[typography.caption, styles.fieldLabel, { color: palette.onSurfaceMuted }]}>
+              Server
+            </Text>
+            <TextInput
+              value={serverUrl}
+              onChangeText={setServerUrl}
+              placeholder="https://your-runtime.example"
+              placeholderTextColor={palette.onSurfaceMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              editable={!busy}
+              style={[typography.body, styles.input, { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+              accessibilityLabel="Server URL"
+            />
+            <View style={styles.serverRow}>
+              <Text style={[typography.caption, { color: palette.onSurfaceMuted, flex: 1 }]}>
+                Allow plain http (local only)
+              </Text>
+              <Switch
+                value={allowHttp}
+                onValueChange={setAllowHttp}
+                accessibilityLabel="Allow plain http server"
+                trackColor={{ true: palette.accent, false: palette.surfaceInset }}
+                thumbColor={palette.onSurface}
+              />
+            </View>
+            <View style={styles.serverRow}>
+              <Pressable
+                onPress={() => void saveServer()}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="Save server"
+                style={[styles.serverButton, { borderColor: palette.border }]}
+              >
+                <Text style={[typography.caption, { color: palette.accent }]}>Save server</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void resetServer()}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="Reset to default server"
+                style={[styles.serverButton, { borderColor: palette.border }]}
+              >
+                <Text style={[typography.caption, { color: palette.accent }]}>Reset to default</Text>
               </Pressable>
             </View>
           </>
@@ -530,17 +705,32 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     marginTop: spacing.lg
   },
+  fieldLabel: { marginTop: spacing.md, marginBottom: -spacing.sm },
+  actionLabel: { fontSize: 11, fontWeight: "600", marginTop: 2 },
+  serverRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    marginTop: spacing.md
+  },
+  serverButton: {
+    minHeight: 44,
+    justifyContent: "center",
+    borderWidth: 1,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md
+  },
   iconButton: {
-    width: 52,
-    height: 52,
+    width: 64,
+    height: 64,
     borderRadius: radii.md,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center"
   },
   primaryButton: {
-    width: 52,
-    height: 52,
+    width: 76,
+    height: 64,
     borderRadius: radii.md,
     alignItems: "center",
     justifyContent: "center"

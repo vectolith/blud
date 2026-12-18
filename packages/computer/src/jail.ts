@@ -26,14 +26,19 @@ import { delimiter, dirname, join } from "node:path";
  * --security-opt seccomp=unconfined / apparmor=unconfined). The probe
  * runs bwrap once (cached) and records whether /proc can be mounted
  * (some container runtimes mask it; the jail works without it, a few
- * tools like ps degrade). BLUD_JAIL=0 disables the jail outright
- * (operator escape hatch; the weaker fallback isolation then applies
- * and is logged).
+ * tools like ps degrade). BLUD_JAIL=0 disables the jail outright.
  *
- * Fallback when no working bwrap: exec runs unjailed (scrubbed env,
- * workspace cwd — but it CAN read the host filesystem and use the
- * network) and run_code keeps its Node permission-model isolation.
- * That fallback is logged once, loudly, on first use.
+ * FAIL CLOSED: without a working jail, exec/terminal/dev-server/git/
+ * run_code are REFUSED unless unjailed execution was explicitly
+ * allowed — BLUD_ALLOW_UNJAILED=1 (operator decision, any mode), or a
+ * deterministic dev/test context (NODE_ENV=development|test, or the
+ * Node test runner's NODE_TEST_CONTEXT). Production
+ * (NODE_ENV=production, as the Docker image sets) and multi-account
+ * mode (BLUD_MULTI_ACCOUNT=1) never fall back silently: an unjailed
+ * shell can read the host filesystem (other tenants, data dir,
+ * secrets in files) and use the network, so "bwrap broke" must mean
+ * "exec is down", not "exec is host-wide". The dev/test fallback is
+ * logged once, loudly, on first use.
  */
 
 export interface JailProbe {
@@ -48,6 +53,37 @@ export interface JailProbe {
 
 let cachedProbe: JailProbe | undefined;
 let loggedMode = false;
+
+/**
+ * PATH for jailed/scrubbed child processes, constructed — never the
+ * host's PATH inherited verbatim. The host PATH may omit the Node
+ * install's bin dir entirely (node invoked by absolute path, a
+ * service manager's minimal PATH), which made `npm: command not
+ * found` inside the jail even though buildJailArgs binds the Node
+ * prefix read-only; it may also name host dirs that do not exist
+ * inside the jail (or should not be advertised to a tenant shell).
+ * The realpath'd Node bin dir comes first (node/npm/corepack, on
+ * Render's Docker image that is /usr/local/bin, already under the
+ * /usr bind), then the standard system dirs the jail binds.
+ */
+export function scrubbedPath(): string {
+  let nodeBin = dirname(process.execPath);
+  try {
+    nodeBin = dirname(realpathSync(process.execPath));
+  } catch {
+    // Keep the unresolved execPath dir; best effort.
+  }
+  const dirs =
+    process.platform === "win32"
+      ? [
+          nodeBin,
+          ...(process.env.SystemRoot
+            ? [join(process.env.SystemRoot, "System32"), process.env.SystemRoot]
+            : [])
+        ]
+      : [nodeBin, "/usr/local/bin", "/usr/bin", "/bin"];
+  return [...new Set(dirs)].join(delimiter);
+}
 
 /** Find an executable on PATH without spawning a shell. */
 function findOnPath(name: string): string | undefined {
@@ -135,20 +171,87 @@ export function detectJail(): JailProbe {
   return cachedProbe;
 }
 
+/**
+ * Whether running WITHOUT the jail is explicitly allowed in this
+ * environment. Deterministic, no heuristics: BLUD_ALLOW_UNJAILED=1
+ * always allows (the operator said so); NODE_ENV=production or
+ * BLUD_MULTI_ACCOUNT=1 never allows implicitly; NODE_ENV=development
+ * or test, or running under `node --test` (NODE_TEST_CONTEXT, which
+ * the test runner sets in every test process and which spawned test
+ * servers inherit), allows so local dev and the test suite keep
+ * working on hosts without bubblewrap. Anything else (NODE_ENV unset
+ * outside tests — a bare server start) refuses: set
+ * NODE_ENV=development for local work or BLUD_ALLOW_UNJAILED=1 if you
+ * truly mean it.
+ */
+export function unjailedAllowed(env: Record<string, string | undefined> = process.env): boolean {
+  if (env.BLUD_ALLOW_UNJAILED === "1") return true;
+  if (env.NODE_ENV === "production" || env.BLUD_MULTI_ACCOUNT === "1") return false;
+  if (env.NODE_ENV === "development" || env.NODE_ENV === "test") return true;
+  if (env.NODE_TEST_CONTEXT) return true;
+  return false;
+}
+
+/** Thrown/refused when the jail is unavailable and unjailed runs are not allowed. */
+export class JailUnavailableError extends Error {
+  constructor(reason: string) {
+    super(
+      "refusing to run unjailed: bubblewrap jail unavailable (" + reason + "). " +
+        "Install bubblewrap and allow user namespaces, or set BLUD_ALLOW_UNJAILED=1 " +
+        "to explicitly accept host-wide exec (not recommended with accounts enabled)."
+    );
+    this.name = "JailUnavailableError";
+  }
+}
+
+/**
+ * Operator-health view of the jail: actual isolation in force and
+ * whether a jail failure would refuse (failClosed) or fall back.
+ * No paths beyond the bwrap binary, no env values.
+ */
+export function jailHealth(env: Record<string, string | undefined> = process.env): {
+  available: boolean;
+  mode: "bubblewrap" | "unjailed" | "refused";
+  execMode: "bubblewrap" | "unjailed" | "refused";
+  sandboxMode: "bubblewrap" | "permission-model" | "refused";
+  failClosed: boolean;
+  unjailedAllowed: boolean;
+  proc: boolean;
+  execNetwork: boolean;
+  reason?: string;
+} {
+  const probe = detectJail();
+  const allowed = unjailedAllowed(env);
+  const mode = probe.available ? "bubblewrap" : allowed ? "unjailed" : "refused";
+  return {
+    available: probe.available,
+    mode,
+    execMode: mode,
+    sandboxMode: probe.available ? "bubblewrap" : allowed ? "permission-model" : "refused",
+    failClosed: !allowed,
+    unjailedAllowed: allowed,
+    proc: probe.proc,
+    execNetwork: env.BLUD_EXEC_NETWORK === "1",
+    ...(probe.available ? {} : { reason: probe.reason ?? "unknown" })
+  };
+}
+
 /** Test seam: forget the cached probe (e.g. after changing BLUD_JAIL). */
 export function resetJailProbeForTests(): void {
   cachedProbe = undefined;
   loggedMode = false;
 }
 
-/** How run_code is isolated right now. */
-export function sandboxMode(): "bubblewrap" | "permission-model" {
-  return detectJail().available ? "bubblewrap" : "permission-model";
+/** How run_code is isolated right now ("refused" = fail-closed, will not run). */
+export function sandboxMode(): "bubblewrap" | "permission-model" | "refused" {
+  if (detectJail().available) return "bubblewrap";
+  return unjailedAllowed() ? "permission-model" : "refused";
 }
 
-/** How exec is isolated right now. */
-export function execMode(): "bubblewrap" | "unjailed" {
-  return detectJail().available ? "bubblewrap" : "unjailed";
+/** How exec is isolated right now ("refused" = fail-closed, will not run). */
+export function execMode(): "bubblewrap" | "unjailed" | "refused" {
+  if (detectJail().available) return "bubblewrap";
+  return unjailedAllowed() ? "unjailed" : "refused";
 }
 
 /**
@@ -169,13 +272,21 @@ export function logJailModeOnce(): void {
         "); exec network " +
         (process.env.BLUD_EXEC_NETWORK === "1" ? "ON (BLUD_EXEC_NETWORK=1)" : "off (BLUD_EXEC_NETWORK=1 to allow)")
     );
+  } else if (!unjailedAllowed()) {
+    console.error(
+      "jail: ERROR bubblewrap unavailable (" +
+        (probe.reason ?? "unknown") +
+        ") — exec/terminal/dev-server/git/run_code are REFUSED (fail closed). " +
+        "Install bubblewrap and allow user namespaces, or set BLUD_ALLOW_UNJAILED=1 " +
+        "to explicitly accept host-wide exec."
+    );
   } else {
     console.error(
       "jail: WARNING bubblewrap unavailable (" +
         (probe.reason ?? "unknown") +
         ") — exec runs UNJAILED (host filesystem and network reachable, env still scrubbed) " +
-        "and run_code relies on the Node permission model only. Install bubblewrap and allow " +
-        "user namespaces to enable the jail."
+        "and run_code relies on the Node permission model only. This fallback is allowed " +
+        "only because BLUD_ALLOW_UNJAILED=1 or a dev/test context is in force."
     );
   }
 }
@@ -291,6 +402,16 @@ export function jailedCommand(
   }
   const probe = detectJail();
   if (!probe.available || !probe.path || workspace === "/") {
+    // Fail closed: every jailed-process caller (exec tool, run_code,
+    // workspace terminal/dev-server/git) funnels through here, so
+    // refusing here refuses all of them. Callers that return result
+    // objects (execCommand/runInSandbox) convert this to a refusal
+    // result; direct spawners surface the error.
+    if (!unjailedAllowed()) {
+      throw new JailUnavailableError(
+        workspace === "/" ? "workspace is / (never jailed)" : (probe.reason ?? "unknown")
+      );
+    }
     return { file: command, args: commandArgs, jailed: false, workspaceDir: workspace };
   }
   return {

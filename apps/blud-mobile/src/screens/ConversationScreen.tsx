@@ -11,7 +11,7 @@
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
 import type { Session } from "@blud/sdk";
-import { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AppState,
   FlatList,
@@ -27,7 +27,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Composer } from "../components/Composer";
 import { Icon } from "../components/Icon";
 import { MascotBlink } from "../components/MascotBlink";
-import { API_CHANNEL, cancelStream } from "../lib/client";
+import { API_CHANNEL, cancelStream, currentStreamGeneration } from "../lib/client";
 import { describeError, formatError, isAbort, type DescribedError } from "../lib/errors";
 import {
   cancelLocalReply,
@@ -65,22 +65,109 @@ function describePhase(phase: LocalPhase): string | null {
     const { bytesWritten, totalBytes } = phase.progress;
     if (totalBytes > 0) {
       const percent = Math.min(100, Math.round((bytesWritten / totalBytes) * 100));
-      return "Downloading " + LOCAL_MODEL.name + " for this phone (first launch)… " + percent + "%";
+      return "Downloading blud on-device for this phone (first launch)… " + percent + "%";
     }
     const mb = (bytesWritten / (1024 * 1024)).toFixed(0);
-    return "Downloading " + LOCAL_MODEL.name + " for this phone (first launch)… " + mb + " MB";
+    return "Downloading blud on-device for this phone (first launch)… " + mb + " MB";
   }
   if (phase.phase === "paused") {
     const gb = (bytes: number) => String(Math.round((bytes / 1e9) * 10) / 10);
     return (
-      "Model download paused (" + gb(phase.progress.bytesWritten) + " of " + gb(phase.progress.totalBytes) +
+      "Download paused (" + gb(phase.progress.bytesWritten) + " of " + gb(phase.progress.totalBytes) +
       " GB kept on this phone). Resume it below or in Settings."
     );
   }
-  if (phase.phase === "verifying") return "Verifying the downloaded model…";
-  if (phase.phase === "loading") return "Loading " + LOCAL_MODEL.name + "…";
-  if (phase.phase === "error") return "Model unavailable: " + phase.message;
+  if (phase.phase === "verifying") return "Verifying the download…";
+  if (phase.phase === "loading") return "Loading blud on-device…";
+  if (phase.phase === "error") return "blud on-device unavailable: " + phase.message;
   return null;
+}
+
+/** Inline markdown basics: **bold**, `code`, https links (host shown). */
+function renderInline(text: string, color: string, keyPrefix: string): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  const re = /(\*\*([^*]+)\*\*)|(`([^`]+)`)|(\[([^\]]+)\]\((https:\/\/[^\s)]+)\))/g;
+  let last = 0;
+  let match: RegExpExecArray | null;
+  let i = 0;
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > last) parts.push(text.slice(last, match.index));
+    if (match[2]) {
+      parts.push(<Text key={keyPrefix + i} style={{ fontWeight: "700", color }}>{match[2]}</Text>);
+    } else if (match[4]) {
+      parts.push(<Text key={keyPrefix + i} style={{ fontFamily: "Menlo", color }}>{match[4]}</Text>);
+    } else if (match[6]) {
+      let host = "";
+      try { host = new URL(match[6]).host; } catch { /* keep empty */ }
+      parts.push(
+        <Text key={keyPrefix + i} style={{ color, textDecorationLine: "underline" }}>
+          {match[5]}{host && !match[5].includes(host) ? " (" + host + ")" : ""}
+        </Text>
+      );
+    }
+    last = match.index + match[0].length;
+    i += 1;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+/** Block markdown basics: headings, bullets, numbered lists, code fences. */
+function MarkdownText({ text, color }: { text: string; color: string }) {
+  const lines = text.split("\n");
+  const blocks: React.ReactNode[] = [];
+  let inFence = false;
+  let fence: string[] = [];
+  lines.forEach((line, index) => {
+    if (/^\s*```/.test(line)) {
+      if (inFence) {
+        blocks.push(
+          <Text key={index} selectable style={[typography.caption, { color, fontFamily: "Menlo" }]}>
+            {fence.join("\n")}
+          </Text>
+        );
+        fence = [];
+      }
+      inFence = !inFence;
+      return;
+    }
+    if (inFence) { fence.push(line); return; }
+    const heading = /^(#{1,4})\s+(.*)$/.exec(line);
+    if (heading) {
+      blocks.push(
+        <Text key={index} selectable accessibilityRole="header"
+          style={[typography.body, { color, fontWeight: "700", marginTop: 6 }]}>
+          {renderInline(heading[2] ?? "", color, "h" + index)}
+        </Text>
+      );
+      return;
+    }
+    const bullet = /^\s*[-*+]\s+(.*)$/.exec(line);
+    const numbered = /^\s*(\d+)[.)]\s+(.*)$/.exec(line);
+    if (bullet || numbered) {
+      blocks.push(
+        <Text key={index} selectable style={[typography.body, { color, paddingLeft: 14 }]}>
+          {(bullet ? "•  " : (numbered?.[1] ?? "") + ".  ")}
+          {renderInline((bullet?.[1] ?? numbered?.[2]) ?? "", color, "l" + index)}
+        </Text>
+      );
+      return;
+    }
+    if (line.trim().length === 0) return;
+    blocks.push(
+      <Text key={index} selectable style={[typography.body, { color }]}>
+        {renderInline(line, color, "p" + index)}
+      </Text>
+    );
+  });
+  if (fence.length > 0) {
+    blocks.push(
+      <Text key="fence-tail" selectable style={[typography.caption, { color, fontFamily: "Menlo" }]}>
+        {fence.join("\n")}
+      </Text>
+    );
+  }
+  return <View style={{ gap: 4 }}>{blocks}</View>;
 }
 
 export interface ConversationScreenProps {
@@ -105,6 +192,9 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
   const [error, setError] = useState<DescribedError | null>(null);
   const [stopped, setStopped] = useState(false);
   const draftSent = useRef(false);
+  const partialRef = useRef("");
+  const listRef = useRef<FlatList<Turn>>(null);
+  const stickBottomRef = useRef(true);
   const [localPhase, setLocalPhase] = useState<LocalPhase>({ phase: "idle" });
   const [partialBytes, setPartialBytes] = useState<number | null>(null);
 
@@ -175,14 +265,22 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
       setStreamText("");
 
       let buffer = "";
+      partialRef.current = "";
       try {
         // The runtime stays the account and session backend only. The answer
         // is generated on the phone by llama.rn and streamed token by token,
         // so it costs the server nothing.
         buffer = await streamLocalReply(
           history.map((turn) => ({ id: turn.id, role: turn.role, text: turn.text })),
-          (textSoFar) => setStreamText(textSoFar)
+          (textSoFar) => {
+            // Keep the partial in a ref: on stop the promise rejects
+            // and `buffer` is never assigned, but what streamed so far
+            // must survive.
+            partialRef.current = textSoFar;
+            setStreamText(textSoFar);
+          }
         );
+        partialRef.current = buffer;
         if (buffer.length > 0) {
           const finished: Turn[] = [
             ...history,
@@ -194,8 +292,9 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
       } catch (caught) {
         // A stopped reply keeps what already streamed and is not an error.
         if (isAbort(caught)) {
-          if (buffer.length > 0) {
-            const kept: Turn[] = [...history, { id: "assistant-" + history.length, role: "assistant", text: buffer }];
+          const partial = buffer.length > 0 ? buffer : partialRef.current;
+          if (partial.length > 0) {
+            const kept: Turn[] = [...history, { id: "assistant-" + history.length, role: "assistant", text: partial }];
             setTurns(kept);
             if (email) void saveLocalTurns(email, id, kept);
           }
@@ -260,11 +359,11 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
   const renderTurn = ({ item }: { item: Turn }) =>
     item.role === "user" ? (
       <View style={[styles.bubble, styles.userBubble, { backgroundColor: palette.surfaceRaised }]}>
-        <Text style={[typography.body, { color: palette.onSurface }]}>{item.text}</Text>
+        <Text selectable style={[typography.body, { color: palette.onSurface }]}>{item.text}</Text>
       </View>
     ) : (
       <View style={styles.assistantTurn}>
-        <Text style={[typography.body, { color: palette.onSurface }]}>{item.text}</Text>
+        <MarkdownText text={item.text} color={palette.onSurface} />
       </View>
     );
 
@@ -289,7 +388,7 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
             <Pressable
               onPress={() => {
                 cancelLocalReply();
-                cancelStream();
+                cancelStream(currentStreamGeneration());
               }}
               accessibilityRole="button"
               accessibilityLabel="Stop"
@@ -311,13 +410,13 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
       {localPhase.phase === "needs-consent" || localPhase.phase === "paused" ? (
         <View style={[styles.errorCard, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}>
           <Text style={[typography.title, { color: palette.onSurface }]}>
-            {partialBytes !== null ? "Resume the model download?" : "Download the on-device model?"}
+            {partialBytes !== null ? "Resume the download?" : "Download blud on-device?"}
           </Text>
           <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
-            Replies run on this phone. That needs a one-time download of {LOCAL_MODEL.name}, about{" "}
-            {Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10} GB from Hugging Face. Use Wi-Fi, and make
-            sure you have the storage to spare. You can delete it later in Settings. Your messages stay on this
-            phone either way.
+            Replies run on this phone. That needs a one-time download of about{" "}
+            {Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10} GB. It may use mobile data on a
+            metered connection — Wi-Fi is recommended — and needs the storage to spare. You can delete
+            it later in Settings. Your messages stay on this phone either way.
             {partialBytes !== null
               ? " " +
                 String(Math.round((partialBytes / 1e9) * 10) / 10) +
@@ -334,7 +433,7 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
                   " of " +
                   String(Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10) +
                   " GB)"
-                : "Download the on-device model"
+                 : "Download blud on-device"
             }
             style={[styles.headerButton, { borderWidth: 1, borderColor: palette.border, width: "auto", paddingHorizontal: spacing.md }]}
           >
@@ -352,7 +451,17 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
       ) : null}
       {(
         <FlatList
+          ref={listRef}
           data={turns}
+          onContentSizeChange={() => {
+            if (stickBottomRef.current) listRef.current?.scrollToEnd({ animated: false });
+          }}
+          onScroll={(event) => {
+            const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+            stickBottomRef.current =
+              contentSize.height - contentOffset.y - layoutMeasurement.height < 160;
+          }}
+          scrollEventThrottle={64}
           keyExtractor={(item) => item.id}
           renderItem={renderTurn}
           contentContainerStyle={styles.list}
@@ -368,10 +477,8 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
                 busy ? (
                   streamText.length > 0 ? (
                     <View style={styles.assistantTurn}>
-                      <Text style={[typography.body, { color: palette.onSurface }]}>
-                        {streamText}
-                        <Text style={{ color: palette.accent }}>{"\u258C"}</Text>
-                      </Text>
+                      <MarkdownText text={streamText} color={palette.onSurface} />
+                      <Text style={{ color: palette.accent }}>{"\u258C"}</Text>
                     </View>
                   ) : (
                     <View style={styles.waiting}>
@@ -406,6 +513,10 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
           placeholder="Message Blud"
           disabled={false}
           busy={busy}
+          onStop={() => {
+            cancelLocalReply();
+            cancelStream(currentStreamGeneration());
+          }}
         />
       </View>
     </KeyboardAvoidingView>
@@ -422,8 +533,8 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md
   },
   headerButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: radii.md,
     alignItems: "center",
     justifyContent: "center"

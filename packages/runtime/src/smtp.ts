@@ -34,25 +34,52 @@ function addressOf(from: string): string {
   return (match?.[1] ?? from).trim();
 }
 
+const MAX_REPLY_BYTES = 64 * 1024;
+const MAX_REPLY_LINES = 100;
+
+/** Strip CR/LF (header/command injection) from a header value. */
+function sanitizeHeader(value: string): string {
+  return value.replace(/[\r\n]+/g, " ").trim().slice(0, 998);
+}
+function sanitizeAddress(value: string): string {
+  const clean = sanitizeHeader(value).replace(/[<>"\s]/g, "");
+  if (!/^[^@\s]+@[^@\s]+$/.test(clean)) throw new Error("invalid email address");
+  return clean;
+}
+
 class SmtpSession {
   private socket: MailSocket;
   private buffer = "";
   private lines: string[] = [];
   private wake: (() => void) | null = null;
   private failure: Error | null = null;
+  private readonly deadline: number;
 
-  constructor(socket: MailSocket, private readonly timeoutMs: number) {
+  constructor(
+    socket: MailSocket,
+    private readonly timeoutMs: number,
+    deadline: number = Date.now() + timeoutMs
+  ) {
+    this.deadline = deadline;
     this.socket = socket;
     this.listen(socket);
+  }
+
+  private timeoutError(): Error {
+    return new Error("SMTP timed out after " + this.timeoutMs + " ms");
   }
 
   private listen(socket: MailSocket): void {
     socket.setEncoding("utf8");
     socket.setTimeout(this.timeoutMs, () => {
-      socket.destroy(new Error("SMTP timed out after " + this.timeoutMs + " ms"));
+      socket.destroy(this.timeoutError());
     });
     socket.on("data", (chunk: Buffer | string) => {
       this.buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      if (this.buffer.length > MAX_REPLY_BYTES) {
+        this.failure = new Error("SMTP reply exceeded " + MAX_REPLY_BYTES + " bytes");
+        socket.destroy(this.failure);
+      }
       this.wake?.();
     });
     socket.on("error", (error: Error) => {
@@ -67,6 +94,7 @@ class SmtpSession {
 
   /** Drop listeners on a plain socket that is about to be wrapped in TLS. */
   private detach(socket: MailSocket): void {
+    socket.setTimeout(0);
     socket.removeAllListeners("data");
     socket.removeAllListeners("error");
     socket.removeAllListeners("close");
@@ -81,6 +109,7 @@ class SmtpSession {
         const line = this.buffer.slice(0, index).replace(/\r$/, "");
         this.buffer = this.buffer.slice(index + 1);
         this.lines.push(line);
+        if (this.lines.length > MAX_REPLY_LINES) throw new Error("SMTP reply has too many lines");
         if (/^\d{3} /.test(line)) {
           const code = Number.parseInt(line.slice(0, 3), 10);
           const text = this.lines.join("\n");
@@ -89,8 +118,12 @@ class SmtpSession {
         }
       }
       if (this.failure) throw this.failure;
-      await new Promise<void>((resolve) => {
-        this.wake = resolve;
+      const remaining = this.deadline - Date.now();
+      if (remaining <= 0) throw this.timeoutError();
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(this.timeoutError()), remaining);
+        timer.unref?.();
+        this.wake = () => { clearTimeout(timer); resolve(); };
       });
       this.wake = null;
     }
@@ -111,6 +144,14 @@ class SmtpSession {
     this.socket = secure;
     this.buffer = "";
     this.lines = [];
+    // Await handshake (bounded by total deadline) before credentials.
+    await new Promise<void>((resolve, reject) => {
+      const remaining = Math.max(1, this.deadline - Date.now());
+      const timer = setTimeout(() => reject(new Error("SMTP STARTTLS handshake timed out")), remaining);
+      timer.unref?.();
+      secure.once("secureConnect", () => { clearTimeout(timer); resolve(); });
+      secure.once("error", (error) => { clearTimeout(timer); reject(error); });
+    });
     this.listen(secure);
   }
 
@@ -120,7 +161,12 @@ class SmtpSession {
   }
 }
 
-function openSocket(host: string, port: number, timeoutMs: number): Promise<MailSocket> {
+function openSocket(
+  host: string,
+  port: number,
+  connectTimeoutMs: number,
+  timeoutMs: number
+): Promise<MailSocket> {
   return new Promise((resolve, reject) => {
     const socket: MailSocket =
       port === 465
@@ -129,11 +175,14 @@ function openSocket(host: string, port: number, timeoutMs: number): Promise<Mail
     const ready = port === 465 ? "secureConnect" : "connect";
     const onError = (error: Error) => reject(error);
     socket.once("error", onError);
-    socket.setTimeout(timeoutMs, () => {
-      socket.destroy(new Error("SMTP connection timed out after " + timeoutMs + " ms"));
+    socket.setTimeout(Math.max(1, connectTimeoutMs), () => {
+      socket.destroy(new Error("SMTP timed out after " + timeoutMs + " ms"));
     });
     socket.once(ready, () => {
       socket.removeListener("error", onError);
+      // The session re-arms its own inactivity timeout; leaving the
+      // connect timer armed would fire it mid-conversation.
+      socket.setTimeout(0);
       resolve(socket);
     });
   });
@@ -144,9 +193,9 @@ function renderMessage(from: string, message: MailMessage): string {
   const bodyLines: string[] = [];
   for (let i = 0; i < encoded.length; i += 76) bodyLines.push(encoded.slice(i, i + 76));
   const headers = [
-    "From: " + from,
-    "To: <" + message.to + ">",
-    "Subject: " + message.subject,
+    "From: " + sanitizeHeader(from),
+    "To: <" + sanitizeAddress(message.to) + ">",
+    "Subject: " + sanitizeHeader(message.subject),
     "Date: " + new Date().toUTCString(),
     "Message-ID: <" + randomBytes(12).toString("hex") + "@blud.local>",
     "MIME-Version: 1.0",
@@ -166,8 +215,21 @@ function renderMessage(from: string, message: MailMessage): string {
  * caller can tell the user their code could not be delivered.
  */
 export async function sendMail(config: SmtpConfig, message: MailMessage): Promise<void> {
-  const timeoutMs = config.timeoutMs ?? 15000;
-  const session = new SmtpSession(await openSocket(config.host, config.port, timeoutMs), timeoutMs);
+  // Honour an explicitly configured timeout (a 200 ms test/operator
+  // budget must fire at ~200 ms, not be floored to 1 s); only guard
+  // against nonsense values and an unbounded hang.
+  const requested = config.timeoutMs;
+  const timeoutMs =
+    requested !== undefined && Number.isFinite(requested) && requested > 0
+      ? Math.min(Math.max(requested, 10), 60000)
+      : 15000;
+  // One total deadline for connect + conversation, not per-step.
+  const deadline = Date.now() + timeoutMs;
+  const session = new SmtpSession(
+    await openSocket(config.host, config.port, deadline - Date.now(), timeoutMs),
+    timeoutMs,
+    deadline
+  );
   try {
     const greeting = await session.read();
     if (greeting.code !== 220) throw new Error("SMTP greeting failed: " + greeting.text);
@@ -186,8 +248,8 @@ export async function sendMail(config: SmtpConfig, message: MailMessage): Promis
     await session.command(Buffer.from(config.user, "utf8").toString("base64"), 334, "AUTH");
     await session.command(Buffer.from(config.pass, "utf8").toString("base64"), 235, "AUTH");
 
-    await session.command("MAIL FROM:<" + addressOf(config.from) + ">", 250, "MAIL FROM");
-    await session.command("RCPT TO:<" + message.to + ">", 250, "RCPT TO");
+    await session.command("MAIL FROM:<" + sanitizeAddress(addressOf(config.from)) + ">", 250, "MAIL FROM");
+    await session.command("RCPT TO:<" + sanitizeAddress(message.to) + ">", 250, "RCPT TO");
     await session.command("DATA", 354, "DATA");
     await session.command(renderMessage(config.from, message) + "\r\n.", 250, "DATA");
     try {

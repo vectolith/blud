@@ -613,7 +613,7 @@ test("github_api passes through JSON, plain text and empty bodies with status", 
       assert.deepEqual(
         await tools.call(
           "github_api",
-          { method: "PATCH", path: "/repos/o/r", body: { description: "new" } },
+          { method: "PATCH", path: "/repos/o/r/issues/1", body: { description: "new" } },
           ctx
         ),
         { status: 204, body: null }
@@ -1597,7 +1597,7 @@ test("SqliteStore backfills lookup keys for legacy rows and quarantines corrupt 
       await store.close();
     }
     // After close the handle is gone; operations fail loudly.
-    await assert.rejects(store.get("notes", "n1"), /init\(\) was not awaited/);
+    await assert.rejects(store.get("notes", "n1"), /SqliteStore is closed/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -1814,7 +1814,7 @@ test("config numeric env vars fail loudly and name the variable", () => {
     [{ BLUD_INPUT_TOKENS_PER_MINUTE: "-1" }, /BLUD_INPUT_TOKENS_PER_MINUTE must be a non-negative/],
     [{ BLUD_TURN_TIMEOUT_MS: "1.5" }, /BLUD_TURN_TIMEOUT_MS/],
     [{ BLUD_SMTP_PORT: "smtp" }, /BLUD_SMTP_PORT/],
-    [{ BLUD_PORT: "65536" }, /port must be between 1 and 65535/],
+    [{ BLUD_PORT: "65536" }, /BLUD_PORT must be at most 65535/],
     [{ BLUD_EXEC_MAX_BYTES: "0" }, /BLUD_EXEC_MAX_BYTES/]
   ] as const) {
     assert.throws(() => loadConfig(env), pattern, JSON.stringify(env));

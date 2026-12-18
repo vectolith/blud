@@ -34,7 +34,7 @@
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, renameSync, statSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, readFileSync, rmSync, statSync, writeSync } from "node:fs";
 import { lstat, mkdtemp, readdir, readFile, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -392,15 +392,83 @@ export function unpackBundle(bundle: Buffer): {
  * refuses that, and 0600 keeps restored databases (password hashes,
  * connection tokens) off other local users.
  */
-function writeFileAtomicExclusive(target: string, data: Buffer): void {
-  const tmp = target + ".restore-" + process.pid + "-" + randomBytes(8).toString("hex");
-  const fd = openSync(tmp, "wx", 0o600);
+function fsyncDirSync(dir: string): void {
   try {
-    writeSync(fd, data);
-  } finally {
-    closeSync(fd);
+    const fd = openSync(dir, "r");
+    try { fsyncSync(fd); } finally { closeSync(fd); }
+  } catch { /* some filesystems refuse directory fsync */ }
+}
+
+/** Complete-write loop (writeSync may write partially) + fsync. */
+function writeAllSync(fd: number, data: Buffer): void {
+  let offset = 0;
+  while (offset < data.length) {
+    const written = writeSync(fd, data, offset, data.length - offset);
+    if (written <= 0) throw new Error("short write (" + written + " bytes)");
+    offset += written;
   }
-  renameSync(tmp, target);
+}
+
+function writeFileAtomicExclusive(
+  target: string,
+  data: Buffer,
+  verify?: (tmpPath: string) => void
+): void {
+  const tmp = target + ".restore-" + process.pid + "-" + randomBytes(8).toString("hex");
+  try {
+    const fd = openSync(tmp, "wx", 0o600);
+    try {
+      writeAllSync(fd, data);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    verify?.(tmp);
+    renameSync(tmp, target);
+    fsyncDirSync(dirname(target));
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
+}
+
+/** SQLite integrity_check on a restored temp file before it lands. */
+function verifySqliteIntegrity(path: string, name: string): void {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const row = db.prepare("pragma integrity_check").get() as Record<string, unknown> | undefined;
+    const verdict = row ? Object.values(row)[0] : undefined;
+    if (verdict !== "ok") throw new Error("backup member " + name + " failed integrity_check: " + String(verdict));
+  } finally {
+    db.close();
+  }
+}
+
+/** Read a fetch body with a hard byte cap (streaming, never unbounded). */
+async function readBodyCapped(response: Response, maxBytes: number, what: string): Promise<Buffer> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error(what + " exceeds " + maxBytes + " byte cap (declared " + declared + ")");
+  }
+  if (!response.body) {
+    const buf = Buffer.from(await response.arrayBuffer());
+    if (buf.length > maxBytes) throw new Error(what + " exceeds " + maxBytes + " byte cap");
+    return buf;
+  }
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error(what + " exceeds " + maxBytes + " byte cap");
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks, total);
 }
 
 export interface GithubBackupOptions {
@@ -451,6 +519,8 @@ export class GithubBackup {
   private loggedDisabled = false;
   private readonly workspaceDir: string | undefined;
   private lastWorkspaceFiles: number | undefined;
+  /** Remote sha this process last restored from / successfully wrote. */
+  private knownRemoteSha: string | undefined;
   private lastWorkspaceBytes: number | undefined;
 
   constructor(options: GithubBackupOptions) {
@@ -528,8 +598,60 @@ export class GithubBackup {
     });
     if (response.status === 404) return undefined;
     if (!response.ok) throw new Error("GitHub contents GET answered " + response.status);
-    const body = (await response.json()) as { sha?: string };
-    return body.sha;
+    const raw = await readBodyCapped(response, 1024 * 1024, "GitHub contents metadata");
+    const body = JSON.parse(raw.toString("utf8")) as { sha?: string };
+    return typeof body.sha === "string" ? body.sha : undefined;
+  }
+
+
+  /** Durable restore-blocked marker beside the databases. */
+  private markerPath(): string | undefined {
+    const first = this.files[0];
+    return first ? join(dirname(resolve(first.path)), ".blud-restore-blocked.json") : undefined;
+  }
+
+  private readMarker(): { repo?: string; path?: string; reason?: string } | undefined {
+    const marker = this.markerPath();
+    if (!marker || !existsSync(marker)) return undefined;
+    try {
+      return JSON.parse(readFileSync(marker, "utf8")) as { repo?: string; path?: string; reason?: string };
+    } catch {
+      return {};
+    }
+  }
+
+  private writeMarker(reason: string, remoteSha?: string): void {
+    const marker = this.markerPath();
+    if (!marker) return;
+    try {
+      mkdirSync(dirname(marker), { recursive: true });
+      const payload = Buffer.from(JSON.stringify({
+        repo: this.config.repo, path: this.config.path, remoteSha,
+        reason, at: new Date(this.now()).toISOString()
+      }), "utf8");
+      writeFileAtomicExclusive(marker, payload);
+    } catch (error) {
+      this.log("backup: could not persist restore-blocked marker: " + String(error));
+    }
+  }
+
+  private clearMarker(): void {
+    const marker = this.markerPath();
+    if (marker) rmSync(marker, { force: true });
+  }
+
+  /** Download cap: workspace cap + generous database headroom. */
+  private downloadCap(): number {
+    return Math.max(64 * 1024 * 1024, this.config.filesMaxBytes + 64 * 1024 * 1024);
+  }
+
+  private async downloadSnapshot(): Promise<Buffer> {
+    const response = await this.fetchFn(this.apiUrl(), {
+      headers: this.headers("application/vnd.github.raw+json"),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+    });
+    if (!response.ok) throw new Error("GitHub contents raw GET answered " + response.status);
+    return readBodyCapped(response, this.downloadCap(), "backup snapshot download");
   }
 
   /**
@@ -545,6 +667,20 @@ export class GithubBackup {
         this.loggedDisabled = true;
         this.log("backup: disabled (" + (config.disabledReason ?? "not configured") + ")");
       }
+      return;
+    }
+    const marker = this.readMarker();
+    if (marker) {
+      // A previous boot failed to restore and fresh databases were
+      // created; that state must survive restarts, or the next boot
+      // (DBs now present) would snapshot over the only good copy.
+      this.blocked = true;
+      this.lastError = marker.reason ?? "restore previously failed";
+      this.log(
+        "backup: BLOCKED by persisted restore-failure marker (" + this.markerPath() +
+          ", snapshot " + (marker.repo ?? "?") + "/" + (marker.path ?? "?") +
+          "). Fix the cause, remove the marker (and any fresh databases), then restart."
+      );
       return;
     }
     const missing = this.files.filter((file) => {
@@ -570,12 +706,8 @@ export class GithubBackup {
         this.log("backup: no remote snapshot yet; starting fresh, first snapshot will create it");
         return;
       }
-      const response = await this.fetchFn(this.apiUrl(), {
-        headers: this.headers("application/vnd.github.raw+json"),
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
-      });
-      if (!response.ok) throw new Error("GitHub contents raw GET answered " + response.status);
-      const blob = Buffer.from(await response.arrayBuffer());
+      const blob = await this.downloadSnapshot();
+      this.knownRemoteSha = sha;
       const { manifest, files, workspaceFiles } = unpackBundle(decryptSnapshot(blob, config.key));
       // A snapshot missing a database we need is a bad restore:
       // throwing here blocks snapshots (see catch) instead of
@@ -591,7 +723,15 @@ export class GithubBackup {
         const data = files.get(file.name);
         if (!data) continue; // absent at snapshot time / legacy bundle
         mkdirSync(dirname(file.path), { recursive: true });
-        writeFileAtomicExclusive(file.path, data);
+        // Stale WAL/journal sidecars from a previous incarnation must
+        // not be replayed over the restored database.
+        for (const suffix of ["-wal", "-shm", "-journal"]) {
+          rmSync(file.path + suffix, { force: true });
+        }
+        writeFileAtomicExclusive(file.path, data, (tmp) => verifySqliteIntegrity(tmp, file.name));
+        for (const suffix of ["-wal", "-shm", "-journal"]) {
+          rmSync(file.path + suffix, { force: true });
+        }
         restored += 1;
       }
       let restoredFiles = 0;
@@ -611,6 +751,7 @@ export class GithubBackup {
           0
         );
       }
+      this.clearMarker();
       this.lastRestoreAt = new Date(this.now()).toISOString();
       this.log(
         "backup: restored " + restored + " database(s) and " + restoredFiles +
@@ -631,6 +772,7 @@ export class GithubBackup {
       // block snapshots until an operator fixes this and restarts.
       this.blocked = true;
       this.lastError = message;
+      this.writeMarker(message, this.knownRemoteSha);
       this.log(
         "backup: ERROR restore failed (" + this.lastError + "); continuing with fresh databases " +
           "and BLOCKING snapshots so the remote copy is not overwritten. " +
@@ -749,6 +891,11 @@ export class GithubBackup {
   async snapshotNow(force = false): Promise<boolean> {
     const { config } = this;
     if (!config.enabled || !config.key || this.blocked) return false;
+    if (this.readMarker()) {
+      this.blocked = true;
+      this.log("backup: snapshot refused: persisted restore-failure marker present");
+      return false;
+    }
     if (this.inFlight) return this.inFlight;
     if (!force && this.now() - this.lastBackupMs < config.minIntervalMs) return false;
     this.inFlight = (async (): Promise<boolean> => {
@@ -796,13 +943,49 @@ export class GithubBackup {
             }),
             signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
           });
-        let response = await put(await this.remoteSha());
+        const remoteShaBefore = await this.remoteSha();
+        // Generation compare: if we restored/wrote a known generation
+        // and the remote has since moved, another instance owns newer
+        // state — never overwrite it blind.
+        if (this.knownRemoteSha && remoteShaBefore && remoteShaBefore !== this.knownRemoteSha) {
+          this.blocked = true;
+          throw new Error(
+            "remote snapshot changed since this process restored/wrote it (" +
+              this.knownRemoteSha + " -> " + remoteShaBefore + "); refusing to overwrite newer state"
+          );
+        }
+        // Incomplete local set must not overwrite a complete remote:
+        // verify the remote manifest only in this (rare) case.
+        if (absentFiles.length > 0 && remoteShaBefore) {
+          const remote = unpackBundle(
+            decryptSnapshot(await this.downloadSnapshot(), config.key as Buffer)
+          );
+          const remoteNames = new Set(remote.files.keys());
+          const lost = absentFiles.filter((name) => remoteNames.has(name));
+          if (lost.length > 0) {
+            throw new Error(
+              "refusing snapshot: local database(s) missing (" + lost.join(", ") +
+                ") but the remote snapshot has them; overwriting would destroy them"
+            );
+          }
+        }
+        let response = await put(remoteShaBefore);
         if (response.status === 409 || response.status === 422) {
-          // Someone (or a previous process) updated the file between
-          // our sha read and PUT; re-read and retry exactly once.
-          response = await put(await this.remoteSha());
+          // Only retry when the remote generation is unchanged; a
+          // changed sha means newer state landed — abort, don't clobber.
+          const shaNow = await this.remoteSha();
+          if (shaNow !== remoteShaBefore) {
+            this.blocked = true;
+            throw new Error("remote snapshot changed during upload; refusing blind retry over newer state");
+          }
+          response = await put(shaNow);
         }
         if (!response.ok) throw new Error("GitHub contents PUT answered " + response.status);
+        try {
+          const raw = await readBodyCapped(response, 1024 * 1024, "GitHub contents PUT response");
+          const parsed = JSON.parse(raw.toString("utf8")) as { content?: { sha?: string } };
+          if (typeof parsed.content?.sha === "string") this.knownRemoteSha = parsed.content.sha;
+        } catch { /* sha tracking is best-effort; next snapshot re-reads */ }
         this.lastBackupMs = this.now();
         this.lastBackupAt = createdAt;
         this.lastError = undefined;

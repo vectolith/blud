@@ -33,7 +33,8 @@ export class TelegramTransport implements Transport {
     this.token = options.token;
     this.apiBase = (options.apiBase ?? "https://api.telegram.org").replace(/\/+$/, "");
     if (options.webhookSecret) this.webhookSecret = options.webhookSecret;
-    this.fetcher = options.fetch ?? fetch;
+    const baseFetch = options.fetch ?? fetch;
+    this.fetcher = ((url: string, init: RequestInit = {}) => baseFetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(15000) })) as typeof fetch;
   }
 
   async verify(headers: Headers, _rawBody: string, _url: string): Promise<void> {
@@ -71,7 +72,7 @@ export class TelegramTransport implements Transport {
         body: JSON.stringify({ chat_id: replyTo, text: chunk })
       });
       if (!response.ok) {
-        const body = await response.text();
+        const body = (await response.text()).slice(0, 65536);
         throw new Error("telegram send failed: " + response.status + " " + body.slice(0, 300));
       }
     }

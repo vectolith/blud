@@ -760,6 +760,10 @@ test("supabase HS256: claim validation beyond the happy path", async () => {
     sub: "user-9",
     email: "Person@Example.com",
     app_metadata: { provider: "google" },
+    // Realistic verified Google-via-Supabase claims: positive proof
+    // of a confirmed email is required, absence is rejected below.
+    user_metadata: { email_verified: true },
+    email_confirmed_at: new Date(now * 1000).toISOString(),
     ...overrides
   });
   const verify = (token: string, url: string = base, key: string | undefined = secret) =>
@@ -790,6 +794,30 @@ test("supabase HS256: claim validation beyond the happy path", async () => {
   assert.ok(
     await verify(hs256Token(payload({ user_metadata: { email_verified: true } }), secret)),
     "explicitly verified email passes"
+  );
+  assert.ok(
+    await verify(
+      hs256Token(payload({ user_metadata: undefined }), secret)
+    ),
+    "email_confirmed_at alone is positive proof"
+  );
+  // Unverified must still be rejected: explicit false, and no proof at all.
+  assert.equal(
+    await verify(
+      hs256Token(
+        payload({ user_metadata: { email_verified: false }, email_confirmed_at: undefined }),
+        secret
+      )
+    ),
+    null,
+    "explicitly unverified email rejected"
+  );
+  assert.equal(
+    await verify(
+      hs256Token(payload({ user_metadata: undefined, email_confirmed_at: undefined }), secret)
+    ),
+    null,
+    "absent email-verification proof rejected"
   );
 });
 
@@ -850,6 +878,8 @@ function es256Token(
     sub: "google-sub-1",
     email: "Googler@Gmail.com",
     app_metadata: { provider: "google" },
+    user_metadata: { email_verified: true },
+    email_confirmed_at: new Date().toISOString(),
     ...overrides
   });
   const signature = cryptoSign("sha256", Buffer.from(head + "." + body), {
@@ -886,6 +916,30 @@ test("supabase ES256: JWKS fetch, cache, rotation across projects, bad signature
     const nobody = es256Key("kid-nobody");
     assert.equal(await verifySupabaseToken(es256Token(nobody.privateKey, "kid-nobody", baseA), baseA), null);
     assert.equal(jwks.hits("/a"), 2);
+
+    // Valid signature but unverified/absent email proof: rejected.
+    assert.equal(
+      await verifySupabaseToken(
+        es256Token(keyA.privateKey, "kid-a", baseA, {
+          user_metadata: { email_verified: false },
+          email_confirmed_at: undefined
+        }),
+        baseA
+      ),
+      null,
+      "explicitly unverified email rejected"
+    );
+    assert.equal(
+      await verifySupabaseToken(
+        es256Token(keyA.privateKey, "kid-a", baseA, {
+          user_metadata: undefined,
+          email_confirmed_at: undefined
+        }),
+        baseA
+      ),
+      null,
+      "absent email-verification proof rejected"
+    );
 
     // Right kid, wrong key (forged): signature check fails.
     const forger = es256Key("kid-a");

@@ -6,9 +6,27 @@
  * up by account id at tool-call time; nothing here is returned to the browser or
  * the phone except the provider login and connection state.
  *
+ * At rest, tokens are AES-256-GCM encrypted (AAD binds each ciphertext
+ * to its account+provider, so a row copied to another account does
+ * not decrypt). Key resolution, first hit wins:
+ * BLUD_CONNECTIONS_KEY, BLUD_WORKSPACE_ENV_KEY, BLUD_BACKUP_KEY (each
+ * base64 for 32 bytes), else a key derived from BLUD_API_KEY (the
+ * operator key Render generates — present in every real deployment,
+ * never stored in this database; rotating it without setting a
+ * dedicated BLUD_CONNECTIONS_KEY makes stored tokens undecryptable,
+ * which token() reports clearly instead of returning garbage).
+ * Production/multi-account with NO key material fails at construction
+ * with a clear error — silently storing plaintext OAuth tokens is not
+ * an option. Dev/test contexts derive a fixed, clearly-labelled dev
+ * key so the suite and local runs work without setup; that key is
+ * public knowledge and protects nothing, which is exactly why it is
+ * refused in production. Legacy plaintext rows are migrated to
+ * ciphertext at construction (secure_delete + VACUUM so the plaintext
+ * does not linger in free pages).
+ *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import { randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { applySqliteMemoryPragmas } from "@blud/core/store_sqlite.js";
 
@@ -129,20 +147,130 @@ export class DeviceFlowStore {
   }
 }
 
+const ENCRYPTED_PREFIX = "enc:v1:";
+
+function resolveConnectionsKey(
+  explicit: string | Buffer | undefined,
+  env: Record<string, string | undefined>
+): Buffer {
+  const fromBase64 = (name: string, value: string): Buffer => {
+    const key = Buffer.from(value.trim(), "base64");
+    if (key.length !== 32) {
+      throw new Error(
+        name + " must be base64 for 32 bytes (openssl rand -base64 32); " +
+          "refusing to store connection tokens without a valid encryption key"
+      );
+    }
+    return key;
+  };
+  if (explicit !== undefined) {
+    return Buffer.isBuffer(explicit) ? explicit : fromBase64("connections key", explicit);
+  }
+  for (const name of ["BLUD_CONNECTIONS_KEY", "BLUD_WORKSPACE_ENV_KEY", "BLUD_BACKUP_KEY"]) {
+    const value = env[name];
+    if (value && value.trim().length > 0) return fromBase64(name, value);
+  }
+  const apiKey = env.BLUD_API_KEY;
+  if (apiKey && apiKey.trim().length > 0) {
+    return createHash("sha256").update("blud-connections-v1\0" + apiKey).digest();
+  }
+  const production = env.NODE_ENV === "production" || env.BLUD_MULTI_ACCOUNT === "1";
+  const devOrTest =
+    env.NODE_ENV === "development" || env.NODE_ENV === "test" || Boolean(env.NODE_TEST_CONTEXT);
+  if (!production && devOrTest) {
+    return createHash("sha256").update("blud-connections-DEV-ONLY-public-key").digest();
+  }
+  throw new Error(
+    "no encryption key for connection tokens: set BLUD_CONNECTIONS_KEY " +
+      "(base64 for 32 bytes, openssl rand -base64 32) or BLUD_API_KEY. " +
+      "Refusing to store OAuth tokens in plaintext."
+  );
+}
+
 export class Connections {
   private readonly db: DatabaseSync;
+  private readonly key: Buffer;
 
-  constructor(path: string) {
+  constructor(
+    path: string,
+    options: { key?: string | Buffer; env?: Record<string, string | undefined> } = {}
+  ) {
+    this.key = resolveConnectionsKey(options.key, options.env ?? process.env);
     this.db = new DatabaseSync(path);
     // WAL + small page cache (see store_sqlite.ts). synchronous
     // stays FULL: token writes are rare and worth the fsync.
     applySqliteMemoryPragmas(this.db);
+    this.db.exec("PRAGMA secure_delete = ON");
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS connections (" +
         "account_id TEXT NOT NULL, provider TEXT NOT NULL, token TEXT NOT NULL, " +
         "login TEXT NOT NULL, scopes TEXT NOT NULL DEFAULT '', connected_at TEXT NOT NULL, " +
         "PRIMARY KEY (account_id, provider))"
     );
+    this.migratePlaintext();
+  }
+
+  private encrypt(accountId: string, provider: string, token: string): string {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", this.key, iv);
+    cipher.setAAD(Buffer.from(accountId + "\0" + provider, "utf8"));
+    const ciphertext = Buffer.concat([cipher.update(token, "utf8"), cipher.final()]);
+    return (
+      ENCRYPTED_PREFIX +
+      iv.toString("base64") + ":" +
+      cipher.getAuthTag().toString("base64") + ":" +
+      ciphertext.toString("base64")
+    );
+  }
+
+  private decrypt(accountId: string, provider: string, stored: string): string {
+    const parts = stored.slice(ENCRYPTED_PREFIX.length).split(":");
+    if (parts.length !== 3) {
+      throw new Error("stored connection token is corrupt (bad encryption format); reconnect the provider");
+    }
+    try {
+      const decipher = createDecipheriv("aes-256-gcm", this.key, Buffer.from(parts[0] as string, "base64"));
+      decipher.setAAD(Buffer.from(accountId + "\0" + provider, "utf8"));
+      decipher.setAuthTag(Buffer.from(parts[1] as string, "base64"));
+      return Buffer.concat([
+        decipher.update(Buffer.from(parts[2] as string, "base64")),
+        decipher.final()
+      ]).toString("utf8");
+    } catch {
+      throw new Error(
+        "stored connection token cannot be decrypted (encryption key changed? " +
+          "set BLUD_CONNECTIONS_KEY to the original key or reconnect the provider)"
+      );
+    }
+  }
+
+  /** Encrypt any legacy plaintext rows in place; purge the old pages. */
+  private migratePlaintext(): void {
+    const rows = this.db
+      .prepare("SELECT account_id, provider, token FROM connections")
+      .all() as unknown as { account_id: string; provider: string; token: string }[];
+    const legacy = rows.filter((row) => !row.token.startsWith(ENCRYPTED_PREFIX));
+    if (legacy.length === 0) return;
+    this.db.exec("BEGIN");
+    try {
+      const update = this.db.prepare(
+        "UPDATE connections SET token = ? WHERE account_id = ? AND provider = ?"
+      );
+      for (const row of legacy) {
+        update.run(this.encrypt(row.account_id, row.provider, row.token), row.account_id, row.provider);
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    // Rebuild so migrated plaintext does not survive in free pages/WAL.
+    try {
+      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      this.db.exec("VACUUM");
+    } catch {
+      // Best effort: rows are ciphertext either way.
+    }
   }
 
   private row(accountId: string, provider: string): Row | undefined {
@@ -152,7 +280,17 @@ export class Connections {
   }
 
   token(accountId: string, provider: string): string | undefined {
-    return this.row(accountId, provider)?.token;
+    const row = this.row(accountId, provider);
+    if (!row) return undefined;
+    if (!row.token.startsWith(ENCRYPTED_PREFIX)) {
+      // Plaintext row that appeared after construction (restore from
+      // an old snapshot, manual insert): encrypt it now, then return.
+      this.db
+        .prepare("UPDATE connections SET token = ? WHERE account_id = ? AND provider = ?")
+        .run(this.encrypt(accountId, provider, row.token), accountId, provider);
+      return row.token;
+    }
+    return this.decrypt(accountId, provider, row.token);
   }
 
   get(accountId: string, provider: string): Connection | undefined {
@@ -181,7 +319,7 @@ export class Connections {
           "ON CONFLICT(account_id, provider) DO UPDATE SET token = excluded.token, login = excluded.login, " +
           "scopes = excluded.scopes, connected_at = excluded.connected_at"
       )
-      .run(accountId, provider, token, login, scopes.join(","), now);
+      .run(accountId, provider, this.encrypt(accountId, provider, token), login, scopes.join(","), now);
     return { provider, login, scopes, connectedAt: now };
   }
 

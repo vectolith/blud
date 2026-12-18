@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { PathGuardError, resolveWithinReal } from "@blud/computer/fs.js";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { deflateRawSync } from "node:zlib";
@@ -87,7 +87,7 @@ function appDir(ctx: ToolContext, slug: string): string {
  * the real workspace root.
  */
 async function confinedAppDir(ctx: ToolContext, slug: string): Promise<string> {
-  const dir = appDir(ctx, slug);
+  appDir(ctx, slug); // slug validation (throws on traversal); path itself is resolved below
   try {
     await mkdir(ctx.workspaceDir, { recursive: true });
     return await resolveWithinReal(ctx.workspaceDir, join("apps", slug), { maskAccounts: !ctx.accountId });

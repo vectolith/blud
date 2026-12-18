@@ -75,14 +75,10 @@ test("sandbox code cannot reach fs, child processes, network, process or eval", 
         cwd: dir,
         timeoutMs: 10000
       });
-      // The constructor-chain probe returns "undefined" rather than
-      // throwing; everything else must fail outright. Neither may leak.
-      if (label === "constructor-chain escape to process") {
-        assert.equal(result.ok, true, label);
-        assert.equal(result.value, "undefined", label);
-      } else {
-        assert.equal(result.ok, false, label + " should fail, got " + JSON.stringify(result.value));
-      }
+      // No host-realm objects are injected, so even the
+      // constructor-chain probe fails outright (context-realm
+      // Function, code generation disabled). Nothing may leak.
+      assert.equal(result.ok, false, label + " should fail, got " + JSON.stringify(result.value));
     }
 
     const globals = await runInSandbox({

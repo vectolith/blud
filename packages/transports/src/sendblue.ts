@@ -60,7 +60,8 @@ export class SendblueTransport implements Transport {
     this.apiSecret = required(env.apiSecret, "SENDBLUE_API_SECRET");
     this.fromNumber = required(env.fromNumber, "SENDBLUE_FROM_NUMBER");
     this.webhookSecret = required(env.webhookSecret, "SENDBLUE_WEBHOOK_SECRET");
-    this.fetcher = options.fetch ?? fetch;
+    const baseFetch = options.fetch ?? fetch;
+    this.fetcher = ((url: string, init: RequestInit = {}) => baseFetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(15000) })) as typeof fetch;
   }
 
   async verify(headers: Headers, _rawBody: string, _url: string): Promise<void> {
@@ -109,7 +110,7 @@ export class SendblueTransport implements Transport {
     if (!number) throw new Error("sendblue: missing recipient number");
 
     for (const content of splitMessage(text)) {
-      for (;;) {
+      for (let attempt = 0; ; attempt += 1) {
         const response = await this.fetcher(SEND_MESSAGE_URL, {
           method: "POST",
           headers: {
@@ -120,13 +121,13 @@ export class SendblueTransport implements Transport {
           body: JSON.stringify({ from_number: this.fromNumber, number, content })
         });
 
-        if (response.status === 429) {
-          await new Promise((resolve) => setTimeout(resolve, retryDelay(response.headers.get("retry-after"))));
+        if (response.status === 429 && attempt < 3) {
+          await new Promise((resolve) => setTimeout(resolve, Math.min(retryDelay(response.headers.get("retry-after")), 30000)));
           continue;
         }
 
         if (!response.ok) {
-          const body = await response.text();
+          const body = (await response.text()).slice(0, 65536);
           throw new Error("sendblue send failed: " + response.status + " " + body.slice(0, 300));
         }
 

@@ -101,7 +101,7 @@ test("413 (Groq ITPM) fails over the same way", async () => {
   ]);
   assert.equal((await chain.complete(request())).content, "from b");
   assert.deepEqual(sleeps, []);
-  assert.equal(chain.status()[0]?.cooldownRemainingMs, 60000); // no header: assume a minute
+  assert.equal(chain.status()[0]?.cooldownRemainingMs, 0); // 413 is size, not quota: no cooldown
 });
 
 test("ledger routing spreads load: full entry is skipped for an idle one", async () => {

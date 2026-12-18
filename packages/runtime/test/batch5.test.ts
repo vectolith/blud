@@ -162,10 +162,10 @@ test("password reset adds a password to a Google-only account (Accounts unit)", 
     assert.equal(accounts.details(session.account.id)?.sharing, false);
     const code = accounts.startPasswordReset("gonly@example.com");
     assert.ok(code);
-    assert.equal(accounts.resetPassword("gonly@example.com", code, "now i have one"), true);
+    assert.equal(await accounts.resetPassword("gonly@example.com", code, "now i have one"), true);
     // The Google session was revoked by the reset; password login works.
     assert.equal(accounts.authenticate(session.token), null);
-    assert.equal(accounts.login("gonly@example.com", "now i have one").ok, true);
+    assert.equal((await accounts.login("gonly@example.com", "now i have one")).ok, true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -375,7 +375,7 @@ test("sharing migration: existing on stays on with a notice; new accounts are of
     assert.equal(accounts.sharingEnabled("legacy-on"), true);
 
     // New accounts are opt-in.
-    const fresh = accounts.register("fresh@example.com", "correct horse battery");
+    const fresh = await accounts.register("fresh@example.com", "correct horse battery");
     assert.ok(fresh);
     assert.equal(accounts.sharingEnabled(fresh.id), false);
     assert.equal(accounts.sharingNoticeRequired(fresh.id), false);

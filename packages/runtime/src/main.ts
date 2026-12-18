@@ -33,6 +33,7 @@ import { registerDataTools } from "@blud/core/tools/data.js";
 import { registerCodeTools } from "@blud/core/tools/code.js";
 import { registerBrowserTools } from "@blud/core/tools/browser.js";
 import { browserStatus, closeAllBrowserSessions } from "@blud/core/browser.js";
+import { jailHealth } from "@blud/computer/jail.js";
 import { registerToolSearchTool } from "@blud/core/tools.js";
 import { Connections } from "./connections.js";
 import { Accounts } from "./accounts.js";
@@ -43,7 +44,7 @@ import {
   parseChannelAllowlist,
   senderAllowed
 } from "./channel-trust.js";
-import { createRuntimeServer, runCronJob, JOBS, type CronJobDeps, type JobRecord } from "./server.js";
+import { createRuntimeServer, cronFiresPerDay, runCronJob, JOBS, type CronJobDeps, type JobRecord } from "./server.js";
 import { notifyAccount, pushSubject } from "./push.js";
 import { heartbeatMinutes, runHeartbeat } from "./heartbeat.js";
 import { DedupeStore } from "./dedupe.js";
@@ -324,6 +325,12 @@ async function main(): Promise<void> {
       const prompt = stringArg(args, "prompt");
       if (!expression || expression.length > 100) throw new ToolError("expression must be a 5-field cron expression");
       if (!prompt.trim() || prompt.length > 4000) throw new ToolError("prompt must be 1-4000 characters");
+      try {
+        if (cronFiresPerDay(expression) > 288) throw new ToolError("expression fires too often (max every 5 minutes)");
+      } catch (error) {
+        if (error instanceof ToolError) throw error;
+        throw new ToolError("invalid cron expression");
+      }
       const ownJobs = (await store.list<StoredJob>(JOBS)).filter((job) => isOwnJob(job, ctx.accountId));
       if (ownJobs.length >= 100) throw new ToolError("scheduled job limit reached (100); delete some first");
       const job: StoredJob = {
@@ -495,6 +502,8 @@ async function main(): Promise<void> {
     }
   };
 
+  let delegateGate: TurnGate | undefined;
+  let delegateBudget: ((key: string) => boolean) | undefined;
   interface DelegateOutcome {
     sessionId: string;
     result?: string;
@@ -514,6 +523,13 @@ async function main(): Promise<void> {
     const parent = ctx.sessionId
       ? await agent.getSession(ctx.sessionId).catch(() => undefined)
       : undefined;
+    const gateKey = ctx.accountId ?? "operator";
+    if (delegateBudget && !delegateBudget(gateKey)) {
+      return { sessionId: "", error: "per-account daily delegate budget exhausted" };
+    }
+    const releaseGate = delegateGate ? delegateGate.acquire(gateKey) : () => undefined;
+    if (!releaseGate) return { sessionId: "", error: "too many conversations running at once" };
+    try {
     const session = await agent.createSession(
       "delegate", undefined, parent?.skills ?? [], ctx.accountId
     );
@@ -551,7 +567,17 @@ async function main(): Promise<void> {
     }
     if (error) return { sessionId: session.id, error };
     if (!result.trim()) return { sessionId: session.id, error: "delegate returned no text" };
+    // Retention: newest 50 delegate sessions per account scope.
+    try {
+      const mine = (await store.list<{ id: string; channel: string; accountId?: string; createdAt: string }>("sessions"))
+        .filter((row) => row.channel === "delegate" && (row.accountId ?? undefined) === (ctx.accountId ?? undefined))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      for (const old of mine.slice(50)) await store.remove("sessions", old.id);
+    } catch { /* best-effort */ }
     return { sessionId: session.id, result: capText(result, resultCap) };
+    } finally {
+      releaseGate();
+    }
   };
 
   tools.register({
@@ -649,20 +675,29 @@ async function main(): Promise<void> {
     const job = await store.get<StoredJob>(JOBS, id).catch(() => undefined);
     if (!job || !job.enabled || !isReminderJob(job)) return;
     log("reminder firing " + job.name + " (runAt " + (job.runAt ?? "?") + ")");
+    let failed = false;
     try {
-      // Same path as a cron fire: fresh owner-scoped session, owner's
-      // connection token, counted in metrics. It stamps lastRunAt.
       await runCronJob(cronDeps, id);
     } catch (error) {
+      failed = true;
       log("reminder " + id + " failed: " + String(error));
-    } finally {
-      // One-shot: remove after firing, success or failure. Removing
-      // after (not before) the run means a crash mid-turn refires on
-      // next boot — at-least-once, the safer side for a reminder.
-      await store.remove(JOBS, id).catch((error: unknown) =>
-        log("reminder " + id + " cleanup failed: " + String(error))
-      );
     }
+    if (failed) {
+      // Retry with backoff instead of deleting on failure (max 3).
+      const current = await store.get<StoredJob>(JOBS, id).catch(() => undefined);
+      const attempts = (current?.attempts ?? 0) + 1;
+      if (current && attempts <= 3) {
+        current.attempts = attempts;
+        current.runAt = new Date(Date.now() + Math.min(60_000 * 2 ** attempts, 15 * 60_000)).toISOString();
+        await store.put(JOBS, current).catch(() => undefined);
+        armReminder(current);
+        log("reminder " + id + " rescheduled (attempt " + attempts + ") at " + current.runAt);
+        return;
+      }
+    }
+    await store.remove(JOBS, id).catch((error: unknown) =>
+      log("reminder " + id + " cleanup failed: " + String(error))
+    );
   };
   const armReminder = (job: StoredJob): void => {
     clearReminderTimer(job.id);
@@ -809,6 +844,7 @@ async function main(): Promise<void> {
   const adapters = buildAdapters(process.env);
   const channelAllowlist = parseChannelAllowlist(process.env);
 
+  let bootStagger = 0;
   for (const job of await store.list<StoredJob>(JOBS)) {
     // One-shot reminders re-arm from their persisted runAt; overdue
     // ones fire once (late beats lost), unparseable ones are dropped.
@@ -818,7 +854,10 @@ async function main(): Promise<void> {
       if (reminderAction === "schedule") armReminder(job);
       else if (reminderAction === "fire-now") {
         log("reminder " + job.id + " overdue (runAt " + (job.runAt ?? "?") + "), firing once");
-        armReminder(job);
+        // Stagger boot catch-up so overdue reminders don't all hit
+        // the model gate in the same instant.
+        bootStagger += 2000;
+        armReminder({ ...job, runAt: new Date(Date.now() + bootStagger).toISOString() });
       } else if (reminderAction === "drop") {
         log("dropping reminder " + job.id + " with invalid runAt " + JSON.stringify(job.runAt));
         await store.remove(JOBS, job.id).catch(() => undefined);
@@ -853,6 +892,12 @@ async function main(): Promise<void> {
     envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS_PER_ACCOUNT", 2)
   );
   const chatPerMinute = envLimit(config.env, "BLUD_RATE_CHAT_PER_MINUTE", 30);
+  cronDeps.turnGate = turnGate;
+  cronDeps.budget = (accountKey) =>
+    rateLimiter.hit("cron-day|" + accountKey, envLimit(config.env, "BLUD_CRON_RUNS_PER_ACCOUNT_PER_DAY", 500), 24 * 60 * 60 * 1000).allowed;
+  delegateGate = turnGate;
+  delegateBudget = (accountKey) =>
+    rateLimiter.hit("delegate-day|" + accountKey, envLimit(config.env, "BLUD_DELEGATE_RUNS_PER_ACCOUNT_PER_DAY", 200), 24 * 60 * 60 * 1000).allowed;
 
   let socketTransport: SlackSocketTransport | undefined;
   const server = createRuntimeServer({
@@ -877,6 +922,10 @@ async function main(): Promise<void> {
       modelUsage: meter.summary(),
       ...(chain ? { modelChain: chain.status() } : {}),
       browser: browserStatus(config),
+      // Jail state directly in operator health (not only nested in
+      // browser status): a refused/unjailed exec mode must be visible
+      // without shell access. Operator-only via deps.health gating.
+      jail: jailHealth(config.env),
       memory: (() => {
         const usage = process.memoryUsage();
         const mib = (bytes: number) => Math.round((bytes / 1048576) * 10) / 10;
@@ -1082,7 +1131,7 @@ async function main(): Promise<void> {
         }
       };
 
-      pumpTimer = setInterval(() => void pump(), 250);
+      pumpTimer = setInterval(() => void pump().catch((error) => log("slack pump failed: " + String(error))), 250);
       void (async () => {
         try {
           await slackPreflight(log);

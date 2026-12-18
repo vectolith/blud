@@ -3,7 +3,6 @@ import {
   numberArg,
   stringArg,
   ToolError,
-  type ToolContext,
   type ToolRegistry
 } from "../tools.js";
 import type { Store } from "../store.js";

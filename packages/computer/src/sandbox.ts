@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { jailedCommand, logJailModeOnce } from "./jail.js";
+import { JailUnavailableError, jailedCommand, logJailModeOnce } from "./jail.js";
 
 /**
  * Run model-written code in a child process with a named set of functions
@@ -11,19 +11,23 @@ import { jailedCommand, logJailModeOnce } from "./jail.js";
  * child runs jailed — workspace read-write, /usr and the runner file
  * read-only, no network namespace access, host filesystem absent.
  * Inside that, the child is spawned under Node's permission model
- * (--permission), which denies filesystem, child-process, worker, addon
- * and network access at the runtime level; the environment is empty (not
- * inherited); and the code itself runs in a vm context with eval/Function
- * code generation and dynamic import disabled, with process/fetch and
- * friends deleted from the host globals (see runner.mjs).
+ * (--permission), which denies filesystem, child-process, worker and
+ * addon access at the runtime level — note it does NOT deny network
+ * access; only the jail's network namespace does that. The
+ * environment is empty (not inherited); and the code itself runs in
+ * a vm context with eval/Function code generation and dynamic import
+ * disabled, into which NO host-realm objects are injected (only
+ * primitives cross; every global the code sees is defined inside the
+ * context realm — see runner.mjs), with process/fetch and friends
+ * deleted from the runner's own globals as a second layer.
  *
- * Without bubblewrap this is capability limitation, not a jail: vm
- * contexts are escapable by determined code via host-function
- * constructors, and while the permission model still blocks
- * files/network/processes after such an escape, the child runs as the
- * same uid and could e.g. signal processes. sandboxMode() reports
+ * Without bubblewrap this is capability limitation, not a jail, and
+ * it only happens where unjailed execution was explicitly allowed
+ * (dev/test or BLUD_ALLOW_UNJAILED=1 — production/multi-account
+ * REFUSES, see jail.ts). In that fallback the permission model still
+ * blocks files/child-processes/workers, but network access is NOT
+ * withheld and the child runs as the same uid. sandboxMode() reports
  * which isolation is actually in force; the fallback is logged once.
- * Untrusted multi-tenant code belongs in a container or VM per tenant.
  */
 
 export type SandboxFunction = (...args: unknown[]) => Promise<unknown>;
@@ -41,6 +45,8 @@ export interface SandboxOptions {
   signal?: AbortSignal;
   /** Operator scope: mask accounts/ tenant workspaces under cwd. */
   maskAccounts?: boolean;
+  /** Extra dirs inside cwd to mask. */
+  maskDirs?: string[];
 }
 
 export interface SandboxResult {
@@ -71,26 +77,48 @@ export async function runInSandbox(options: SandboxOptions): Promise<SandboxResu
   const startedAt = Date.now();
   const logs: string[] = [];
 
-  // run_code never gets the network, jailed or not. The runner file
-  // is bound read-only at its own path (it lives outside the
-  // workspace); node is invoked by its real path so it resolves
-  // inside the jail even when execPath traverses a symlink.
+  // run_code is never *granted* the network: jailed, it has no
+  // network namespace access. In the explicit dev/test unjailed
+  // fallback there is no namespace to withhold, so network access is
+  // possible there despite network:false below — production refuses
+  // to run unjailed at all (jail.ts). The runner file is bound
+  // read-only at its own path (it lives outside the workspace); node
+  // is invoked by its real path so it resolves inside the jail even
+  // when execPath traverses a symlink.
   let nodePath = process.execPath;
   try {
     nodePath = realpathSync(nodePath);
   } catch {
     // Keep execPath; the unjailed spawn still works.
   }
-  const wrapped = jailedCommand(
-    nodePath,
-    ["--permission", "--no-addons", "--no-warnings", "--max-old-space-size=256", RUNNER_PATH],
-    {
-      workspaceDir: options.cwd,
-      network: false,
-      extraRoBinds: [RUNNER_PATH],
-      ...(options.maskAccounts ? { maskDirs: [options.cwd + "/accounts"] } : {})
+  let wrapped: ReturnType<typeof jailedCommand>;
+  try {
+    wrapped = jailedCommand(
+      nodePath,
+      ["--permission", "--no-addons", "--no-warnings", "--max-old-space-size=256", RUNNER_PATH],
+      {
+        workspaceDir: options.cwd,
+        network: false,
+        extraRoBinds: [RUNNER_PATH],
+        maskDirs: [
+          ...(options.maskAccounts ? [options.cwd + "/accounts"] : []),
+          ...(options.maskDirs ?? [])
+        ]
+      }
+    );
+  } catch (error) {
+    if (error instanceof JailUnavailableError) {
+      logJailModeOnce();
+      return {
+        ok: false,
+        logs,
+        error: error.message,
+        durationMs: Date.now() - startedAt,
+        timedOut: false
+      };
     }
-  );
+    throw error;
+  }
   logJailModeOnce();
 
   return new Promise<SandboxResult>((resolve) => {

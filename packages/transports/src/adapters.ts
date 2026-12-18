@@ -26,8 +26,28 @@ function configured(env: Env, ...names: string[]): boolean {
   return names.every((name) => (env[name] ?? "").trim().length > 0);
 }
 
+async function readTextCapped(response: Response, maxBytes = 256 * 1024): Promise<string> {
+  if (!response.body) {
+    const text = await response.text();
+    return text.slice(0, maxBytes);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value, { stream: true });
+    if (text.length > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      break;
+    }
+  }
+  return text.slice(0, maxBytes);
+}
+
 async function readJson(response: Response): Promise<Record<string, unknown>> {
-  const text = await response.text();
+  const text = await readTextCapped(response);
   try {
     return JSON.parse(text) as Record<string, unknown>;
   } catch {
@@ -44,8 +64,15 @@ function postJson(
   return fetcher(url, {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000)
   });
+}
+
+/** Wrap a fetcher so every adapter call has a timeout. */
+function withTimeout(fetcher: typeof fetch): typeof fetch {
+  return ((url: string, init: RequestInit = {}) =>
+    fetcher(url, { ...init, signal: init.signal ?? AbortSignal.timeout(15_000) })) as typeof fetch;
 }
 
 /* ---------------------------------------------------------------- Discord */
@@ -231,7 +258,7 @@ async function googleServiceToken(env: Env, fetcher: typeof fetch, scope: string
       assertion: header + "." + claims + "." + signature
     })
   });
-  const payload = (await response.json()) as { access_token?: string };
+  const payload = JSON.parse(await readTextCapped(response)) as { access_token?: string };
   if (!payload.access_token) throw new Error("google token exchange failed");
   return payload.access_token;
 }
@@ -312,13 +339,47 @@ async function botFrameworkToken(env: Env, fetcher: typeof fetch): Promise<strin
       scope: "https://api.botframework.com/.default"
     })
   });
-  const payload = (await response.json()) as { access_token?: string };
+  const payload = JSON.parse(await readTextCapped(response)) as { access_token?: string };
   if (!payload.access_token) throw new Error("bot framework token exchange failed");
   return payload.access_token;
 }
 
 /** Bot Framework's JWKS (the openid-configuration document points here). */
 export const TEAMS_JWKS_URL = "https://login.botframework.com/v1/.well-known/keys";
+
+
+/**
+ * Teams serviceUrl must be https on a real Bot Framework / Teams
+ * Connector host (SSRF guard: the URL is attacker-influenced in the
+ * activity payload and we POST to it with a bearer token).
+ * Real values: *.botframework.com (api/directline/webchat, regional
+ * directline hosts) and smba.trafficmanager.net — regional Teams
+ * variants are PATH segments on that one host (/amer, /emea, /apac,
+ * /teams), not subdomains, so *.trafficmanager.net is deliberately
+ * NOT allowed (anyone can register an Azure Traffic Manager profile).
+ * The three government-cloud connector hosts are exact-match only.
+ */
+const TEAMS_SERVICE_HOSTS = new Set([
+  "smba.trafficmanager.net",
+  "smba.infra.gcc.teams.microsoft.com",
+  "smba.infra.gov.teams.microsoft.us",
+  "smba.infra.dod.teams.microsoft.us"
+]);
+
+export function isBotFrameworkServiceUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
+    const host = url.hostname.toLowerCase();
+    return (
+      host === "botframework.com" ||
+      host.endsWith(".botframework.com") ||
+      TEAMS_SERVICE_HOSTS.has(host)
+    );
+  } catch {
+    return false;
+  }
+}
 
 function teamsAdapter(env: Env, fetcher: typeof fetch): ChannelAdapter {
   return {
@@ -346,6 +407,7 @@ function teamsAdapter(env: Env, fetcher: typeof fetch): ChannelAdapter {
         from?: { id?: string };
       };
       if (activity.type !== "message" || !activity.text || !activity.conversation?.id) return [];
+      if (!isBotFrameworkServiceUrl(activity.serviceUrl ?? "")) return [];
       const conversationId = activity.conversation.id;
       return [
         {
@@ -362,6 +424,7 @@ function teamsAdapter(env: Env, fetcher: typeof fetch): ChannelAdapter {
     async send(replyTo, text) {
       const target = JSON.parse(replyTo) as { serviceUrl: string; conversationId: string };
       if (!target.serviceUrl) throw new Error("teams reply is missing serviceUrl");
+      if (!isBotFrameworkServiceUrl(target.serviceUrl)) throw new Error("teams serviceUrl is not a Bot Framework host");
       const token = await botFrameworkToken(env, fetcher);
       const url =
         target.serviceUrl.replace(/\/+$/, "") +
@@ -493,6 +556,46 @@ function twilioAdapter(env: Env, fetcher: typeof fetch): ChannelAdapter {
  * issue, not the comment itself).
  */
 function linearAdapter(env: Env, fetcher: typeof fetch): ChannelAdapter {
+  // Self-loop guard identity. LINEAR_SELF_USER_ID / LINEAR_BOT_USER_ID
+  // override; otherwise auto-resolve the API key's viewer id once
+  // (cached for the adapter's lifetime; a failed lookup is retried
+  // after a cooldown, never per-event, and never blocks a parse —
+  // the guard is simply inactive until a lookup succeeds).
+  let selfIdCache: string | undefined;
+  let selfIdInFlight: Promise<string | undefined> | undefined;
+  let selfIdRetryAt = 0;
+  const resolveSelfId = async (): Promise<string> => {
+    const override = (env.LINEAR_SELF_USER_ID ?? env.LINEAR_BOT_USER_ID ?? "").trim();
+    if (override) return override;
+    if (selfIdCache) return selfIdCache;
+    const apiKey = (env.LINEAR_API_KEY ?? "").trim();
+    if (!apiKey || Date.now() < selfIdRetryAt) return "";
+    selfIdInFlight ??= (async () => {
+      try {
+        const response = await fetcher("https://api.linear.app/graphql", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: apiKey },
+          body: JSON.stringify({ query: "query { viewer { id } }" }),
+          signal: AbortSignal.timeout(5_000)
+        });
+        const payload = (await readJson(response)) as {
+          data?: { viewer?: { id?: string } };
+        };
+        const id = payload.data?.viewer?.id;
+        if (response.ok && typeof id === "string" && id.length > 0) {
+          selfIdCache = id;
+          return id;
+        }
+      } catch {
+        // Fall through to the retry cooldown below.
+      }
+      selfIdRetryAt = Date.now() + 5 * 60_000;
+      return undefined;
+    })().finally(() => {
+      selfIdInFlight = undefined;
+    });
+    return (await selfIdInFlight) ?? "";
+  };
   return {
     id: "linear",
     async verify(headers, rawBody) {
@@ -535,6 +638,13 @@ function linearAdapter(env: Env, fetcher: typeof fetch): ChannelAdapter {
         return [];
       }
 
+      // Self-actor loop guard: our own comments/issues (actor is the
+      // bot/self id — env override or auto-resolved viewer) must not
+      // trigger another turn. Only resolve when an actor is present:
+      // actor-less events cannot be our own webhook echo.
+      const selfId = payload.actor?.id ? await resolveSelfId() : "";
+      if (selfId && payload.actor?.id === selfId) return [];
+      if (payload.actor && (payload.actor as { isBot?: boolean }).isBot === true && selfId && data.creatorId === selfId) return [];
       // The actor is who caused the event; creator/user ids are fallbacks
       // for payload shapes that omit it. No id means no allowlist pass.
       const sender = payload.actor?.id ?? data.creatorId ?? data.userId;
@@ -609,7 +719,7 @@ export function verifyLinearSignature(secret: string, rawBody: string, header: s
  * handshake; without it the handshake fails closed but POSTs still work.
  */
 export function buildAdapters(env: Env, options: BuildAdaptersOptions = {}): Map<string, ChannelAdapter> {
-  const fetcher = options.fetch ?? fetch;
+  const fetcher = withTimeout(options.fetch ?? fetch);
   const adapters: ChannelAdapter[] = [];
   if (configured(env, "SLACK_SIGNING_SECRET", "SLACK_BOT_TOKEN")) {
     adapters.push(

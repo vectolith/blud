@@ -20,7 +20,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from "
 import { createServer, request as httpRequest, type Server } from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { deflateSync } from "node:zlib";
@@ -1280,12 +1280,12 @@ async function accountsFixture(): Promise<{
 }
 
 /** Register + verify, returning the session token and account id. */
-function verifiedAccount(
+async function verifiedAccount(
   accounts: Accounts,
   email: string,
   password = "correct horse battery"
-): { token: string; id: string } {
-  assert.equal(accounts.registerAttempt(email, password), "created");
+): Promise<{ token: string; id: string }> {
+  assert.equal(await accounts.registerAttempt(email, password), "created");
   const started = accounts.startVerification(email);
   assert.ok(started.ok);
   const verified = accounts.verifyCode(email, started.code);
@@ -1303,10 +1303,10 @@ test("accounts: input validation, duplicate/case, verification expiry and reuse"
   const fx = await accountsFixture();
   try {
     const { accounts } = fx;
-    const created = accounts.register("User@Example.com", "correct horse battery");
+    const created = await accounts.register("User@Example.com", "correct horse battery");
     assert.ok(created);
-    assert.equal(accounts.register("user@example.com", "correct horse battery"), null);
-    assert.equal(accounts.register("USER@EXAMPLE.COM", "correct horse battery"), null);
+    assert.equal(await accounts.register("user@example.com", "correct horse battery"), null);
+    assert.equal(await accounts.register("USER@EXAMPLE.COM", "correct horse battery"), null);
     assert.equal(accounts.count(), 1);
 
     // Verification: unknown, cooldown, wrong code, expiry, reuse.
@@ -1335,7 +1335,7 @@ test("accounts: input validation, duplicate/case, verification expiry and reuse"
       reason: "invalid"
     });
     // Login before verification reports unverified, not invalid.
-    assert.deepEqual(accounts.login("user@example.com", "correct horse battery"), {
+    assert.deepEqual(await accounts.login("user@example.com", "correct horse battery"), {
       ok: false,
       reason: "unverified"
     });
@@ -1369,11 +1369,11 @@ test("accounts: input validation, duplicate/case, verification expiry and reuse"
       reason: "verified"
     });
     // Pre-verification password was invalidated by design.
-    assert.deepEqual(accounts.login("user@example.com", "correct horse battery"), {
+    assert.deepEqual(await accounts.login("user@example.com", "correct horse battery"), {
       ok: false,
       reason: "invalid"
     });
-    assert.deepEqual(accounts.login("ghost@example.com", "whatever123"), {
+    assert.deepEqual(await accounts.login("ghost@example.com", "whatever123"), {
       ok: false,
       reason: "invalid"
     });
@@ -1386,8 +1386,8 @@ test("accounts: session expiry/revocation, logout edges, session list scoping", 
   const fx = await accountsFixture();
   try {
     const { accounts } = fx;
-    const a = verifiedAccount(accounts, "a@example.com");
-    const b = verifiedAccount(accounts, "b@example.com");
+    const a = await verifiedAccount(accounts, "a@example.com");
+    const b = await verifiedAccount(accounts, "b@example.com");
     assert.equal(accounts.authenticate(a.token)?.id, a.id);
     assert.equal(accounts.authenticate(""), null);
     assert.equal(accounts.authenticate("f".repeat(64)), null);
@@ -1415,7 +1415,7 @@ test("accounts: session expiry/revocation, logout edges, session list scoping", 
       new Date().toISOString()
     );
     assert.equal(accounts.authenticate("revoked-token"), null);
-    const unverified = accounts.register("pending@example.com", "correct horse battery")!;
+    const unverified = (await accounts.register("pending@example.com", "correct horse battery"))!;
     insertSession("pending-token", unverified.id, new Date(Date.now() + 60_000).toISOString(), null);
     assert.equal(accounts.authenticate("pending-token"), null);
 
@@ -1438,9 +1438,9 @@ test("accounts: session expiry/revocation, logout edges, session list scoping", 
     // Logout is idempotent; revoke-all can spare the current session.
     const reset = accounts.startPasswordReset("a@example.com");
     assert.ok(reset);
-    assert.ok(accounts.resetPassword("a@example.com", reset, "brand new password"));
-    const login1 = accounts.login("a@example.com", "brand new password");
-    const login2 = accounts.login("a@example.com", "brand new password");
+    assert.ok(await accounts.resetPassword("a@example.com", reset, "brand new password"));
+    const login1 = await accounts.login("a@example.com", "brand new password");
+    const login2 = await accounts.login("a@example.com", "brand new password");
     assert.ok(login1.ok && login2.ok);
     accounts.revokeAllSessions(a.id, login1.session.token);
     assert.ok(accounts.authenticate(login1.session.token));
@@ -1457,22 +1457,22 @@ test("accounts: password reset expiry/reuse/cooldown and change-password edges",
   const fx = await accountsFixture();
   try {
     const { accounts } = fx;
-    const a = verifiedAccount(accounts, "reset@example.com");
+    const a = await verifiedAccount(accounts, "reset@example.com");
 
     assert.equal(accounts.startPasswordReset("ghost@example.com"), null);
-    assert.equal(accounts.resetPassword("ghost@example.com", "123456", "new password 1"), false);
+    assert.equal(await accounts.resetPassword("ghost@example.com", "123456", "new password 1"), false);
     const code = accounts.startPasswordReset("reset@example.com");
     assert.ok(code);
     assert.equal(accounts.startPasswordReset("reset@example.com"), null, "cooldown");
     const wrong = code === "000000" ? "000001" : "000000";
-    assert.equal(accounts.resetPassword("reset@example.com", wrong, "new password 1"), false);
+    assert.equal(await accounts.resetPassword("reset@example.com", wrong, "new password 1"), false);
     // Expired reset code fails even when correct.
     fx.sql(
       "UPDATE accounts SET reset_expires_at = ? WHERE id = ?",
       new Date(Date.now() - 1000).toISOString(),
       a.id
     );
-    assert.equal(accounts.resetPassword("reset@example.com", code, "new password 1"), false);
+    assert.equal(await accounts.resetPassword("reset@example.com", code, "new password 1"), false);
     // Backdate the send stamp to clear the cooldown, then succeed.
     fx.sql(
       "UPDATE accounts SET reset_sent_at = ? WHERE id = ?",
@@ -1481,24 +1481,24 @@ test("accounts: password reset expiry/reuse/cooldown and change-password edges",
     );
     const fresh = accounts.startPasswordReset("reset@example.com");
     assert.ok(fresh);
-    assert.ok(accounts.resetPassword("reset@example.com", fresh, "new password 1"));
+    assert.ok(await accounts.resetPassword("reset@example.com", fresh, "new password 1"));
     // Reuse of the consumed code fails; old sessions are revoked.
-    assert.equal(accounts.resetPassword("reset@example.com", fresh, "another password"), false);
+    assert.equal(await accounts.resetPassword("reset@example.com", fresh, "another password"), false);
     assert.equal(accounts.authenticate(a.token), null);
-    assert.ok(accounts.login("reset@example.com", "new password 1").ok);
+    assert.ok((await accounts.login("reset@example.com", "new password 1")).ok);
 
     // Change password: wrong current, unknown account, google-only.
-    assert.equal(accounts.changePassword(a.id, "wrong password", "x".repeat(9), ""), false);
-    assert.equal(accounts.changePassword("missing", "whatever", "x".repeat(9), ""), false);
-    assert.equal(accounts.checkPassword("missing", "whatever"), false);
+    assert.equal(await accounts.changePassword(a.id, "wrong password", "x".repeat(9), ""), false);
+    assert.equal(await accounts.changePassword("missing", "whatever", "x".repeat(9), ""), false);
+    assert.equal(await accounts.checkPassword("missing", "whatever"), false);
     const google = accounts.signInWithGoogle("google@example.com", "sub-1");
     assert.ok(google);
     assert.equal(
-      accounts.changePassword(google.account.id, "anything", "new password 2", google.token),
+      await accounts.changePassword(google.account.id, "anything", "new password 2", google.token),
       false
     );
-    assert.equal(accounts.checkPassword(google.account.id, "anything"), false);
-    assert.deepEqual(accounts.login("google@example.com", "anything"), {
+    assert.equal(await accounts.checkPassword(google.account.id, "anything"), false);
+    assert.deepEqual(await accounts.login("google@example.com", "anything"), {
       ok: false,
       reason: "invalid"
     });
@@ -1532,7 +1532,7 @@ test("accounts: google identity binding, details, sharing, deletion, migration",
     assert.equal(accounts.checkGoogleIdentity(id, "first@example.com", ""), false);
     assert.equal(accounts.checkGoogleIdentity(id, "other@example.com", "sub-9"), false);
     assert.equal(accounts.checkGoogleIdentity("missing", "first@example.com", "sub-9"), false);
-    const plain = verifiedAccount(accounts, "plain@example.com");
+    const plain = await verifiedAccount(accounts, "plain@example.com");
     assert.equal(accounts.checkGoogleIdentity(plain.id, "plain@example.com", "any-sub"), true);
 
     // Details + sharing defaults and toggles.
@@ -1600,7 +1600,7 @@ test("accounts: google identity binding, details, sharing, deletion, migration",
 
 const BACKUP_KEY = Buffer.alloc(32, 7);
 const BACKUP_ENV = {
-  BLUD_BACKUP_GITHUB_REPO: "vectolith/blud-backups",
+  BLUD_BACKUP_GITHUB_REPO: "owner/example-backups",
   BLUD_BACKUP_GITHUB_TOKEN: "github_pat_test",
   BLUD_BACKUP_KEY: BACKUP_KEY.toString("base64")
 };
@@ -2008,7 +2008,10 @@ test("backup restore: corruption blocks, missing-member rules, workspace-only fa
       assert.equal(await stat(join(dir, "blud.db")).catch(() => undefined), undefined);
     }
     // Metadata GET 500 and raw GET 500 both block (snapshot may exist).
+    // Each scenario is a fresh boot: clear the persisted
+    // restore-blocked marker the previous scenario wrote.
     for (const failRaw of [false, true]) {
+      await rm(join(dir, ".blud-restore-blocked.json"), { force: true });
       const github = fakeGithub2((_state, method, raw) => {
         if (method === "GET" && raw === failRaw) return new Response("no", { status: 500 });
         return undefined;
@@ -2024,6 +2027,7 @@ test("backup restore: corruption blocks, missing-member rules, workspace-only fa
     }
     // Snapshot that should contain blud.db but does not: blocked.
     {
+      await rm(join(dir, ".blud-restore-blocked.json"), { force: true });
       const github = fakeGithub2();
       github.state.blob = encryptSnapshot(packBundle([], "t", [], []), BACKUP_KEY);
       github.state.sha = "sha-x";
@@ -2034,6 +2038,7 @@ test("backup restore: corruption blocks, missing-member rules, workspace-only fa
     }
     // absentFiles explains the gap: clean fresh start, not blocked.
     {
+      await rm(join(dir, ".blud-restore-blocked.json"), { force: true });
       const github = fakeGithub2();
       github.state.blob = encryptSnapshot(packBundle([], "t", [], ["blud.db"]), BACKUP_KEY);
       github.state.sha = "sha-x";
@@ -2044,6 +2049,7 @@ test("backup restore: corruption blocks, missing-member rules, workspace-only fa
     }
     // Legacy bundle (no absentFiles field): missing DB is tolerated.
     {
+      await rm(join(dir, ".blud-restore-blocked.json"), { force: true });
       const github = fakeGithub2();
       const manifest = {
         createdAt: "t",
@@ -2805,10 +2811,18 @@ test("cron runner: missing/disabled jobs, operator scope, delivery, failure", as
   assert.ok((await store.get(JOBS, "job_empty"))?.lastRunAt);
 
   // Agent failure propagates to the scheduler caller, counts as a
-  // turn error, and does not stamp lastRunAt.
+  // turn error, stamps lastRunAt/lastError (so a failing job is
+  // visible and still counts against the daily cap), and delivers a
+  // failure notice.
   behavior = "throw";
+  delivered.length = 0;
   await store.put(JOBS, job({ id: "job_boom" }));
   await assert.rejects(runCronJob(deps, "job_boom"), /model exploded/);
   assert.equal(counters.turnErrors, 1);
-  assert.equal((await store.get(JOBS, "job_boom"))?.lastRunAt, undefined);
+  const boom = await store.get(JOBS, "job_boom");
+  assert.ok(boom?.lastRunAt);
+  assert.match(boom?.lastError ?? "", /model exploded/);
+  assert.equal(delivered.length, 1);
+  const notice = delivered[delivered.length - 1] as { name: string; text: string } | undefined;
+  assert.match(notice?.text ?? "", /failed: model exploded/);
 });

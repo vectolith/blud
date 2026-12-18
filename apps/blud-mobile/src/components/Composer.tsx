@@ -17,6 +17,7 @@ export interface ComposerProps {
   placeholder: string;
   disabled?: boolean;
   busy?: boolean;
+  onStop?: () => void;
 }
 
 export function Composer({
@@ -25,7 +26,8 @@ export function Composer({
   onSend,
   placeholder,
   disabled = false,
-  busy = false
+  busy = false,
+  onStop
 }: ComposerProps) {
   const { palette } = useTheme();
   const [focused, setFocused] = useState(false);
@@ -53,15 +55,26 @@ export function Composer({
         onBlur={() => setFocused(false)}
         accessibilityLabel="Message"
       />
-      <Pressable
-        onPress={onSend}
-        disabled={!canSend}
-        accessibilityRole="button"
-        accessibilityLabel="Send"
-        style={[styles.send, { backgroundColor: canSend ? palette.accent : palette.surfaceRaised }]}
-      >
-        <Icon name="send" size={18} color={canSend ? palette.accentContrast : palette.onSurfaceMuted} />
-      </Pressable>
+      {busy && onStop ? (
+        <Pressable
+          onPress={onStop}
+          accessibilityRole="button"
+          accessibilityLabel="Stop reply"
+          style={[styles.send, { backgroundColor: palette.accent }]}
+        >
+          <Icon name="stop" size={18} color={palette.accentContrast} />
+        </Pressable>
+      ) : (
+        <Pressable
+          onPress={onSend}
+          disabled={!canSend}
+          accessibilityRole="button"
+          accessibilityLabel="Send"
+          style={[styles.send, { backgroundColor: canSend ? palette.accent : palette.surfaceRaised }]}
+        >
+          <Icon name="send" size={18} color={canSend ? palette.accentContrast : palette.onSurfaceMuted} />
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -79,8 +92,8 @@ const styles = StyleSheet.create({
   },
   input: { flex: 1, maxHeight: 120, paddingTop: spacing.sm, paddingBottom: spacing.sm },
   send: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     borderRadius: radii.pill,
     alignItems: "center",
     justifyContent: "center"

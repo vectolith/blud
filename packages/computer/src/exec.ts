@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { jailedCommand, logJailModeOnce } from "./jail.js";
+import { JailUnavailableError, jailedCommand, logJailModeOnce, scrubbedPath, unjailedAllowed } from "./jail.js";
 
 export interface ExecOptions {
   cwd: string;
@@ -16,14 +16,18 @@ export interface ExecOptions {
   /**
    * Allow the shell to use the network. Default: BLUD_EXEC_NETWORK=1
    * in the runtime environment, otherwise off. Enforced by the
-   * bubblewrap jail's network namespace; without a working bwrap the
-   * fallback cannot withhold the network (logged once, see jail.ts).
+   * bubblewrap jail's network namespace. Without a working bwrap the
+   * command is REFUSED (fail closed, see jail.ts) unless unjailed
+   * execution was explicitly allowed, in which case the network
+   * cannot be withheld either.
    */
   network?: boolean;
   /** Aborting kills the whole process tree, like the timeout does. */
   signal?: AbortSignal;
   /** Operator scope: mask accounts/ tenant workspaces under cwd. */
   maskAccounts?: boolean;
+  /** Extra dirs inside cwd to mask (operator accounts/ under the workspace root). */
+  maskDirs?: string[];
 }
 
 /**
@@ -35,7 +39,7 @@ export interface ExecOptions {
  */
 function scrubbedEnv(cwd: string, extra?: Record<string, string | undefined>): Record<string, string> {
   const env: Record<string, string> = {
-    PATH: process.env.PATH ?? "/usr/bin:/bin",
+    PATH: scrubbedPath(),
     HOME: cwd,
     TMPDIR: join(cwd, ".tmp")
   };
@@ -139,6 +143,11 @@ function appendCapped(state: { text: string; bytes: number; truncated: boolean }
  * only spelling that resolves inside the jail.
  */
 export function execCommand(command: string, options: ExecOptions): Promise<ExecResult> {
+  options = {
+    ...options,
+    timeoutMs: Math.min(Math.max(options.timeoutMs || 30000, 100), 600_000),
+    maxBytes: Math.min(Math.max(options.maxBytes || 65536, 1), 4 * 1024 * 1024)
+  };
   return new Promise((resolve) => {
     const startedAt = Date.now();
     const shell = process.platform === "win32"
@@ -148,14 +157,39 @@ export function execCommand(command: string, options: ExecOptions): Promise<Exec
       ? ["/d", "/s", "/c", `"${command}"`]
       : ["-lc", command];
     const network = options.network ?? process.env.BLUD_EXEC_NETWORK === "1";
-    const wrapped =
-      process.platform === "win32"
-        ? { file: shell, args, jailed: false, workspaceDir: options.cwd }
-        : jailedCommand(shell, args, {
-            workspaceDir: options.cwd,
-            network,
-            ...(options.maskAccounts ? { maskDirs: [join(options.cwd, "accounts")] } : {})
-          });
+    let wrapped: { file: string; args: string[]; jailed: boolean; workspaceDir: string };
+    try {
+      if (process.platform === "win32" && !unjailedAllowed()) {
+        throw new JailUnavailableError("bubblewrap jail is Linux-only");
+      }
+      wrapped =
+        process.platform === "win32"
+          ? { file: shell, args, jailed: false, workspaceDir: options.cwd }
+          : jailedCommand(shell, args, {
+              workspaceDir: options.cwd,
+              network,
+              maskDirs: [
+                ...(options.maskAccounts ? [join(options.cwd, "accounts")] : []),
+                ...(options.maskDirs ?? [])
+              ]
+            });
+    } catch (error) {
+      if (error instanceof JailUnavailableError) {
+        if (process.platform !== "win32") logJailModeOnce();
+        resolve({
+          code: null,
+          signal: null,
+          stdout: "",
+          stderr: error.message,
+          durationMs: Date.now() - startedAt,
+          timedOut: false,
+          aborted: false,
+          truncated: false
+        });
+        return;
+      }
+      throw error;
+    }
     if (process.platform !== "win32") logJailModeOnce();
     const env = scrubbedEnv(wrapped.workspaceDir, options.env);
     try {
@@ -232,6 +266,22 @@ export function execCommand(command: string, options: ExecOptions): Promise<Exec
       err.text += (err.text.length > 0 ? "\n" : "") + "spawn error: " + error.message;
       finish(null, null);
     });
-    child.on("close", (code, signal) => finish(code, signal));
+    // Resolve on exit + short pipe grace, not only "close": a
+    // grandchild inheriting stdout/stderr can hold the pipes open
+    // forever after the shell exits, hanging the turn past timeout
+    // (timeout kill targets the group, but a setsid escapee survives).
+    let graceTimer: NodeJS.Timeout | undefined;
+    child.on("exit", (code, signal) => {
+      graceTimer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        finish(code, signal);
+      }, 250);
+      graceTimer.unref?.();
+    });
+    child.on("close", (code, signal) => {
+      if (graceTimer) clearTimeout(graceTimer);
+      finish(code, signal);
+    });
   });
 }

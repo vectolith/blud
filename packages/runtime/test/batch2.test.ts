@@ -93,23 +93,23 @@ test("allowlist parsing: groups, colon-bearing sender ids, slack owner fallback"
 
 /* --------------------------------------------------------------- accounts */
 
-async function withAccounts(fn: (accounts: Accounts, path: string) => void): Promise<void> {
+async function withAccounts(fn: (accounts: Accounts, path: string) => Promise<void>): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "blud-accounts-"));
   try {
-    fn(new Accounts(join(root, "accounts.db")), join(root, "accounts.db"));
+    await fn(new Accounts(join(root, "accounts.db")), join(root, "accounts.db"));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 }
 
 test("google sign-in to an unverified account wipes the pre-registered password", async () => {
-  await withAccounts((accounts) => {
+  await withAccounts(async (accounts) => {
     // Attacker pre-registers the victim's email with their own password.
-    accounts.register("victim@example.com", "attacker password");
+    await accounts.register("victim@example.com", "attacker password");
     const session = accounts.signInWithGoogle("victim@example.com", "google-sub-1");
     assert.ok(session);
     // The attacker's password no longer works; the account is Google-only.
-    assert.deepEqual(accounts.login("victim@example.com", "attacker password"), {
+    assert.deepEqual(await accounts.login("victim@example.com", "attacker password"), {
       ok: false,
       reason: "invalid"
     });
@@ -120,8 +120,8 @@ test("google sign-in to an unverified account wipes the pre-registered password"
 });
 
 test("google sign-in to a verified account keeps its password and binds sub", async () => {
-  await withAccounts((accounts) => {
-    accounts.register("user@example.com", "correct horse battery");
+  await withAccounts(async (accounts) => {
+    await accounts.register("user@example.com", "correct horse battery");
     const started = accounts.startVerification("user@example.com");
     assert.ok(started.ok);
     assert.ok(accounts.verifyCode("user@example.com", started.code).ok);
@@ -129,20 +129,20 @@ test("google sign-in to a verified account keeps its password and binds sub", as
     // sets a real one via reset, and Google sign-in then keeps it.
     const resetCode = accounts.startPasswordReset("user@example.com");
     assert.ok(resetCode);
-    assert.equal(accounts.resetPassword("user@example.com", resetCode, "correct horse battery"), true);
+    assert.equal(await accounts.resetPassword("user@example.com", resetCode, "correct horse battery"), true);
     assert.ok(accounts.signInWithGoogle("user@example.com", "sub-9"));
-    assert.ok(accounts.login("user@example.com", "correct horse battery").ok);
+    assert.ok((await accounts.login("user@example.com", "correct horse battery")).ok);
     assert.equal(accounts.signInWithGoogle("user@example.com", "sub-other"), null);
     // Fresh Google account: created verified, no password login.
     assert.ok(accounts.signInWithGoogle("fresh@example.com", "sub-fresh"));
-    assert.equal(accounts.login("fresh@example.com", "whatever password").ok, false);
-    assert.equal(accounts.login("nobody@example.com", "whatever password").ok, false);
+    assert.equal((await accounts.login("fresh@example.com", "whatever password")).ok, false);
+    assert.equal((await accounts.login("nobody@example.com", "whatever password")).ok, false);
   });
 });
 
 test("verification codes are stored salted; legacy hashes still verify", async () => {
-  await withAccounts((accounts, path) => {
-    accounts.register("code@example.com", "correct horse battery");
+  await withAccounts(async (accounts, path) => {
+    await accounts.register("code@example.com", "correct horse battery");
     const started = accounts.startVerification("code@example.com");
     assert.ok(started.ok);
     const db = new DatabaseSync(path);
@@ -156,7 +156,7 @@ test("verification codes are stored salted; legacy hashes still verify", async (
     assert.ok(accounts.verifyCode("code@example.com", started.code).ok);
 
     // A code issued before salting (legacy stored format) still verifies.
-    accounts.register("legacy@example.com", "correct horse battery");
+    await accounts.register("legacy@example.com", "correct horse battery");
     const legacyCode = "123456";
     db.prepare(
       "UPDATE accounts SET verify_code_hash = ?, verify_expires_at = ? WHERE email = ?"

@@ -50,9 +50,8 @@ things 512 MB cannot do:
 1. Sign up at <https://www.oracle.com/cloud/free/>. Pick your home
    region carefully — Always Free resources only exist there, and
    it cannot be changed later. Less crowded regions have better A1
-   capacity; a region near you has better latency. (For Nigeria,
-   `eu-frankfurt-1` / `uk-london-1` are common picks; check current
-   region availability at signup.)
+   capacity; a region near you has better latency. Check current
+   region availability at signup.
 2. Complete the card verification. Then immediately set a budget
    alert: Billing → Budgets → create a $1 alert on the tenancy.
 3. Compute → Instances → **Create instance**:
@@ -248,8 +247,7 @@ Model quotas are unchanged (Groq free chain, ~300 requests/day) —
 12 GB of RAM does not make the brain bigger, and a local model
 worth using still does not fit alongside Chromium + dev servers
 comfortably. Wallet payments, phone calls and proprietary
-connectors remain platform/service gaps (see
-[docs/CAPABILITY-PARITY.md](../docs/CAPABILITY-PARITY.md)). And if
+connectors remain platform/service gaps. And if
 the card verification is a hard blocker, this whole page is moot:
 Render free + `BLUD_BROWSER_CHAIN` remote browsers is the no-card
 route, with the quotas documented in

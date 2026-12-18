@@ -15,7 +15,7 @@ import {
 
 const KEY = Buffer.alloc(32, 7).toString("base64");
 const ENV = {
-  BLUD_BACKUP_GITHUB_REPO: "vectolith/blud-backups",
+  BLUD_BACKUP_GITHUB_REPO: "owner/example-backups",
   BLUD_BACKUP_GITHUB_TOKEN: "test-token",
   BLUD_BACKUP_KEY: KEY
 };

@@ -22,7 +22,7 @@
 <meta name="twitter:image" content="/icon-512.png">
 <script>
 (function () {
-  var mode = localStorage.getItem("blud.theme") || "system";
+  var mode = "system"; try { mode = localStorage.getItem("blud.theme") || "system"; } catch (e) {}
   var dark = mode === "dark" || (mode === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   // Anchor the app shell to the *visual* viewport. 100dvh alone leaves
@@ -30,31 +30,58 @@
   // keyboard): visualViewport.height is the actually-visible height, so
   // the shell shrinks with the keyboard and the composer stays above it.
   var vv = window.visualViewport;
+  var probe = null;
+  function envSafeBottom() {
+    try {
+      if (!probe) {
+        probe = document.createElement("div");
+        probe.style.cssText = "position:fixed;visibility:hidden;pointer-events:none;padding-bottom:env(safe-area-inset-bottom)";
+        (document.body || document.documentElement).appendChild(probe);
+      }
+      return parseFloat(getComputedStyle(probe).paddingBottom) || 0;
+    } catch (e) { return 0; }
+  }
   function syncAppHeight() {
-    if (vv && Math.abs(vv.scale - 1) < 0.01) {
-      document.documentElement.style.setProperty("--app-height", vv.height + "px");
-      document.documentElement.style.setProperty("--app-offset", vv.offsetTop + "px");
-    }
+    var layoutH = window.innerHeight || document.documentElement.clientHeight;
+    var vvH = vv ? vv.height : layoutH;
+    var vvTop = vv ? vv.offsetTop : 0;
+    if (vv && Math.abs(vv.scale - 1) >= 0.01) return; // pinch-zoom: leave shell alone
+    var bottom = vvTop + vvH;
+    var covered = layoutH - bottom; // >0: keyboard or Safari toolbar covers the layout bottom
+    var root = document.documentElement.style;
+    // Shell is anchored at top:0 (never offsetTop, which pushed the
+    // composer up and left a dead gap below the disclaimer). With the
+    // keyboard up the shell ends at the visual-viewport bottom; otherwise
+    // it fills the layout viewport so no gap opens under the composer.
+    root.setProperty("--app-height", (covered > 80 ? bottom : layoutH) + "px");
+    root.setProperty("--vv-height", vvH + "px");
+    root.setProperty("--vv-top", vvTop + "px");
+    // Safe-area inset is already outside the visual viewport when a
+    // toolbar/keyboard covers the bottom — adding it again double-counts
+    // it. When the viewport reaches the screen bottom, keep a reduced
+    // inset so the disclaimer sits flush above the home indicator.
+    root.setProperty("--safe-bottom", (covered > 4 ? 0 : Math.max(2, envSafeBottom() * 0.45)) + "px");
   }
   if (vv) { vv.addEventListener("resize", syncAppHeight); vv.addEventListener("scroll", syncAppHeight); }
   window.addEventListener("resize", syncAppHeight);
   window.addEventListener("orientationchange", syncAppHeight);
+  document.addEventListener("DOMContentLoaded", syncAppHeight);
   syncAppHeight();
 })();
 </script>
 <style>
 :root {
   --surface: #050F18; --raised: #151F29; --inset: #111A21; --on: #FFFFFF; --muted: #949A9F;
-  --border: #3B3E3F; --accent: #2599F8; --accentContrast: #FFFFFF; --danger: #F87171;
+  --border: #3B3E3F; --accent: #5EB8FF; --accentContrast: #04263F; --danger: #FF9A9A;
   --hover: rgba(255,255,255,.06); --hairline: rgba(255,255,255,.08);
   --shadow: 0 10px 32px rgba(0,0,0,.32);
   --r-sm: 12px; --r-md: 16px; --r-lg: 20px; --r-xl: 24px; --r-full: 999px;
-  --fs: 15px; --fs-sm: 13px; --lh: 1.5; --content: 760px; --tap: 40px;
+  --fs: 15px; --fs-sm: 13px; --lh: 1.5; --content: 760px; --tap: 44px;
   color-scheme: dark;
 }
 :root[data-theme="light"] {
   --surface: #F1F4F7; --raised: #FBFCFD; --inset: #E9EDF1; --on: #0B141C; --muted: #59636D;
-  --border: #CBD3DB; --accent: #0B6FD0; --accentContrast: #FFFFFF; --danger: #C62828;
+  --border: #CBD3DB; --accent: #0B5FA5; --accentContrast: #FFFFFF; --danger: #B71C1C;
   --hover: rgba(0,0,0,.05); --hairline: rgba(0,0,0,.07);
   --shadow: 0 10px 32px rgba(11,20,28,.10);
   color-scheme: light;
@@ -325,25 +352,6 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
 .md tr:last-child td{border-bottom:0}
 .cursor{display:inline-block;width:8px;height:1em;background:var(--accent);border-radius:2px;vertical-align:-2px;animation:blink 1s steps(1) infinite}
 @keyframes blink{50%{opacity:0}}
-/* tool chips */
-.toolChips{display:flex;flex-direction:column;gap:4px;margin:0 0 8px}
-.toolChip{border:1px solid var(--hairline);background:var(--raised);border-radius:10px;font-size:12.5px;overflow:hidden}
-.toolChip summary{display:flex;align-items:center;gap:7px;min-height:32px;padding:3px 10px;cursor:pointer;list-style:none;color:var(--muted);font-weight:500}
-.toolGroup{border:1px solid var(--hairline);background:var(--raised);border-radius:10px;font-size:12.5px;overflow:hidden}
-.toolGroup>summary{display:flex;align-items:center;gap:7px;min-height:32px;padding:3px 10px;cursor:pointer;list-style:none;color:var(--muted);font-weight:500}
-.toolGroup>summary::-webkit-details-marker{display:none}
-.toolGroup .tSummary{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.toolGroup .tState{margin-left:auto;font-size:11.5px;display:inline-flex;align-items:center;gap:5px;flex:none}
-.toolGroup.ok .tState{color:var(--ok)}.toolGroup.fail .tState{color:var(--danger)}
-.toolGroup .spin{width:12px;height:12px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:99px;animation:spin .7s linear infinite}
-.toolGroupBody{display:flex;flex-direction:column;gap:4px;padding:4px 6px 6px;border-top:1px solid var(--hairline)}
-.toolChip summary::-webkit-details-marker{display:none}
-.toolChip .ic{width:15px;height:15px;flex:none}
-.toolChip .tName{color:var(--on);font-family:ui-monospace,Menlo,monospace;font-size:12.5px}
-.toolChip .tState{margin-left:auto;font-size:11.5px;display:inline-flex;align-items:center;gap:5px}
-.toolChip .spin{width:13px;height:13px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:99px;animation:spin .7s linear infinite}
-.toolChip.ok .tState{color:var(--ok)}.toolChip.fail .tState{color:var(--danger)}
-.toolChip pre{margin:0;padding:10px 12px;border-top:1px solid var(--hairline);white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:var(--muted);max-height:220px;overflow-y:auto;font-family:ui-monospace,Menlo,monospace}
 /* working indicator (tool activity hidden by default) */
 .working{display:inline-flex;align-items:center;gap:9px;color:var(--muted);font-size:13.5px;padding:4px 2px}
 .working .wMascot{width:26px;height:26px;animation:wpulse 1.6s ease-in-out infinite}
@@ -650,10 +658,10 @@ body.codeMode #scrim{display:none!important}
 #edHi code{font:inherit}
 #edText{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:12px 16px 40px;border:0;resize:none;background:transparent;color:transparent;caret-color:var(--accent);font-family:var(--mono);font-size:var(--ed-fs);line-height:var(--ed-lh);white-space:pre;overflow:auto;tab-size:2;outline:none}
 #edText::selection{background:color-mix(in srgb,var(--accent) 32%,transparent)}
-.tok-kw{color:#C792EA}.tok-str{color:#9ECE8A}.tok-num{color:#F2B56B}.tok-com{color:#7D8FA3;font-style:italic}
+.tok-kw{color:#C792EA}.tok-str{color:#9ECE8A}.tok-num{color:#F2B56B}.tok-com{color:#A8BCD0;font-style:italic}
 .tok-fn{color:#6EC3F7}.tok-typ{color:#4FD6BE}.tok-prop{color:#8ECBFF}.tok-tag{color:#F78C9C}.tok-attr{color:#F2B56B}.tok-var{color:#FF9D97}
 :root[data-theme="light"] .tok-kw{color:#7C3AED}:root[data-theme="light"] .tok-str{color:#2E7D32}
-:root[data-theme="light"] .tok-num{color:#B45309}:root[data-theme="light"] .tok-com{color:#7A8794}
+:root[data-theme="light"] .tok-num{color:#B45309}:root[data-theme="light"] .tok-com{color:#54677A}
 :root[data-theme="light"] .tok-fn{color:#0B6FD0}:root[data-theme="light"] .tok-typ{color:#0F766E}
 :root[data-theme="light"] .tok-prop{color:#0369A1}:root[data-theme="light"] .tok-tag{color:#C62828}
 :root[data-theme="light"] .tok-attr{color:#B45309}:root[data-theme="light"] .tok-var{color:#C62828}
@@ -755,28 +763,101 @@ body.codeMode #scrim{display:none!important}
 @media(max-width:899px){.codeInput,.codeInput.mono{font-size:16px}}
 @media(max-width:380px){#brand{display:none}.modeToggle button{padding:0 9px}}
 /* ===== app-shell layout: composer anchored, scroll region shrinks =====
-   Root cause of the floating/overlapping composer on iOS: #empty/#log
-   were flex:1 without min-height:0, so they refused to shrink below
-   their content height and pushed the composer past the visible area;
-   the page itself could scroll under Safari's toolbars. Now: body is
-   fixed to the visual viewport (--app-height, synced in JS; 100dvh /
-   100vh fallbacks), header and composer are in-flow flex:none, and
-   only the message/empty region scrolls. */
-:root{--app-height:100dvh;--app-offset:0px}
+   Body is fixed at top:0 with height synced to the visual viewport in
+   JS (--app-height; 100dvh fallback). It is never offset by
+   visualViewport.offsetTop and the composer safe-area padding comes
+   from --safe-bottom (zero when a toolbar/keyboard already covers the
+   inset), so no dead gap opens below the disclaimer. Header/composer
+   are in-flow flex:none; only the message/empty region scrolls. */
+:root{--app-height:100dvh;--vv-height:100dvh;--vv-top:0px;--safe-bottom:env(safe-area-inset-bottom)}
 html,body{height:100%;overscroll-behavior:none}
-body{position:fixed;left:0;right:0;top:var(--app-offset);height:100vh;height:100dvh;height:var(--app-height);display:flex;flex-direction:column;overflow:hidden}
+body{position:fixed;left:0;right:0;top:0;height:100vh;height:100dvh;height:var(--app-height);display:flex;flex-direction:column;overflow:hidden}
 #main{flex:1 1 auto;min-height:0;height:auto}
-#signin,#verify,#reset{flex:1 1 auto;min-height:0;overflow-y:auto}
+#signin,#verify,#reset{flex:1 1 auto;min-height:0;overflow-y:auto;padding-left:max(20px,env(safe-area-inset-left));padding-right:max(20px,env(safe-area-inset-right));padding-bottom:calc(12px + var(--safe-bottom))}
 #topbar{flex:none}
 #body{flex:1 1 auto;min-height:0}
 #view,#codeView{min-height:0}
 #log,#empty{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 #empty{justify-content:flex-start;justify-content:safe center}
 #empty>*{flex:none}
-#composerWrap{flex:none;width:100%;max-width:var(--content);margin:0 auto;padding:0 10px calc(6px + env(safe-area-inset-bottom))}
+#composerWrap{flex:none;width:100%;max-width:var(--content);margin:0 auto;padding:0 max(10px,env(safe-area-inset-right)) var(--safe-bottom) max(10px,env(safe-area-inset-left))}
 #composer{width:100%;margin:4px 0 0}
-#composerHint{margin:5px 0 0;line-height:1.3}
-@media(max-width:660px){#composerWrap{padding-left:8px;padding-right:8px}}
+#composerHint{margin:4px 0 2px;line-height:1.3}
+#log{scroll-behavior:auto}
+.md a{text-decoration:underline;text-underline-offset:2px}
+.md .linkHost{font-size:.82em;color:var(--muted);text-decoration:none}
+.mdimgTap{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;margin:6px 0;padding:10px 12px;border:1px dashed var(--border);border-radius:var(--r-sm);background:var(--raised);color:var(--muted);font-size:13px;text-align:left}
+.artBadge{display:inline-flex;align-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:99px;background:var(--accent);color:var(--accentContrast);font-size:11px;font-weight:700;justify-content:center}
+#artifactsBtn{position:relative}
+#artifactsBtn .artBadge{position:absolute;top:1px;right:1px}
+.interactiveNote{margin:0 0 10px;padding:9px 12px;border:1px solid var(--border);border-radius:12px;background:var(--raised);color:var(--muted);font-size:13px;line-height:1.45}
+/* overlays follow the visual viewport (keyboard), not the layout one */
+.overlayWrap,#view-settings,#confirmWrap,#voiceWrap,#diffWrap{top:var(--vv-top);height:var(--vv-height);bottom:auto;left:0;right:0;padding-left:max(14px,env(safe-area-inset-left));padding-right:max(14px,env(safe-area-inset-right))}
+.panelCard,#settingsScroll,#diffCard{max-height:calc(var(--vv-height) - 24px)}
+.searchResults{max-height:calc(var(--vv-height) * .56)}
+#voiceWrap{padding-bottom:calc(16px + var(--safe-bottom))}
+#toasts{bottom:calc(92px + var(--safe-bottom))}
+@media(max-width:899px){#artifactPanel{top:calc(var(--vv-top) + var(--vv-height) * .12);height:calc(var(--vv-height) * .88);max-height:none;bottom:auto}}
+@media(min-width:900px){#artifactPanel{top:var(--vv-top);height:var(--vv-height);bottom:auto}}
+#artifactPanel.fs{top:var(--vv-top);height:var(--vv-height);left:0;right:0;width:auto;max-height:none}
+#drawer{padding-left:env(safe-area-inset-left)}
+#drawerFoot{padding-bottom:calc(4px + var(--safe-bottom));padding-right:max(6px,env(safe-area-inset-right))}
+#edStatus{padding-bottom:calc(5px + var(--safe-bottom))}
+/* tap targets >= 44px */
+.msgActions .iconbtn,.listRow .iconbtn,.srow .smenu,.codeToolBtn,#codeRail button,.pwToggle{width:44px;height:44px}
+.miniBtn,.modeChip,.followUp,.artifactBtn,.ctxItem,.slashItem,.treeRow,.hitRow,.gitRow,.codeBtn,.scriptBtn,.textBtn,.modeToggle button,#bottomTabs button[data-btab],.edTab,.edTabMain,#edCrumbs button,.topic,.drow,.sopen{min-height:44px}
+.textBtn{display:inline-flex;align-items:center;padding:4px 6px}
+.tabX{width:44px;height:44px}
+.attachChip{padding-right:48px}
+.attachChip .aRemove{width:44px;height:44px;top:50%;transform:translateY(-50%)}
+.codeCopy{min-height:44px}
+.switch{height:44px;background:none;border:0}
+.switch::after{top:11px}
+.switch::before{content:"";position:absolute;left:0;right:0;top:8px;height:28px;border-radius:99px;border:1px solid var(--border);background:var(--inset)}
+.switch[aria-checked="true"]::before{background:var(--accent)}
+.signOutLabeled{width:auto;padding:0 14px;gap:8px;font-weight:600}
+/* compact empty state: fits an iPhone viewport without scrolling */
+@media(max-width:660px){
+ #composerWrap{padding-left:max(8px,env(safe-area-inset-left));padding-right:max(8px,env(safe-area-inset-right))}
+ #empty{padding:6px 14px 4px}
+ #empty .mascot{width:44px;height:44px;margin-bottom:0}
+ #empty h2{margin:4px 0 2px;font-size:21px}
+ #empty .lede{margin:0 0 10px;font-size:13px;line-height:1.4}
+ .starters{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+ .starter{min-height:44px;padding:7px 9px;gap:7px;border-radius:14px}
+ .starter .icwrap{width:28px;height:28px;border-radius:8px}
+ .starter .icwrap .ic{width:15px;height:15px}
+ .slabel{font-size:13px;line-height:1.25}
+ .shint{font-size:11.5px;line-height:1.25}
+ #topicsWrap{margin-top:10px}
+ #topicsWrap .sectionLabel{margin:0 0 6px}
+ .topics{gap:6px}
+ .topic{padding:6px 12px;font-size:12.5px}
+ #composerBar{padding-top:0}
+ .modeChip{min-height:44px}
+}
+@media(max-height:700px){
+ #empty .mascot{width:36px;height:36px}
+ #empty .lede{display:none}
+ .shint{display:none}
+ #topicsWrap{margin-top:8px}
+}
+@media(max-height:500px) and (orientation:landscape){
+ #empty{padding:2px 14px}
+ #empty .mascot{display:none}
+ #empty h2{font-size:18px;margin:2px 0 6px}
+ .starters{grid-template-columns:repeat(3,minmax(0,1fr));max-width:760px}
+ #topicsWrap{display:none}
+ #topbar{padding-top:2px}
+}
+@media (forced-colors:active){
+ button,input,textarea,select,.box,.starter,.topic,.modeChip,.followUp,.artifactBtn{border:1px solid ButtonText}
+ a{color:LinkText}
+ :focus-visible{outline:2px solid Highlight;outline-offset:2px}
+ .statusDot,.dDot,.dirtyDot{forced-color-adjust:none}
+ .u,.btnPrimary,.newChatBtn,.modeToggle button[aria-pressed="true"]{background:ButtonFace;color:ButtonText;border:1px solid ButtonText}
+ .working .wVerb{color:CanvasText;background:none}
+}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -895,7 +976,7 @@ body{position:fixed;left:0;right:0;top:var(--app-offset);height:100vh;height:100
     <div id="brand"><img src="/mascot-blob.png" alt=""><span class="brandName">blud</span><span id="statusDot" class="statusDot" role="img" title="Checking connection" aria-label="Connection status: checking"></span></div>
     <div class="modeToggle" role="group" aria-label="Mode"><button type="button" data-mode-btn="chat" aria-pressed="true">Chat</button><button type="button" data-mode-btn="code" aria-pressed="false"><svg class="ic"><use href="#i-code"/></svg>Code</button></div>
     <button id="searchBtn" class="iconbtn" type="button" aria-label="Search chats" title="Search chats (⌘K)"><svg class="ic"><use href="#i-search"/></svg></button>
-    <button id="artifactsBtn" class="iconbtn" type="button" aria-label="Artifacts" title="Artifacts"><svg class="ic"><use href="#i-layers"/></svg></button>
+    <button id="artifactsBtn" class="iconbtn" type="button" aria-label="Artifacts" title="Artifacts"><svg class="ic"><use href="#i-layers"/></svg><span id="artBadge" class="artBadge" hidden></span></button>
     <button id="newChatTop" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-compose"/></svg></button>
     <button id="settingsBtn" class="iconbtn" type="button" aria-label="Settings" title="Settings"><svg class="ic"><use href="#i-settings"/></svg></button>
   </header>
@@ -906,10 +987,10 @@ body{position:fixed;left:0;right:0;top:var(--app-offset);height:100vh;height:100
           <div class="drawerSearch"><svg class="ic"><use href="#i-search"/></svg><input id="chatSearch" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off"></div>
           <button id="drawerNewChat" class="newChatBtn" type="button"><svg class="ic"><use href="#i-compose"/></svg><span>New chat</span></button>
           <div id="drawerBody">
-            <div class="drawerLabelRow"><p class="sectionLabel">Projects</p><button id="newProjectBtn" class="miniBtn" type="button"><svg class="ic"><use href="#i-plus"/></svg>New</button></div>
-            <div id="dProjects"></div>
             <div class="drawerLabelRow"><p class="sectionLabel" id="drawerListLabel">Conversations</p><button id="archivedToggle" class="miniBtn" type="button">Archived</button></div>
             <div id="drawerList"></div>
+            <div class="drawerLabelRow"><p class="sectionLabel">Projects</p><button id="newProjectBtn" class="miniBtn" type="button"><svg class="ic"><use href="#i-plus"/></svg>New</button></div>
+            <div id="dProjects"></div>
             <p class="sectionLabel">Library</p>
             <div id="dLibrary">
               <button id="libArtifacts" class="drow" type="button"><svg class="ic"><use href="#i-layers"/></svg><span class="dName">Artifacts</span></button>
@@ -924,14 +1005,11 @@ body{position:fixed;left:0;right:0;top:var(--app-offset);height:100vh;height:100
               <code id="dGhCode"></code>
               <button id="dGhOpenBtn" class="iconbtn outlineBtn" type="button" aria-label="Open GitHub to authorize" title="Open GitHub to authorize"><svg class="ic"><use href="#i-login"/></svg></button>
             </div>
-            <p class="sectionLabel">Tools</p>
-            <p class="dim" style="padding:0 8px">Tools blud can use in web chats.</p>
-            <div id="dPlugins"></div>
           </div>
           <div id="drawerFoot">
             <span id="sbEmail"></span>
             <button id="sideSettings" class="iconbtn" type="button" aria-label="Settings" title="Settings"><svg class="ic"><use href="#i-settings"/></svg></button>
-            <button id="sideSignOut" class="iconbtn" type="button" aria-label="Sign out" title="Sign out"><svg class="ic"><use href="#i-logout"/></svg></button>
+            <button id="sideSignOut" class="iconbtn signOutLabeled" type="button" aria-label="Sign out" title="Sign out"><svg class="ic"><use href="#i-logout"/></svg><span>Sign out</span></button>
           </div>
         </aside>
     <div id="scrim" hidden></div>
@@ -957,9 +1035,9 @@ body{position:fixed;left:0;right:0;top:var(--app-offset);height:100vh;height:100
         <div id="attachChips"></div>
         <div id="composerBar"></div>
         <div class="composerRow">
-        <button id="attachBtn" class="iconbtn outlineBtn" type="button" aria-label="Attach files" title="Attach files"><svg class="ic"><use href="#i-attach"/></svg></button>
+        <button id="attachBtn" class="iconbtn outlineBtn" type="button" aria-label="Attach or research" title="Attach or research" aria-haspopup="menu"><svg class="ic"><use href="#i-attach"/></svg></button>
         <label class="srOnly" for="q">Message blud</label>
-        <textarea id="q" rows="1" placeholder="Ask anything" autocomplete="off" autocapitalize="sentences"></textarea>
+        <textarea id="q" rows="1" placeholder="Ask anything" autocomplete="off" autocapitalize="sentences" role="combobox" aria-expanded="false" aria-controls="slashMenu" aria-autocomplete="list"></textarea>
         <button id="voiceBtn" class="iconbtn outlineBtn" type="button" aria-label="Voice mode" title="Voice mode"><svg class="ic"><use href="#i-wave"/></svg></button>
         <button id="mic" class="iconbtn outlineBtn" type="button" hidden aria-label="Dictate" title="Dictate" aria-pressed="false"><svg class="ic"><use href="#i-mic"/></svg></button>
         <button id="stop" class="iconbtn outlineBtn" type="button" hidden aria-label="Stop" title="Stop"><svg class="ic"><use href="#i-stop"/></svg></button>
@@ -1072,7 +1150,7 @@ body{position:fixed;left:0;right:0;top:var(--app-offset);height:100vh;height:100
             <div id="edGutter" hidden><div id="edLines"></div></div>
             <div id="edScroll" hidden>
               <pre id="edHi" aria-hidden="true"><code id="edHiCode"></code></pre>
-              <textarea id="edText" aria-label="File editor" spellcheck="false" autocomplete="off" autocapitalize="none" wrap="off"></textarea>
+              <textarea id="edText" aria-label="File editor. Tab indents; press Escape then Tab to move focus out." spellcheck="false" autocomplete="off" autocapitalize="none" wrap="off"></textarea>
             </div>
             <div id="edEmpty">
               <svg class="ic"><use href="#i-code"/></svg>
@@ -1138,7 +1216,7 @@ body{position:fixed;left:0;right:0;top:var(--app-offset);height:100vh;height:100
               <input id="shareChats" type="checkbox" style="margin-top:3px">
             </label>
             <p id="shareMsg" role="status" aria-live="polite"></p>
-            <button id="signOutBtn" class="iconbtn outlineBtn" type="button" aria-label="Sign out" title="Sign out"><svg class="ic"><use href="#i-logout"/></svg></button>
+            <button id="signOutBtn" class="iconbtn outlineBtn signOutLabeled" type="button" aria-label="Sign out" title="Sign out"><svg class="ic"><use href="#i-logout"/></svg><span>Sign out</span></button>
 
             <p class="sectionLabel">Account &amp; data</p>
             <div class="box">
@@ -1197,10 +1275,6 @@ body{position:fixed;left:0;right:0;top:var(--app-offset);height:100vh;height:100
 
         <p class="sectionLabel">Chat</p>
         <div class="box">
-          <div class="toggleRow">
-            <span class="tLabel">Show tool activity<span class="tHint">Tool names and results in chat, for debugging. Off by default.</span></span>
-            <button type="button" class="switch" id="showToolsToggle" role="switch" aria-checked="false" aria-label="Show tool activity"></button>
-          </div>
           <div class="toggleRow"><span class="tLabel">Keyboard shortcuts<span class="tHint">Search, new chat, slash commands and more.</span></span><button id="shortcutsBtn" type="button" class="btnOutline small">View</button></div>
         </div>
 
@@ -1279,7 +1353,7 @@ body{position:fixed;left:0;right:0;top:var(--app-offset);height:100vh;height:100
   <button id="voiceOrb" class="voiceOrb" type="button" aria-label="Tap to talk or interrupt"><img src="/mascot-blob.png" alt=""></button>
   <p id="voiceStatus">Voice mode</p>
   <div id="voiceText" aria-live="polite"></div>
-  <p id="voiceHint">Tap the orb to interrupt · close to end</p>
+  <p id="voiceHint">Tap the orb to talk or interrupt · close to end</p>
 </div>
 
 <div id="onboardWrap" class="overlayWrap" hidden role="dialog" aria-modal="true" aria-labelledby="onboardTitle">
@@ -1322,10 +1396,51 @@ body{position:fixed;left:0;right:0;top:var(--app-offset);height:100vh;height:100
 
 <script>
 const $ = (id) => document.getElementById(id);
+/* Storage can throw (private mode, quota, blocked cookies): every
+   access goes through these so a full/blocked store never breaks chat. */
+function storeGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function storeSet(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } }
+function storeRemove(k) { try { localStorage.removeItem(k); } catch {} }
+function storeKeys() {
+  try { return Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter(Boolean); }
+  catch { return []; }
+}
+/* Friendly errors: raw provider/tool/stack/status strings never reach
+   the user. Known user-actionable messages pass through; everything
+   else maps by status to plain copy. */
+function friendlyError(raw, fallback, status) {
+  const t = String((raw && raw.message) || raw || "").trim();
+  const byStatus = status === 401 ? "Session expired — sign in again."
+    : status === 403 ? "That isn't allowed for this account."
+    : status === 404 ? "That isn't available yet."
+    : status === 409 ? "That conflicts with something already saved — refresh and try again."
+    : status === 413 ? "That was too large to send."
+    : status === 429 ? "Too many requests — wait a moment and try again."
+    : status >= 500 ? "blud hit a server hiccup — please try again."
+    : status === 0 ? "Couldn't reach blud — check your connection and try again." : "";
+  if (!t || t === "unauthorized") return byStatus || fallback || "Something went wrong — please try again.";
+  const rawish = /groq|llama|gpt-|chatgpt|claude|gemini|qwen|mistral|deepseek|openai|anthropic|provider|\bmodel\b|tool_call|tool result|stack|traceback|exception|sql|sqlite|postgres|supabase|fetch failed|networkerror|typeerror|referenceerror|syntaxerror|econn|enotfound|etimedout|http\s*\d{3}|status\s*\d{3}|\bat\s+\w+\s*\(|\.js:\d+|internal server|bad gateway|service unavailable/i.test(t);
+  const actionable = /password|verification code|reset code|6-digit|email|account|sign in|signed in|already registered|not found|too (large|long|many)|rate limit|github (authorization|sign-in|rejected)|token|sharing|unavailable yet|try again|check your/i.test(t);
+  if (!rawish && actionable && t.length <= 180 && !/[<>{}]/.test(t)) return t;
+  return byStatus || fallback || "Something went wrong — please try again.";
+}
+function fetchWithTimeout(url, opts, ms) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(new Error("timeout")), ms || 30000);
+  const outer = opts && opts.signal;
+  if (outer) {
+    if (outer.aborted) ctl.abort(outer.reason);
+    else outer.addEventListener("abort", () => ctl.abort(outer.reason), { once: true });
+  }
+  return fetch(url, Object.assign({}, opts, { signal: ctl.signal }))
+    .finally(() => clearTimeout(timer));
+}
+/* Bumped on every account switch/sign-out: async work captures it and
+   drops its result if the account changed underneath it. */
+let accountEpoch = 0;
 const TOKEN_STORE = "blud.session";
 const ACTIVE_STORE = "blud.activeSession";
 const THEME_STORE = "blud.theme";
-const SHOW_TOOLS_STORE = "blud.showTools";
 const SESSION_PREFIX = "blud.cache.session.";
 const SESSIONS_PREFIX = "blud.cache.sessions.";
 const EMAIL_STORE = "blud.email";
@@ -1333,85 +1448,108 @@ const PKCE_STORE = "blud.pkce";
 /* The Blud Supabase project (public values, the same the phone app uses for Google sign-in). */
 const SUPABASE_URL = "https://ayckgdgzmpdxeyygirzc.supabase.co";
 const SUPABASE_KEY = "sb_publishable_2qgsJin2gVk40_7u8RJBzA_JmF8OmG1";
-let token = localStorage.getItem(TOKEN_STORE) || "";
+let token = storeGet(TOKEN_STORE) || "";
 
 /* ---------- local cache: what the runtime already sent ----------
    Account-scoped keys (blud.cache.*.<email>…) so one account never sees
    another's cached transcripts; sign-out deletes them, and entering the
    app drops any other account's or pre-scoping legacy cache. */
-function cacheScope() { return (email || localStorage.getItem(EMAIL_STORE) || "").trim().toLowerCase(); }
+function cacheScope() { return (email || storeGet(EMAIL_STORE) || "").trim().toLowerCase(); }
 const ACTIVE_OWNER_STORE = "blud.activeOwner";
 function setActiveSession(id) {
-  try {
-    if (id) { localStorage.setItem(ACTIVE_STORE, id); localStorage.setItem(ACTIVE_OWNER_STORE, cacheScope()); }
-    else { localStorage.removeItem(ACTIVE_STORE); localStorage.removeItem(ACTIVE_OWNER_STORE); }
-  } catch { /* blocked store */ }
+  if (id) { storeSet(ACTIVE_STORE, id); storeSet(ACTIVE_OWNER_STORE, cacheScope()); }
+  else { storeRemove(ACTIVE_STORE); storeRemove(ACTIVE_OWNER_STORE); }
 }
 function draftKey() { const scope = cacheScope(); return scope ? "blud.draft." + scope : ""; }
-function saveDraft() { const k = draftKey(); try { if (k) localStorage.setItem(k, $("q").value); } catch {} }
-function clearDraft() { const k = draftKey(); try { if (k) localStorage.removeItem(k); localStorage.removeItem("blud.draft"); } catch {} }
+function saveDraft() { const k = draftKey(); if (k) storeSet(k, $("q").value.slice(0, 20000)); }
+function clearDraft() { const k = draftKey(); if (k) storeRemove(k); storeRemove("blud.draft"); }
 function restoreDraft() {
-  try {
-    localStorage.removeItem("blud.draft"); // legacy unscoped draft: owner unknown, drop it
-    const k = draftKey(); const draft = k ? localStorage.getItem(k) : "";
-    $("q").value = draft || ""; autoGrow();
-  } catch {}
+  storeRemove("blud.draft"); // legacy unscoped draft: owner unknown, drop it
+  const k = draftKey();
+  $("q").value = (k ? storeGet(k) : "") || "";
+  autoGrow();
+}
+const CACHE_MAX_BYTES = 1500000;
+const CACHE_MAX_SESSIONS = 30;
+function cacheIndexKey() { return "blud.cache.index." + cacheScope(); }
+function readCacheIndex() {
+  try { const v = JSON.parse(storeGet(cacheIndexKey()) || "[]"); return Array.isArray(v) ? v : []; }
+  catch { return []; }
+}
+function writeCacheIndex(idx) { storeSet(cacheIndexKey(), JSON.stringify(idx.slice(-CACHE_MAX_SESSIONS))); }
+function touchCacheIndex(id, bytes) {
+  let idx = readCacheIndex().filter((e) => e && e.id !== id);
+  idx.push({ id, bytes: bytes || 0, ts: Date.now() });
+  let total = idx.reduce((n, e) => n + (e.bytes || 0), 0);
+  while (idx.length > CACHE_MAX_SESSIONS || (total > CACHE_MAX_BYTES && idx.length > 1)) {
+    const evict = idx.shift();
+    total -= evict.bytes || 0;
+    storeRemove(SESSION_PREFIX + cacheScope() + "." + evict.id);
+  }
+  writeCacheIndex(idx);
 }
 function readCachedSession(id) {
   try {
-    const raw = localStorage.getItem(SESSION_PREFIX + cacheScope() + "." + id);
+    const raw = storeGet(SESSION_PREFIX + cacheScope() + "." + id);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    return parsed && parsed.id === id && Array.isArray(parsed.messages) ? parsed : null;
+    if (!parsed || parsed.id !== id || !Array.isArray(parsed.messages)) return null;
+    touchCacheIndex(id, raw.length);
+    return parsed;
   } catch { return null; }
 }
 function writeCachedSession(session) {
-  try { localStorage.setItem(SESSION_PREFIX + cacheScope() + "." + session.id, JSON.stringify(session)); } catch { /* full or blocked store: the cache is a convenience */ }
+  if (!session || !session.id) return;
+  let raw;
+  try { raw = JSON.stringify(session); } catch { return; }
+  if (raw.length > CACHE_MAX_BYTES) return; // one huge transcript must not evict everything
+  const key = SESSION_PREFIX + cacheScope() + "." + session.id;
+  if (!storeSet(key, raw)) {
+    // Quota: evict the oldest half of the cache and retry once.
+    const idx = readCacheIndex();
+    for (const e of idx.slice(0, Math.ceil(idx.length / 2))) {
+      storeRemove(SESSION_PREFIX + cacheScope() + "." + e.id);
+    }
+    writeCacheIndex(idx.slice(Math.ceil(idx.length / 2)));
+    if (!storeSet(key, raw)) return;
+  }
+  touchCacheIndex(session.id, raw.length);
 }
 function readCachedSessions() {
   try {
-    const raw = localStorage.getItem(SESSIONS_PREFIX + cacheScope());
+    const raw = storeGet(SESSIONS_PREFIX + cacheScope());
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : null;
   } catch { return null; }
 }
 function writeCachedSessions(list) {
-  try { localStorage.setItem(SESSIONS_PREFIX + cacheScope(), JSON.stringify(list)); } catch { /* same as above */ }
+  try { storeSet(SESSIONS_PREFIX + cacheScope(), JSON.stringify((list || []).slice(0, 100))); } catch {}
 }
 function clearCache() {
-  try {
-    const drop = [];
-    for (let i = 0; i < localStorage.length; i += 1) {
-      const key = localStorage.key(i);
-      if (key && (key.startsWith(SESSION_PREFIX) || key.startsWith(SESSIONS_PREFIX) || key === "blud.cache.sessions")) drop.push(key);
-    }
-    for (const key of drop) localStorage.removeItem(key);
-  } catch { /* nothing to clear is fine */ }
+  for (const key of storeKeys()) {
+    if (key.startsWith(SESSION_PREFIX) || key.startsWith(SESSIONS_PREFIX) ||
+        key.startsWith("blud.cache.index.") || key === "blud.cache.sessions") storeRemove(key);
+  }
 }
 /* Drop cache that is not this account's (another account's, or legacy
    unscoped keys from before account scoping). */
 function dropForeignCache() {
-  try {
-    const mine1 = SESSION_PREFIX + cacheScope() + ".";
-    const mine2 = SESSIONS_PREFIX + cacheScope();
-    const drop = [];
-    for (let i = 0; i < localStorage.length; i += 1) {
-      const key = localStorage.key(i);
-      if (!key) continue;
-      if ((key.startsWith(SESSION_PREFIX) && !key.startsWith(mine1)) ||
-          (key.startsWith(SESSIONS_PREFIX) && key !== mine2) ||
-          key === "blud.cache.sessions") drop.push(key);
-    }
-    for (const key of drop) localStorage.removeItem(key);
-  } catch { /* ignore */ }
+  const mine1 = SESSION_PREFIX + cacheScope() + ".";
+  const mine2 = SESSIONS_PREFIX + cacheScope();
+  const mineIdx = cacheIndexKey();
+  for (const key of storeKeys()) {
+    if ((key.startsWith(SESSION_PREFIX) && !key.startsWith(mine1)) ||
+        (key.startsWith(SESSIONS_PREFIX) && key !== mine2) ||
+        (key.startsWith("blud.cache.index.") && key !== mineIdx) ||
+        key === "blud.cache.sessions") storeRemove(key);
+  }
 }
 function removeCachedSession(id) {
-  try {
-    localStorage.removeItem(SESSION_PREFIX + cacheScope() + "." + id);
-    const list = readCachedSessions();
-    if (list) writeCachedSessions(list.filter((entry) => entry.id !== id));
-  } catch { /* ignore */ }
+  storeRemove(SESSION_PREFIX + cacheScope() + "." + id);
+  writeCacheIndex(readCacheIndex().filter((e) => e.id !== id));
+  const list = readCachedSessions();
+  if (list) writeCachedSessions(list.filter((entry) => entry.id !== id));
 }
 function turnsOfSession(session) {
   return ((session && session.messages) || [])
@@ -1445,7 +1583,7 @@ let queueTimer = null;
 
 /* ---------- theme ---------- */
 const media = window.matchMedia("(prefers-color-scheme: dark)");
-function themeMode() { return localStorage.getItem(THEME_STORE) || "system"; }
+function themeMode() { return storeGet(THEME_STORE) || "system"; }
 function applyTheme() {
   const m = themeMode();
   const dark = m === "dark" || (m === "system" && media.matches);
@@ -1457,24 +1595,12 @@ media.addEventListener("change", applyTheme);
 $("themeSeg").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-mode]");
   if (!btn) return;
-  localStorage.setItem(THEME_STORE, btn.dataset.mode);
+  storeSet(THEME_STORE, btn.dataset.mode);
   applyTheme();
 });
 
-/* Tool activity is hidden by default: no tool names/args/results in
-   chat, just a working indicator. The settings toggle turns the
-   debug chips back on (persisted per browser). */
-let showTools = localStorage.getItem(SHOW_TOOLS_STORE) === "1";
-function applyShowTools() {
-  $("showToolsToggle").setAttribute("aria-checked", String(showTools));
-}
-$("showToolsToggle").addEventListener("click", () => {
-  showTools = !showTools;
-  localStorage.setItem(SHOW_TOOLS_STORE, showTools ? "1" : "0");
-  applyShowTools();
-  renderTurns(busy ? streamOut : undefined);
-});
-applyShowTools();
+/* Tool activity is never shown: no tool names, args or results in
+   chat, no toggle — just a generic working indicator. */
 applyTheme();
 
 /* ---------- screens ---------- */
@@ -1504,16 +1630,27 @@ function showVerify(addr, note) {
   show("verify");
   $("code").focus();
 }
+let resendCooldownUntil = 0;
+let resendTimer = null;
+function paintResendCooldown() {
+  const left = Math.ceil((resendCooldownUntil - Date.now()) / 1000);
+  const btn = $("resend");
+  if (left > 0) { btn.disabled = true; btn.textContent = "Send a new code (" + left + "s)"; }
+  else { btn.disabled = false; btn.textContent = "Send a new code"; clearInterval(resendTimer); resendTimer = null; }
+}
 async function resendCode() {
-  if ($("resend").disabled) return;
-  $("resend").disabled = true;
+  if ($("resend").disabled || Date.now() < resendCooldownUntil) return;
+  resendCooldownUntil = Date.now() + 30000;
+  paintResendCooldown();
+  clearInterval(resendTimer);
+  resendTimer = setInterval(paintResendCooldown, 1000);
   setVMsg("", true);
   try {
-    const r = await fetch("/v1/auth/resend", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: pendingEmail }) });
+    const r = await fetchWithTimeout("/v1/auth/resend", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: pendingEmail }) }, 15000);
     const body = await r.json().catch(() => ({}));
-    setVMsg(r.ok ? "new code sent - check your email" : (body.error || "could not send a new code"), r.ok);
+    if (r.status === 429) { setVMsg("Too many codes requested — wait a moment, then try again.", false); return; }
+    setVMsg(r.ok ? "new code sent - check your email" : friendlyError(body.error, "could not send a new code", r.status), r.ok);
   } catch { setVMsg("network error - try again", false); }
-  finally { setTimeout(() => { $("resend").disabled = false; }, 3000); }
 }
 $("resend").onclick = resendCode;
 $("back").onclick = () => { setMode("register"); show("signin"); $("email").focus(); };
@@ -1524,11 +1661,11 @@ $("vf").onsubmit = async (e) => {
   setVMsg("", true);
   $("vgo").disabled = true;
   try {
-    const r = await fetch("/v1/auth/verify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: pendingEmail, code }) });
+    const r = await fetchWithTimeout("/v1/auth/verify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: pendingEmail, code }) });
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) { setVMsg(body.error || "something went wrong", false); return; }
+    if (!r.ok) { setVMsg(friendlyError(body.error, "something went wrong", r.status), false); return; }
     token = body.token;
-    localStorage.setItem(TOKEN_STORE, token);
+    storeSet(TOKEN_STORE, token);
     $("code").value = "";
     if (body.passwordResetRequired) {
       // Pre-verification password was invalidated: set a real one via reset code.
@@ -1593,7 +1730,7 @@ function setMode(next) {
       sessionStorage.removeItem(PKCE_STORE);
       if (!code) {
         setMode("login"); show("signin");
-        $("msg").textContent = errorDescription || "Google did not complete the sign-in.";
+        $("msg").textContent = friendlyError(errorDescription, "Google did not complete the sign-in.");
         return;
       }
       if (!verifier) {
@@ -1602,7 +1739,7 @@ function setMode(next) {
         return;
       }
       try {
-        const tr = await fetch(SUPABASE_URL + "/auth/v1/token?grant_type=pkce", {
+        const tr = await fetchWithTimeout(SUPABASE_URL + "/auth/v1/token?grant_type=pkce", {
           method: "POST",
           headers: { "content-type": "application/json", apikey: SUPABASE_KEY },
           body: JSON.stringify({ auth_code: code, code_verifier: verifier })
@@ -1614,32 +1751,32 @@ function setMode(next) {
         const pendingDeleteAt = Number(sessionStorage.getItem("blud.pendingDelete") || 0);
         sessionStorage.removeItem("blud.pendingDelete");
         if (pendingDeleteAt && Date.now() - pendingDeleteAt < 10 * 60000) {
-          const dr = await fetch("/v1/account", {
+          const dr = await fetchWithTimeout("/v1/account", {
             method: "DELETE",
             headers: { "content-type": "application/json", authorization: "Bearer " + token },
             body: JSON.stringify({ googleAccessToken: accessToken, confirmation: "DELETE" })
           });
           const dbody = await dr.json().catch(() => ({}));
-          if (!dr.ok) throw new Error(dbody.error || "Could not delete the account");
+          if (!dr.ok) throw new Error(friendlyError(dbody.error, "Could not delete the account", dr.status));
           sessionId = null;
           setActiveSession(null);
           setView("chat");
           signedOut("Your account was deleted.");
           return;
         }
-        const r = await fetch("/v1/auth/google", {
+        const r = await fetchWithTimeout("/v1/auth/google", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ accessToken })
         });
         const body = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(body.error || "Google sign-in failed");
+        if (!r.ok) throw new Error(friendlyError(body.error, "Google sign-in failed", r.status));
         token = body.token;
-        localStorage.setItem(TOKEN_STORE, token);
+        storeSet(TOKEN_STORE, token);
         enterApp(body.account && body.account.email);
       } catch (caught) {
         setMode("login"); show("signin");
-        $("msg").textContent = caught && caught.message ? caught.message : "Google sign-in failed";
+        $("msg").textContent = friendlyError(caught, "Google sign-in failed");
       }
     }
 
@@ -1654,16 +1791,16 @@ function setMode(next) {
       }
   $("go").disabled = true;
   try {
-    const r = await fetch("/v1/auth/" + mode, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: addr, password }) });
+    const r = await fetchWithTimeout("/v1/auth/" + mode, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: addr, password }) });
     const body = await r.json().catch(() => ({}));
     // Register always answers 202 {ok, message} — the same whether the address is
     // new, already registered, or already verified — so go straight to the code
     // screen with generic copy. (body.pending accepted for older runtimes.)
     if (r.status === 202 && (mode === "register" || body.pending)) { $("pw").value = ""; showVerify(addr, "if that address can be registered, a 6-digit code is on its way - enter it below; if you already have an account, sign in instead"); return; }
     if (r.status === 403 && body.code === "email_unverified") { $("pw").value = ""; showVerify(addr, ""); resendCode(); return; }
-    if (!r.ok) { $("msg").textContent = body.error || "something went wrong"; return; }
+    if (!r.ok) { $("msg").textContent = friendlyError(body.error, "something went wrong", r.status); return; }
     token = body.token;
-    localStorage.setItem(TOKEN_STORE, token);
+    storeSet(TOKEN_STORE, token);
     $("pw").value = "";
     enterApp(body.account && body.account.email);
   } catch { $("msg").textContent = "network error - try again"; }
@@ -1671,6 +1808,7 @@ function setMode(next) {
 };
     /* ---------- password reset ---------- */
     let resetStage = "request";
+    let resetCooldownUntil = 0;
     $("forgot").onclick = () => {
       resetStage = "request";
       $("rcode").required = false; $("rpw").required = false;
@@ -1692,11 +1830,18 @@ function setMode(next) {
       $("rgo").disabled = true;
       try {
         if (resetStage === "request") {
-          await fetch("/v1/auth/password-reset/request", {
+          if (Date.now() < resetCooldownUntil) {
+            $("rmsg").textContent = "Wait " + Math.ceil((resetCooldownUntil - Date.now()) / 1000) + "s before requesting another code.";
+            return;
+          }
+          const rr = await fetchWithTimeout("/v1/auth/password-reset/request", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ email: addr })
-          });
+          }, 15000);
+          if (rr.status === 429) { $("rmsg").textContent = "Too many reset codes requested — wait a moment and try again."; return; }
+          if (rr.status >= 500) { $("rmsg").textContent = "blud hit a server hiccup — please try again."; return; }
+          resetCooldownUntil = Date.now() + 30000;
           // Same answer whether or not the account exists.
           resetStage = "confirm";
           $("remail").disabled = true;
@@ -1709,13 +1854,13 @@ function setMode(next) {
         }
         if (!/^\d{6}$/.test($("rcode").value.trim())) { $("rmsg").textContent = "Enter the 6-digit code from the email."; return; }
         if ($("rpw").value.length < 8) { $("rmsg").textContent = "Password must be at least 8 characters."; return; }
-        const r = await fetch("/v1/auth/password-reset/confirm", {
+        const r = await fetchWithTimeout("/v1/auth/password-reset/confirm", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ email: addr, code: $("rcode").value.trim(), password: $("rpw").value })
         });
         const body = await r.json().catch(() => ({}));
-        if (!r.ok) { $("rmsg").textContent = body.error || "something went wrong"; return; }
+        if (!r.ok) { $("rmsg").textContent = friendlyError(body.error, "something went wrong", r.status); return; }
         $("rpw").value = "";
         $("rcode").value = "";
         setMode("login");
@@ -1737,32 +1882,64 @@ function setMode(next) {
       // the next account on this browser must not see the previous
       // account's chats, editor files, terminal, env names, settings,
       // queued messages, or attachments.
+      accountEpoch += 1;
       chatEpoch += 1;
+      sessionLoadSeq += 1;
+      sessionsLoadSeq += 1;
+      artifactSeq += 1;
       if (abortCtl) abortCtl.abort();
+      abortCtl = null;
       stopSpeaking();
-      if (!keepCache) { clearDraft(); }
+      if (typeof stopVoiceListen === "function") stopVoiceListen();
+      voiceActive = false; voiceSpeaking = false;
+      streamOut = ""; liveTools = [];
+      if (workTimer) { clearInterval(workTimer); workTimer = null; }
+      setBusy(false);
+      if (!keepCache) clearDraft();
       sendQueue = [];
-      if (!keepCache) persistQueue();
       clearTimeout(queueTimer);
       token = "";
-      localStorage.removeItem(TOKEN_STORE);
-      if (!keepCache) { clearCache(); localStorage.removeItem(EMAIL_STORE); }
+      storeRemove(TOKEN_STORE);
+      // Sweep every blud.* key except the theme. On a 401 (keepCache)
+      // the account-scoped cache/draft/queue stay for the same account
+      // signing back in; everything else still goes.
+      for (const key of storeKeys()) {
+        if (!key.startsWith("blud.") || key === THEME_STORE) continue;
+        if (keepCache && (key.startsWith(SESSION_PREFIX) || key.startsWith(SESSIONS_PREFIX) ||
+            key.startsWith("blud.cache.index.") || key.startsWith("blud.draft.") ||
+            key.startsWith("blud.queue.") || key === ACTIVE_STORE ||
+            key === ACTIVE_OWNER_STORE || key === EMAIL_STORE)) continue;
+        storeRemove(key);
+      }
+      try {
+        for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+          const key = sessionStorage.key(i);
+          if (key && key.startsWith("blud.")) sessionStorage.removeItem(key);
+        }
+      } catch {}
+      if (!keepCache) clearCache();
       sessionId = null;
       setActiveSession(null);
       sessions = []; projects = []; activeProjectId = null;
       researchMode = false; archivedView = false; sessionQuery = "";
+      sessionsOffline = false; sessionsError = "";
       $("chatSearch").value = "";
       $("archivedToggle").textContent = "Archived";
       for (const a of attachments) if (a.thumbUrl) URL.revokeObjectURL(a.thumbUrl);
       attachments = [];
       currentArtifact = null;
+      const badge = $("artBadge"); if (badge) badge.hidden = true;
       accountDetails = null;
       drawerGh = { connected: false, login: null };
-      drawerPlugins = null;
       stopGhPoll();
       email = keepCache ? email : "";
+      pendingEmail = "";
       clearSensitiveInputs();
+      for (const id of ["email", "remail"]) { const n = $(id); if (n) n.value = ""; }
+      $("vemail").textContent = "";
       $("acctEmail").textContent = ""; $("sbEmail").textContent = "";
+      $("ghCode").textContent = ""; $("dGhCode").textContent = "";
+      $("ghStatus").textContent = "Not connected";
       $("acctSessions").replaceChildren();
       $("usageBox").replaceChildren();
       $("shareChats").checked = false;
@@ -1772,7 +1949,7 @@ function setMode(next) {
       $("onboardWrap").hidden = true;
       if (window.bludResetCode) window.bludResetCode();
       renderAttachChips(); renderComposerBar(); renderProjects(); renderSessions();
-      renderDrawerConnections(); renderDrawerPlugins();
+      renderDrawerConnections();
       setView("chat");
       closeDrawer();
       log.replaceChildren();
@@ -1793,20 +1970,27 @@ function setMode(next) {
           await sub.unsubscribe().catch(() => {});
         }
       } catch { /* push cleanup is best-effort */ }
-      await fetch("/v1/auth/logout", { method: "POST", headers: { authorization: "Bearer " + token } }).catch(() => {});
+      await fetchWithTimeout("/v1/auth/logout", { method: "POST", headers: { authorization: "Bearer " + token } }, 8000).catch(() => {});
       signedOut("");
     };
 
 /* ---------- api helper ---------- */
 async function api(path, opts = {}) {
-  const headers = Object.assign({ authorization: "Bearer " + token }, opts.headers || {});
-  const r = await fetch(path, Object.assign({}, opts, { headers }));
+  const epoch = accountEpoch;
+  const sentToken = token;
+  const headers = Object.assign({ authorization: "Bearer " + sentToken }, opts.headers || {});
+  const r = await fetchWithTimeout(path, Object.assign({}, opts, { headers }), opts.timeoutMs || 30000);
   if (r.status === 401) {
-    if (token) signedOut("Session expired - sign in again.", true);
+    // A stale 401 (previous account / already signed out) must not
+    // sign out whoever is signed in now.
+    if (sentToken && token === sentToken && epoch === accountEpoch) {
+      signedOut("Session expired - sign in again.", true);
+    }
     throw new Error("unauthorized");
   }
   return r;
 }
+function staleAccount(epoch) { return epoch !== accountEpoch; }
 
 /* ---------- helpers ---------- */
 function relativeTime(iso) {
@@ -1819,7 +2003,6 @@ function relativeTime(iso) {
   if (diff < 7 * 86400) return Math.floor(diff / 86400) + "d ago";
   return new Date(t).toLocaleDateString();
 }
-function esc(text) { const d = document.createElement("div"); d.textContent = text; return d.textContent; }
 
 /* ---------- toast / confirm / clipboard / password toggles ---------- */
 function toast(text) {
@@ -1883,16 +2066,29 @@ function fmtTime(ts) { return ts ? new Date(ts).toLocaleTimeString([], { hour: "
 /* ---------- health / skills ---------- */
 let health = null;
 async function loadHealth() {
+  const epoch = accountEpoch;
   try {
-    const r = await fetch("/healthz");
-    if (!r.ok) return;
+    const r = await fetchWithTimeout("/healthz", {}, 8000);
+    if (staleAccount(epoch)) return;
+    if (!r.ok) {
+      health = null;
+      $("statusDot").className = "statusDot off"; $("statusDot").title = "Server trouble";
+      $("statusDot").setAttribute("aria-label", "Connection status: server trouble");
+      return;
+    }
     health = await r.json();
-    $("statusDot").className = "statusDot on"; $("statusDot").title = "Connected";
-    $("statusDot").setAttribute("aria-label", "Connection status: connected");
+    if (staleAccount(epoch)) return;
+    const ok = !health || health.ok !== false;
+    $("statusDot").className = "statusDot " + (ok ? "on" : "off");
+    $("statusDot").title = ok ? "Connected" : "Server trouble";
+    $("statusDot").setAttribute("aria-label", "Connection status: " + (ok ? "connected" : "server trouble"));
     $("sVersion").textContent = health.version || "-";
     $("sOrigin").textContent = location.host;
-  } catch { $("statusDot").className = "statusDot off"; $("statusDot").title = "Offline";
-    $("statusDot").setAttribute("aria-label", "Connection status: offline"); }
+  } catch {
+    if (staleAccount(epoch)) return;
+    $("statusDot").className = "statusDot off"; $("statusDot").title = "Offline";
+    $("statusDot").setAttribute("aria-label", "Connection status: offline");
+  }
 }
     const TOPICS = ["Tech", "Science", "History", "Health", "Money", "Travel"];
     function loadTopics() {
@@ -1951,17 +2147,19 @@ function closeDrawer() {
   if (hadFocus && window.innerWidth < 900 && !$("main").hidden) $("menuBtn").focus();
 }
 window.addEventListener("resize", syncDrawerA11y);
-    $("menuBtn").onclick = () => { openDrawer(); loadSessions(); loadDrawerPlugins(); };
+    $("menuBtn").onclick = () => { openDrawer(); loadSessions(); };
 $("drawerClose").onclick = closeDrawer;
 $("scrim").onclick = closeDrawer;
 $("drawerNew").onclick = () => { newChat(); closeDrawer(); };
 $("newChatTop").onclick = () => newChat();
 
 let sessionsOffline = false;
+let sessionsError = "";
 let sessionQuery = "";
 let sessionSearchTimer = null;
 async function loadSessions() {
   const seq = ++sessionsLoadSeq;
+  const epoch = accountEpoch;
   if (sessions.length === 0 && !sessionQuery && !archivedView) {
     $("drawerList").replaceChildren(...[0,1,2,3].map(() => { const d = document.createElement("div"); d.className = "skel"; return d; }));
   }
@@ -1972,14 +2170,23 @@ async function loadSessions() {
     const qs = params.toString();
     let r = await api("/v1/sessions" + (qs ? "?" + qs : ""));
     if (!r.ok && qs) r = await api("/v1/sessions"); // older runtime: filter locally below
-    if (!r.ok) return;
+    if (seq !== sessionsLoadSeq || staleAccount(epoch)) return;
+    if (!r.ok) {
+      const cached = readCachedSessions();
+      if (cached && !sessionQuery && !archivedView) sessions = cached;
+      sessionsOffline = true;
+      sessionsError = friendlyError("", "Couldn't load conversations.", r.status);
+      renderSessions();
+      return;
+    }
     const body = await r.json();
-    if (seq !== sessionsLoadSeq) return; // a newer search/filter superseded this
+    if (seq !== sessionsLoadSeq || staleAccount(epoch)) return;
     let list = body.sessions || body.items || [];
     if (archivedView) list = list.filter((s) => s.archived);
     else if (!sessionQuery) list = list.filter((s) => !s.archived);
     sessions = list;
     sessionsOffline = false;
+    sessionsError = "";
     if (!sessionQuery && !archivedView) writeCachedSessions(sessions);
     if (sessionId && !activeProjectId) {
       const meta = sessions.find((s) => s.id === sessionId);
@@ -1988,11 +2195,12 @@ async function loadSessions() {
     renderSessions();
     renderProjects();
   } catch (e) {
-    if (seq !== sessionsLoadSeq) return;
+    if (seq !== sessionsLoadSeq || staleAccount(epoch)) return;
     if (String(e.message) === "unauthorized") return;
     const cached = readCachedSessions();
     if (cached) sessions = cached;
     sessionsOffline = true;
+    sessionsError = "Couldn't load conversations — check your connection.";
     renderSessions();
   }
 }
@@ -2037,6 +2245,16 @@ function renderSessions() {
   box.replaceChildren();
   const head = $("drawerListLabel");
   if (head && !archivedView) head.textContent = sessionsOffline ? "Conversations · offline" : "Conversations";
+  if (sessionsError) {
+    const err = el("div", "dim", sessionsError);
+    err.setAttribute("role", "alert");
+    const retry = el("button", "btnOutline small", "Retry");
+    retry.type = "button";
+    retry.onclick = () => loadSessions();
+    err.appendChild(document.createElement("br"));
+    err.appendChild(retry);
+    box.appendChild(err);
+  }
   if (sessions.length === 0) {
     const p = document.createElement("div");
     p.className = "dim";
@@ -2070,14 +2288,6 @@ function renderSessions() {
 
         /* ---------- drawer: connections & plugins ---------- */
     let drawerGh = { connected: false, login: null };
-    let drawerPlugins = null;
-    const PLUGIN_GROUPS = [
-      { id: "github", label: "GitHub", icon: "i-github", prefixes: ["github_"], needsConnection: true },
-      { id: "skills", label: "Skills", icon: "i-sparkle", prefixes: ["run_code", "call_skill_function", "stash", "recall"] },
-      { id: "scheduler", label: "Scheduler", icon: "i-calendar", prefixes: ["schedule_"] },
-      { id: "memory", label: "Memory", icon: "i-book", prefixes: ["memory_"] },
-      { id: "system", label: "System", icon: "i-monitor", prefixes: ["exec", "fs_", "http_fetch"] }
-    ];
     function openGithubConnect() {
       if (drawerGh.connected) { closeDrawer(); setView("settings"); return; }
       $("ghConnectBtn").click();
@@ -2103,52 +2313,13 @@ function renderSessions() {
       row.onclick = openGithubConnect;
       box.appendChild(row);
     }
-    function pluginCount(group) {
-      if (!drawerPlugins) return 0;
-      return drawerPlugins.filter((t) => group.prefixes.some((p) => (p.endsWith("_") ? t.name.startsWith(p) : t.name === p))).length;
-    }
-    function renderDrawerPlugins() {
-      const box = $("dPlugins");
-      if (!box) return;
-      box.replaceChildren();
-      if (!drawerPlugins) return;
-      for (const g of PLUGIN_GROUPS) {
-        const count = pluginCount(g);
-        if (!count && !g.needsConnection) continue;
-        const row = document.createElement(g.id === "github" ? "button" : "div");
-        if (g.id === "github") row.type = "button";
-        row.className = "drow";
-        const dot = document.createElement("span");
-        dot.className = "dDot" + (g.needsConnection && drawerGh.connected ? " on" : "");
-        const name = document.createElement("span");
-        name.className = "dName";
-        name.textContent = g.label;
-        const meta = document.createElement("span");
-        meta.className = "dMeta";
-        meta.textContent = g.needsConnection && !drawerGh.connected ? "Needs connection" : count + (count === 1 ? " tool" : " tools");
-        if (g.needsConnection && drawerGh.connected && !count) meta.textContent = "Connected";
-        row.append(dot, name, meta);
-        row.insertAdjacentHTML("beforeend", '<svg class="ic"><use href="#' + g.icon + '"/></svg>');
-        if (g.id === "github") row.onclick = openGithubConnect;
-        box.appendChild(row);
-      }
-    }
-    async function loadDrawerPlugins() {
-      try {
-        const r = await api("/v1/tools");
-        if (!r.ok) return;
-        const data = await r.json();
-        drawerPlugins = data.tools || [];
-        renderDrawerPlugins();
-      } catch { /* offline */ }
-    }
 
     /* ---------- chat ---------- */
     const log = $("log");
     let turns = []; // {role:"user"|"assistant"|"err", text, note}
     let offlineNote = ""; // shown above a transcript that came from the local cache
     
-    function clearTurns() { stopSpeaking(); turns = []; offlineNote = ""; renderTurns(); }
+    function clearTurns() { stopSpeaking(); revokeTurnObjectUrls(); turns = []; offlineNote = ""; renderTurns(); }
 function setInput(text) { $("q").value = text; autoGrow(); $("q").focus(); }
 function autoGrow() {
   const q = $("q"); q.style.height = "auto"; q.style.height = Math.min(q.scrollHeight, 140) + "px";
@@ -2178,6 +2349,12 @@ function actionBtn(icon, label, fn) {
   b.onclick = () => fn(b);
   return b;
 }
+const turnNodeCache = new WeakMap();
+const turnObjectUrls = new Set();
+function revokeTurnObjectUrls() {
+  for (const u of turnObjectUrls) URL.revokeObjectURL(u);
+  turnObjectUrls.clear();
+}
 function renderTurns(streamText) {
   log.replaceChildren();
   const showEmpty = turns.length === 0 && streamText === undefined && !busy && offlineNote === "";
@@ -2194,6 +2371,12 @@ function renderTurns(streamText) {
   }
   const lastAssistantIdx = turns.map((t) => t.role).lastIndexOf("assistant");
   turns.forEach((t, idx) => {
+    const sig = [t.role, t.text, t.ts || "", t.queued ? 1 : 0, t.note || "",
+      (t.attachments || []).length, idx === lastAssistantIdx ? 1 : 0,
+      busy ? 1 : 0, sessionId || "", (t.followUps || []).join("|")].join("\u0001");
+    const cachedNode = turnNodeCache.get(t);
+    if (cachedNode && cachedNode.sig === sig) { log.appendChild(cachedNode.node); return; }
+    const remember = (node) => { turnNodeCache.set(t, { sig, node }); log.appendChild(node); };
     if (t.role === "user") {
       const wrap = document.createElement("div"); wrap.className = "uWrap m";
       const d = document.createElement("div"); d.className = "m u";
@@ -2206,7 +2389,7 @@ function renderTurns(streamText) {
       }
       if (t.ts) { const meta = document.createElement("span"); meta.className = "msgMeta"; meta.textContent = fmtTime(t.ts); acts.appendChild(meta); }
       if (t.queued) { const meta = document.createElement("span"); meta.className = "msgMeta"; meta.textContent = "Queued — will send when you're back online"; acts.appendChild(meta); }
-      wrap.append(d, acts); log.appendChild(wrap);
+      wrap.append(d, acts); remember(wrap);
       return;
     }
     if (t.role === "err") {
@@ -2221,13 +2404,12 @@ function renderTurns(streamText) {
         retry.onclick = () => { turns = turns.filter((x) => x !== t); send(lastUser.text, { existingTurn: lastUser }); };
         body.appendChild(retry);
       }
-      card.appendChild(body); log.appendChild(card);
+      card.appendChild(body); remember(card);
       return;
     }
     const row = document.createElement("div"); row.className = "bRow m";
     const av = document.createElement("img"); av.className = "bAvatar"; av.src = "/mascot-blob.png"; av.alt = "";
     const main = document.createElement("div"); main.className = "bMain";
-    if (showTools && t.tools && t.tools.length) main.appendChild(toolChipsEl(t.tools));
     const d = document.createElement("div"); d.className = "m b"; renderRich(d, t.text); main.appendChild(d);
     const arts = detectArtifacts(t.text);
     if (arts.length) {
@@ -2260,13 +2442,12 @@ function renderTurns(streamText) {
       }
       main.appendChild(chips);
     }
-    row.append(av, main); log.appendChild(row);
+    row.append(av, main); remember(row);
   });
   if (streamText !== undefined && streamText !== null) {
     const row = document.createElement("div"); row.className = "bRow"; row.id = "streamRow";
     const av = document.createElement("img"); av.className = "bAvatar"; av.src = "/mascot-blob.png"; av.alt = "";
     const main = document.createElement("div"); main.className = "bMain";
-    if (showTools && liveTools.length) main.appendChild(toolChipsEl(liveTools));
     if (streamText.length === 0) {
       main.appendChild(workingEl());
     } else {
@@ -2283,13 +2464,21 @@ function renderTurns(streamText) {
   if (stickBottom) log.scrollTop = log.scrollHeight;
   updateScrollBtn();
 }
+let streamPaintQueued = false;
+let streamPaintText = "";
 function updateStream(text) {
-  const body = $("streamText");
-  if (!body) { renderTurns(text); return; }
-  renderRich(body, text);
-  const c = document.createElement("span"); c.className = "cursor"; c.setAttribute("aria-hidden", "true");
-  body.appendChild(c);
-  if (stickBottom) log.scrollTop = log.scrollHeight;
+  streamPaintText = text;
+  if (streamPaintQueued) return;
+  streamPaintQueued = true;
+  requestAnimationFrame(() => {
+    streamPaintQueued = false;
+    const body = $("streamText");
+    if (!body) { renderTurns(streamPaintText); return; }
+    renderRich(body, streamPaintText);
+    const c = document.createElement("span"); c.className = "cursor"; c.setAttribute("aria-hidden", "true");
+    body.appendChild(c);
+    if (stickBottom) log.scrollTop = log.scrollHeight;
+  });
 }
 function updateScrollBtn() {
   const near = log.scrollHeight - log.scrollTop - log.clientHeight < 240;
@@ -2299,14 +2488,50 @@ function updateScrollBtn() {
 /* ---------- markdown (XSS-safe: DOM nodes only, never innerHTML from text) ---------- */
 function mdInline(parent, text, depth) {
   depth = depth || 0;
-  const re = /(`[^`\n]+`)|!\[([^\]]*)\]\((https:\/\/[^\s)"'<>]+)\)|\[([^\]]+)\]\((https?:\/\/[^\s)"'<>]+)\)|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*([^*\n]+)\*|_([^_\n]+)_/g;
+  const re = /(`[^`\n]+`)|!\[([^\]]*)\]\((https:\/\/[^\s)"'<>]+)\)|\[([^\]]+)\]\((https:\/\/[^\s)"'<>]+)\)|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*([^*\n]+)\*|_([^_\n]+)_/g;
   let last = 0, m;
   const plain = (t) => { if (t) parent.appendChild(document.createTextNode(t)); };
   while ((m = re.exec(text)) !== null) {
     plain(text.slice(last, m.index));
     if (m[1]) { const c = document.createElement("code"); c.textContent = m[1].slice(1, -1); parent.appendChild(c); }
-    else if (m[3]) { const img = document.createElement("img"); img.className = "mdimg"; img.src = m[3]; img.alt = m[2] || "Generated image"; img.loading = "lazy"; img.decoding = "async"; img.referrerPolicy = "no-referrer"; parent.appendChild(img); }
-    else if (m[5] && depth < 8) { const a = document.createElement("a"); a.href = m[5]; a.target = "_blank"; a.rel = "noopener noreferrer"; mdInline(a, m[4], depth + 1); parent.appendChild(a); }
+    else if (m[3]) {
+      // Never auto-load arbitrary origins: same-origin images load,
+      // anything else is a tap-to-load placeholder naming the host.
+      let host = "";
+      try { host = new URL(m[3]).host; } catch {}
+      const makeImg = () => {
+        const img = document.createElement("img");
+        img.className = "mdimg"; img.src = m[3]; img.alt = m[2] || "Generated image";
+        img.loading = "lazy"; img.decoding = "async"; img.referrerPolicy = "no-referrer";
+        img.onerror = () => {
+          const note = document.createElement("span");
+          note.className = "dim";
+          note.textContent = "Image couldn't load" + (host ? " from " + host : "") + ".";
+          img.replaceWith(note);
+        };
+        return img;
+      };
+      if (host && host === location.host) parent.appendChild(makeImg());
+      else {
+        const btn = document.createElement("button");
+        btn.type = "button"; btn.className = "mdimgTap";
+        btn.textContent = "Load image" + (m[2] ? ": " + m[2] : "") + (host ? " (" + host + ")" : "");
+        btn.setAttribute("aria-label", btn.textContent);
+        btn.onclick = () => btn.replaceWith(makeImg());
+        parent.appendChild(btn);
+      }
+    }
+    else if (m[5] && depth < 8) {
+      const a = document.createElement("a"); a.href = m[5]; a.target = "_blank"; a.rel = "noopener noreferrer";
+      mdInline(a, m[4], depth + 1);
+      let host = "";
+      try { host = new URL(m[5]).host; } catch {}
+      if (host && host !== location.host && !a.textContent.includes(host)) {
+        const h = document.createElement("span"); h.className = "linkHost"; h.textContent = " (" + host + ")";
+        a.appendChild(h);
+      }
+      parent.appendChild(a);
+    }
     else if (m[6] || m[7]) { const b = document.createElement("strong"); mdInline(b, m[6] || m[7], depth + 1); parent.appendChild(b); }
     else if (m[8]) { const d = document.createElement("del"); mdInline(d, m[8], depth + 1); parent.appendChild(d); }
     else { const i = document.createElement("em"); mdInline(i, m[9] || m[10], depth + 1); parent.appendChild(i); }
@@ -2342,20 +2567,23 @@ function renderRich(el, text) {
     }
     if (!line.trim()) { i += 1; continue; }
     const h = line.match(/^(#{1,4})\s+(.*)$/);
-    if (h) { const elx = document.createElement("h" + h[1].length); mdInline(elx, h[2]); el.appendChild(elx); i += 1; continue; }
+    if (h) { const elx = document.createElement("h" + Math.min(6, h[1].length + 2)); mdInline(elx, h[2]); el.appendChild(elx); i += 1; continue; }
     if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { el.appendChild(document.createElement("hr")); i += 1; continue; }
     if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
       const cells = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
       const wrap = document.createElement("div"); wrap.className = "tableWrap";
       const table = document.createElement("table");
-      const thead = document.createElement("tr");
-      for (const c of cells(line)) { const th = document.createElement("th"); mdInline(th, c); thead.appendChild(th); }
-      table.appendChild(thead); i += 2;
+      const thead = document.createElement("thead");
+      const headRow = document.createElement("tr");
+      for (const c of cells(line)) { const th = document.createElement("th"); th.scope = "col"; mdInline(th, c); headRow.appendChild(th); }
+      thead.appendChild(headRow); table.appendChild(thead); i += 2;
+      const tbody = document.createElement("tbody");
       while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
         const tr = document.createElement("tr");
         for (const c of cells(lines[i])) { const td = document.createElement("td"); mdInline(td, c); tr.appendChild(td); }
-        table.appendChild(tr); i += 1;
+        tbody.appendChild(tr); i += 1;
       }
+      table.appendChild(tbody);
       wrap.appendChild(table); el.appendChild(wrap);
       continue;
     }
@@ -2382,55 +2610,6 @@ function renderRich(el, text) {
     buf.forEach((l, idx) => { if (idx) para.appendChild(document.createElement("br")); mdInline(para, l); });
     el.appendChild(para);
   }
-}
-function toolChipEl(t) {
-    const d = document.createElement("details");
-    d.className = "toolChip" + (t.ok === true ? " ok" : t.ok === false ? " fail" : "");
-    const sum = document.createElement("summary");
-    sum.innerHTML = '<svg class="ic"><use href="#i-wrench"/></svg>';
-    const name = document.createElement("span"); name.className = "tName"; name.textContent = t.name;
-    const state = document.createElement("span"); state.className = "tState";
-    if (t.ok === undefined) { const sp = document.createElement("span"); sp.className = "spin"; state.append(sp, document.createTextNode("running")); }
-    else state.textContent = t.ok ? "done" : "failed";
-    sum.append(name, state); d.appendChild(sum);
-    const detail = [t.args ? "args: " + t.args : "", t.result || ""].filter(Boolean).join("\n");
-    if (detail) { const pre = document.createElement("pre"); pre.textContent = detail.slice(0, 4000); d.appendChild(pre); }
-    return d;
-}
-/* Consecutive tool calls collapse into one compact summary chip
-   ("8 tools · exec ×6, run_code ×2 · done") so a tool-heavy turn
-   doesn't fill the phone screen; expand for individual chips. While
-   streaming, the running tool stays visible in the summary. */
-function toolChipsEl(tools) {
-  const wrap = document.createElement("div"); wrap.className = "toolChips";
-  if (tools.length <= 2) {
-    for (const t of tools) wrap.appendChild(toolChipEl(t));
-    return wrap;
-  }
-  const counts = new Map();
-  for (const t of tools) counts.set(t.name, (counts.get(t.name) || 0) + 1);
-  const breakdown = [...counts.entries()].map(([n, c]) => c > 1 ? n + " ×" + c : n).join(", ");
-  const running = tools.find((t) => t.ok === undefined);
-  const failed = tools.filter((t) => t.ok === false).length;
-  const group = document.createElement("details");
-  group.className = "toolGroup" + (running ? "" : failed ? " fail" : " ok");
-  const sum = document.createElement("summary");
-  sum.innerHTML = '<svg class="ic"><use href="#i-wrench"/></svg>';
-  const label = document.createElement("span"); label.className = "tSummary";
-  label.textContent = tools.length + " tools · " + breakdown;
-  const state = document.createElement("span"); state.className = "tState";
-  if (running) {
-    const sp = document.createElement("span"); sp.className = "spin";
-    state.append(sp, document.createTextNode(running.name + "…"));
-  } else {
-    state.textContent = failed ? failed + " failed" : "done";
-  }
-  sum.append(label, state); group.appendChild(sum);
-  const body = document.createElement("div"); body.className = "toolGroupBody";
-  for (const t of tools) body.appendChild(toolChipEl(t));
-  group.appendChild(body);
-  wrap.appendChild(group);
-  return wrap;
 }
 let liveTools = [];
 let streamOut = "";
@@ -2481,7 +2660,9 @@ let stickBottom = true;
 /* Read aloud: one toggle per assistant message; tapping again (or another
    message's button) stops. Chunked because iOS cuts off long utterances. */
 let speakingBtn = null;
+let speakGen = 0;
 function stopSpeaking() {
+  speakGen += 1;
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   if (speakingBtn) { speakingBtn.setAttribute("aria-pressed", "false"); speakingBtn = null; }
 }
@@ -2505,10 +2686,11 @@ function speakButton(text) {
     if (!plain) return;
     speakingBtn = btn;
     btn.setAttribute("aria-pressed", "true");
+    const gen = speakGen;
     const chunks = plain.match(/[^.!?]+[.!?]+\s*|[^.!?]+$/g) || [plain];
     chunks.forEach((chunk, i) => {
       const u = new SpeechSynthesisUtterance(chunk.trim());
-      if (i === chunks.length - 1) u.onend = u.onerror = () => { if (speakingBtn === btn) stopSpeaking(); };
+      if (i === chunks.length - 1) u.onend = u.onerror = () => { if (gen === speakGen && speakingBtn === btn) stopSpeaking(); };
       speechSynthesis.speak(u);
     });
   };
@@ -2518,7 +2700,9 @@ function speakButton(text) {
 function newChat() {
   chatEpoch += 1;
   stopSpeaking();
+  revokeTurnObjectUrls();
   if (busy) abortCtl && abortCtl.abort();
+  setBusy(false);
   streamOut = ""; liveTools = []; stickBottom = true;
   researchMode = false;
   sessionId = null;
@@ -2539,7 +2723,11 @@ function newChat() {
 async function openSession(id) {
   chatEpoch += 1;
   const seq = ++sessionLoadSeq;
+  const epoch = accountEpoch;
+  revokeTurnObjectUrls();
   if (busy) abortCtl && abortCtl.abort();
+  setBusy(false);
+  streamOut = ""; liveTools = [];
   sessionId = id;
   setActiveSession(id);
   const meta = sessions.find((s) => s.id === id);
@@ -2558,16 +2746,17 @@ async function openSession(id) {
   }
   try {
     const r = await api("/v1/sessions/" + encodeURIComponent(id));
-    if (seq !== sessionLoadSeq || sessionId !== id) return;
+    if (seq !== sessionLoadSeq || sessionId !== id || staleAccount(epoch)) return;
     if (!r.ok) { if (r.status === 404) { newChat(); } return; }
     const body = await r.json();
-    if (seq !== sessionLoadSeq || sessionId !== id) return;
+    if (seq !== sessionLoadSeq || sessionId !== id || staleAccount(epoch)) return;
     if (!body.session) return;
     turns = turnsOfSession(body.session);
     writeCachedSession(body.session);
     renderTurns();
+    syncOnline();
   } catch (e) {
-    if (seq !== sessionLoadSeq || sessionId !== id) return;
+    if (seq !== sessionLoadSeq || sessionId !== id || staleAccount(epoch)) return;
     if (String(e.message) === "unauthorized") return;
     if (cached) {
       offlineNote = "Offline — showing the copy saved on this device.";
@@ -2603,65 +2792,109 @@ function cacheCurrentTranscript() {
 /* Stream one SSE chat response. Returns {out, errored, stopped,
    offline, status}. Handles the existing event shapes plus artifact
    notifications. */
-async function streamChat(url, payload, ctl, epoch) {
+async function streamChat(url, payload, ctl, epoch, idempotencyKey) {
   if (epoch === undefined) epoch = chatEpoch;
-  const live = () => epoch === chatEpoch;
+  const acct = accountEpoch;
+  const sentToken = token;
+  const live = () => epoch === chatEpoch && acct === accountEpoch;
   let out = "";
-  const result = { out: "", errored: "", stopped: false, offline: false, status: 0 };
+  const result = { out: "", errored: "", stopped: false, offline: false, status: 0, truncated: false };
+  let sawDone = false;
+  let idleTimer = null;
+  const armIdle = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => ctl.abort(new Error("idle-timeout")), 90000);
+  };
   try {
+    armIdle();
+    const headers = { "content-type": "application/json", authorization: "Bearer " + sentToken, accept: "text/event-stream" };
+    if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
     const r = await fetch(url, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: "Bearer " + token, accept: "text/event-stream" },
-      body: JSON.stringify(payload),
+      headers,
+      body: JSON.stringify(idempotencyKey ? { ...payload, idempotencyKey } : payload),
       signal: ctl.signal
     });
     result.status = r.status;
-    if (r.status === 401) { signedOut("Session expired - sign in again.", true); result.errored = "unauthorized"; return result; }
-    if (!r.ok || !r.body) { result.errored = "error: http " + r.status; return result; }
+    if (r.status === 401) {
+      if (sentToken && token === sentToken && acct === accountEpoch) {
+        signedOut("Session expired - sign in again.", true);
+      }
+      result.errored = "unauthorized"; return result;
+    }
+    if (!r.ok || !r.body) {
+      const body = await r.json().catch(() => ({}));
+      result.errored = friendlyError(body.error || body.message, "Something went wrong — please try again.", r.status);
+      return result;
+    }
     const reader = r.body.getReader();
     const dec = new TextDecoder();
     let buf = "";
+    const handleFrame = (frame) => {
+      let eventName = "";
+      for (const line of frame.split("\n")) {
+        if (line.startsWith("event:")) { eventName = line.slice(6).trim(); continue; }
+        if (!line.startsWith("data:")) continue;
+        let ev;
+        try { ev = JSON.parse(line.slice(5).trim()); } catch { continue; }
+        if (eventName === "done" || ev.type === "done" || ev.type === "complete") sawDone = true;
+        if (ev.sessionId && !sessionId && live()) { sessionId = ev.sessionId; setActiveSession(sessionId); }
+        if (ev.type === "tool_call") {
+          // Tracked only for the generic working verb; never rendered.
+          if (live()) { liveTools.push({ id: ev.id, name: ev.name }); renderTurns(out); }
+        }
+        else if (ev.type === "tool_result") {
+          if (live()) {
+            const chip = liveTools.find((t) => t.id === ev.id) || liveTools[liveTools.length - 1];
+            if (chip) chip.ok = ev.ok !== false;
+            renderTurns(out);
+          }
+        }
+        else if (ev.type === "delta" && typeof ev.text === "string" && ev.text) { out = ev.text; if (live()) { streamOut = out; updateStream(out); } }
+        else if (ev.type === "message" && ev.message && ev.message.role === "assistant" && ev.message.content) { out = ev.message.content; if (live()) { streamOut = out; updateStream(out); } }
+        else if (ev.type === "artifact" && (ev.path || ev.artifact)) {
+          if (live()) noteArtifactsReady(1);
+        }
+        else if (ev.type === "error") { result.errored = friendlyError(ev.message || ev.error, "Something went wrong — please try again."); }
+      }
+      if (eventName === "done") sawDone = true;
+    };
     for (;;) {
+      armIdle();
       const step = await reader.read();
-      if (step.done) { if (result._flush) result._flush(); break; }
+      if (step.done) {
+        buf += dec.decode();
+        if (buf.trim()) handleFrame(buf);
+        buf = "";
+        break;
+      }
       buf += dec.decode(step.value, { stream: true });
       buf = buf.replace(/\r\n/g, "\n");
       const frames = buf.split("\n\n");
       buf = frames.pop() || "";
       for (const frame of frames) handleFrame(frame);
-      function handleFrame(frame) {
-        for (const line of frame.split("\n")) {
-          if (!line.startsWith("data:")) continue;
-          let ev;
-          try { ev = JSON.parse(line.slice(5).trim()); } catch { continue; }
-          if (ev.sessionId && !sessionId && live()) { sessionId = ev.sessionId; setActiveSession(sessionId); }
-          if (ev.type === "tool_call") { if (live()) { liveTools.push({ id: ev.id, name: ev.name, args: ev.arguments }); renderTurns(out); } }
-          else if (ev.type === "tool_result") {
-            if (live()) {
-              const chip = liveTools.find((t) => t.id === ev.id) || liveTools[liveTools.length - 1];
-              if (chip) { chip.ok = ev.ok !== false; chip.result = ev.result || ""; }
-              renderTurns(out);
-            }
-          }
-          else if (ev.type === "delta" && typeof ev.text === "string" && ev.text) { out = ev.text; if (live()) { streamOut = out; updateStream(out); } }
-          else if (ev.type === "message" && ev.message && ev.message.role === "assistant" && ev.message.content) { out = ev.message.content; if (live()) { streamOut = out; updateStream(out); } }
-          else if (ev.type === "artifact" && (ev.path || ev.artifact)) {
-            const art = ev.artifact || ev;
-            if (live()) setTimeout(() => { if (live()) openArtifact({ path: art.path, name: art.name, kind: art.kind }); }, 400);
-          }
-          else if (ev.type === "error") { result.errored = ev.message || ev.error || "something went wrong"; }
-        }
-      }
-      result._flush = () => { buf += dec.decode(); if (buf.trim()) handleFrame(buf); buf = ""; };
     }
+    // EOF without the server's done event is a truncated reply, not success.
+    if (!sawDone && !result.errored) result.truncated = true;
   } catch (e) {
-    if (e && e.name === "AbortError") result.stopped = true;
+    const reason = ctl.signal && ctl.signal.reason;
+    if (reason && reason.message === "idle-timeout") {
+      result.truncated = true;
+      result.offline = !out;
+      if (!out) result.errored = "Connection stalled — please try again.";
+    } else if (e && e.name === "AbortError") result.stopped = true;
     else if (String(e.message) !== "unauthorized") result.offline = true;
+  } finally {
+    clearTimeout(idleTimer);
   }
   result.out = out;
   return result;
 }
 
+function newIdempotencyKey() {
+  try { return crypto.randomUUID(); }
+  catch { return "send-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12); }
+}
 async function send(text, opts) {
   opts = opts || {};
   if (busy || (!text && !(opts.attachmentIds && opts.attachmentIds.length))) return;
@@ -2669,13 +2902,16 @@ async function send(text, opts) {
     role: "user", text, ts: Date.now(),
     attachments: opts.attachmentsMeta && opts.attachmentsMeta.length ? opts.attachmentsMeta : undefined
   };
+  const idempotencyKey = opts.idempotencyKey || userTurn._idem || newIdempotencyKey();
+  userTurn._idem = idempotencyKey;
+  opts = { ...opts, idempotencyKey };
   if (!turns.includes(userTurn)) turns.push(userTurn);
   const epoch = chatEpoch;
   userTurn.queued = false;
   offlineNote = "";
   if (!navigator.onLine && !opts.fromQueue) {
     userTurn.queued = true;
-    sendQueue.push({ text, opts, turn: userTurn, sessionId: opts.sessionId || sessionId });
+    sendQueue.push({ text, opts, turn: userTurn, sessionId: opts.sessionId || sessionId, idempotencyKey });
     persistQueue();
     renderTurns();
     syncOnline();
@@ -2697,7 +2933,7 @@ async function send(text, opts) {
     mode: opts.mode || (researchMode ? "research" : "chat"),
     projectId: opts.projectId !== undefined ? opts.projectId : (activeProjectId || undefined)
   };
-  let res = await streamChat("/v1/chat", payload, ctl, epoch);
+  let res = await streamChat("/v1/chat", payload, ctl, epoch, idempotencyKey);
   if ((res.status === 404 || res.status === 405) && !res.out) {
     // Older runtime without /v1/chat: legacy create + messages path.
     if (payload.attachmentIds) toast("Attachments aren't available yet — sent text only");
@@ -2711,7 +2947,7 @@ async function send(text, opts) {
           signal: ctl.signal
         });
         if (cr.status === 401) { signedOut("Session expired - sign in again.", true); res = { ...res, errored: "unauthorized" }; }
-        else if (!cr.ok) res = { ...res, errored: "error: http " + cr.status };
+        else if (!cr.ok) res = { ...res, errored: friendlyError("", "Could not start a conversation.", cr.status) };
         else {
           const cb = await cr.json().catch(() => ({}));
           if (epoch === chatEpoch) sessionId = (cb.session && cb.session.id) || null;
@@ -2720,7 +2956,7 @@ async function send(text, opts) {
         }
       }
       if (sessionId && res.errored !== "unauthorized") {
-        res = await streamChat("/v1/sessions/" + encodeURIComponent(sessionId) + "/messages", { text }, ctl, epoch);
+        res = await streamChat("/v1/sessions/" + encodeURIComponent(sessionId) + "/messages", { text }, ctl, epoch, idempotencyKey);
       }
     } catch (e) {
       res = { ...res, stopped: e && e.name === "AbortError", offline: !(e && e.name === "AbortError") };
@@ -2729,11 +2965,7 @@ async function send(text, opts) {
   finishTurn(res, userTurn, opts, epoch);
 }
 
-function scrubError(text) {
-  const t = String(text || "");
-  return /groq|llama|gpt-|chatgpt|claude|gemini|qwen|mistral|deepseek|\bmodel\b|provider/i.test(t)
-    ? "Something went wrong — please try again." : t;
-}
+function scrubError(text) { return friendlyError(text, "Something went wrong — please try again."); }
 function finishTurn(res, userTurn, opts, epoch) {
   abortCtl = null;
   if (epoch !== undefined && epoch !== chatEpoch) { setBusy(false); loadSessions(); return; }
@@ -2742,7 +2974,8 @@ function finishTurn(res, userTurn, opts, epoch) {
     // Never reached the server: queue for retry when back online.
     userTurn.queued = true;
     sendQueue.push({ text: userTurn.text, opts: opts || {}, turn: userTurn,
-      sessionId: (opts && opts.sessionId) || sessionId });
+      sessionId: (opts && opts.sessionId) || sessionId,
+      idempotencyKey: (opts && opts.idempotencyKey) || userTurn._idem });
     persistQueue();
     errored = "";
     toast("Connection lost — message queued");
@@ -2751,23 +2984,27 @@ function finishTurn(res, userTurn, opts, epoch) {
     clearTimeout(queueTimer);
     queueTimer = setTimeout(syncOnline, 20000);
   }
-  if (res.out || liveTools.length) {
+  if (res.truncated && !res.out && !errored) {
+    errored = "Connection ended before blud finished — please try again.";
+  }
+  if (res.out) {
     const turn = {
       role: "assistant", text: res.out, ts: Date.now(),
-      tools: liveTools.length ? liveTools : undefined,
-      note: res.stopped ? "Stopped" : (res.offline ? "Connection lost — reply may be incomplete" : undefined),
+      note: res.stopped ? "Stopped" : (res.truncated || res.offline ? "Connection lost — reply may be incomplete" : undefined),
       followUps: res.out && !res.stopped ? followUpsFor(res.out, userTurn && userTurn.text) : undefined
     };
     turns.push(turn);
   }
   liveTools = [];
-  $("streamStatus").textContent = errored ? errored : res.out ? "Blud replied." : "";
+  $("streamStatus").textContent = errored ? errored
+    : res.out ? "Blud replied: " + res.out.replace(/[#>*_`~|\[\]()]/g, " ").replace(/\s+/g, " ").trim().slice(0, 140)
+    : "";
   if (errored) turns.push({ role: "err", text: errored });
   renderTurns();
   setBusy(false);
   if (res.out) {
     cacheCurrentTranscript();
-    maybeAutoOpenArtifacts(res.out);
+    noteArtifactsInText(res.out);
     if (opts && opts.voice) speakReply(res.out);
   } else if (opts && opts.voice && voiceActive) {
     voiceStatus(errored ? "Something went wrong" : "Tap the orb to talk", errored || "");
@@ -2789,7 +3026,7 @@ async function regenerate() {
   const ctl = new AbortController();
   abortCtl = ctl;
   streamOut = ""; liveTools = []; workStartedAt = Date.now(); stickBottom = true;
-  const res = await streamChat("/v1/sessions/" + encodeURIComponent(sessionId) + "/regenerate", {}, ctl, epoch);
+  const res = await streamChat("/v1/sessions/" + encodeURIComponent(sessionId) + "/regenerate", {}, ctl, epoch, newIdempotencyKey());
   if (!res.out && epoch === chatEpoch && (res.errored || res.offline || res.stopped)) {
     // Failed before any reply: keep the original answer instead of
     // leaving the user with only an error card.
@@ -2805,6 +3042,7 @@ async function regenerate() {
 
 function editTurn(idx) {
   const t = turns[idx];
+  if (t) turnNodeCache.delete(t);
   if (!t || busy) return;
   renderTurns();
   const wraps = [...log.querySelectorAll(".uWrap")];
@@ -2835,7 +3073,7 @@ function editTurn(idx) {
     streamOut = ""; liveTools = []; workStartedAt = Date.now(); stickBottom = true;
     const res = await streamChat(
       "/v1/sessions/" + encodeURIComponent(sessionId) + "/edit",
-      { messageIndex, text }, ctl, epoch);
+      { messageIndex, text }, ctl, epoch, newIdempotencyKey());
     if ((res.status === 404 || res.status === 405) && !res.out) {
       setBusy(false);
       toast("Editing isn't available yet — sent as a new message");
@@ -2869,7 +3107,7 @@ $("stop").onclick = () => { if (abortCtl) abortCtl.abort(); };
   if (!SR) return;
   const mic = $("mic"), q = $("q");
   mic.hidden = false;
-  let rec = null, base = "", finalText = "";
+  let rec = null, base = "", finalText = "", lastWritten = "";
   function setListening(on) {
     mic.setAttribute("aria-pressed", String(on));
     mic.setAttribute("aria-label", on ? "Stop dictation" : "Dictate");
@@ -2880,11 +3118,17 @@ $("stop").onclick = () => { if (abortCtl) abortCtl.abort(); };
     if (rec) { stopMic(); return; }
     base = q.value ? q.value.replace(/\s+$/, "") + " " : "";
     finalText = "";
+    lastWritten = q.value;
     rec = new SR();
     rec.lang = navigator.language || "en-US";
     rec.interimResults = true;
     rec.continuous = true;
     rec.onresult = (e) => {
+      // If the user typed over the dictation, their text is the new base.
+      if (q.value !== lastWritten) {
+        base = q.value ? q.value.replace(/\s+$/, "") + " " : "";
+        finalText = "";
+      }
       let interim = "";
       for (let i = e.resultIndex; i < e.results.length; i += 1) {
         const r = e.results[i];
@@ -2892,9 +3136,10 @@ $("stop").onclick = () => { if (abortCtl) abortCtl.abort(); };
         else interim += r[0].transcript;
       }
       q.value = base + finalText + interim;
-      autoGrow();
+      lastWritten = q.value;
+      autoGrow(); saveDraft();
     };
-    rec.onend = () => { rec = null; setListening(false); q.focus(); };
+    rec.onend = () => { rec = null; setListening(false); saveDraft(); q.focus(); };
     rec.onerror = () => { rec = null; setListening(false); };
     try { rec.start(); setListening(true); } catch { rec = null; setListening(false); }
   };
@@ -2962,10 +3207,12 @@ $("q").addEventListener("keydown", (e) => {
 $("settingsBack").onclick = () => closeSettings();
 
     async function loadSharing() {
+      const epoch = accountEpoch;
       try {
         const r = await api("/v1/account/sharing");
-        if (!r.ok) return;
+        if (!r.ok || staleAccount(epoch)) return;
         const body = await r.json();
+        if (staleAccount(epoch)) return;
         $("shareChats").checked = body.sharing === true;
         $("shareNotice").hidden = body.noticeRequired !== true;
       } catch {}
@@ -3004,10 +3251,13 @@ $("settingsBack").onclick = () => closeSettings();
     let accountDetails = null;
     function acctMsg(text) { $("acctMsg").textContent = text || ""; }
     async function loadAccountSettings() {
+      const epoch = accountEpoch;
       try {
         const r = await api("/v1/auth/me");
+        if (staleAccount(epoch)) return;
         if (r.ok) {
           accountDetails = (await r.json()).account || null;
+          if (staleAccount(epoch)) return;
           const hasPw = !!(accountDetails && accountDetails.hasPassword);
           $("changePwBox").hidden = !hasPw;
           $("deletePwBox").hidden = !hasPw;
@@ -3058,7 +3308,7 @@ $("settingsBack").onclick = () => closeSettings();
           body: JSON.stringify({ currentPassword: $("curPw").value, newPassword: $("newPw").value })
         });
         const body = await r.json().catch(() => ({}));
-        if (!r.ok) { acctMsg(body.error || "Could not change the password."); return; }
+        if (!r.ok) { acctMsg(friendlyError(body.error, "Could not change the password.", r.status)); return; }
         $("curPw").value = "";
         $("newPw").value = "";
         acctMsg("Password changed. Other sessions were signed out.");
@@ -3104,7 +3354,7 @@ $("settingsBack").onclick = () => closeSettings();
           body: JSON.stringify({ password: $("delPw").value, confirmation: "DELETE" })
         });
         const body = await r.json().catch(() => ({}));
-        if (!r.ok) { acctMsg(body.error || "Could not delete the account."); return; }
+        if (!r.ok) { acctMsg(friendlyError(body.error, "Could not delete the account.", r.status)); return; }
         sessionId = null;
         setActiveSession(null);
         setView("chat");
@@ -3127,9 +3377,11 @@ $("settingsBack").onclick = () => closeSettings();
 
         async function loadConnections() {
           try {
+            const epoch = accountEpoch;
             const r = await api("/v1/connections");
-            if (!r.ok) return;
+            if (!r.ok || staleAccount(epoch)) return;
             const data = await r.json();
+            if (staleAccount(epoch)) return;
             const gh = (data.providers || []).find((p) => p.provider === "github");
                 const connected = !!(gh && gh.connected);
                 $("ghStatus").textContent = connected ? ("@" + gh.login) : "Not connected";
@@ -3139,8 +3391,7 @@ $("settingsBack").onclick = () => closeSettings();
                 if (connected) { stopGhPoll(); $("ghDevice").hidden = true; $("dGhDevice").hidden = true; $("ghDeviceHint").hidden = false; }
                 drawerGh = { connected, login: gh ? gh.login || null : null };
                 renderDrawerConnections();
-                renderDrawerPlugins();
-          } catch {}
+                    } catch {}
         }
 
         $("ghConnectBtn").onclick = async () => {
@@ -3150,7 +3401,7 @@ $("settingsBack").onclick = () => closeSettings();
           try {
             const r = await api("/v1/connections/github/device/start", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
             const started = await r.json().catch(() => ({}));
-            if (!r.ok) throw new Error(started.error || "Could not start GitHub sign-in");
+            if (!r.ok) throw new Error(friendlyError(started.error, "Could not start GitHub sign-in", r.status));
             $("ghStatus").textContent = "Waiting for GitHub authorization…";
             $("ghDeviceHint").hidden = true;
             $("ghDevice").hidden = false;
@@ -3161,11 +3412,13 @@ $("settingsBack").onclick = () => closeSettings();
                 $("dGhOpenBtn").onclick = () => openGithubUri(started.verificationUri);
             try { await navigator.clipboard.writeText(started.userCode); } catch {}
             const interval = Math.max(5, Number(started.interval) || 5) * 1000;
+            const epoch = accountEpoch;
             ghPollTimer = setInterval(async () => {
+              if (staleAccount(epoch)) { stopGhPoll(); return; }
               try {
                 const pr = await api("/v1/connections/github/device/poll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ flowId: started.flowId }) });
                 const polled = await pr.json().catch(() => ({}));
-                if (!pr.ok) throw new Error(polled.error || "GitHub sign-in failed");
+                if (!pr.ok) throw new Error(friendlyError(polled.error, "GitHub sign-in failed", pr.status));
                 if (polled.state === "connected") {
                   stopGhPoll();
                       $("ghDevice").hidden = true;
@@ -3187,11 +3440,11 @@ $("settingsBack").onclick = () => closeSettings();
                     $("dGhDevice").hidden = true;
                     $("ghDeviceHint").hidden = false;
                     $("ghConnectBtn").disabled = false;
-                    $("ghStatus").textContent = err && err.message ? err.message : "GitHub sign-in failed";
+                    $("ghStatus").textContent = friendlyError(err, "GitHub sign-in failed");
               }
             }, interval);
           } catch (err) {
-            $("ghStatus").textContent = err && err.message ? err.message : "Could not start GitHub sign-in";
+            $("ghStatus").textContent = friendlyError(err, "Could not start GitHub sign-in");
             $("ghConnectBtn").disabled = false;
           }
         };
@@ -3204,11 +3457,11 @@ $("settingsBack").onclick = () => closeSettings();
           try {
             const r = await api("/v1/connections/github/token", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }) });
             const body = await r.json().catch(() => ({}));
-            if (!r.ok) throw new Error(body.error || "GitHub rejected that token");
+            if (!r.ok) throw new Error(friendlyError(body.error, "GitHub rejected that token", r.status));
             $("ghToken").value = "";
             await loadConnections();
           } catch (err) {
-            $("ghTokenMsg").textContent = err && err.message ? err.message : "Could not connect with that token";
+            $("ghTokenMsg").textContent = friendlyError(err, "Could not connect with that token");
           } finally { $("ghTokenBtn").disabled = false; }
         };
 
@@ -3223,15 +3476,31 @@ $("settingsBack").onclick = () => closeSettings();
         };
 
     function enterApp(addr) {
-      email = addr || email || localStorage.getItem(EMAIL_STORE) || "";
-      if (email) localStorage.setItem(EMAIL_STORE, email);
+      const prevEmail = email;
+      email = addr || email || storeGet(EMAIL_STORE) || "";
+      if (prevEmail && email && prevEmail.toLowerCase() !== email.toLowerCase()) {
+        // Account switch without a sign-out in between: drop the old
+        // account's in-memory state before anything renders.
+        accountEpoch += 1;
+        chatEpoch += 1;
+        if (abortCtl) abortCtl.abort();
+        abortCtl = null;
+        streamOut = ""; liveTools = [];
+        setBusy(false);
+        turns = []; sessionId = null; sessions = []; projects = [];
+        sendQueue = []; attachments = [];
+        stopGhPoll();
+        revokeTurnObjectUrls();
+      } else {
+        accountEpoch += 1;
+      }
+      if (email) storeSet(EMAIL_STORE, email);
       dropForeignCache();
       clearSensitiveInputs();
           $("acctEmail").textContent = email;
           $("sbEmail").textContent = email;
           loadSharing();
           loadConnections();
-          loadDrawerPlugins();
           setView("chat");
   show("main");
   syncDrawerA11y();
@@ -3256,8 +3525,8 @@ $("settingsBack").onclick = () => closeSettings();
       } else {
         // Restore the conversation that was open before the reload —
         // only if it belongs to this account.
-        let active = localStorage.getItem(ACTIVE_STORE);
-        const owner = localStorage.getItem(ACTIVE_OWNER_STORE);
+        let active = storeGet(ACTIVE_STORE);
+        const owner = storeGet(ACTIVE_OWNER_STORE);
         if (active && owner && owner !== cacheScope()) { setActiveSession(null); active = null; }
         if (active && !owner) setActiveSession(active);
         if (active) restored = openSession(active);
@@ -3290,12 +3559,12 @@ $("settingsBack").onclick = () => closeSettings();
       }
       if (!token) { show("signin"); return; }
   try {
-    const r = await fetch("/v1/auth/me", { headers: { authorization: "Bearer " + token } });
+    const r = await fetchWithTimeout("/v1/auth/me", { headers: { authorization: "Bearer " + token } }, 15000);
     if (r.status === 401) {
       // Only a definite 401 ends the session. A network failure or a 5xx
       // keeps the token and opens the app offline on the local cache.
       token = "";
-      localStorage.removeItem(TOKEN_STORE);
+      storeRemove(TOKEN_STORE);
       show("signin");
       $("msg").textContent = "Session expired - sign in again.";
       return;
@@ -3421,6 +3690,7 @@ function readAsBase64(file) {
   });
 }
 async function addFiles(fileList) {
+  const epoch = accountEpoch;
   const files = [...(fileList || [])].filter(Boolean);
   if (!files.length) return;
   const room = Math.max(0, 8 - attachments.length);
@@ -3444,6 +3714,14 @@ async function addFiles(fileList) {
     try {
       const dataBase64 = await readAsBase64(file);
       const res = await apiJson("/v1/uploads", jsonOpts("POST", { name: a.name, mime: a.mime, dataBase64 }));
+      if (staleAccount(epoch)) {
+        attachments = attachments.filter((x) => x !== a);
+        if (a.thumbUrl) URL.revokeObjectURL(a.thumbUrl);
+        if (res.ok && res.body.upload && res.body.upload.id) {
+          apiJson("/v1/uploads/" + encodeURIComponent(res.body.upload.id), { method: "DELETE" });
+        }
+        return;
+      }
       if (a.cancelled) {
         if (res.ok && res.body.upload && res.body.upload.id) {
           apiJson("/v1/uploads/" + encodeURIComponent(res.body.upload.id), { method: "DELETE" });
@@ -3456,7 +3734,7 @@ async function addFiles(fileList) {
         if (localThumb) a.thumbUrl = localThumb;
       } else {
         a.status = "error";
-        a.error = res.status === 404 ? "Not available yet" : (res.body.error || "Upload failed");
+        a.error = res.status === 404 ? "Not available yet" : friendlyError(res.body.error, "Upload failed", res.status);
         if (res.status === 404) unavailable("Attachments");
       }
     } catch {
@@ -3467,7 +3745,15 @@ async function addFiles(fileList) {
   await Promise.all([worker(), worker()]);
   if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) $("q").focus();
 }
-$("attachBtn").onclick = () => $("fileInput").click();
+$("attachBtn").onclick = () => {
+  showCtxMenu($("attachBtn"), [
+    { icon: "attach", label: "Attach files", fn: () => $("fileInput").click() },
+    { icon: "telescope", label: researchMode ? "Turn Research off" : "Deep research", fn: () => {
+        researchMode = !researchMode; renderComposerBar(); $("q").focus();
+        toast(researchMode ? "Research mode on" : "Research mode off");
+      } }
+  ]);
+};
 $("fileInput").addEventListener("change", (e) => { addFiles(e.target.files); e.target.value = ""; });
 $("q").addEventListener("paste", (e) => {
   const files = [...((e.clipboardData && e.clipboardData.files) || [])];
@@ -3493,7 +3779,7 @@ $("view").addEventListener("drop", (e) => {
 async function downloadWorkspaceFile(path, name) {
   try {
     const r = await api("/v1/files/download?path=" + encodeURIComponent(path));
-    if (!r.ok) throw new Error("http " + r.status);
+    if (!r.ok) throw new Error(friendlyError("", "Download failed", r.status));
     triggerDownload(URL.createObjectURL(await r.blob()), name || baseName(path), true);
   } catch { toast("Download failed"); }
 }
@@ -3510,9 +3796,16 @@ function attachmentEls(list) {
       img.decoding = "async";
       if (localThumb) img.src = localThumb;
       else {
+        const epoch = accountEpoch;
         api("/v1/files/download?path=" + encodeURIComponent(a.path))
           .then((r) => (r.ok ? r.blob() : null))
-          .then((blob) => { if (blob && img.isConnected) img.src = URL.createObjectURL(blob); })
+          .then((blob) => {
+            if (blob && img.isConnected && !staleAccount(epoch)) {
+              const url = URL.createObjectURL(blob);
+              turnObjectUrls.add(url);
+              img.src = url;
+            }
+          })
           .catch(() => {});
       }
       wrap.appendChild(img);
@@ -3533,16 +3826,21 @@ function attachmentEls(list) {
 
 /* ---------- composer bar: research toggle + project chip ---------- */
 function renderComposerBar() {
+  // Collapsed by default: the row only exists while Research is on or a
+  // project is active. Research is toggled from the + menu or /research.
   const bar = $("composerBar");
   bar.replaceChildren();
-  const research = el("button", "modeChip");
-  research.type = "button";
-  research.id = "researchChip";
-  research.setAttribute("aria-pressed", String(researchMode));
-  research.title = "Deep research: search and read sources before answering";
-  research.append(iconEl("telescope"), el("span", "", "Research"));
-  research.onclick = () => { researchMode = !researchMode; renderComposerBar(); $("q").focus(); };
-  bar.appendChild(research);
+  if (researchMode) {
+    const research = el("button", "modeChip");
+    research.type = "button";
+    research.id = "researchChip";
+    research.setAttribute("aria-pressed", "true");
+    research.title = "Deep research is on — tap to turn it off";
+    const x = el("span", "chipX"); x.appendChild(iconEl("close"));
+    research.append(iconEl("telescope"), el("span", "", "Research"), x);
+    research.onclick = () => { researchMode = false; renderComposerBar(); $("q").focus(); };
+    bar.appendChild(research);
+  }
   const proj = projects.find((p) => p.id === activeProjectId);
   if (proj) {
     const chip = el("button", "modeChip");
@@ -3592,12 +3890,35 @@ function artifactIcon(kind) {
 }
 let currentArtifact = null;
 let artifactSeq = 0; // {path,name,kind,content,mime,updatedAt}
-function openArtifactPanel() { $("artifactPanel").hidden = false; }
+let artifactReturnFocus = null;
+let artifactBadgeCount = 0;
+function noteArtifactsReady(count) {
+  artifactBadgeCount += count;
+  const badge = $("artBadge");
+  if (badge) { badge.textContent = String(artifactBadgeCount); badge.hidden = artifactBadgeCount === 0; }
+  $("artifactsBtn").setAttribute("aria-label",
+    artifactBadgeCount ? "Artifacts (" + artifactBadgeCount + " new)" : "Artifacts");
+}
+function clearArtifactBadge() { artifactBadgeCount = 0; noteArtifactsReady(0); }
+function noteArtifactsInText(text) {
+  const found = detectArtifacts(text);
+  if (found.length) noteArtifactsReady(found.length);
+}
+function openArtifactPanel() {
+  if ($("artifactPanel").hidden) artifactReturnFocus = document.activeElement;
+  $("artifactPanel").hidden = false;
+  clearArtifactBadge();
+  $("artClose").focus();
+}
 function closeArtifactPanel() {
   artifactSeq += 1;
   $("artifactPanel").hidden = true;
   $("artifactPanel").classList.remove("fs");
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (artifactReturnFocus && artifactReturnFocus.focus && document.body.contains(artifactReturnFocus)) {
+    artifactReturnFocus.focus();
+  }
+  artifactReturnFocus = null;
 }
 $("artClose").onclick = closeArtifactPanel;
 $("artFull").onclick = () => {
@@ -3613,7 +3934,7 @@ $("artDownload").onclick = async () => {
   const name = currentArtifact.name || baseName(currentArtifact.path);
   try {
     const r = await api("/v1/files/download?path=" + encodeURIComponent(currentArtifact.path));
-    if (!r.ok) throw new Error("http " + r.status);
+    if (!r.ok) throw new Error(friendlyError("", "Download failed", r.status));
     const blob = await r.blob();
     triggerDownload(URL.createObjectURL(blob), name, true);
   } catch {
@@ -3630,8 +3951,10 @@ function triggerDownload(href, name, revoke) {
   if (revoke) setTimeout(() => URL.revokeObjectURL(href), 4000);
 }
 async function fetchArtifacts() {
+  const epoch = accountEpoch;
   const q = sessionId ? "?sessionId=" + encodeURIComponent(sessionId) : "";
   const res = await apiJson("/v1/artifacts" + q);
+  if (staleAccount(epoch)) return { ok: false, status: 0, items: [] };
   if (!res.ok) return { ok: false, status: res.status, items: [] };
   const items = Array.isArray(res.body) ? res.body : (res.body.artifacts || res.body.items || []);
   return { ok: true, items };
@@ -3701,13 +4024,13 @@ async function openArtifact(item) {
   body.replaceChildren(el("div", "dim", "Loading…"));
   // Version note: same path seen before with an older updatedAt.
   const seenKey = "blud.artSeen." + cacheScope() + "." + item.path;
-  const seen = localStorage.getItem(seenKey);
+  const seen = storeGet(seenKey);
   const note = $("artNote");
   if (item.updatedAt && seen && seen !== item.updatedAt) {
     note.textContent = "Updated " + relativeTime(item.updatedAt) + " — showing the newest version.";
     note.hidden = false;
   } else note.hidden = true;
-  if (item.updatedAt) { try { localStorage.setItem(seenKey, item.updatedAt); } catch {} }
+  if (item.updatedAt) storeSet(seenKey, item.updatedAt);
   const res = await apiJson("/v1/artifacts/content?path=" + encodeURIComponent(item.path));
   if (seq !== artifactSeq || $("artifactPanel").hidden) return;
   if (!res.ok) {
@@ -3728,6 +4051,8 @@ function renderArtifactContent(body, art) {
   body.replaceChildren();
   const ext = extOf(art.path || art.name);
   if (art.kind === "app" || ext === "html" || ext === "htm" || art.mime === "text/html") {
+    body.appendChild(el("div", "interactiveNote",
+      "Interactive content made by blud. It runs sandboxed here and cannot access your account or files."));
     const frame = document.createElement("iframe");
     frame.setAttribute("sandbox", "allow-scripts");
     frame.referrerPolicy = "no-referrer";
@@ -3787,40 +4112,30 @@ function csvTable(csv) {
   });
   const wrap = el("div", "tableWrap");
   const table = document.createElement("table");
+  const thead = document.createElement("thead");
+  const tbody = document.createElement("tbody");
   rows.forEach((cells, ri) => {
     const tr = document.createElement("tr");
     for (const c of cells.slice(0, 50)) {
       const cell = document.createElement(ri === 0 ? "th" : "td");
+      if (ri === 0) cell.scope = "col";
       cell.textContent = c;
       tr.appendChild(cell);
     }
-    table.appendChild(tr);
+    (ri === 0 ? thead : tbody).appendChild(tr);
   });
+  table.append(thead, tbody);
   wrap.appendChild(table);
   return wrap;
 }
-async function maybeAutoOpenArtifacts(text) {
-  const epoch = chatEpoch;
-  const found = detectArtifacts(text);
-  if (!found.length) return;
-  // Confirm against the server list when possible (gets size/updatedAt).
-  const { ok, items } = await fetchArtifacts();
-  if (epoch !== chatEpoch) return;
-  let item = found[0];
-  if (ok) {
-    const match = items.find((i) => i.path === item.path || baseName(i.path) === baseName(item.path));
-    if (match) item = match;
-    else return; // mentioned in text but not a real artifact: don't open something unrelated
-  }
-  openArtifact(item);
-}
-
 /* ---------- generic panel ---------- */
 let panelOnClose = null;
 let panelSeq = 0;
 let panelReturnFocus = null;
+let panelEpoch = 0;
 function openPanel(title, build) {
   panelSeq += 1;
+  panelEpoch = accountEpoch;
   panelReturnFocus = document.activeElement;
   $("panelTitle").textContent = title;
   const body = $("panelBody");
@@ -3829,7 +4144,7 @@ function openPanel(title, build) {
   build(body, panelSeq);
   if (!body.contains(document.activeElement)) $("panelClose").focus();
 }
-function panelStale(seq) { return seq !== panelSeq || $("panelWrap").hidden; }
+function panelStale(seq) { return seq !== panelSeq || $("panelWrap").hidden || staleAccount(panelEpoch); }
 function closePanel() {
   panelSeq += 1;
   $("panelWrap").hidden = true;
@@ -3842,7 +4157,9 @@ $("panelWrap").addEventListener("click", (e) => { if (e.target === $("panelWrap"
 
 /* ---------- projects ---------- */
 async function loadProjects() {
+  const epoch = accountEpoch;
   const res = await apiJson("/v1/projects");
+  if (staleAccount(epoch)) return;
   if (res.ok) projects = Array.isArray(res.body) ? res.body : (res.body.projects || []);
   renderProjects();
   renderComposerBar();
@@ -3939,7 +4256,7 @@ function editProject(proj) {
       } else if (res.status === 404) {
         msg.textContent = "Projects aren't available yet.";
       } else {
-        msg.textContent = res.body.error || "Couldn't save the project.";
+        msg.textContent = friendlyError(res.body.error, "Couldn't save the project.", res.status);
       }
     };
     body.append(nameLabel, name, instLabel, inst, msg, save);
@@ -4053,7 +4370,9 @@ async function openPersonalPanel(kind) {
 
 /* ---------- settings: personalization, usage, push ---------- */
 async function loadPersonalSettings() {
+  const epoch = accountEpoch;
   const res = await apiJson("/v1/account/settings");
+  if (staleAccount(epoch)) return;
   if (res.ok) {
     const s = res.body.settings || res.body;
     $("customInstructions").value = s.customInstructions || "";
@@ -4069,12 +4388,14 @@ $("savePersonalBtn").onclick = async () => {
   const payload = { customInstructions: $("customInstructions").value.trim(), persona: $("persona").value.trim() };
   const res = await apiJson("/v1/account/settings", jsonOpts("PUT", payload));
   $("personalMsg").textContent = res.ok ? "Saved." :
-    res.status === 404 ? "Personalization isn't available yet." : (res.body.error || "Couldn't save.");
+    res.status === 404 ? "Personalization isn't available yet." : friendlyError(res.body.error, "Couldn't save.", res.status);
   if (res.ok) toast("Personalization saved");
 };
 async function loadUsage() {
+  const epoch = accountEpoch;
   const box = $("usageBox");
   const res = await apiJson("/v1/account/usage");
+  if (staleAccount(epoch)) return;
   box.replaceChildren();
   if (!res.ok) {
     box.appendChild(el("div", "dim", res.status === 404 ? "Usage isn't available yet." : "Couldn't load usage."));
@@ -4117,9 +4438,11 @@ async function currentPushSub() {
   } catch { return null; }
 }
 async function syncPushSubscription() {
+  const epoch = accountEpoch;
   try {
     if (!token || !("Notification" in window) || Notification.permission !== "granted") return;
     const sub = await currentPushSub();
+    if (staleAccount(epoch)) return;
     if (sub) await apiJson("/v1/push/subscribe", jsonOpts("POST",
       { ...sub.toJSON(), subscription: sub.toJSON() }));
   } catch { /* best-effort */ }
@@ -4353,18 +4676,21 @@ function slashMatches() {
 function renderSlashMenu() {
   const menu = $("slashMenu");
   const matches = slashMatches();
-  if (!matches.length) { menu.hidden = true; menu.replaceChildren(); return; }
+  $("q").setAttribute("aria-expanded", String(matches.length > 0));
+  if (!matches.length) { menu.hidden = true; menu.replaceChildren(); $("q").removeAttribute("aria-activedescendant"); return; }
   slashSel = Math.min(slashSel, matches.length - 1);
   menu.replaceChildren();
   matches.forEach((s, i) => {
     const b = el("button", "slashItem" + (i === slashSel ? " sel" : ""));
     b.type = "button";
+    b.id = "slashItem-" + i;
     b.setAttribute("role", "option");
     b.setAttribute("aria-selected", String(i === slashSel));
     b.append(iconEl(s.icon), el("span", "sCmd", s.cmd), el("span", "sHint", s.hint));
     b.onpointerdown = (e) => { e.preventDefault(); runSlash(s); };
     menu.appendChild(b);
   });
+  $("q").setAttribute("aria-activedescendant", "slashItem-" + slashSel);
   menu.hidden = false;
 }
 function runSlash(s) {
@@ -4380,9 +4706,11 @@ $("q").addEventListener("keydown", (e) => {
   if (!matches.length || $("slashMenu").hidden) return;
   if (e.key === "ArrowDown") { e.preventDefault(); slashSel = (slashSel + 1) % matches.length; renderSlashMenu(); }
   else if (e.key === "ArrowUp") { e.preventDefault(); slashSel = (slashSel - 1 + matches.length) % matches.length; renderSlashMenu(); }
-  else if (e.key === "Tab" || (e.key === "Enter" && $("q").value.trim() !== matches[slashSel].cmd)) {
+  else if (e.key === "Enter" && $("q").value.trim() !== matches[slashSel].cmd) {
     e.preventDefault(); e.stopImmediatePropagation(); runSlash(matches[slashSel]);
-  } else if (e.key === "Escape") { $("slashMenu").hidden = true; }
+  } else if (e.key === "Escape") { $("slashMenu").hidden = true; $("q").setAttribute("aria-expanded", "false"); }
+  // Tab is never hijacked: focus moves on and the menu closes.
+  else if (e.key === "Tab") { $("slashMenu").hidden = true; $("q").setAttribute("aria-expanded", "false"); }
 }, true);
 
 /* ---------- global search (cmd+K) ---------- */
@@ -4425,8 +4753,9 @@ function renderSearchResults(query) {
 async function runGlobalSearch(query) {
   const seq = ++searchSeq;
   if (!query) { searchItems = sessions.slice(0, 12); searchSel = 0; renderSearchResults(""); return; }
+  const epoch = accountEpoch;
   const res = await apiJson("/v1/sessions?q=" + encodeURIComponent(query));
-  if (seq !== searchSeq || $("searchWrap").hidden) return;
+  if (seq !== searchSeq || $("searchWrap").hidden || staleAccount(epoch)) return;
   if (res.ok) {
     searchItems = (res.body.sessions || res.body.items || []).slice(0, 20);
   } else {
@@ -4537,8 +4866,8 @@ function openVoice() {
   }
   voiceActive = true;
   $("voiceOrb").disabled = false;
+  // No auto-listen: the microphone only opens when the user taps the orb.
   voiceStatus(busy ? "Blud is busy — tap the orb when it finishes" : "Tap the orb to talk", "");
-  startVoiceListen();
 }
 function closeVoice() {
   voiceActive = false;
@@ -4618,7 +4947,11 @@ function speakReply(text) {
     .replace(/```[\s\S]*?```/g, " code block omitted. ")
     .replace(/[#>*_`~|]/g, "")
     .replace(/\s+/g, " ").trim();
-  if (!plain) { startVoiceListen(); return; }
+  if (!plain) { voiceStatus("Tap the orb to talk"); return; }
+  if ("speechSynthesis" in window && (speechSynthesis.speaking || speechSynthesis.pending)) {
+    speechSynthesis.cancel();
+  }
+  const gen = ++speakGen;
   voiceSpeaking = true;
   voiceStatus("Speaking… tap to interrupt", plain.slice(0, 600));
   const chunks = (plain.match(/[^.!?]+[.!?]+\s*|[^.!?]+$/g) || [plain])
@@ -4627,9 +4960,9 @@ function speakReply(text) {
     const u = new SpeechSynthesisUtterance(chunk.trim());
     if (i === chunks.length - 1) {
       u.onend = u.onerror = () => {
-        if (!voiceSpeaking) return;
+        if (gen !== speakGen || !voiceSpeaking) return;
         voiceSpeaking = false;
-        if (voiceActive) startVoiceListen();
+        if (voiceActive) voiceStatus("Tap the orb to talk");
       };
     }
     speechSynthesis.speak(u);
@@ -4639,13 +4972,13 @@ function speakReply(text) {
 /* ---------- onboarding ---------- */
 const ONBOARD_STEPS = [
   { title: "Meet blud", text: "Your personal AI assistant. Chat naturally — blud can search the web, check weather and news, set reminders, write, code, and remember what matters to you." },
-  { title: "Attach, research, create", text: "Tap + to attach photos and files, turn on Research for deep, sourced answers, or use slash commands like /image and /remind. Documents and apps blud makes open in the artifacts panel." },
+  { title: "Attach, research, create", text: "Tap + to attach photos and files, tap + for Deep research or use slash commands like /image and /remind. Documents and apps blud makes wait in the artifacts panel until you open them." },
   { title: "Make it yours", text: "Organize chats into projects with their own instructions, add custom instructions and a persona in Settings, and try voice mode with the waveform button. Press ? anytime for shortcuts." }
 ];
 let onboardStep = 0;
 function onboardKey() { const scope = cacheScope(); return scope ? "blud.onboarded." + scope : "blud.onboarded"; }
 function maybeOnboard() {
-  try { if (localStorage.getItem(onboardKey()) === "1") return; } catch { return; }
+  if (storeGet(onboardKey()) === "1") return;
   onboardStep = 0;
   renderOnboard();
   $("onboardWrap").hidden = false;
@@ -4660,7 +4993,7 @@ function renderOnboard() {
 }
 function endOnboard() {
   $("onboardWrap").hidden = true;
-  try { localStorage.setItem(onboardKey(), "1"); } catch {}
+  storeSet(onboardKey(), "1");
   if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) $("q").focus();
 }
 $("onboardNext").onclick = () => {
@@ -4673,39 +5006,50 @@ $("onboardSkip").onclick = endOnboard;
 function queueKey() { const scope = cacheScope(); return scope ? "blud.queue." + scope : ""; }
 function persistQueue() {
   const k = queueKey(); if (!k) return;
-  try {
-    if (!sendQueue.length) localStorage.removeItem(k);
-    else localStorage.setItem(k, JSON.stringify(sendQueue.map((q) => ({
-      text: q.text, sessionId: q.sessionId || null,
-      opts: { attachmentIds: q.opts.attachmentIds, attachmentsMeta: q.opts.attachmentsMeta,
-              mode: q.opts.mode, projectId: q.opts.projectId }
-    }))));
-  } catch { /* full/blocked store: queue stays in memory */ }
+  if (!sendQueue.length) { storeRemove(k); return; }
+  storeSet(k, JSON.stringify(sendQueue.slice(0, 20).map((q) => ({
+    text: q.text, sessionId: q.sessionId || null,
+    idempotencyKey: q.idempotencyKey || q.opts.idempotencyKey || (q.turn && q.turn._idem) || newIdempotencyKey(),
+    opts: { attachmentIds: q.opts.attachmentIds, attachmentsMeta: q.opts.attachmentsMeta,
+            mode: q.opts.mode, projectId: q.opts.projectId }
+  }))));
 }
 function restoreQueue() {
   const k = queueKey(); if (!k || sendQueue.length) return;
   try {
-    const list = JSON.parse(localStorage.getItem(k) || "[]");
+    const list = JSON.parse(storeGet(k) || "[]");
     if (!Array.isArray(list)) return;
     for (const q of list.slice(0, 20)) {
       if (!q || typeof q.text !== "string") continue;
-      const turn = { role: "user", text: q.text, ts: Date.now(), queued: true,
+      const key = q.idempotencyKey || newIdempotencyKey();
+      const turn = { role: "user", text: q.text, ts: Date.now(), queued: true, _idem: key,
         attachments: q.opts && q.opts.attachmentsMeta };
-      sendQueue.push({ text: q.text, opts: q.opts || {}, turn, sessionId: q.sessionId || null });
+      sendQueue.push({ text: q.text, opts: { ...(q.opts || {}), idempotencyKey: key },
+        turn, sessionId: q.sessionId || null, idempotencyKey: key });
     }
-  } catch { /* corrupt queue: drop it */ try { localStorage.removeItem(k); } catch {} }
+  } catch { storeRemove(k); }
 }
 function syncOnline() {
   const online = navigator.onLine;
   $("offlineBanner").hidden = online;
-  $("statusDot").className = "statusDot " + (online ? "on" : "off");
-  $("statusDot").title = online ? "Online" : "Offline";
-  $("statusDot").setAttribute("aria-label", "Connection status: " + (online ? "online" : "offline"));
+  if (!online) {
+    $("statusDot").className = "statusDot off";
+    $("statusDot").title = "Offline";
+    $("statusDot").setAttribute("aria-label", "Connection status: offline");
+  } else if (token) {
+    // navigator.onLine only proves a network, not that blud answers.
+    loadHealth();
+  }
   if (online && sendQueue.length && !busy && token) {
-    const next = sendQueue.shift();
+    // A queued message only ever flushes into the conversation it was
+    // written in — never into whatever happens to be open now.
+    const idx = sendQueue.findIndex((q) => (q.sessionId || null) === (sessionId || null));
+    if (idx === -1) return;
+    const next = sendQueue.splice(idx, 1)[0];
     persistQueue();
     toast("Back online — sending queued message");
     send(next.text, { ...next.opts, existingTurn: next.turn, fromQueue: true,
+      idempotencyKey: next.idempotencyKey,
       sessionId: next.sessionId || undefined });
   }
 }
@@ -4772,14 +5116,16 @@ window.addEventListener("offline", syncOnline);
     const b = unwrap(body);
     if (b && typeof b === "object") {
       const m = b.error || b.message || b.detail;
-      if (typeof m === "string" && m) return m;
-      if (m && typeof m.message === "string") return m.message;
+      if (typeof m === "string" && m) return friendlyError(m, "Request failed — please try again.", status);
+      if (m && typeof m.message === "string") return friendlyError(m.message, "Request failed — please try again.", status);
     }
     if (status === 404) return "Workspace isn't available yet.";
-    return "Request failed" + (status ? " (" + status + ")" : "") + ".";
+    return friendlyError("", "Request failed — please try again.", status);
   }
   async function wsJson(path, opts) {
+    const epoch = accountEpoch;
     const res = await apiJson(path, opts);
+    if (staleAccount(epoch)) return { ok: false, status: 0, body: {}, raw: {}, stale: true };
     return { ok: res.ok, status: res.status, body: unwrap(res.body), raw: res.body };
   }
   function pickArray(body, keys) {
@@ -4818,7 +5164,7 @@ window.addEventListener("offline", syncOnline);
     }
     $("codeView").hidden = !code;
     if (!settingsOpen) $("view").hidden = code;
-    try { localStorage.setItem("blud.mode", next); } catch {}
+    storeSet("blud.mode", next);
     if (code) startCode();
   }
   window.bludSetMode = setMode;
@@ -4917,7 +5263,7 @@ window.addEventListener("offline", syncOnline);
       renderTree();
     } catch (err) {
       treeLoaded = false;
-      body.replaceChildren(el("div", "codeErr", String(err.message || err)));
+      body.replaceChildren(el("div", "codeErr", friendlyError(err, "Something went wrong — please try again.")));
       const retry = el("button", "codeBtn", "Retry");
       retry.type = "button";
       retry.onclick = () => loadTree("");
@@ -4997,7 +5343,7 @@ window.addEventListener("offline", syncOnline);
         renderTree();
         if (!treeCache.has(entry.path)) {
           try { await fetchTree(entry.path); }
-          catch (err) { toast(String(err.message || err)); treeExpanded.delete(entry.path); }
+          catch (err) { toast(friendlyError(err, "Couldn't load that folder.")); treeExpanded.delete(entry.path); }
         }
       }
       renderTree();
@@ -5020,7 +5366,7 @@ window.addEventListener("offline", syncOnline);
       await Promise.all(dirs.map((d) => fetchTree(d)));
       treeLoaded = true;
       renderTree();
-    } catch (err) { toast(String(err.message || err)); }
+    } catch (err) { toast(friendlyError(err, "Something went wrong — please try again.")); }
   }
   $("treeRefresh").onclick = refreshTree;
 
@@ -5119,7 +5465,7 @@ window.addEventListener("offline", syncOnline);
       }
       hideTreePrompt();
       await refreshTree();
-    } catch (err) { toast(String(err.message || err)); }
+    } catch (err) { toast(friendlyError(err, "Something went wrong — please try again.")); }
   }
   $("treeDelete").onclick = async () => {
     if (!treeSelected) return;
@@ -5161,6 +5507,25 @@ window.addEventListener("offline", syncOnline);
   function activeFile() { return activePath ? openFiles.get(activePath) : null; }
 
   let openSeq = 0;
+  function edDraftKey(path) { return "blud.edDraft." + cacheScope() + "." + path; }
+  function edHash(text) {
+    let h = 5381;
+    for (let i = 0; i < text.length; i += 1) h = ((h << 5) + h + text.charCodeAt(i)) >>> 0;
+    return h.toString(36) + ":" + text.length;
+  }
+  let edDraftTimer = null;
+  function persistEdDraft(f) {
+    if (!f) return;
+    if (!f.dirty) { storeRemove(edDraftKey(f.path)); return; }
+    if (f.content.length > 500000) return;
+    storeSet(edDraftKey(f.path), JSON.stringify({
+      content: f.content, baseHash: edHash(f.saved), ts: Date.now()
+    }));
+  }
+  function scheduleEdDraft(f) {
+    clearTimeout(edDraftTimer);
+    edDraftTimer = setTimeout(() => persistEdDraft(f), 600);
+  }
   async function openFile(path, line) {
     path = normPath(path);
     if (!path || !validRelPath(path)) { if (path) toast("That path isn't valid."); return; }
@@ -5176,7 +5541,25 @@ window.addEventListener("offline", syncOnline);
       content = pickText(res.body.file, ["content", "text", "data"]);
     }
     if (content === null) { toast("Couldn't read " + path + " as text."); return; }
-    openFiles.set(path, { path, content, saved: content, dirty: false, scrollTop: 0, scrollLeft: 0, sel: 0 });
+    let initial = content;
+    let dirty = false;
+    try {
+      const draft = JSON.parse(storeGet(edDraftKey(path)) || "null");
+      if (draft && typeof draft.content === "string" && draft.content !== content) {
+        if (draft.baseHash === edHash(content)) {
+          initial = draft.content; dirty = true;
+          toast("Restored unsaved draft of " + path);
+        } else if (await confirmDialog(
+          "“" + path + "” changed on the server since your unsaved draft. Restore the draft anyway?",
+          "Restore draft")) {
+          initial = draft.content; dirty = true;
+        } else {
+          storeRemove(edDraftKey(path));
+        }
+      }
+    } catch { /* corrupt draft: ignore */ }
+    if (seq !== openSeq) return;
+    openFiles.set(path, { path, content: initial, saved: content, dirty, scrollTop: 0, scrollLeft: 0, sel: 0 });
     activateTab(path);
     if (line) gotoLine(line);
   }
@@ -5206,6 +5589,7 @@ window.addEventListener("offline", syncOnline);
     const f = openFiles.get(path);
     if (!f) return;
     if (f.dirty && !(await confirmDialog("Close “" + path + "” without saving?", "Close without saving"))) return;
+    storeRemove(edDraftKey(path));
     openFiles.delete(path);
     if (activePath === path) {
       const rest = [...openFiles.keys()];
@@ -5371,6 +5755,7 @@ window.addEventListener("offline", syncOnline);
     f.content = edText.value;
     const wasDirty = f.dirty;
     f.dirty = f.content !== f.saved;
+    scheduleEdDraft(f);
     if (wasDirty !== f.dirty) { renderTabs(); renderCrumbs(); renderTreeSelection(); }
     paintStatus();
     if (!$("findBar").hidden && $("findInput").value) runFind(false);
@@ -5380,8 +5765,12 @@ window.addEventListener("offline", syncOnline);
   for (const ev of ["keyup", "click", "select"]) {
     edText.addEventListener(ev, () => { paintStatus(); paintGutter(); });
   }
+  let edEscapeArmed = 0;
   edText.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { edEscapeArmed = Date.now(); return; }
     if (e.key !== "Tab") return;
+    // Escape then Tab moves focus out of the editor (keyboard trap exit).
+    if (Date.now() - edEscapeArmed < 3000) { edEscapeArmed = 0; return; }
     e.preventDefault();
     const s = edText.selectionStart, en = edText.selectionEnd;
     const value = edText.value;
@@ -5405,16 +5794,32 @@ window.addEventListener("offline", syncOnline);
     if (!f.dirty) return true;
     saving = true;
     const sent = f.content;
-    let res;
     try {
-      res = await wsJson(WS + "/file", jsonOpts("PUT", { path: f.path, content: sent }));
+      // Conflict check: if the server copy moved since we opened it,
+      // overwriting is the user's explicit choice, never silent.
+      const cur = await wsJson(WS + "/file?path=" + encodeURIComponent(f.path));
+      if (cur.ok) {
+        const serverText = pickText(cur.body, ["content", "text", "data"]) ??
+          (cur.body && cur.body.file ? pickText(cur.body.file, ["content", "text", "data"]) : null);
+        if (serverText !== null && serverText !== f.saved && serverText !== sent) {
+          if (!(await confirmDialog(
+            "“" + f.path + "” changed on the server since you opened it. Overwrite those changes?",
+            "Overwrite"))) {
+            toast("Save cancelled — your draft is kept on this device.");
+            persistEdDraft(f);
+            return false;
+          }
+        }
+      }
+      const res = await wsJson(WS + "/file", jsonOpts("PUT", { path: f.path, content: sent }));
+      if (!res.ok) { toast("Save failed: " + errText(res.raw, res.status)); return false; }
+      f.saved = sent;
+      f.dirty = f.content !== f.saved;
+      if (!f.dirty) storeRemove(edDraftKey(f.path)); else persistEdDraft(f);
+      renderTabs(); renderCrumbs(); paintStatus(); renderTreeSelection();
+      toast("Saved " + f.path);
+      return true;
     } finally { saving = false; }
-    if (!res.ok) { toast("Save failed: " + errText(res.raw, res.status)); return false; }
-    f.saved = sent;
-    f.dirty = f.content !== f.saved;
-    renderTabs(); renderCrumbs(); paintStatus(); renderTreeSelection();
-    toast("Saved " + f.path);
-    return true;
   }
   function gotoLine(line) {
     const lines = edText.value.split("\n");
@@ -5606,11 +6011,18 @@ window.addEventListener("offline", syncOnline);
   let termAbort = null;
   const termHistory = [];
   let termHistIdx = -1;
+  const TERM_MAX_BYTES = 262144;
   function termPrint(text, cls) {
     const out = $("termOut");
-    const clean = String(text).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07]*\x07/g, "");
+    let clean = String(text).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07]*\x07/g, "");
+    if (clean.length > 65536) clean = clean.slice(0, 65536) + "\n… output truncated\n";
     out.appendChild(el("span", cls || "", clean));
-    while (out.childNodes.length > 400) out.firstChild.remove();
+    let total = 0;
+    for (const node of out.childNodes) total += (node.textContent || "").length;
+    while ((total > TERM_MAX_BYTES || out.childNodes.length > 400) && out.firstChild) {
+      total -= (out.firstChild.textContent || "").length;
+      out.firstChild.remove();
+    }
     out.scrollTop = out.scrollHeight;
   }
   function paintCwd() { $("termCwd").textContent = "~/" + (termCwd ? termCwd + "/" : ""); }
@@ -5699,7 +6111,7 @@ window.addEventListener("offline", syncOnline);
       if (buf.trim()) handleLine(buf);
     } catch (err) {
       if (err && err.name === "AbortError") termPrint("[stopped]\n", "tMeta");
-      else termPrint(String((err && err.message) || err) + "\n", "tErr");
+      else termPrint(friendlyError(err, "Command failed — check your connection.") + "\n", "tErr");
     } finally {
       termAbort = null;
       $("termStop").hidden = true;
@@ -5748,16 +6160,20 @@ window.addEventListener("offline", syncOnline);
   async function loadPreview(force) {
     if (previewLoaded && !force) return;
     previewLoaded = true;
+    const epoch = accountEpoch;
     // Iframes can't send the bearer header: mint the signed preview
     // cookie first (scoped to the preview path), then load.
     try { await api(WS + "/preview-token", { method: "POST" }); } catch (e) { /* preview will show its error */ }
+    if (staleAccount(epoch)) return;
     $("previewFrame").src = previewUrl();
   }
   $("previewReload").onclick = () => loadPreview(true);
   $("previewPath").addEventListener("keydown", (e) => { if (e.key === "Enter") loadPreview(true); });
   $("previewOpen").onclick = async () => {
+    const epoch = accountEpoch;
     const win = window.open("about:blank", "_blank");
     try { await api(WS + "/preview-token", { method: "POST" }); } catch { /* preview shows its error */ }
+    if (staleAccount(epoch)) { if (win) win.close(); return; }
     if (win) { win.opener = null; win.location.href = previewUrl(); }
     else window.open(previewUrl(), "_blank", "noopener");
   };
@@ -6107,12 +6523,15 @@ window.addEventListener("offline", syncOnline);
   });
 
   /* ---------- agent diff review ---------- */
+  const DIFF_MAX_LINES = 2000;
   function diffLines(before, after) {
-    const a = String(before).split("\n");
-    const b = String(after).split("\n");
-    if (a.length > 1500 || b.length > 1500) {
-      return a.map((t) => ({ t: "del", text: t })).concat(b.map((t) => ({ t: "add", text: t })));
+    const aAll = String(before).slice(0, 400000).split("\n");
+    const bAll = String(after).slice(0, 400000).split("\n");
+    if (aAll.length > 1500 || bAll.length > 1500) {
+      return aAll.slice(0, DIFF_MAX_LINES).map((t) => ({ t: "del", text: t.slice(0, 500) }))
+        .concat(bAll.slice(0, DIFF_MAX_LINES).map((t) => ({ t: "add", text: t.slice(0, 500) })));
     }
+    const a = aAll, b = bAll;
     const dp = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
     for (let i = a.length - 1; i >= 0; i -= 1) {
       for (let j = b.length - 1; j >= 0; j -= 1) {
@@ -6135,13 +6554,18 @@ window.addEventListener("offline", syncOnline);
     const body = $("diffBody");
     body.replaceChildren();
     if (!diffState) return;
-    const ops = diffLines(diffState.before, diffState.after);
+    const allOps = diffLines(diffState.before, diffState.after);
+    const ops = allOps.slice(0, DIFF_MAX_LINES);
     const adds = ops.filter((o) => o.t === "add").length;
     const dels = ops.filter((o) => o.t === "del").length;
     $("diffTitle").textContent = diffState.path + "  (+" + adds + " −" + dels + ")";
     if (!adds && !dels) {
       body.appendChild(el("div", "codeHint", "No changes — the file already matches."));
       return;
+    }
+    if (allOps.length > ops.length) {
+      body.appendChild(el("div", "codeHint",
+        "Large change — showing the first " + ops.length + " lines of the diff."));
     }
     if (diffState.view === "split") {
       const table = el("table", "diffTable");
@@ -6253,7 +6677,8 @@ window.addEventListener("offline", syncOnline);
   function parseUnifiedDiff(text) {
     const files = [];
     let cur = null;
-    for (const line of String(text).split("\n")) {
+    for (const line of String(text).slice(0, 500000).split("\n")) {
+      if (files.length > 20) break;
       const git = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
       if (git) { cur = { path: normPath(git[2]), hunks: [] }; files.push(cur); continue; }
       const plus = /^\+\+\+ (?:b\/)?(.+)$/.exec(line);
@@ -6334,6 +6759,8 @@ window.addEventListener("offline", syncOnline);
   window.bludHasDirty = () => [...openFiles.values()].some((f) => f.dirty);
   window.bludResetCode = () => {
     // Sign-out: drop the previous account's workspace from the UI.
+    openSeq += 1;
+    clearTimeout(edDraftTimer);
     if (termAbort) termAbort.abort();
     openFiles.clear();
     activePath = null;
@@ -6414,7 +6841,7 @@ window.addEventListener("offline", syncOnline);
   }
   // Restore the last mode (tree loads lazily once signed in).
   try {
-    if (localStorage.getItem("blud.mode") === "code") setMode("code");
+    if (storeGet("blud.mode") === "code") setMode("code");
   } catch {}
 })();
 

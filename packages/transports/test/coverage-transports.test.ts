@@ -830,7 +830,7 @@ test("teams: verify needs a token; parse and send paths", async () => {
 
   const [msg] = await teams.parse(
     new Headers(),
-    JSON.stringify({ type: "message", text: "hi", serviceUrl: "https://smba.example.test/", conversation: { id: "conv/1" } })
+    JSON.stringify({ type: "message", text: "hi", serviceUrl: "https://smba.trafficmanager.net/teams/", conversation: { id: "conv/1" } })
   );
   assert.equal(msg?.userId, undefined);
   assert.equal(msg?.dedupeId, undefined);
@@ -840,7 +840,7 @@ test("teams: verify needs a token; parse and send paths", async () => {
   assert.equal(tokenForm.get("grant_type"), "client_credentials");
   assert.equal(tokenForm.get("client_id"), "app-1");
   assert.equal(tokenForm.get("scope"), "https://api.botframework.com/.default");
-  assert.equal(calls[1]?.url, "https://smba.example.test/v3/conversations/conv%2F1/activities");
+  assert.equal(calls[1]?.url, "https://smba.trafficmanager.net/teams/v3/conversations/conv%2F1/activities");
   assert.equal(calls[1]?.headers.get("authorization"), "Bearer bf-token");
   assert.deepEqual(JSON.parse(calls[1]?.body ?? "{}"), { type: "message", text: "reply text" });
 
@@ -857,7 +857,7 @@ test("teams: verify needs a token; parse and send paths", async () => {
   ).get("ms-teams");
   assert.ok(noToken);
   await assert.rejects(
-    noToken.send(JSON.stringify({ serviceUrl: "https://smba.example.test", conversationId: "c" }), "hi"),
+    noToken.send(JSON.stringify({ serviceUrl: "https://smba.trafficmanager.net/teams", conversationId: "c" }), "hi"),
     /bot framework token exchange failed/
   );
 
@@ -870,7 +870,7 @@ test("teams: verify needs a token; parse and send paths", async () => {
   ).get("ms-teams");
   assert.ok(teams2);
   await assert.rejects(
-    teams2.send(JSON.stringify({ serviceUrl: "https://smba.example.test", conversationId: "c" }), "hi"),
+    teams2.send(JSON.stringify({ serviceUrl: "https://smba.trafficmanager.net/teams", conversationId: "c" }), "hi"),
     /teams send failed: 403/
   );
 });

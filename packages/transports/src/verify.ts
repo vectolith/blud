@@ -38,6 +38,32 @@ interface JwksKey {
 
 const keyCache = new Map<string, { fetchedAt: number; keys: Map<string, KeyObject> }>();
 const KEY_TTL_MS = 10 * 60 * 1000;
+const JWKS_MAX_BYTES = 256 * 1024;
+const negativeKids = new Map<string, number>();
+const jwksInFlight = new Map<string, Promise<Map<string, KeyObject>>>();
+
+async function readJsonCapped(response: Response): Promise<unknown> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > JWKS_MAX_BYTES) throw new Error("jwks body too large");
+  if (!response.body) {
+    const text = await response.text();
+    if (text.length > JWKS_MAX_BYTES) throw new Error("jwks body too large");
+    return JSON.parse(text) as unknown;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value, { stream: true });
+    if (text.length > JWKS_MAX_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error("jwks body too large");
+    }
+  }
+  return JSON.parse(text + decoder.decode()) as unknown;
+}
 
 function pemFromDer(der: Buffer): string {
   return "-----BEGIN CERTIFICATE-----\n" + der.toString("base64").match(/.{1,64}/g)!.join("\n") + "\n-----END CERTIFICATE-----";
@@ -68,10 +94,13 @@ async function loadKeys(
 ): Promise<Map<string, KeyObject>> {
   const cached = keyCache.get(jwksUrl);
   if (!force && cached && Date.now() - cached.fetchedAt < KEY_TTL_MS) return cached.keys;
-
-  const response = await fetcher(jwksUrl);
+  const inFlight = jwksInFlight.get(jwksUrl);
+  if (inFlight) return inFlight;
+  const load = (async (): Promise<Map<string, KeyObject>> => {
+  const response = await fetcher(jwksUrl, { signal: AbortSignal.timeout(8000) });
   if (!response.ok) throw new Error("jwks fetch failed: " + response.status);
-  const payload = (await response.json()) as { keys?: JwksKey[] };
+  const payload = (await readJsonCapped(response)) as { keys?: JwksKey[] };
+  if (payload.keys && payload.keys.length > 64) throw new Error("jwks has too many keys");
   const keys = new Map<string, KeyObject>();
   for (const key of payload.keys ?? []) {
     if (!key.kid) continue;
@@ -83,6 +112,13 @@ async function loadKeys(
   }
   keyCache.set(jwksUrl, { fetchedAt: Date.now(), keys });
   return keys;
+  })();
+  jwksInFlight.set(jwksUrl, load);
+  try {
+    return await load;
+  } finally {
+    jwksInFlight.delete(jwksUrl);
+  }
 }
 
 export interface VerifyJwtChecks {
@@ -108,6 +144,7 @@ export async function verifyJwt(
   checks: VerifyJwtChecks = {}
 ): Promise<JwtPayload> {
   const fetcher = checks.fetch ?? fetch;
+  if (token.length > 16384) throw new Error("jwt too large");
   const parts = token.split(".");
   if (parts.length !== 3) throw new Error("malformed jwt");
   const [headerPart, payloadPart, signaturePart] = parts as [string, string, string];
@@ -122,6 +159,8 @@ export async function verifyJwt(
   const kid = header.kid;
   if (!kid) throw new Error("jwt has no kid");
 
+  const negativeKey = jwksUrl + "|" + kid;
+  if ((negativeKids.get(negativeKey) ?? 0) > Date.now()) throw new Error("no key for jwt kid: " + kid);
   let key: KeyObject | undefined;
   try {
     key = (await loadKeys(jwksUrl, fetcher)).get(kid);
@@ -135,16 +174,20 @@ export async function verifyJwt(
 
   if (!key) {
     // Google's oauth2/v1/certs has no "keys" wrapper: the body is a kid -> PEM map.
-    const response = await fetcher(jwksUrl);
+    const response = await fetcher(jwksUrl, { signal: AbortSignal.timeout(8000) });
     if (!response.ok) throw new Error("cert fetch failed: " + response.status);
-    const map = (await response.json()) as Record<string, string>;
+    const map = (await readJsonCapped(response)) as Record<string, string>;
     const candidate = map[kid];
     if (typeof candidate === "string" && candidate.includes("BEGIN CERTIFICATE")) {
       key = createPublicKey(candidate);
     }
   }
 
-  if (!key) throw new Error("no key for jwt kid: " + kid);
+  if (!key) {
+    if (negativeKids.size > 512) negativeKids.clear();
+    negativeKids.set(negativeKey, Date.now() + 60_000);
+    throw new Error("no key for jwt kid: " + kid);
+  }
 
   const verifier = createVerify("RSA-SHA256");
   verifier.update(headerPart + "." + payloadPart, "utf8");

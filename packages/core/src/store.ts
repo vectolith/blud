@@ -10,6 +10,88 @@ export interface ListOptions {
   offset?: number;
 }
 
+/**
+ * Metadata projection of a session for list/search endpoints: every
+ * field the session list renders, WITHOUT message bodies (preview is
+ * the first user message, whitespace-collapsed and capped at 80
+ * chars; searchMatch is computed store-side against message content
+ * when a query is given). Loading every history to render a list of
+ * titles was the runtime's largest transient allocation.
+ */
+export interface SessionSummary {
+  id: string;
+  channel: string;
+  accountId?: string;
+  createdAt: string;
+  updatedAt: string;
+  title?: string;
+  pinned?: boolean;
+  archived?: boolean;
+  projectId?: string;
+  messageCount: number;
+  preview: string;
+  /** True when a message body matches the query (only set with query). */
+  searchMatch?: boolean;
+}
+
+export interface SessionSummaryQuery {
+  /** Scope to one owner; undefined = all sessions (operator view). */
+  accountId?: string;
+  /** Lowercased substring matched against message bodies store-side. */
+  query?: string;
+}
+
+/** First-user-message preview exactly as the session list renders it. */
+export function sessionPreview(firstUserContent: string | undefined): string {
+  return firstUserContent
+    ? firstUserContent.replace(/\s+/g, " ").trim().slice(0, 80)
+    : "";
+}
+
+/**
+ * Project a full session record to its summary without cloning
+ * bodies. Shared by FileStore (histories already in memory) and the
+ * Agent fallback for stores without a native projection.
+ */
+export function summarizeSession(
+  session: {
+    id: string;
+    channel: string;
+    accountId?: string;
+    createdAt: string;
+    updatedAt: string;
+    title?: string;
+    pinned?: boolean;
+    archived?: boolean;
+    projectId?: string;
+    messages?: { role: string; content: string }[];
+  },
+  query?: string
+): SessionSummary {
+  const messages = Array.isArray(session.messages) ? session.messages : [];
+  const firstUser = messages.find((message) => message.role === "user");
+  return {
+    id: session.id,
+    channel: session.channel,
+    ...(session.accountId ? { accountId: session.accountId } : {}),
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+    ...(session.title ? { title: session.title } : {}),
+    ...(session.pinned ? { pinned: true } : {}),
+    ...(session.archived ? { archived: true } : {}),
+    ...(session.projectId ? { projectId: session.projectId } : {}),
+    messageCount: messages.length,
+    preview: sessionPreview(firstUser?.content),
+    ...(query
+      ? {
+          searchMatch: messages.some((message) =>
+            message.content.toLocaleLowerCase().includes(query)
+          )
+        }
+      : {})
+  };
+}
+
 /** Identity of a channel-bound session, for indexed lookup. */
 export interface SessionLookup {
   channel: string;
@@ -43,6 +125,14 @@ export interface Store {
    */
   findSession?<T extends Entity>(lookup: SessionLookup): Promise<T | undefined>;
   /**
+   * Scoped session metadata projection (see SessionSummary): the
+   * list/search path must not load message bodies. Optional:
+   * callers fall back to list()+summarizeSession when absent.
+   * Search matching is ASCII case-insensitive in SQL backends;
+   * callers needing full Unicode folding use the fallback.
+   */
+  listSessionSummaries?(query: SessionSummaryQuery): Promise<SessionSummary[]>;
+  /**
    * Physically reclaim space after deletions (checkpoint + VACUUM for
    * SQLite, compaction for files) so deleted bytes actually leave disk.
    */
@@ -69,6 +159,7 @@ interface TableState {
   /** Serializes writes (and reads that must see them) per table. */
   queue: Promise<unknown>;
   appendsSinceCompact: number;
+  bytesSinceCompact: number;
 }
 
 const AUTO_COMPACT_APPENDS = 500;
@@ -101,6 +192,7 @@ async function fsyncDir(dir: string): Promise<void> {
 export class FileStore implements Store {
   private readonly root: string;
   private readonly tables = new Map<string, TableState>();
+  private closed = false;
 
   constructor(root: string) {
     this.root = root;
@@ -108,7 +200,10 @@ export class FileStore implements Store {
 
   async init(): Promise<void> {
     await mkdir(this.root, { recursive: true });
-    const entries = await readdir(this.root).catch(() => [] as string[]);
+    const entries = await readdir(this.root).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [] as string[];
+      throw error;
+    });
     for (const name of entries) {
       await this.table(name).loaded;
     }
@@ -135,7 +230,8 @@ export class FileStore implements Store {
         map: new Map(),
         loaded: Promise.resolve(),
         queue: Promise.resolve(),
-        appendsSinceCompact: 0
+        appendsSinceCompact: 0,
+        bytesSinceCompact: 0
       };
       this.tables.set(name, state);
       // The load promise is published before any await, so concurrent
@@ -148,7 +244,15 @@ export class FileStore implements Store {
 
   private async loadTable(name: string, state: TableState): Promise<void> {
     const path = this.logPath(name);
-    const text = await readFile(path, "utf8").catch(() => "");
+    let text: string;
+    try {
+      text = await readFile(path, "utf8");
+    } catch (error) {
+      // ENOENT = fresh table. Any other IO error must surface: treating
+      // it as empty would let the next append/compact destroy real data.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
     if (text.length === 0) return;
     const lines = text.split("\n");
     let goodBytes = 0;
@@ -175,7 +279,9 @@ export class FileStore implements Store {
           tornTailAt = goodBytes;
           break;
         }
-        // Corrupt mid-file lines are skipped; later good lines still win.
+        // Corrupt mid-file lines are skipped (quarantined in place;
+        // compaction drops them); later good lines still win.
+        state.appendsSinceCompact += 1;
       }
       offset += lineBytes;
     }
@@ -198,6 +304,7 @@ export class FileStore implements Store {
   }
 
   private enqueue<T>(name: string, fn: (state: TableState) => Promise<T>): Promise<T> {
+    if (this.closed) return Promise.reject(new Error("FileStore is closed"));
     const state = this.table(name);
     const run = state.queue.then(async () => {
       await state.loaded;
@@ -220,12 +327,19 @@ export class FileStore implements Store {
         await handle.read(tail, 0, 1, stat.size - 1);
         if (tail[0] !== 0x0a) await handle.write("\n");
       }
-      await handle.write(JSON.stringify(record) + "\n");
+      const line = Buffer.from(JSON.stringify(record) + "\n", "utf8");
+      let offset = 0;
+      while (offset < line.length) {
+        const { bytesWritten } = await handle.write(line, offset, line.length - offset);
+        if (bytesWritten <= 0) throw new Error("short write to store log");
+        offset += bytesWritten;
+      }
       await handle.sync();
     } finally {
       await handle.close();
     }
     state.appendsSinceCompact += 1;
+    state.bytesSinceCompact += Buffer.byteLength(JSON.stringify(record), "utf8");
   }
 
   async put<T extends Entity>(table: string, value: T): Promise<T> {
@@ -235,7 +349,7 @@ export class FileStore implements Store {
       state.map.set(copy.id, copy);
       // Auto-compact only after the map reflects the append, so the
       // snapshot can never drop the record that triggered it.
-      if (state.appendsSinceCompact >= AUTO_COMPACT_APPENDS) {
+      if (state.appendsSinceCompact >= AUTO_COMPACT_APPENDS || state.bytesSinceCompact >= 8 * 1024 * 1024) {
         await this.compactLocked(table, state);
       }
       return structuredClone(copy);
@@ -247,7 +361,7 @@ export class FileStore implements Store {
       if (!state.map.has(id)) return false;
       await this.appendLocked(table, state, { op: "del", id });
       const removed = state.map.delete(id);
-      if (state.appendsSinceCompact >= AUTO_COMPACT_APPENDS) {
+      if (state.appendsSinceCompact >= AUTO_COMPACT_APPENDS || state.bytesSinceCompact >= 8 * 1024 * 1024) {
         await this.compactLocked(table, state);
       }
       return removed;
@@ -290,16 +404,37 @@ export class FileStore implements Store {
     return undefined;
   }
 
+  async listSessionSummaries(query: SessionSummaryQuery): Promise<SessionSummary[]> {
+    const state = this.table("sessions");
+    await state.loaded;
+    await state.queue;
+    // Histories are already in memory; project without cloning them.
+    const out: SessionSummary[] = [];
+    for (const value of state.map.values()) {
+      const session = value as Entity & Parameters<typeof summarizeSession>[0];
+      if (typeof session.channel !== "string") continue;
+      if (query.accountId !== undefined && session.accountId !== query.accountId) continue;
+      out.push(summarizeSession(session, query.query));
+    }
+    return out;
+  }
+
   private async compactLocked(name: string, state: TableState): Promise<number> {
     await mkdir(this.tableDir(name), { recursive: true });
     const target = this.logPath(name);
-    const temp = target + ".tmp";
+    const temp = target + ".tmp-" + process.pid + "-" + Math.random().toString(36).slice(2);
     const lines = [...state.map.values()].map((value) =>
       JSON.stringify({ op: "put", id: value.id, value })
     );
     const handle = await open(temp, "w");
     try {
-      await handle.write(lines.join("\n") + (lines.length ? "\n" : ""));
+      const payload = Buffer.from(lines.join("\n") + (lines.length ? "\n" : ""), "utf8");
+      let offset = 0;
+      while (offset < payload.length) {
+        const { bytesWritten } = await handle.write(payload, offset, payload.length - offset);
+        if (bytesWritten <= 0) throw new Error("short write during compaction");
+        offset += bytesWritten;
+      }
       await handle.sync();
     } finally {
       await handle.close();
@@ -307,6 +442,7 @@ export class FileStore implements Store {
     await rename(temp, target);
     await fsyncDir(this.tableDir(name));
     state.appendsSinceCompact = 0;
+    state.bytesSinceCompact = 0;
     return state.map.size;
   }
 
@@ -337,6 +473,7 @@ export class FileStore implements Store {
 
   /** Nothing to release for a file store; present to share the Store contract. */
   async close(): Promise<void> {
+    this.closed = true;
     await Promise.all([...this.tables.values()].map((state) => state.queue));
     this.tables.clear();
   }

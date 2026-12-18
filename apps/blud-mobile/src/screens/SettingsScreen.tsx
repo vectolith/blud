@@ -5,7 +5,7 @@
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as WebBrowser from "expo-web-browser";
 
@@ -30,6 +30,20 @@ import { exportLocalSessions } from "../lib/localSessions";
 import { defaultBaseUrl, useRuntime } from "../lib/runtime";
 import { layout, radii, spacing, typography } from "../theme/tokens";
 import { useTheme, type ThemeMode } from "../theme/theme";
+
+/** Only ever open a github.com verification URL from the runtime. */
+function openGithubUri(uri: string): boolean {
+  try {
+    const parsed = new URL(uri);
+    if (parsed.protocol === "https:" && parsed.hostname === "github.com") {
+      void WebBrowser.openBrowserAsync(parsed.toString()).catch(() => undefined);
+      return true;
+    }
+  } catch {
+    // fall through
+  }
+  return false;
+}
 
 const MODES: { id: ThemeMode; label: string; icon: IconName }[] = [
   { id: "system", label: "System theme", icon: "auto" },
@@ -98,8 +112,12 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
       setGhError("");
       try {
         const started = await client.startGitHubDevice();
+        if (!openGithubUri(started.verificationUri)) {
+          setGhError("GitHub sign-in link looked wrong — not opening it.");
+          setGhBusy(false);
+          return;
+        }
         setGhDevice({ userCode: started.userCode, verificationUri: started.verificationUri, flowId: started.flowId });
-        void WebBrowser.openBrowserAsync(started.verificationUri).catch(() => undefined);
         stopGhPoll();
         const interval = Math.max(5, Number(started.interval) || 5) * 1000;
         ghPollRef.current = setInterval(async () => {
@@ -243,7 +261,10 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   }, []);
 
   return (
-    <View style={[styles.root, { backgroundColor: palette.surface, paddingTop: insets.top }]}>
+    <KeyboardAvoidingView
+      style={[styles.root, { backgroundColor: palette.surface, paddingTop: insets.top }]}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    >
       <View style={styles.header}>
         <Pressable
           onPress={onBack}
@@ -257,7 +278,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         <View style={styles.headerButton} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {session ? (
           <>
             <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>
@@ -350,7 +371,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                     <View style={styles.tokenRow}>
                       <Text style={[typography.body, styles.deviceCode, { color: palette.onSurface }]}>{ghDevice.userCode}</Text>
                       <Pressable
-                        onPress={() => void WebBrowser.openBrowserAsync(ghDevice.verificationUri).catch(() => undefined)}
+                        onPress={() => { if (!openGithubUri(ghDevice.verificationUri)) setGhError("GitHub sign-in link looked wrong — not opening it."); }}
                         accessibilityRole="button"
                         accessibilityLabel="Open GitHub to authorize"
                         style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
@@ -594,7 +615,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
             </View>
 
             <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>
-              ON-DEVICE MODEL
+              BLUD ON-DEVICE
             </Text>
             <View style={[styles.connBox, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}>
               <Text style={[typography.body, { color: palette.onSurface }]}>{LOCAL_MODEL.name}</Text>
@@ -613,12 +634,12 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                         " GB is kept on this phone."
                       : "Not downloaded. One-time download of about " +
                       String(Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10) +
-                      " GB from Hugging Face — use Wi-Fi."}
+                      " GB. It may use mobile data on a metered connection — Wi-Fi is recommended."}
               </Text>
               {modelPhase.phase === "downloading" || modelPhase.phase === "loading" ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Cancel model download"
+                  accessibilityLabel="Cancel download"
                   onPress={() => cancelLocalReply()}
                 >
                   <Text style={[typography.body, { color: palette.accent }]}>Cancel</Text>
@@ -626,19 +647,19 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
               ) : modelDownloaded() ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Delete downloaded model"
+                  accessibilityLabel="Delete blud on-device"
                   onPress={() =>
-                    Alert.alert("Delete the model?", "Replies will need the download again.", [
+                    Alert.alert("Delete blud on-device?", "Replies will need the download again.", [
                       { text: "Cancel", style: "cancel" },
                       {
                         text: "Delete",
                         style: "destructive",
-                        onPress: () => void deleteLocalModel().then(() => { setPartialBytes(null); setNotice("Model deleted."); })
+                        onPress: () => void deleteLocalModel().then(() => { setPartialBytes(null); setNotice("blud on-device deleted."); })
                       }
                     ])
                   }
                 >
-                  <Text style={[typography.body, { color: palette.accent }]}>Delete model</Text>
+                  <Text style={[typography.body, { color: palette.accent }]}>Delete blud on-device</Text>
                 </Pressable>
               ) : (
                 <>
@@ -651,13 +672,13 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                           " of " +
                           String(Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10) +
                           " GB)"
-                        : "Download model"
+                         : "Download blud on-device"
                     }
                     onPress={() =>
                       void run(async () => {
                         await giveModelConsent();
                         await ensureLocalContext();
-                        return "Model downloaded and ready.";
+                        return "blud on-device downloaded and ready.";
                       })
                     }
                   >
@@ -668,13 +689,13 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                           " of " +
                           String(Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10) +
                           " GB)"
-                        : "Download model"}
+                         : "Download blud on-device"}
                     </Text>
                   </Pressable>
                   {partialBytes !== null ? (
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel="Delete partial model download"
+                      accessibilityLabel="Delete partial download"
                       onPress={() =>
                         Alert.alert("Delete the partial download?", "The kept bytes are removed; a later download starts from zero.", [
                           { text: "Cancel", style: "cancel" },
@@ -804,7 +825,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
           Blud {version}
         </Text>
       </ScrollView>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -818,8 +839,8 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md
   },
   headerButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: radii.md,
     alignItems: "center",
     justifyContent: "center"
@@ -841,7 +862,7 @@ const styles = StyleSheet.create({
   },
   mode: {
     flex: 1,
-    height: 40,
+    height: 44,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: radii.sm,

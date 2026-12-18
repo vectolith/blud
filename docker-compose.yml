@@ -22,12 +22,40 @@ services:
     init: true
     restart: unless-stopped
     read_only: true
+    # Bounded tmpfs: /tmp is scratch (browser profiles, exec spill),
+    # not a second disk. Raise if local Chromium needs more.
     tmpfs:
-      - /tmp
+      - /tmp:rw,size=256m
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
+      # bubblewrap jail (exec/run_code): bwrap needs unprivileged
+      # user namespaces, which Docker's default seccomp/AppArmor
+      # profiles block on many hosts. If the runtime log says the
+      # jail fell back to unjailed and you want it engaged, uncomment
+      # BOTH lines below — understand the trade: seccomp=unconfined
+      # widens the kernel syscall surface for the whole container,
+      # in exchange for workspace-confined agent code execution.
+      # - seccomp=unconfined
+      # - apparmor=unconfined
+    # Hard memory ceiling so a runaway turn/browser OOMs this
+    # container, not the host. 1g suits the default (no local
+    # Chromium); raise BLUD_MEM_LIMIT for BLUD_INSTALL_CHROMIUM=1.
+    mem_limit: ${BLUD_MEM_LIMIT:-1g}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # Whole .env passes through (like deploy/oracle), so new BLUD_*
+    # settings work without editing this file; the environment:
+    # block below still pins what this deployment must control and
+    # keeps the :? guards for required model settings. Not required:
+    # `docker compose config`/CI smoke without a .env still parses.
+    env_file:
+      - path: .env
+        required: false
     environment:
       BLUD_HOST: 0.0.0.0
       BLUD_PORT: 8080

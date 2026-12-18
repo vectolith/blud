@@ -8,6 +8,8 @@ import type { ChannelId } from "@blud/transport";
 import { fetch as expoFetch } from "expo/fetch";
 import { Platform } from "react-native";
 
+import { ensureAbortSignalTimeout } from "./polyfills";
+
 export interface RuntimeConfig {
   baseUrl: string;
 }
@@ -17,23 +19,9 @@ export const API_CHANNEL: ChannelId = "api";
 
 type FetchLike = typeof fetch;
 
-/**
- * @blud/sdk asks for its per-request timeout with AbortSignal.timeout(). Hermes
- * ships AbortController but not that static on every React Native version, and
- * a missing helper would throw before the first request left the device, so it
- * is defined here when it is absent.
- */
-function ensureAbortSignalTimeout(): void {
-  const constants = AbortSignal as unknown as { timeout?: (ms: number) => AbortSignal };
-  if (typeof constants.timeout === "function") return;
-  constants.timeout = (ms: number) => {
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(new Error("blud request timed out")), ms);
-    return controller.signal;
-  };
-}
 
-let activeStream: AbortController | null = null;
+let activeStream: { controller: AbortController; generation: number } | null = null;
+let streamGeneration = 0;
 
 /**
  * The SDK takes a fetch, which is exactly the seam this app needs twice over:
@@ -52,29 +40,58 @@ function isAuthEndpoint(input: RequestInfo | URL): boolean {
   return /\/v1\/auth\/(login|register)$/.test(url.split("?")[0] ?? url);
 }
 
+function isStreamEndpoint(input: RequestInfo | URL): boolean {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+  const path = url.split("?")[0] ?? url;
+  return /\/v1\/chat$/.test(path) || /\/v1\/sessions\/[^/]+\/(messages|regenerate|edit)$/.test(path);
+}
+
 function makeBridgingFetch(onUnauthorized?: () => void): FetchLike {
   return ((input: RequestInfo | URL, init?: RequestInit) => {
     const controller = new AbortController();
-    activeStream = controller;
+    // Only a streaming reply gets the shared cancel handle: stopping a
+    // reply must never abort an unrelated request (session registration,
+    // sign-in, settings) that happened to be in flight.
+    let generation = 0;
+    if (isStreamEndpoint(input)) {
+      generation = ++streamGeneration;
+      activeStream = { controller, generation };
+    }
     const outer = init?.signal;
+    const onOuterAbort = () => controller.abort();
     if (outer) {
       if (outer.aborted) controller.abort();
-      else outer.addEventListener("abort", () => controller.abort(), { once: true });
+      else outer.addEventListener("abort", onOuterAbort, { once: true });
     }
     const pending = expoFetch(input as string, { ...init, signal: controller.signal } as never) as unknown as Promise<Response>;
-    if (!onUnauthorized) return pending;
+    const settle = () => {
+      outer?.removeEventListener("abort", onOuterAbort);
+      if (generation && activeStream?.generation === generation) activeStream = null;
+    };
+    if (!onUnauthorized) return pending.then((r) => { settle(); return r; }, (e) => { settle(); throw e; });
     return pending.then((response) => {
+      settle();
       // A 401 outside the sign-in calls means the session is gone (expired or
       // revoked): drop it so the app returns to the sign-in screen.
       if (response.status === 401 && !isAuthEndpoint(input)) onUnauthorized();
       return response;
-    });
+    }, (error) => { settle(); throw error; });
   }) as FetchLike;
 }
 
-export function cancelStream(): void {
+/** Generation of the in-flight streamed reply, or 0 when none is running. */
+export function currentStreamGeneration(): number {
+  return activeStream?.generation ?? 0;
+}
+
+/**
+ * Stop the streamed reply. With a generation, only that reply is
+ * stopped — a stale stop tap cannot kill a newer reply.
+ */
+export function cancelStream(generation?: number): void {
   if (!activeStream) return;
-  activeStream.abort();
+  if (generation !== undefined && generation !== 0 && activeStream.generation !== generation) return;
+  activeStream.controller.abort();
   activeStream = null;
 }
 
@@ -96,8 +113,18 @@ export function baseUrlProblem(baseUrl: string, allowInsecureHttp: boolean): str
   const trimmed = baseUrl.trim();
   if (trimmed.length === 0) return null;
 
+  if (/\s/.test(trimmed)) return "That server URL has spaces in it — check it and try again.";
   const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(trimmed)?.[1]?.toLowerCase();
   if (!scheme) return "Add the scheme: https://runtime.example:8080, or http://192.168.1.20:8080.";
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return "That doesn't look like a valid server URL.";
+  }
+  if (!parsed.hostname) return "That server URL is missing a host name.";
+  if (parsed.username || parsed.password) return "Remove the username/password from the server URL.";
+  if (parsed.search || parsed.hash) return "Remove the ?query or #fragment from the server URL.";
   if (scheme === "https") return null;
   if (scheme !== "http") return "A runtime URL starts with https:// or http://, not " + scheme + "://.";
   if (Platform.OS !== "ios" || allowInsecureHttp) return null;

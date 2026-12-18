@@ -492,7 +492,7 @@ test("teams adapter verifies against the Bot Framework JWKS with audience", asyn
       id: "activity-1",
       type: "message",
       text: "hi teams",
-      serviceUrl: "https://smba.example.test",
+      serviceUrl: "https://smba.trafficmanager.net/teams",
       conversation: { id: "conv-1" },
       from: { id: "29:user" }
     })

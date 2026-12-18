@@ -15,40 +15,40 @@ import { Accounts } from "@blud/runtime/accounts.js";
 import { packBundle, unpackBundle } from "@blud/runtime/backup.js";
 import { subscriptionProblem } from "@blud/runtime/push.js";
 
-async function withAccounts(fn: (accounts: Accounts) => void): Promise<void> {
+async function withAccounts(fn: (accounts: Accounts) => Promise<void>): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "blud-security-"));
   try {
-    fn(new Accounts(join(root, "accounts.db")));
+    await fn(new Accounts(join(root, "accounts.db")));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 }
 
 test("email verification invalidates the pre-registered password; reset sets a real one", async () => {
-  await withAccounts((accounts) => {
+  await withAccounts(async (accounts) => {
     // Attacker pre-registers the victim's email with their password;
     // the victim later verifies with the emailed code.
-    accounts.register("victim@example.com", "attacker password");
+    await accounts.register("victim@example.com", "attacker password");
     const started = accounts.startVerification("victim@example.com");
     assert.ok(started.ok);
     const verified = accounts.verifyCode("victim@example.com", started.code);
     assert.ok(verified.ok);
     // Session works, attacker's password does not, account has no password.
     assert.ok(accounts.authenticate(verified.session.token));
-    assert.equal(accounts.login("victim@example.com", "attacker password").ok, false);
+    assert.equal((await accounts.login("victim@example.com", "attacker password")).ok, false);
     assert.equal(accounts.details(verified.session.account.id)?.hasPassword, false);
     // Forced reset: owner sets a password, which then works.
     const resetCode = accounts.startPasswordReset("victim@example.com");
     assert.ok(resetCode);
-    assert.equal(accounts.resetPassword("victim@example.com", resetCode, "owner password"), true);
-    assert.equal(accounts.login("victim@example.com", "owner password").ok, true);
-    assert.equal(accounts.login("victim@example.com", "attacker password").ok, false);
+    assert.equal(await accounts.resetPassword("victim@example.com", resetCode, "owner password"), true);
+    assert.equal((await accounts.login("victim@example.com", "owner password")).ok, true);
+    assert.equal((await accounts.login("victim@example.com", "attacker password")).ok, false);
   });
 });
 
 test("verification and reset codes burn after 10 failed guesses (any IP)", async () => {
-  await withAccounts((accounts) => {
-    accounts.register("burn@example.com", "correct horse battery");
+  await withAccounts(async (accounts) => {
+    await accounts.register("burn@example.com", "correct horse battery");
     const started = accounts.startVerification("burn@example.com");
     assert.ok(started.ok);
     const wrong = started.code === "000000" ? "000001" : "000000";
@@ -62,9 +62,9 @@ test("verification and reset codes burn after 10 failed guesses (any IP)", async
     assert.ok(resetCode);
     const wrongReset = resetCode === "000000" ? "000001" : "000000";
     for (let i = 0; i < 10; i += 1) {
-      assert.equal(accounts.resetPassword("burn@example.com", wrongReset, "new password here"), false);
+      assert.equal(await accounts.resetPassword("burn@example.com", wrongReset, "new password here"), false);
     }
-    assert.equal(accounts.resetPassword("burn@example.com", resetCode, "new password here"), false);
+    assert.equal(await accounts.resetPassword("burn@example.com", resetCode, "new password here"), false);
   });
 });
 

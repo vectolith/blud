@@ -254,6 +254,8 @@ export function minuteKey(date: Date, timeZone?: string): string {
 
 interface Entry extends CronEntry {
   parsed: ParsedCron;
+  generation: number;
+  cancelled?: boolean;
 }
 
 export interface ScheduleOptions {
@@ -282,6 +284,7 @@ export interface ScheduleOptions {
  */
 export class Scheduler {
   private readonly entries = new Map<string, Entry>();
+  private generationCounter = 0;
   private readonly tickMs: number;
   private readonly onError: (id: string, error: unknown) => void;
   private readonly timeZone?: string;
@@ -306,7 +309,16 @@ export class Scheduler {
     // Validate eagerly and completely so a bad expression fails at
     // creation, not at 3am, and never persists as a job that cannot fire.
     const parsed = parseCron(expression);
-    const entry: Entry = { id, expression, onFire, parsed };
+    // Replacement must not overlap a still-running previous entry:
+    // carry its running flag + last-fired key into the new entry.
+    const previous = this.entries.get(id);
+    if (previous) previous.cancelled = true;
+    const entry: Entry = {
+      id, expression, onFire, parsed,
+      generation: ++this.generationCounter,
+      ...(previous?.running ? { running: true } : {}),
+      ...(previous?.lastFiredKey ? { lastFiredKey: previous.lastFiredKey } : {})
+    };
     if (options.lastRunAt !== undefined) {
       const last = options.lastRunAt instanceof Date ? options.lastRunAt : new Date(options.lastRunAt);
       if (!Number.isNaN(last.getTime())) entry.lastFiredKey = minuteKey(last, this.timeZone);
@@ -317,7 +329,14 @@ export class Scheduler {
   }
 
   unschedule(id: string): boolean {
+    const entry = this.entries.get(id);
+    if (entry) entry.cancelled = true;
     return this.entries.delete(id);
+  }
+
+  /** True while a run for id is in flight (claim lease held). */
+  isRunning(id: string): boolean {
+    return this.entries.get(id)?.running === true;
   }
 
   list(): { id: string; expression: string }[] {
@@ -338,19 +357,43 @@ export class Scheduler {
 
   tick(now: Date = new Date()): void {
     const key = minuteKey(now, this.timeZone);
-    for (const entry of this.entries.values()) {
-      if (entry.running) continue;
+    // Stagger simultaneous fires (boot catch-up / top-of-hour bursts)
+    // by a few ms each so they don't all hit the model gate at once.
+    let stagger = 0;
+    for (const entry of [...this.entries.values()]) {
+      if (entry.cancelled || entry.running) continue;
       if (entry.lastFiredKey === key) continue;
       if (!parsedMatches(entry.parsed, now, this.timeZone)) continue;
-
+      // Claim BEFORE running: the lease (lastFiredKey + running) is
+      // taken synchronously, so a concurrent tick/restart-seed in the
+      // same minute cannot double-fire.
       entry.lastFiredKey = key;
       entry.running = true;
-      void entry
-        .onFire()
-        .catch((error) => this.onError(entry.id, error))
-        .finally(() => {
+      const generation = entry.generation;
+      const delay = stagger;
+      stagger += 25;
+      const run = (): void => {
+        if (entry.cancelled || this.entries.get(entry.id) !== entry || entry.generation !== generation) {
           entry.running = false;
-        });
+          return;
+        }
+        void entry
+          .onFire()
+          .catch((error) => this.onError(entry.id, error))
+          .finally(() => {
+            entry.running = false;
+            // If replaced while running, the replacement inherited
+            // running=true; release it now the old run finished.
+            const current = this.entries.get(entry.id);
+            if (current && current !== entry) current.running = false;
+          });
+      };
+      if (delay > 0) {
+        const timer = setTimeout(run, delay);
+        timer.unref?.();
+      } else {
+        run();
+      }
     }
   }
 }

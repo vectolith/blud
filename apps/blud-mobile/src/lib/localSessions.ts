@@ -9,9 +9,10 @@
  *
  * Legacy transcripts from before the index existed were keyed
  * `blud.local.turns.<serverSessionId>` with no account scope. On first
- * load they are discovered, claimed for the signed-in account, and copied
- * to the scoped key — the legacy key is left in place until deletion or
- * sign-out, so migration cannot lose data.
+ * load they are discovered, claimed for the signed-in account, copied
+ * to the scoped key, and the unscoped legacy key is deleted — leaving
+ * it would let the next account on this phone claim the same
+ * transcripts.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
@@ -95,11 +96,17 @@ export async function loadLocalIndex(email: string): Promise<LocalSessionEntry[]
     }
     const found = discoverLegacyEntries(existing, legacy, new Date().toISOString());
     if (found.length === 0) return existing;
-    // Copy claimed transcripts to the scoped key; legacy keys stay until
-    // the conversation is deleted or the user signs out.
+    // Copy claimed transcripts to the scoped key, then delete the
+    // unscoped legacy key so no other account can claim them. If the
+    // copy fails the legacy key stays for a later retry.
     for (const entry of found) {
       const turns = legacy.get(entry.id) ?? [];
-      await AsyncStorage.setItem(turnsKey(email, entry.id), JSON.stringify(turns)).catch(() => undefined);
+      try {
+        await AsyncStorage.setItem(turnsKey(email, entry.id), JSON.stringify(turns));
+        await AsyncStorage.removeItem(legacyTurnsKey(entry.id));
+      } catch {
+        // Keep the legacy key; migration retries on next load.
+      }
     }
     const merged = [...existing, ...found];
     await writeIndex(email, merged);
@@ -110,9 +117,9 @@ export async function loadLocalIndex(email: string): Promise<LocalSessionEntry[]
 }
 
 export async function loadLocalTurns(email: string, id: string): Promise<LocalTurn[]> {
-  const scoped = parseTurns(await AsyncStorage.getItem(turnsKey(email, id)).catch(() => null));
-  if (scoped.length > 0) return scoped;
-  return parseTurns(await AsyncStorage.getItem(legacyTurnsKey(id)).catch(() => null));
+  // Scoped key only: an unscoped legacy transcript belongs to whoever
+  // claims it through loadLocalIndex, never to a direct read.
+  return parseTurns(await AsyncStorage.getItem(turnsKey(email, id)).catch(() => null));
 }
 
 /** Save a transcript and upsert its index entry (title, timestamps, count). */

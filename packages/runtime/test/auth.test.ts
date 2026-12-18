@@ -72,7 +72,7 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
     const register = await fetch(base + "/v1/auth/register", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "Ganiyu@Example.com", password: "correct horse battery" })
+      body: JSON.stringify({ email: "User@Example.com", password: "correct horse battery" })
     });
     assert.equal(register.status, 202);
     // Enumeration-safe generic answer: identical whether the email is
@@ -85,14 +85,14 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
     );
     assert.equal(registered.token, undefined);
     assert.equal(sent.length, 1);
-    assert.equal(sent[0]?.email, "ganiyu@example.com");
+    assert.equal(sent[0]?.email, "user@example.com");
     assert.match(sent[0]?.code ?? "", /^\d{6}$/);
 
     // The account cannot be used before the code is confirmed.
     const unverified = await fetch(base + "/v1/auth/login", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "ganiyu@example.com", password: "correct horse battery" })
+      body: JSON.stringify({ email: "user@example.com", password: "correct horse battery" })
     });
     assert.equal(unverified.status, 403);
     const unverifiedBody = (await unverified.json()) as { code?: string };
@@ -104,7 +104,7 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
     const duplicate = await fetch(base + "/v1/auth/register", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "ganiyu@example.com", password: "another password" })
+      body: JSON.stringify({ email: "user@example.com", password: "another password" })
     });
     assert.equal(duplicate.status, 202);
     assert.deepEqual(await duplicate.json(), {
@@ -127,7 +127,7 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
     const wrongVerify = await fetch(base + "/v1/auth/verify", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "ganiyu@example.com", code: wrongCode })
+      body: JSON.stringify({ email: "user@example.com", code: wrongCode })
     });
     assert.equal(wrongVerify.status, 400);
 
@@ -135,7 +135,7 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
     const verify = await fetch(base + "/v1/auth/verify", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "ganiyu@example.com", code: realCode })
+      body: JSON.stringify({ email: "user@example.com", code: realCode })
     });
     assert.equal(verify.status, 200);
     const verified = (await verify.json()) as {
@@ -143,7 +143,7 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
       account: { id: string; email: string };
       passwordResetRequired?: boolean;
     };
-    assert.equal(verified.account.email, "ganiyu@example.com");
+    assert.equal(verified.account.email, "user@example.com");
     assert.ok(verified.token.length >= 32);
     assert.equal(verified.passwordResetRequired, true);
 
@@ -151,7 +151,7 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
     const replay = await fetch(base + "/v1/auth/verify", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "ganiyu@example.com", code: realCode })
+      body: JSON.stringify({ email: "user@example.com", code: realCode })
     });
     assert.equal(replay.status, 400);
 
@@ -161,20 +161,20 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
     const deadLogin = await fetch(base + "/v1/auth/login", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "ganiyu@example.com", password: "correct horse battery" })
+      body: JSON.stringify({ email: "user@example.com", password: "correct horse battery" })
     });
     assert.equal(deadLogin.status, 401);
     await fetch(base + "/v1/auth/password-reset/request", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "ganiyu@example.com" })
+      body: JSON.stringify({ email: "user@example.com" })
     });
     assert.equal(resetSent.length, 1);
     const resetConfirm = await fetch(base + "/v1/auth/password-reset/confirm", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        email: "ganiyu@example.com",
+        email: "user@example.com",
         code: resetSent[0]?.code ?? "",
         password: "correct horse battery"
       })
@@ -185,16 +185,16 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
     const login = await fetch(base + "/v1/auth/login", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "ganiyu@example.com", password: "correct horse battery" })
+      body: JSON.stringify({ email: "user@example.com", password: "correct horse battery" })
     });
     assert.equal(login.status, 200);
     const loggedIn = (await login.json()) as { token: string; account: { id: string; email: string } };
-    assert.equal(loggedIn.account.email, "ganiyu@example.com");
+    assert.equal(loggedIn.account.email, "user@example.com");
 
     const wrong = await fetch(base + "/v1/auth/login", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "ganiyu@example.com", password: "wrong password" })
+      body: JSON.stringify({ email: "user@example.com", password: "wrong password" })
     });
     assert.equal(wrong.status, 401);
     const unknown = await fetch(base + "/v1/auth/login", {
@@ -212,7 +212,7 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
       headers: { authorization: "Bearer " + loggedIn.token }
     });
     assert.equal(me.status, 200);
-    assert.equal(((await me.json()) as { account: { email: string } }).account.email, "ganiyu@example.com");
+    assert.equal(((await me.json()) as { account: { email: string } }).account.email, "user@example.com");
 
     // A normal /v1 route accepts the session token instead of the API key.
     const sessions = await fetch(base + "/v1/sessions", {
@@ -239,7 +239,9 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
     });
     assert.equal(sessionsAfter.status, 401);
 
-    // A fresh registration gets a resend cooldown; unknown emails get a generic 200.
+    // A fresh registration is on resend cooldown: no second code is
+    // mailed, and the answer is the same generic 200 an unknown email
+    // gets (a distinct 429 would reveal a pending account exists).
     const second = await fetch(base + "/v1/auth/register", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -251,13 +253,14 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email: "second@example.com" })
     });
-    assert.equal(cooldown.status, 429);
+    assert.equal(cooldown.status, 200);
     const unknownResend = await fetch(base + "/v1/auth/resend", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email: "nobody@example.com" })
     });
     assert.equal(unknownResend.status, 200);
+    assert.deepEqual(await cooldown.json(), await unknownResend.json());
     assert.equal(sent.length, 2);
 
     // The operator API key keeps working.

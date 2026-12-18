@@ -17,7 +17,80 @@ const API = "https://api.github.com";
  * transfer. Reads stay allowed so the model can still inspect state.
  */
 const GITHUB_BLOCKED_WRITE_PATH =
-  /^\/(applications|authorizations|credentials|installation|user\/(installations|keys|gpg_keys|ssh_signing_keys|memberships|invitations|emails|following|blocks)|orgs\/[^/]+\/(members|memberships|invitations|teams|actions\/secrets|actions\/variables|dependabot\/secrets|codespaces\/secrets)|teams\/|repos\/[^/]+\/[^/]+\/(transfer|collaborators|invitations|keys|hooks|actions\/secrets|actions\/variables|actions\/permissions|dependabot\/secrets|codespaces\/secrets|environments\/[^/]+\/secrets))(\/|$|\?)/;
+  /^\/(applications|authorizations|credentials|installation|gists|user\/(installations|keys|gpg_keys|ssh_signing_keys|memberships|invitations|emails|following|blocks|codespaces)|orgs\/[^/]+\/(members|memberships|invitations|teams|actions\/secrets|actions\/variables|dependabot\/secrets|codespaces|rulesets)|teams\/|repos\/[^/]+\/[^/]+\/(transfer|collaborators|invitations|keys|hooks|actions\/secrets|actions\/variables|actions\/permissions|dependabot\/secrets|codespaces|environments|deployments|rulesets|branches\/.+\/protection|actions\/workflows\/[^/]+\/(dispatches|enable|disable)|actions\/runs\/[^/]+\/(rerun|rerun-failed-jobs|cancel|force-cancel|approve)))(\/|$)/;
+
+/**
+ * True when a github_api write must be refused. `path` must already
+ * be normalized (see normalizeGitHubApiPath): decoded, dot segments
+ * resolved, duplicate slashes collapsed — the exact path that will
+ * be sent, so validation and the wire cannot disagree.
+ *
+ * Beyond the credential/membership denylist above, writes that change
+ * a repo's exposure or protection, create repos/gists, run workflows,
+ * or touch deployments/environments/codespaces are refused: a chat
+ * turn (possibly steered by untrusted content the model just read)
+ * is not the place to flip a private repo public, drop branch
+ * protection, dispatch a workflow with the account's token, or spin
+ * up a codespace. Reads stay allowed.
+ */
+export function isBlockedGitHubWrite(method: string, path: string): boolean {
+  if (method === "GET") return false;
+  if (GITHUB_BLOCKED_WRITE_PATH.test(path)) return true;
+  // PATCH /repos/{owner}/{repo} is repo settings, including
+  // visibility/private — the single most dangerous write here.
+  if (method === "PATCH" && /^\/repos\/[^/]+\/[^/]+$/.test(path)) return true;
+  // Creating repositories (personal or org) is an account-level act.
+  if (method === "POST" && (path === "/user/repos" || /^\/orgs\/[^/]+\/repos$/.test(path))) return true;
+  // Any codespaces write anywhere (user/org/repo shapes above cover
+  // the known ones; this catches the rest).
+  if (/(^|\/)codespaces(\/|$)/.test(path)) return true;
+  return false;
+}
+
+/**
+ * Normalize a model-supplied GitHub API path to the exact path that
+ * will be sent: percent-decode repeatedly (so %2e%2e, %2f and double
+ * encodings cannot smuggle a blocked endpoint past the denylist),
+ * resolve dot segments, collapse duplicate slashes, then re-encode
+ * each segment for the wire. The query string rides along untouched.
+ * Returns the decoded path (for validation) and the wire path+query.
+ */
+export function normalizeGitHubApiPath(path: string): { decoded: string; wire: string } {
+  if (!path.startsWith("/") || path.startsWith("//")) throw new ToolError("path must start with /");
+  if (path.includes("\\") || /[\u0000-\u001f\u007f]/.test(path)) {
+    throw new ToolError("invalid GitHub API path: " + path);
+  }
+  let url: URL;
+  try {
+    url = new URL(path, API);
+  } catch {
+    throw new ToolError("invalid GitHub API path: " + path);
+  }
+  if (url.origin !== API) throw new ToolError("GitHub API path must stay on api.github.com");
+  let decoded = url.pathname;
+  for (let round = 0; round < 4; round += 1) {
+    let next: string;
+    try {
+      next = decodeURIComponent(decoded);
+    } catch {
+      throw new ToolError("invalid GitHub API path: " + path);
+    }
+    if (next === decoded) break;
+    decoded = next;
+  }
+  if (decoded.includes("\\") || /[\u0000-\u001f\u007f]/.test(decoded)) {
+    throw new ToolError("invalid GitHub API path: " + path);
+  }
+  const segments: string[] = [];
+  for (const segment of decoded.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") segments.pop();
+    else segments.push(segment);
+  }
+  const clean = "/" + segments.join("/");
+  const wire = "/" + segments.map(encodeURIComponent).join("/") + url.search;
+  return { decoded: clean, wire };
+}
 
 interface GitHubFailure {
   message?: string;
@@ -611,20 +684,23 @@ export function registerGitHubTools(registry: ToolRegistry): void {
       }
       if (!["GET", "POST", "PUT", "PATCH"].includes(method)) throw new ToolError("method must be GET, POST, PUT or PATCH");
       const path = stringArg(args, "path");
-      let normalizedPath = path;
-      try {
-        normalizedPath = decodeURIComponent(new URL(path, API).pathname);
-      } catch {
-        throw new ToolError("invalid GitHub API path: " + path);
-      }
-      if (method !== "GET" && GITHUB_BLOCKED_WRITE_PATH.test(normalizedPath)) {
-        throw new ToolError("github_api refuses writes to credential/membership endpoints: " + path);
+      // Validate the decoded, normalized path — and send exactly
+      // that path (re-encoded), never the raw model-supplied string,
+      // so an encoded/dot-segment spelling cannot validate as one
+      // endpoint and execute as another.
+      const normalized = normalizeGitHubApiPath(path);
+      if (isBlockedGitHubWrite(method, normalized.decoded)) {
+        throw new ToolError(
+          "github_api refuses writes to this endpoint (credential/membership, repo settings/visibility, " +
+            "gists, workflow dispatch, branch protection/rulesets, deployments/environments, " +
+            "codespaces and repo creation are user actions on GitHub): " + path
+        );
       }
       if (args.body !== undefined && (!args.body || typeof args.body !== "object" || Array.isArray(args.body))) {
         throw new ToolError("argument body must be an object");
       }
       const body = args.body as Record<string, unknown> | undefined;
-      const result = await ghRaw(token, method, path, body, undefined, ctx.signal);
+      const result = await ghRaw(token, method, normalized.wire, body, undefined, ctx.signal);
       let parsed: unknown = result.text;
       try {
         parsed = result.text.trim().length > 0 ? (JSON.parse(result.text) as unknown) : null;

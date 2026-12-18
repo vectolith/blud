@@ -2,7 +2,7 @@
   "expo": {
     "name": "Blud",
     "slug": "blud-mobile",
-    "version": "0.0.0",
+    "version": "1.0.0",
     "orientation": "portrait",
     "scheme": "blud",
     "userInterfaceStyle": "automatic",
@@ -41,8 +41,8 @@
           }
         }
       ],
-          "./plugins/withAndroidReleaseSigning.js",
-          "./plugins/withAndroidSize.js",
+      "./plugins/withAndroidReleaseSigning.js",
+      "./plugins/withAndroidSize.js",
       "expo-web-browser",
       "llama.rn"
     ],

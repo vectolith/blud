@@ -1,8 +1,51 @@
+# Dependencies and build output
 node_modules/
 dist/
-data/
+*.tsbuildinfo
+coverage/
+.nyc_output/
+
+# Secrets: every env file except the documented template, and
+# signing/key material wherever it lands. Never commit these.
 .env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.mobileprovision
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+credentials.json
+service-account*.json
+
+# Runtime state: databases, workspace files, backups, training
+# exports. These hold user data and must never enter git.
+data/
+workspace/
+backups/
+training.jsonl
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Mobile / native build artifacts
+.expo/
+*.apk
+*.aab
+*.ipa
+.gradle/
+
+# Logs and OS/editor noise
 *.log
 .DS_Store
 __pycache__/
 *.pyc
+.idea/
+.vscode/
+*.swp

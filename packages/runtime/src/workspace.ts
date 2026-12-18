@@ -33,7 +33,7 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { PathGuardError, resolveWithinReal } from "@blud/computer/fs.js";
 import { isBlockedAddress } from "@blud/computer/http.js";
-import { jailedCommand, logJailModeOnce } from "@blud/computer/jail.js";
+import { JailUnavailableError, jailedCommand, logJailModeOnce, scrubbedPath } from "@blud/computer/jail.js";
 import type { Store } from "@blud/core/store.js";
 
 export const WORKSPACE_ENV_TABLE = "workspace_env";
@@ -269,6 +269,34 @@ export class WorkspaceApi {
   /** Preview-cookie generation per scope; bumped to revoke cookies. */
   private readonly previewGenerations = new Map<string, number>();
   private readonly terminals = new Map<string, number>();
+  private terminalTotal = 0;
+  private readonly devServerReservations = new Set<string>();
+  private readonly quotaCache = new Map<string, { at: number; bytes: number }>();
+
+  private async workspaceBytes(scope: Scope): Promise<number> {
+    const cached = this.quotaCache.get(scope.key);
+    if (cached && Date.now() - cached.at < 30_000) return cached.bytes;
+    let total = 0;
+    let seen = 0;
+    const walk = async (dir: string, depth: number): Promise<void> => {
+      if (depth > 12 || seen > 20000) return;
+      const children = await readdir(dir, { withFileTypes: true }).catch(() => []);
+      for (const child of children) {
+        if (child.isSymbolicLink()) continue;
+        seen += 1;
+        const full = join(dir, child.name);
+        if (child.isDirectory()) {
+          if (!SKIP_DIRS.has(child.name)) await walk(full, depth + 1);
+        } else if (child.isFile()) {
+          const info = await lstat(full).catch(() => undefined);
+          total += info?.size ?? 0;
+        }
+      }
+    };
+    await walk(scope.root, 0);
+    this.quotaCache.set(scope.key, { at: Date.now(), bytes: total });
+    return total;
+  }
 
   constructor(deps: WorkspaceDeps) {
     this.deps = deps;
@@ -451,7 +479,16 @@ export class WorkspaceApi {
         return true;
       }
       if (error instanceof HttpError) json(res, error.status, { error: error.message });
-      else {
+      else if (error instanceof JailUnavailableError) {
+        // Fail-closed jail refusal is an operator configuration state,
+        // not a 500: clean 503 the console can show verbatim.
+        json(res, 503, {
+          error:
+            "sandbox jail unavailable: terminal, dev server and git are refused rather than " +
+            "run unjailed. Install bubblewrap (and allow user namespaces), or set " +
+            "BLUD_ALLOW_UNJAILED=1 / NODE_ENV=development for local development."
+        });
+      } else {
         this.deps.log(
           "workspace request failed: " + method + " " + path + ": " +
             (error instanceof Error ? error.message : String(error))
@@ -561,6 +598,13 @@ export class WorkspaceApi {
     const target = await this.resolveTarget(scope, rel);
     const existing = await lstat(target).catch(() => undefined);
     if (existing?.isDirectory()) throw new HttpError(409, "path is a directory");
+    // Workspace disk quota (bounded walk, cached briefly per scope).
+    const quota = envInt(this.env, "BLUD_WORKSPACE_QUOTA_BYTES", 500 * 1024 * 1024);
+    const used = await this.workspaceBytes(scope);
+    const replacing = existing?.isFile() ? existing.size : 0;
+    if (used - replacing + bytes.length > quota) {
+      throw new HttpError(413, "workspace disk quota reached");
+    }
     if (existing?.isSymbolicLink()) throw new HttpError(400, "refusing to write through a symlink");
     await mkdir(dirname(target), { recursive: true });
     // Re-check after creating parents (a parent may have been a
@@ -649,6 +693,14 @@ export class WorkspaceApi {
     const rel = normalizeRel(stringField(body, "path"));
     const useRegex = body.regex === true;
     const caseSensitive = body.caseSensitive === true;
+    if (useRegex) {
+      // Strict rejection of catastrophic-backtracking shapes instead
+      // of running user regex unbounded on the event loop.
+      if (query.length > 200) throw new HttpError(400, "regex is too long (max 200 chars)");
+      if (/\(\?<?[=!]|\\[1-9]|\(\?:[^)]*[+*]\)[+*]|\([^)]*[+*]\)[+*]|\(\.\*\)|\(\.\+\+/.test(query)) {
+        throw new HttpError(400, "regex is too complex (nested quantifiers, backreferences and lookarounds are not allowed)");
+      }
+    }
     let pattern: RegExp;
     try {
       pattern = new RegExp(
@@ -670,7 +722,9 @@ export class WorkspaceApi {
 
     const matches: { path: string; line: number; column: number; text: string }[] = [];
     let scannedFiles = 0;
+    let scannedBytes = 0;
     let truncated = false;
+    const searchDeadline = Date.now() + envInt(this.env, "BLUD_WORKSPACE_SEARCH_TIMEOUT_MS", 5000);
 
     const scanFile = async (abs: string, fileRel: string): Promise<void> => {
       if (scannedFiles >= maxFiles) {
@@ -679,7 +733,9 @@ export class WorkspaceApi {
       }
       const info = await stat(abs).catch(() => undefined);
       if (!info?.isFile() || info.size > fileCap) return;
+      if (Date.now() > searchDeadline || scannedBytes > 64 * 1024 * 1024) { truncated = true; return; }
       scannedFiles += 1;
+      scannedBytes += info.size;
       const bytes = await readFile(abs).catch(() => undefined);
       if (!bytes || isBinary(bytes)) return;
       const lines = bytes.toString("utf8").split("\n");
@@ -902,7 +958,7 @@ export class WorkspaceApi {
     if (process.platform !== "win32") logJailModeOnce();
     const root = wrapped.workspaceDir;
     const env: Record<string, string> = {
-      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      PATH: scrubbedPath(),
       HOME: root,
       TMPDIR: join(root, ".tmp"),
       TERM: "xterm-256color",
@@ -975,25 +1031,48 @@ export class WorkspaceApi {
         : Math.min(60_000, maxTimeout);
     const outputCap = envInt(this.env, "BLUD_WORKSPACE_TERMINAL_MAX_BYTES", 1024 * 1024);
     const maxConcurrent = envInt(this.env, "BLUD_WORKSPACE_TERMINAL_MAX_CONCURRENT", 4);
+    const maxGlobal = envInt(this.env, "BLUD_WORKSPACE_TERMINAL_MAX_GLOBAL", 16);
     const running = this.terminals.get(scope.key) ?? 0;
-    if (running >= maxConcurrent) {
+    if (running >= maxConcurrent || this.terminalTotal >= maxGlobal) {
       throw new HttpError(429, "too many terminal commands running at once");
     }
+    // Reserve the slot synchronously, before any await (env load),
+    // so concurrent requests cannot all pass the check.
+    this.terminals.set(scope.key, running + 1);
+    this.terminalTotal += 1;
+    let slotHeld = true;
+    const releaseSlot = (): void => {
+      if (!slotHeld) return;
+      slotHeld = false;
+      this.terminals.set(scope.key, Math.max(0, (this.terminals.get(scope.key) ?? 1) - 1));
+      this.terminalTotal = Math.max(0, this.terminalTotal - 1);
+    };
     // Network only when the operator enabled it for exec AND this
     // request asks for it. Without a working jail the network cannot
     // be withheld at all — meta.jailed says so honestly.
     const network = body.network === true && this.env.BLUD_EXEC_NETWORK === "1";
-    const projectEnv = await this.envVarsFor(scope);
-
-    this.terminals.set(scope.key, running + 1);
+    let projectEnv: Record<string, string>;
+    try {
+      projectEnv = await this.envVarsFor(scope);
+    } catch (error) {
+      releaseSlot();
+      throw error;
+    }
     const startedAt = Date.now();
     const shell = process.platform === "win32" ? (process.env.ComSpec ?? "cmd.exe") : "/bin/bash";
     const args =
       process.platform === "win32" ? ["/d", "/s", "/c", command] : this.shellArgs(cwd, command);
-    const { child, jailed } = this.spawnJailed(scope, cwd, shell, args, {
-      network,
-      extraEnv: projectEnv
-    });
+    let spawned: ReturnType<WorkspaceApi["spawnJailed"]>;
+    try {
+      spawned = this.spawnJailed(scope, cwd, shell, args, {
+        network,
+        extraEnv: projectEnv
+      });
+    } catch (error) {
+      releaseSlot();
+      throw error;
+    }
+    const { child, jailed } = spawned;
 
     res.writeHead(200, {
       "content-type": "application/x-ndjson; charset=utf-8",
@@ -1043,7 +1122,7 @@ export class WorkspaceApi {
         settled = true;
         clearTimeout(timer);
         res.off("close", onClose);
-        this.terminals.set(scope.key, Math.max(0, (this.terminals.get(scope.key) ?? 1) - 1));
+        releaseSlot();
         send({
           type: "exit",
           code,
@@ -1127,7 +1206,31 @@ export class WorkspaceApi {
     if (action !== "start" && action !== "restart") {
       throw new HttpError(400, "action must be start, stop, restart or status");
     }
+    if (this.devServerReservations.has(scope.key)) {
+      throw new HttpError(409, "dev server start already in progress");
+    }
     const existing = this.devServers.get(scope.key);
+    const runningServers = [...this.devServers.values()].filter((state) => state.status === "running").length;
+    if (existing?.status !== "running" && runningServers >= envInt(this.env, "BLUD_WORKSPACE_DEVSERVER_MAX_GLOBAL", 4)) {
+      throw new HttpError(429, "too many dev servers running at once");
+    }
+    this.devServerReservations.add(scope.key);
+    try {
+      return await this.devServerStart(req, res, scope, body, action, existing);
+    } finally {
+      this.devServerReservations.delete(scope.key);
+    }
+  }
+
+  private async devServerStart(
+    req: IncomingMessage,
+    res: ServerResponse,
+    scope: Scope,
+    body: Record<string, unknown>,
+    action: string,
+    existing: DevServerState | undefined
+  ): Promise<void> {
+    void req;
     // Idempotent start of an already-running server allocates
     // nothing; only a real spawn is memory-gated.
     if (!(action === "start" && existing?.status === "running")) {
@@ -1226,7 +1329,16 @@ export class WorkspaceApi {
     child.on("error", (error) => {
       state.logs.push({ at: new Date().toISOString(), stream: "stderr", text: "spawn error: " + error.message });
     });
+    const ttlMs = envInt(this.env, "BLUD_WORKSPACE_DEVSERVER_TTL_MS", 2 * 60 * 60 * 1000);
+    const ttlTimer = setTimeout(() => {
+      if (state.status === "running") {
+        this.deps.log("dev server for " + scope.key + " stopped at TTL");
+        killTree(state.child);
+      }
+    }, ttlMs);
+    ttlTimer.unref?.();
     child.on("close", (code, signal) => {
+      clearTimeout(ttlTimer);
       state.status = "exited";
       state.exitCode = code;
       state.signal = signal;
@@ -1266,6 +1378,7 @@ export class WorkspaceApi {
       const lower = name.toLowerCase();
       if (value === undefined || HOP_HEADERS.has(lower)) continue;
       if (lower === "host" || lower === "authorization" || lower === "cookie") continue;
+      if (lower === "x-blud-key" || lower === "x-api-key" || lower.startsWith("x-blud-")) continue;
       headers[lower] = value;
     }
     headers.host = "127.0.0.1:" + state.port;
@@ -1355,6 +1468,10 @@ export class WorkspaceApi {
       [
         "-c", "protocol.ext.allow=never",
         "-c", "credential.helper=",
+        "-c", "http.sslVerify=true",
+        "-c", "https.sslVerify=true",
+        "-c", "http.proxy=",
+        "-c", "https.proxy=",
         ...(options.configArgs ?? []),
         "-C", cwdAbs,
         ...args
@@ -1601,9 +1718,17 @@ export class WorkspaceApi {
       // a cloned repo): pushing must not become SSRF to a private
       // host or a file/ssh/ext transport, and the token must only
       // ever go to a validated public https host.
-      const pushUrlResult = await this.runGit(scope, cwd, ["remote", "get-url", "--push", remote]);
-      const pushUrl = pushUrlResult.stdout.trim().split("\n")[0] ?? "";
-      const { configArgs: pushConfigArgs } = await this.gitHttpsPinArgs(pushUrl);
+      const pushUrlResult = await this.runGit(scope, cwd, ["remote", "get-url", "--push", "--all", remote]);
+      const pushUrls = pushUrlResult.stdout.trim().split("\n").map((line) => line.trim()).filter(Boolean);
+      if (pushUrls.length !== 1) {
+        throw new HttpError(400, "remote must have exactly one push URL");
+      }
+      const insteadOf = await this.runGit(scope, cwd, ["config", "--get-regexp", "^url\\..*\\.insteadof$"]);
+      if (insteadOf.stdout.trim().length > 0) {
+        throw new HttpError(400, "url.insteadOf rewrites are not allowed for push");
+      }
+      const pushUrl = pushUrls[0] as string;
+      const { url: validatedPushUrl, configArgs: pushConfigArgs } = await this.gitHttpsPinArgs(pushUrl);
       // The token rides only in the child env, read by a throwaway
       // askpass script that contains no secret itself. It is never
       // stored, logged, or placed in argv / the remote URL.
@@ -1623,7 +1748,7 @@ export class WorkspaceApi {
         const result = await this.runGit(
           scope,
           cwd,
-          ["-c", "core.hooksPath=/dev/null", "push", remote, ...(branch ? [branch] : ["HEAD"])],
+          ["-c", "core.hooksPath=/dev/null", "push", validatedPushUrl.toString(), ...(branch ? [branch] : ["HEAD"])],
           { network: true, timeoutMs: 120_000, extraEnv, configArgs: pushConfigArgs }
         );
         const scrub = (text: string): string =>

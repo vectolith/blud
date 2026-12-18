@@ -30,7 +30,7 @@ signature gets 401 and never reaches the agent.
    existing token and signing secret: rotating them during a host move gives you
    two variables to debug instead of one.
 3. Confirm it is the right secret by posting a signed `url_verification` by hand
-   (see `docs/SLACK-SOCKET.md` for the signing recipe). The runtime answers with
+   (see `SLACK-SOCKET.md` for the signing recipe). The runtime answers with
    the challenge and nothing else.
 4. Leave the existing deployment up until the new host answers `/healthz`.
    It is your rollback.
@@ -60,5 +60,5 @@ before deleting anything.
 If you would rather not expose a public endpoint at all, Socket Mode removes the
 request URL from the picture: set `SLACK_APP_TOKEN` on the runtime host, enable
 Socket Mode on the app, and the worker connects out. Then clear the Request URL.
-See `docs/SLACK-SOCKET.md`. Do not run both paths against the same app: every
+See `SLACK-SOCKET.md`. Do not run both paths against the same app: every
 event would be answered twice.

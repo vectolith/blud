@@ -42,6 +42,18 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+      # bubblewrap jail (exec/run_code): bwrap needs unprivileged
+      # user namespaces, which Docker's default seccomp/AppArmor
+      # profiles block on many hosts. If the runtime log says the
+      # jail fell back to unjailed and you want it engaged, uncomment
+      # BOTH lines below — understand the trade: seccomp=unconfined
+      # widens the kernel syscall surface for the whole container,
+      # in exchange for workspace-confined agent code execution.
+      # - seccomp=unconfined
+      # - apparmor=unconfined
+    # 12 GB host: cap blud at 10g so Chromium/dev-server runaways
+    # OOM this container and leave the host (and Caddy) alive.
+    mem_limit: 10g
     # Model keys, SMTP, backup, browser-chain tokens etc. come from
     # the repo-root .env (same file the root compose uses); the
     # environment: block below overrides only what this deployment
@@ -96,6 +108,7 @@ services:
     image: caddy:2-alpine
     profiles: ["https"]
     restart: unless-stopped
+    mem_limit: 256m
     depends_on:
       - blud
     # No :? guard here: compose interpolates profiled services too,

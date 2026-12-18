@@ -12,10 +12,10 @@
 # adds login + me + one chat turn + logout. Add BLUD_SMOKE_DELETE=1 to
 # also delete that account afterwards (destructive; throwaway only).
 #
-#   BLUD_SMOKE_BASE=https://... bash deploy/modal/smoke.sh   # other deployment
+#   BLUD_SMOKE_BASE=https://... bash deploy/modal/smoke.sh   # required: your deployment
 set -euo pipefail
 
-BASE="${BLUD_SMOKE_BASE:-https://ganiyusail101--blud-ash-prime-serve.us-east.modal.run}"
+BASE="${BLUD_SMOKE_BASE:?set BLUD_SMOKE_BASE to your deployment URL, e.g. https://<workspace>--blud-ash-prime-serve.modal.run}"
 BASE="${BASE%/}"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }

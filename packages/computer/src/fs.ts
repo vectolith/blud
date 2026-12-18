@@ -1,5 +1,6 @@
-import { lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { lstat, mkdir, open, readdir, realpath, rename, rm, stat } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 
 export class PathGuardError extends Error {}
 
@@ -93,7 +94,8 @@ export async function listDir(root: string, requested: string, options: ResolveO
   const target = await resolveWithinReal(root, requested, options);
   const entries = await readdir(target, { withFileTypes: true });
   const out: FileEntry[] = [];
-  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+  const LIST_CAP = 2000;
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name)).slice(0, LIST_CAP)) {
     if (options.maskAccounts && resolve(target) === resolve(root) && entry.name === "accounts") continue;
     const full = join(target, entry.name);
     // lstat, not stat: a symlinked entry must not leak the size (or type)
@@ -108,14 +110,51 @@ export async function listDir(root: string, requested: string, options: ResolveO
   return out;
 }
 
+/**
+ * Secret-looking basenames fs_read must never return: env files, keys,
+ * credential stores. Mirrors the code tools' isSecretPath. Templates
+ * (.env.example etc.) stay readable — they are documentation.
+ */
+export function isSecretBasename(name: string): boolean {
+  if (/^\.env($|\.)/.test(name) && !/\.(example|sample|template|dist)$/.test(name)) return true;
+  if (/\.(pem|key|p12|pfx|keystore)$/i.test(name)) return true;
+  if (/^(id_rsa|id_ed25519|id_ecdsa|id_dsa)(\.pub)?$/.test(name)) return true;
+  if (/^(credentials|secrets?)(\..*)?$/i.test(name) && !/\.(example|sample|template|dist)$/.test(name)) return true;
+  if (name === ".netrc" || name === ".npmrc" || name === ".git-credentials") return true;
+  return false;
+}
+
 export async function readTextFile(root: string, requested: string, maxBytes: number, options: ResolveOptions = {}): Promise<{ path: string; content: string; truncated: boolean; bytes: number }> {
   const target = await resolveWithinReal(root, requested, options);
+  // Secret-path refusal on BOTH the requested basename and the
+  // symlink-resolved real basename: a link named notes.txt pointing
+  // at .env (inside the workspace, so the path guard passes) must
+  // not become a read primitive for the secret file.
+  if (isSecretBasename(basename(requested))) {
+    throw new PathGuardError("refusing to read a secret-looking file: " + requested);
+  }
+  const realTarget = await realpath(target).catch(() => target);
+  if (isSecretBasename(basename(realTarget))) {
+    throw new PathGuardError("refusing to read a secret-looking file: " + requested);
+  }
   const info = await stat(target);
   if (!info.isFile()) throw new PathGuardError("not a regular file: " + requested);
-  const buffer = await readFile(target);
-  const truncated = buffer.length > maxBytes;
-  const slice = truncated ? buffer.subarray(0, maxBytes) : buffer;
-  return { path: requested, content: slice.toString("utf8"), truncated, bytes: buffer.length };
+  const cap = Math.max(0, Math.min(maxBytes, 16 * 1024 * 1024));
+  // Bounded read: never load a whole (possibly huge) file to slice it.
+  const handle = await open(target, "r");
+  try {
+    const buffer = Buffer.alloc(cap);
+    let offset = 0;
+    while (offset < cap) {
+      const { bytesRead } = await handle.read(buffer, offset, cap - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    const slice = buffer.subarray(0, offset);
+    return { path: requested, content: slice.toString("utf8"), truncated: info.size > offset, bytes: info.size };
+  } finally {
+    await handle.close();
+  }
 }
 
 export async function writeTextFile(root: string, requested: string, content: string, options: ResolveOptions = {}): Promise<{ path: string; bytes: number }> {
@@ -125,6 +164,27 @@ export async function writeTextFile(root: string, requested: string, content: st
   // symlink, its real location must still be inside the workspace.
   await resolveWithinReal(root, requested, options);
   const buffer = Buffer.from(content, "utf8");
-  await writeFile(target, buffer);
+  // Atomic write: tmp in same dir + fsync + rename, so a crash never
+  // leaves a torn file; tmp cleaned on failure.
+  const tmp = target + ".tmp-" + process.pid + "-" + randomBytes(6).toString("hex");
+  try {
+    const handle = await open(tmp, "wx", 0o600);
+    try {
+      let offset = 0;
+      while (offset < buffer.length) {
+        const { bytesWritten } = await handle.write(buffer, offset, buffer.length - offset, offset);
+        if (bytesWritten <= 0) throw new Error("short write");
+        offset += bytesWritten;
+      }
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await resolveWithinReal(root, requested, options);
+    await rename(tmp, target);
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => undefined);
+    throw error;
+  }
   return { path: requested, bytes: buffer.length };
 }

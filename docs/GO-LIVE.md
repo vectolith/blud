@@ -15,9 +15,10 @@ npm run check
 ```
 
 `npm run check` runs typecheck, build, all tests, dependency-cruiser, and
-console/shell syntax checks. CI additionally runs the SQLite restart smoke,
-a Docker image smoke (deep health + console + unauthenticated refusal),
-root `npm audit` (high+ fails), and a coverage report. Record the release
+console/shell syntax checks. CI runs typecheck, build, tests and
+dependency-cruiser, plus a SQLite restart smoke. (A Docker image smoke,
+root `npm audit` and a coverage gate are not in CI yet — run
+`npm run check:coverage` locally; see docs/DEVELOPMENT.md.) Record the release
 commit and the CI run URL before deploying. Releases follow
 docs/RELEASING.md; until the first tagged release, deploy an exact commit.
 
@@ -90,10 +91,15 @@ Node is 26+ (`node --version`); the unit calls `/usr/bin/node`.
   isolated per-sender scopes (never an account's, never the operator's);
   set `BLUD_CHANNEL_ALLOWLIST` per channel to restrict who may talk to it
   at all — startup warns for every enabled channel without one.
-- Shell commands run with a scrubbed environment in the account's workspace,
-  and `run_code` runs under Node's permission model in a vm context. That is
-  capability limitation, not a kernel jail. Use a separate host or stronger
-  isolation boundary for untrusted workloads.
+- Shell commands and `run_code` run with a scrubbed environment in the
+  account's workspace, inside a bubblewrap jail where a working `bwrap`
+  is available (workspace-only filesystem, namespaces unshared; exec
+  network off unless `BLUD_EXEC_NETWORK=1`, `run_code` never networked).
+  Where bubblewrap is unavailable or blocked by container policy, exec
+  falls back to unjailed (host filesystem and network reachable) and
+  `run_code` to Node's permission model alone — the runtime logs the
+  mode in force. Verify the jail engaged on your host, and use a
+  separate host or stronger isolation for untrusted workloads.
 - Verify the runtime user owns only its data/workspace paths and cannot write
   source, unit files, or secret directories.
 
@@ -110,7 +116,8 @@ The authenticated operator endpoints are:
 - `DELETE /v1/sessions/:id` removes one session, its scratch state, and any
   stored idempotency responses for it.
 - `DELETE /v1/data` removes all exported tables plus `runtime_state` and
-  unschedules all jobs. It requires `{ "confirmation": "DELETE ALL DATA" }`.
+  unschedules all jobs. It requires an explicit confirmation value in
+  the request body (see the runtime source).
 
 Automated backups are the default: `scripts/backup.sh` is safe to run
 while the runtime is up (SQLite databases are snapshotted with
@@ -170,22 +177,10 @@ previously shared turns. The operator still owns retention for logs,
 exports, and backups — choose and document periods before public use, set
 `BLUD_BACKUP_KEEP` to match, and apply the same periods to off-box copies.
 
-Shared turns recorded before account ids were stored have no `accountId`
-in `data/training/shares.jsonl`, so opt-out and account deletion cannot
-remove them. Purge them with the offline script — stop the runtime first
-(a turn appended during the rewrite would be lost), dry-run, then run it
-for real and record the kept/removed counts:
-
-```sh
-node scripts/purge-legacy-shares.mjs --data /opt/blud/data --dry-run
-node scripts/purge-legacy-shares.mjs --data /opt/blud/data
-```
-
-The script drops every line without a non-empty string `accountId`
-(including unparseable lines), keeps attributable lines verbatim, and
-rewrites the file atomically (tmp + rename). A missing file is a no-op.
-Run it once per deployment that predates account ids, and again after
-restoring an old backup.
+Shared turns recorded before account ids were stored cannot be
+attributed to an account, so opt-out and account deletion cannot
+remove them; an operator-side offline purge is available for
+deployments that predate account ids (see the scripts directory).
 
 The runtime may persist user messages, model replies, tool results, memories,
 session metadata, and channel configuration. Publish a deployment-specific

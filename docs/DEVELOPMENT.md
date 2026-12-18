@@ -21,17 +21,19 @@ packages/
   skills/       lazy skill registry; markdown skill dirs -> typed functions.
   computer/     workspace tools + sandboxed code execution (child process, JSON wire protocol).
   core/         the agent loop, tool runtime, session store, scheduler.
-      runtime/      composition root: HTTP/SSE server, socket worker, scheduler.
+  runtime/      composition root: HTTP/SSE server, socket worker, scheduler.
 ```
 
 Dependency direction is one-way and enforced in CI by dependency-cruiser:
 
 ```
+transport  -> (nothing)
 transports -> transport          (adapters never import core)
-skills     -> transport
-computer   -> transport
-core       -> transport, skills, computer
-runtime    -> everything
+sdk        -> transport
+skills     -> (nothing)
+computer   -> (nothing)
+core       -> skills, computer
+runtime    -> core, skills, computer, transport, transports
 ```
 
 `@blud/transports` is not allowed to import `@blud/core`. An adapter
@@ -42,13 +44,21 @@ That is what keeps a second transport cheap.
 
 ```
 cp .env.example .env      # configure model provider, API key, and channels
-npm install
+npm ci
 npm run build
 npm test
 
-npm start                 # HTTP/SSE server on :8080 (override with BLUD_PORT)
+NODE_ENV=development npm start   # HTTP/SSE server on :8080 (override with BLUD_PORT)
 npm run start:check       # validate boot config; probes Slack tokens only if socket mode is configured
 ```
+
+Local dev without bubblewrap: exec/`run_code`/terminal are fail-closed
+when no working `bwrap` is present — in production they are refused
+rather than run unjailed. For local development set
+`NODE_ENV=development` (as above), or `BLUD_ALLOW_UNJAILED=1` to
+explicitly accept host-wide exec. Neither is for a deployed,
+multi-account instance; install bubblewrap there instead. Operator
+`/healthz` reports the mode in force as `jail`.
 
 Key HTTP endpoints on the runtime server. Two principals: the operator
 (`BLUD_API_KEY` via `x-blud-key` or bearer, only when set — an empty key
@@ -183,6 +193,8 @@ In-memory, per-process, env-tunable; a restart resets counters.
 | `BLUD_EXEC_MAX_TIMEOUT_MS` | 120000 | hard ceiling on exec timeouts, model-chosen or configured |
 | `BLUD_EXEC_NETWORK` | off | `1` lets exec use the network inside the jail (default: no network; http_fetch is the network path) |
 | `BLUD_JAIL` | on | `0` disables the bubblewrap jail (exec unjailed, run_code permission-model only) |
+| `BLUD_ALLOW_UNJAILED` | off | `1` explicitly allows unjailed exec when bwrap is unavailable (local dev; `NODE_ENV=development` also allows it — production refuses) |
+| `BLUD_CONNECTIONS_KEY` | — | base64 32-byte AES-256-GCM key for stored connection tokens; falls back to workspace-env/backup keys, then a key derived from `BLUD_API_KEY` |
 
 Client IP is the socket address unless `BLUD_TRUST_PROXY=1`, in which case
 the first `X-Forwarded-For` hop is used — only set that behind a proxy you
@@ -222,7 +234,7 @@ The runtime is seven packages with one direction of dependency, enforced by
 | @blud/computer | shell, files, HTTP fetch, code sandbox in its own process | nothing in the workspace |
 | @blud/skills | skill registry: listSkills(), loadSkills(), markdown loader | nothing in the workspace |
 | @blud/core | message loop, sessions, model providers, stores, tools, scheduler | @blud/skills, @blud/computer |
-| @blud/runtime | wiring, HTTP server, channel registry | everything above |
+| @blud/runtime | wiring, HTTP server, channel registry | @blud/core, @blud/skills, @blud/computer, @blud/transport, @blud/transports |
 
 A transport adapter may not import @blud/core: the runtime wires transport to core, so a
 channel cannot reach into the agent loop. npm run build && npm test && npm run depcruise is
@@ -330,10 +342,15 @@ the network; exec gets it only with BLUD_EXEC_NETWORK=1 — by default curl/pip/
 git-fetch inside exec fail and http_fetch is the network path (this is a behavior
 change from unjailed exec). Inside the jail run_code keeps its Node permission
 model, empty env, 256 MB heap ceiling, output cap and wall-clock timeout.
-Without bubblewrap (or BLUD_JAIL=0) exec runs unjailed — scrubbed env and workspace
-cwd, but host filesystem and network reachable — and run_code relies on the
-permission model alone; the mode in force is logged once at first use and exposed
-as sandboxMode()/execMode() from @blud/computer. The Docker image installs
+Without bubblewrap, production fails closed: exec, run_code and the workspace
+terminal/dev-server/git are refused (workspace routes answer a clean 503)
+rather than run unjailed. Unjailed fallback happens only where explicitly
+allowed — `NODE_ENV=development`/`test`, or `BLUD_ALLOW_UNJAILED=1` — and
+`BLUD_JAIL=0` disables the jail by operator choice; then exec runs unjailed
+(scrubbed env and workspace cwd, but host filesystem and network reachable)
+and run_code relies on the permission model alone. The mode in force is
+logged once at first use, exposed as sandboxMode()/execMode()/jailHealth()
+from @blud/computer, and reported in operator `/healthz` as `jail`. The Docker image installs
 bubblewrap; plain Docker may still block user namespaces (try
 --security-opt seccomp=unconfined / apparmor=unconfined). Modal's image must add
 bubblewrap to its apt list for the jail to engage there. http_fetch is SSRF-guarded
@@ -356,19 +373,19 @@ certificate validation on, proxies bypassed), re-validating every redirect.
   encryption hook); `scripts/restore-verify.sh` verifies an archive
   (manifest + `integrity_check`) without touching live data. See
   docs/GO-LIVE.md for scheduling, off-box copies and restore drills.
-- CI gates beyond typecheck/build/test/depcruise: console inline-JS and
-  shell syntax (`npm run check:scripts`), root `npm audit` (high+ fails;
-  mobile audit is report-only), a coverage report in the run summary
-  (`npm run test:coverage`, no threshold gate yet), and a Docker image
-  smoke job (deep health + console + unauthenticated refusal).
+- CI runs typecheck, build, tests, dependency-cruiser and a SQLite
+  restart smoke. Console inline-JS and shell syntax
+  (`npm run check:scripts`, part of local `npm run check`), root
+  `npm audit`, a coverage gate and a Docker image smoke are not in
+  CI yet — run them locally.
 
 ## Coverage gate
 
 `npm run check:coverage` builds, then runs the full test suite under Node's
 built-in coverage (`--experimental-test-coverage`) with
-`--test-coverage-lines=80`, so it exits non-zero when line coverage of the
+`--test-coverage-lines=94`, so it exits non-zero when line coverage of the
 `packages/*/dist/src/**` code (tests excluded, same glob as
-`npm run test:coverage`) drops under 80%. `test:coverage` remains the
+`npm run test:coverage`) drops under 94%. `test:coverage` remains the
 report-only variant. Wiring `check:coverage` into CI is pending workflow
 permission (`.github/workflows/*` is owner-edited); until then it is a local
 gate to run before pushing changes that touch `packages/**`.

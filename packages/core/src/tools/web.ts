@@ -115,27 +115,85 @@ function safeCodePoint(code: number, fallback: string): string {
   }
 }
 
-/** Tags -> text: block boundaries become newlines, entities decoded. */
+/** Tags -> text: block boundaries become newlines, entities decoded.
+ * Linear state machine (no nested-quantifier regex over hostile HTML):
+ * comments and script/style bodies are dropped, quoted attribute
+ * values may contain ">", input is capped. */
 export function htmlToText(html: string): string {
-  const withBreaks = html
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<\s*br\s*\/?\s*>/gi, "\n")
-    .replace(/<\s*\/\s*(p|div|section|article|main|li|ul|ol|tr|h[1-6]|blockquote|pre|table)\s*>/gi, "\n\n")
-    .replace(/<\s*li\b[^>]*>/gi, "- ");
-  const text = decodeEntities(withBreaks.replace(/<[^>]+>/g, " "));
+  const input = html.length > 2_000_000 ? html.slice(0, 2_000_000) : html;
+  let out = "";
+  let i = 0;
+  const BLOCK = new Set(["p","div","section","article","main","li","ul","ol","tr","h1","h2","h3","h4","h5","h6","blockquote","pre","table","br"]);
+  while (i < input.length) {
+    const lt = input.indexOf("<", i);
+    if (lt === -1) { out += input.slice(i); break; }
+    out += input.slice(i, lt);
+    if (input.startsWith("<!--", lt)) {
+      const endComment = input.indexOf("-->", lt + 4);
+      i = endComment === -1 ? input.length : endComment + 3;
+      out += " ";
+      continue;
+    }
+    // Scan tag honoring quoted attribute values.
+    let j = lt + 1;
+    let quote = "";
+    while (j < input.length) {
+      const ch = input[j] as string;
+      if (quote) { if (ch === quote) quote = ""; }
+      else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === ">") break;
+      j += 1;
+    }
+    if (j >= input.length) break; // unterminated tag: drop tail
+    const tagInner = input.slice(lt + 1, j).trim();
+    const closing = tagInner.startsWith("/");
+    const name = (closing ? tagInner.slice(1) : tagInner).split(/[\s/>]/)[0]?.toLowerCase() ?? "";
+    i = j + 1;
+    if (!closing && (name === "script" || name === "style" || name === "noscript" || name === "template")) {
+      const closeAt = input.toLowerCase().indexOf("</" + name, i);
+      if (closeAt === -1) { i = input.length; }
+      else {
+        const gt = input.indexOf(">", closeAt);
+        i = gt === -1 ? input.length : gt + 1;
+      }
+      out += " ";
+      continue;
+    }
+    if (name === "li" && !closing) out += "\n- ";
+    else if (BLOCK.has(name)) out += "\n\n";
+    else out += " ";
+  }
+  const text = decodeEntities(out);
   return text
-    .replace(/[ \t\f\v ]+/g, " ")
+    .replace(/[ \t\f\v\u00a0]+/g, " ")
     .replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 
 function stripBlocks(html: string, tags: string[]): string {
-  let out = html.replace(/<!--[\s\S]*?-->/g, " ");
+  // Linear scan removal of named blocks (script/style/etc).
+  let out = html.length > 2_000_000 ? html.slice(0, 2_000_000) : html;
   for (const tag of tags) {
-    out = out.replace(new RegExp("<" + tag + "\\b[\\s\\S]*?<\\/" + tag + "\\s*>", "gi"), " ");
-    // Self-closing / unclosed leftovers of the same tag.
-    out = out.replace(new RegExp("<" + tag + "\\b[^>]*\\/?>", "gi"), " ");
+    const lower = out.toLowerCase();
+    let result = "";
+    let i = 0;
+    for (;;) {
+      const open = lower.indexOf("<" + tag, i);
+      if (open === -1) { result += out.slice(i); break; }
+      const after = lower[open + tag.length + 1];
+      if (after !== undefined && !/[\s/>]/.test(after)) {
+        result += out.slice(i, open + tag.length + 1);
+        i = open + tag.length + 1;
+        continue;
+      }
+      result += out.slice(i, open) + " ";
+      const close = lower.indexOf("</" + tag, open);
+      if (close === -1) { i = out.length; break; }
+      const gt = out.indexOf(">", close);
+      i = gt === -1 ? out.length : gt + 1;
+    }
+    out = result;
   }
   return out;
 }

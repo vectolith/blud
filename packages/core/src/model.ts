@@ -236,13 +236,13 @@ let synthesizedCallCounter = 0;
  * synthesized), and calls without a usable name are dropped. A
  * provider that returns malformed calls must not poison the session.
  */
-export function normalizeCompletion(completion: Completion): Completion {
+export function normalizeCompletion(completion: Completion, offeredTools?: ReadonlySet<string>): Completion {
   const rawContent = (completion as { content?: unknown }).content;
   const rawText = typeof rawContent === "string" ? rawContent : rawContent == null ? "" : String(rawContent);
   // Textual tool calls (Qwen/Groq markup in content) become real calls
   // and the markup leaves the visible text — see extractTextualToolCalls.
   // (Defined below; function declarations hoist.)
-  const extracted = extractTextualToolCalls(rawText);
+  const extracted = extractTextualToolCalls(rawText, offeredTools);
   const content = extracted.content;
   const seen = new Set<string>();
   const toolCalls: ToolCall[] = [];
@@ -490,7 +490,7 @@ function parseToolCallInner(inner: string, nameHint?: string): ToolCall[] {
  * carrying both a name-ish key and an arguments-ish key qualify, so
  * ordinary JSON answers survive.
  */
-function extractBareJsonCalls(segment: string, toolCalls: ToolCall[]): string {
+function extractBareJsonCalls(segment: string, toolCalls: ToolCall[], offeredTools?: ReadonlySet<string>): string {
   let out = segment;
   for (;;) {
     const start = out.search(/\{\s*"(?:name|tool|function)"\s*:/);
@@ -525,6 +525,9 @@ function extractBareJsonCalls(segment: string, toolCalls: ToolCall[]): string {
     if (typeof rawName !== "string" || !/^[A-Za-z0-9_.-]+$/.test(rawName.trim()) || rawArgs === undefined) {
       return out; // ordinary JSON content; leave it (and the rest) alone
     }
+    // Bare JSON is ambiguous with examples/data the model is quoting:
+    // only execute when the name was actually offered this step.
+    if (!offeredTools || !offeredTools.has(rawName.trim())) return out;
     let args: unknown = rawArgs;
     if (typeof args === "string") {
       try { args = JSON.parse(args) as unknown; } catch { args = {}; }
@@ -559,7 +562,7 @@ function stripMarkupFragments(out: string): string {
     .replace(/\[\/?TOOL_CALL\]/gi, "");
 }
 
-export function extractTextualToolCalls(content: string): { content: string; toolCalls: ToolCall[] } {
+export function extractTextualToolCalls(content: string, offeredTools?: ReadonlySet<string>): { content: string; toolCalls: ToolCall[] } {
   if (!TOOL_MARKER.test(content)) return { content, toolCalls: [] };
   // Split out fenced code blocks; only prose segments are scanned.
   // Only CLOSED fences are protected examples; an unclosed fence is
@@ -602,7 +605,7 @@ export function extractTextualToolCalls(content: string): { content: string; too
       toolCalls.push({ id: "", name: eqName ?? attrName, arguments: JSON.stringify(args) });
       return "";
     });
-    out = extractBareJsonCalls(out, toolCalls);
+    out = extractBareJsonCalls(out, toolCalls, offeredTools);
     return stripMarkupFragments(out);
   });
   const text = cleaned
@@ -984,6 +987,29 @@ interface Attempt {
   done: () => void;
 }
 
+
+/** Read a response body as text with a hard cap; cancels past it. */
+async function readTextCapped(response: Response, maxChars: number): Promise<string> {
+  if (!response.body) {
+    const text = await response.text();
+    if (text.length > maxChars) throw new ModelResponseError("model response exceeded " + maxChars + " chars");
+    return text;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value, { stream: true });
+    if (text.length > maxChars) {
+      await reader.cancel().catch(() => undefined);
+      throw new ModelResponseError("model response exceeded " + maxChars + " chars");
+    }
+  }
+  return text + decoder.decode();
+}
+
 /**
  * Any endpoint that speaks OpenAI chat completions: OpenAI, Groq, vLLM, Ollama,
  * OpenRouter, Together, DeepInfra. The only model boundary in the runtime, so
@@ -1106,7 +1132,7 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
       try {
         attempt = await this.attempt(request, stream);
         if (!attempt.response.ok) {
-          const detail = await attempt.response.text().catch(() => "");
+          const detail = await readTextCapped(attempt.response, 64 * 1024).catch(() => "");
           throw new ModelHttpError(
             attempt.response.status,
             detail,
@@ -1128,7 +1154,7 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
     throw lastError ?? new Error("model request failed");
   }
 
-  private parse(payload: unknown): Completion {
+  private parse(payload: unknown, offeredTools?: ReadonlySet<string>): Completion {
     const data = payload as {
       model?: string;
       error?: { message?: string } | string;
@@ -1179,7 +1205,7 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
       usage,
       model: data.model,
       finishReason: choice.finish_reason
-    });
+    }, offeredTools);
   }
 
   async complete(request: ModelRequest): Promise<Completion> {
@@ -1191,7 +1217,7 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
       } catch {
         throw new ModelResponseError("model response was not JSON: " + text.slice(0, 200));
       }
-      return this.parse(payload);
+      return this.parse(payload, new Set(request.tools.map((t) => t.name)));
     });
   }
 
@@ -1225,7 +1251,7 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
   }
 
   private async readBody(attempt: Attempt): Promise<string> {
-    if (!attempt.response.body) return attempt.response.text();
+    if (!attempt.response.body) return readTextCapped(attempt.response, MAX_MODEL_RESPONSE_CHARS);
     const reader = attempt.response.body.getReader();
     const decoder = new TextDecoder();
     let text = "";
@@ -1266,22 +1292,22 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
         if (!attempt.response.body) {
           // No stream to read: fall back to a plain completion. Deltas
           // have not been emitted, so a failure here may still retry.
-          const text = await attempt.response.text().catch(() => "");
+          const text = await readTextCapped(attempt.response, MAX_MODEL_RESPONSE_CHARS).catch(() => "");
           let payload: unknown;
           try {
             payload = JSON.parse(text);
           } catch {
             throw new ModelResponseError("model response was not JSON: " + text.slice(0, 200));
           }
-          return this.parse(payload);
+          return this.parse(payload, new Set(request.tools.map((t) => t.name)));
         }
-        return this.readStream(attempt, emit);
+        return this.readStream(attempt, emit, new Set(request.tools.map((t) => t.name)));
       },
       () => !emittedAny
     );
   }
 
-  private async readStream(attempt: Attempt, onDelta: (text: string) => void): Promise<Completion> {
+  private async readStream(attempt: Attempt, onDelta: (text: string) => void, offeredTools?: ReadonlySet<string>): Promise<Completion> {
     const reader = (attempt.response.body as ReadableStream<Uint8Array>).getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -1291,6 +1317,8 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
     let finishReason: string | undefined;
     let usage: Usage | undefined;
     let sawChoice = false;
+    let sawDone = false;
+    let totalChars = 0;
     // Tool-call fragments keyed by slot. Indexed fragments stitch by
     // index; unindexed fragments each get their own slot (matched by id
     // when one is present) instead of all merging into slot 0.
@@ -1299,7 +1327,7 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
     let nextSyntheticSlot = 0;
 
     const handle = (payload: string) => {
-      if (payload === "[DONE]") return;
+      if (payload === "[DONE]") { sawDone = true; return; }
       let chunk: {
         model?: string;
         error?: { message?: string } | string;
@@ -1404,6 +1432,10 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
       const { done, value } = await this.readChunk(attempt, reader);
       if (done) break;
       attempt.poke();
+      totalChars += value.length;
+      if (totalChars > MAX_MODEL_RESPONSE_CHARS * 2) {
+        throw new ModelResponseError("model stream exceeded total byte cap");
+      }
       buffer += decoder.decode(value, { stream: true });
       if (buffer.length > MAX_MODEL_RESPONSE_CHARS) {
         throw new ModelResponseError("model stream frame exceeded " + MAX_MODEL_RESPONSE_CHARS + " chars");
@@ -1421,6 +1453,12 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
     if (!sawChoice && content.length === 0 && calls.size === 0) {
       throw new ModelResponseError("model stream ended without any choices");
     }
+    // Terminal-state check: a stream cut mid-generation (no
+    // finish_reason, no [DONE]) must not pass as a complete reply /
+    // complete tool call.
+    if (!sawDone && !finishReason) {
+      throw new ModelResponseError("model stream ended without a terminal state (truncated)");
+    }
 
     const toolCalls: ToolCall[] = [...calls.values()]
       .sort((a, b) => a.order - b.order)
@@ -1432,7 +1470,7 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
       usage,
       model,
       finishReason
-    });
+    }, offeredTools);
   }
 }
 
@@ -1501,14 +1539,26 @@ interface ChainState {
 }
 
 function isRateLimitError(error: unknown): boolean {
-  if (error instanceof ModelHttpError) return error.status === 429 || error.status === 413;
+  if (error instanceof ModelHttpError) return error.status === 429;
   const message = error instanceof Error ? error.message : String(error);
-  return /\b429\b|\b413\b|rate.?limit|tokens per minute|request too large/i.test(message);
+  return /\b429\b|rate.?limit/i.test(message) && !isTooLargeError(error);
+}
+
+/** 413 = request too large, NOT quota: shrink/fail over, no cooldown. */
+function isTooLargeError(error: unknown): boolean {
+  if (error instanceof ModelHttpError) return error.status === 413;
+  const message = error instanceof Error ? error.message : String(error);
+  return /\b413\b|request too large|tokens per minute|input tokens per minute/i.test(message);
+}
+
+/** Deterministic client errors: fail over, but never poison/cooldown. */
+function isDeterministicError(error: unknown): boolean {
+  return error instanceof ModelHttpError && (error.status === 400 || error.status === 422);
 }
 
 /** Fail over (not just rate limits): a dead/unauthorized model should not sink the turn. */
 function isFailoverError(error: unknown): boolean {
-  if (isRateLimitError(error)) return true;
+  if (isRateLimitError(error) || isTooLargeError(error)) return true;
   if (error instanceof ModelHttpError) {
     // 400/422 included: model-specific rejections (unsupported tool
     // schema, image parts, max_tokens, smaller context) often succeed
@@ -1703,7 +1753,17 @@ export class ModelChain implements StreamingModelProvider {
           state.failures += 1;
           state.consecutiveFailures += 1;
           if (request.signal?.aborted || emitted()) throw error;
-          if (isRateLimitError(error)) {
+          if (isTooLargeError(error) || isDeterministicError(error)) {
+            // No cooldown, no consecutive-failure poison: 413 shrinks
+            // at the agent layer / fails over now; a deterministic
+            // 400 is about this request, not the entry's health.
+            state.consecutiveFailures = Math.max(0, state.consecutiveFailures - 1);
+            this.log?.(
+              "model chain: " + state.entry.label + " rejected (" +
+                (error instanceof Error ? error.message.slice(0, 120) : String(error)) +
+                "), failing over without cooldown"
+            );
+          } else if (isRateLimitError(error)) {
             const cooldown = retryAfterMsOf(error, this.now());
             state.cooldownUntil = this.now() + cooldown;
             this.log?.(

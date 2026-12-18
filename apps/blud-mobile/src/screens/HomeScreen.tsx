@@ -25,7 +25,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Composer } from "../components/Composer";
 import { Icon, type IconName } from "../components/Icon";
 import { MascotBlink } from "../components/MascotBlink";
-import { readCachedSessions, writeCachedSessions } from "../lib/cache";
+import { readCachedSessions, removeCachedSession, writeCachedSessions } from "../lib/cache";
 import { describeError, formatError, isOffline, type DescribedError } from "../lib/errors";
 import { deleteLocalSession, loadLocalIndex } from "../lib/localSessions";
 import { useRuntime } from "../lib/runtime";
@@ -108,10 +108,25 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
           style: "destructive",
           onPress: () => {
             void (async () => {
-              if (email) await deleteLocalSession(email, entry.id);
+              // Server first: if that fails, keep the local copy and say
+              // so, instead of deleting locally and watching the chat
+              // resurrect from the server list on the next load.
               if (entry.serverId && client) {
-                await client.deleteSession(entry.serverId).catch(() => undefined);
+                try {
+                  await client.deleteSession(entry.serverId);
+                } catch {
+                  setError({ message: "Couldn't delete that conversation on the server — it's kept here. Try again when you're back online." });
+                  return;
+                }
               }
+              if (email) {
+                await deleteLocalSession(email, entry.id);
+                await removeCachedSession(email, entry.serverId ?? entry.id);
+                if (entry.serverId && entry.serverId !== entry.id) {
+                  await removeCachedSession(email, entry.id);
+                }
+              }
+              setSessions((current) => (current ?? []).filter((item) => item.id !== entry.id));
               await load();
             })();
           }
@@ -159,7 +174,7 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
         <MascotBlink size={84} />
         <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>How can I help you?</Text>
         <Text style={[typography.body, styles.model, { color: palette.onSurfaceMuted }]}>
-          Ask anything — blud is here to help.
+          Ask anything — blud on-device is here to help.
         </Text>
 
         {connected ? (
@@ -281,8 +296,8 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xs
   },
   headerButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: radii.md,
     alignItems: "center",
     justifyContent: "center"

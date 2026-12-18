@@ -6,12 +6,28 @@
 # never type one from memory.
 FROM node:26.0.0-slim@sha256:ccd1c33b2876c07564b3fae7f6a5815aa42f71163faf07d00a9907e398d48bdc AS build
 WORKDIR /app
+# Manifests first: npm ci's layer then survives source-only changes
+# (copying all of packages/ before ci invalidated it on every edit).
 COPY package.json package-lock.json ./
-COPY packages ./packages
-COPY tsconfig.json tsconfig.base.json ./
+COPY packages/computer/package.json packages/computer/
+COPY packages/core/package.json packages/core/
+COPY packages/runtime/package.json packages/runtime/
+COPY packages/sdk/package.json packages/sdk/
+COPY packages/skills/package.json packages/skills/
+COPY packages/transport/package.json packages/transport/
+COPY packages/transports/package.json packages/transports/
 RUN npm ci --no-audit --no-fund
+COPY tsconfig.json tsconfig.base.json ./
+COPY packages ./packages
 RUN npm run build
 RUN npm prune --omit=dev --no-audit --no-fund
+# Runtime image contents: compiled dist/src + package.json per
+# package (node_modules workspace symlinks resolve through them).
+# Sources, tests (source and compiled) and tsconfigs are build-time
+# only and stay out of the shipped image. runtime/instructions is
+# kept: it is a packaged runtime input (see its package.json files).
+RUN rm -rf packages/*/src packages/*/test packages/*/dist/test \
+      packages/*/tsconfig.json packages/*/README.md packages/*/LICENSE
 
 FROM node:26.0.0-slim@sha256:ccd1c33b2876c07564b3fae7f6a5815aa42f71163faf07d00a9907e398d48bdc
 WORKDIR /app
@@ -35,20 +51,14 @@ ENV NODE_OPTIONS=--max-old-space-size=384
 ARG BLUD_INSTALL_CHROMIUM=0
 ARG BLUD_CHROMIUM_PATH=
 ENV BLUD_CHROMIUM_PATH=$BLUD_CHROMIUM_PATH
-# Runtime tree only: built packages + node_modules from the build
-# stage, plus everything main.ts reads at boot relative to the repo
-# root — console/ (web UI + privacy page), skills/ (markdown skills).
-# apps/, docs/ and tools/ are not runtime inputs and stay out.
-COPY --from=build /app/package.json /app/package-lock.json ./
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/packages ./packages
-COPY console ./console
-COPY skills ./skills
 # bubblewrap: jail for exec/run_code (workspace-only filesystem, no
-# network by default). The runtime probes it at first use and falls
-# back loudly if the container policy blocks user namespaces — plain
-# Docker may need --security-opt seccomp=unconfined and/or
-# apparmor=unconfined for the jail to engage; see docs/DEVELOPMENT.md.
+# network by default). The runtime probes it at first use and FAILS
+# CLOSED in production if the container policy blocks user
+# namespaces: exec/terminal/dev-server/git/run_code are refused
+# rather than run host-wide (BLUD_ALLOW_UNJAILED=1 is the explicit,
+# not-recommended override). Plain Docker may need
+# --security-opt seccomp=unconfined and/or apparmor=unconfined for
+# the jail to engage; see docs/DEVELOPMENT.md.
 # git + ca-certificates: Code mode's git panel, git_* tools and clone
 # shell out to git (node:slim has none — without this they all fail
 # on the deployed image while working on a dev box). python3:
@@ -61,12 +71,33 @@ RUN apt-get update \
        apt-get install -y --no-install-recommends chromium fonts-liberation; \
      fi \
   && rm -rf /var/lib/apt/lists/*
-RUN useradd -m -u 10001 blud && mkdir -p /app/data /app/workspace && chown -R blud /app
+# Runtime tree only: built packages + node_modules from the build
+# stage, plus everything main.ts reads at boot relative to the repo
+# root — console/ (web UI + privacy page), skills/ (markdown skills).
+# apps/, docs/ and tools/ are not runtime inputs and stay out.
+COPY --from=build /app/package.json /app/package-lock.json ./
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/packages ./packages
+# Execution-safety rules are a runtime input to the system prompt;
+# copy them explicitly so image slimming can never drop them (the
+# embedded fallback in config.ts is a safety net, not the plan).
+COPY packages/runtime/instructions ./packages/runtime/instructions
+COPY console ./console
+COPY skills ./skills
+# App code is root-owned and read-only for the runtime user: a
+# compromised agent process (or a jail escape) must not be able to
+# rewrite its own code, console, skills or instructions. Only the
+# data and workspace trees are writable by blud.
+RUN useradd -m -u 10001 blud \
+  && mkdir -p /app/data /app/workspace \
+  && chown -R blud /app/data /app/workspace \
+  && chmod -R a-w /app/packages /app/console /app/skills /app/node_modules \
+  && chmod a-w /app/package.json /app/package-lock.json
 USER blud
 EXPOSE 8080
 # Port follows the runtime's BLUD_PORT ?? PORT ?? 8080 resolution so
 # PaaS hosts that inject PORT (Render/Railway/Fly) health-check the
 # port actually being listened on.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=6 \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.BLUD_PORT||process.env.PORT||8080)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.BLUD_PORT||process.env.PORT||8080)+'/healthz',{signal:AbortSignal.timeout(4000)}).then(async r=>{const b=await r.json().catch(()=>null);process.exit(r.ok&&b&&b.ok===true?0:1)}).catch(()=>process.exit(1))"
 CMD ["node", "packages/runtime/dist/src/main.js"]

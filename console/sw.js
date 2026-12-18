@@ -1,9 +1,12 @@
 /* blud console service worker: versioned shell cache for offline use.
-   Bump SHELL_VERSION whenever the shell changes. Navigations are
-   network-first (fresh shell when online, cached shell offline);
-   static assets are stale-while-revalidate. API traffic (/v1/, /healthz)
-   is never cached. */
-const SHELL_VERSION = "blud-shell-v8";
+   SHELL_VERSION embeds the first 12 hex chars of the SHA-256 of
+   console/index.html; scripts/check-console.mjs enforces the match, so
+   a shell change without a version bump fails the check instead of
+   serving a stale shell. Navigations are network-first (fresh shell
+   when online, cached shell offline); allowlisted static assets are
+   stale-while-revalidate. API traffic (/v1/, /healthz) and anything
+   outside the allowlist is never cached. */
+const SHELL_VERSION = "blud-shell-872b339444e9";
 const SHELL = [
   "/",
   "/index.html",
@@ -42,16 +45,21 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+const SHELL_PATHS = new Set(SHELL);
+const NAV_PATHS = new Set(["/", "/index.html", "/privacy.html"]);
+
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/v1/") || url.pathname === "/healthz") return;
 
   if (event.request.mode === "navigate") {
+    if (!NAV_PATHS.has(url.pathname)) return; // not our shell: network only
     event.respondWith(
       fetch(event.request)
         .then((response) => {
-          if (response.ok && (url.pathname === "/" || url.pathname === "/index.html")) {
+          if (response.ok && response.type === "basic" &&
+              (url.pathname === "/" || url.pathname === "/index.html")) {
             const copy = response.clone();
             caches.open(SHELL_VERSION).then((cache) => cache.put("/index.html", copy));
           }
@@ -62,13 +70,16 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Tight scope: only the allowlisted shell assets are ever cached;
+  // downloads, previews and anything else go straight to the network.
+  if (!SHELL_PATHS.has(url.pathname)) return;
   event.respondWith(
-    caches.match(event.request).then((cached) => {
+    caches.match(url.pathname).then((cached) => {
       const network = fetch(event.request)
         .then((response) => {
-          if (response.ok) {
+          if (response.ok && response.type === "basic") {
             const copy = response.clone();
-            caches.open(SHELL_VERSION).then((cache) => cache.put(event.request, copy));
+            caches.open(SHELL_VERSION).then((cache) => cache.put(url.pathname, copy));
           }
           return response;
         })

@@ -174,7 +174,7 @@ export class BlueBubblesTransport implements Transport {
         body: JSON.stringify(body),
         signal: controller.signal
       });
-      const raw = await response.text();
+      const raw = (await response.text()).slice(0, 262144);
       if (!response.ok) {
         throw new Error("imessage send failed: " + response.status + " " + raw.slice(0, 300));
       }

@@ -48,9 +48,10 @@ so it only bills while a chat is active.
 
 ## Wiring the app
 
-The deployed URL is baked into `apps/blud-mobile/app.json` as
-`extra.bludBaseUrl`, so the sign-in screen talks to it without a Settings URL.
-`EXPO_PUBLIC_BLUD_BASE_URL` overrides it at build time.
+`apps/blud-mobile/app.json` currently bakes in the Render deployment
+as `extra.bludBaseUrl`, not a Modal URL. To point the app at Modal,
+set `EXPO_PUBLIC_BLUD_BASE_URL` to the deployed URL at build time
+(or enter it in the app's Settings).
 
 ## Updating
 
@@ -61,18 +62,18 @@ at the commit that changes it, so the procedure is:
 2. Follow-up commit: bump `REPO_SHA` to that head.
 3. `modal deploy deploy/modal/app.py`, then run the smoke test.
 
-CI warns when the pin falls more than a few commits behind `main`. The model
+No CI job checks the pin's freshness yet, so check it by eye. The model
 and llama.cpp layers are cached in the image; bumping either means updating
 its pin (revision/size, version/SHA-256) from the upstream API in the same
 commit — never from memory.
 
 ## Smoke test
 
-    bash deploy/modal/smoke.sh
+    BLUD_SMOKE_BASE=<your Modal URL> bash deploy/modal/smoke.sh
 
 Asserting, and creates no account by default: deep health, console, and
 unauthenticated-refusal checks. With a pre-verified throwaway account it also
 covers login/chat/logout, and can delete the account afterwards:
 
-    BLUD_SMOKE_EMAIL=... BLUD_SMOKE_PASSWORD=... BLUD_SMOKE_DELETE=1 \
-      bash deploy/modal/smoke.sh
+    BLUD_SMOKE_BASE=<your Modal URL> BLUD_SMOKE_EMAIL=... \
+      BLUD_SMOKE_PASSWORD=... BLUD_SMOKE_DELETE=1 bash deploy/modal/smoke.sh

@@ -50,8 +50,8 @@ workflow takes over.
    red, never claim tests pass without a `test_run` result, and if you
    truly cannot get green, say exactly what fails and why.
 8. **Network is opt-in**: the exec jail has no network by default, so
-   `npm install` / `pip install` fail until the operator enables it
-   (BLUD_EXEC_NETWORK). Prefer zero-dependency solutions; if an install
+   `npm install` / `pip install` fail until the operator enables
+   exec network access. Prefer zero-dependency solutions; if an install
    is genuinely needed, tell the user what and why instead of retrying
    blindly. Never install anything implicitly during diagnostics/tests.
 

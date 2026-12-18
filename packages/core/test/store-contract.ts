@@ -107,6 +107,55 @@ export function storeContractTests(name: string, makeFixture: () => Promise<Stor
       }
     });
 
+    it("projects session summaries scoped, without bodies, with body search", async () => {
+      const f = await makeFixture();
+      try {
+        assert.ok(f.store.listSessionSummaries, "backend provides the projection");
+        const base = {
+          channel: "api",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-02T00:00:00.000Z",
+          skills: []
+        };
+        await f.store.put("sessions", {
+          ...base,
+          id: "s1",
+          accountId: "alice",
+          messages: [
+            { role: "user", content: "  hello   world  " + "x".repeat(200) },
+            { role: "assistant", content: "the Needle is here" }
+          ]
+        });
+        await f.store.put("sessions", {
+          ...base,
+          id: "s2",
+          accountId: "bob",
+          messages: [{ role: "user", content: "needle from bob" }]
+        });
+        await f.store.put("sessions", { ...base, id: "s3", messages: [] });
+
+        const alice = await f.store.listSessionSummaries({ accountId: "alice", query: "needle" });
+        assert.equal(alice.length, 1, "scoped to the owner");
+        assert.equal(alice[0]?.messageCount, 2);
+        assert.equal(alice[0]?.searchMatch, true, "body search is case-insensitive");
+        assert.ok((alice[0]?.preview.length ?? 99) <= 80);
+        assert.match(alice[0]?.preview ?? "", /^hello world x+$/);
+        assert.equal(
+          (alice[0] as unknown as Record<string, unknown>).messages,
+          undefined,
+          "no message bodies in the projection"
+        );
+
+        const all = await f.store.listSessionSummaries({});
+        assert.deepEqual(all.map((row) => row.id).sort(), ["s1", "s2", "s3"]);
+        assert.equal(all.find((row) => row.id === "s3")?.messageCount, 0);
+        const noMatch = await f.store.listSessionSummaries({ accountId: "alice", query: "absent" });
+        assert.equal(noMatch[0]?.searchMatch, false);
+      } finally {
+        await f.cleanup();
+      }
+    });
+
     it("persists across a reopen", async () => {
       const f = await makeFixture();
       try {

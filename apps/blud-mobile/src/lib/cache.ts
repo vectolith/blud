@@ -55,16 +55,32 @@ export async function writeCachedSessions(email: string, sessions: SessionSummar
   }
 }
 
-/** Sign-out drops this account's cache (and any pre-scoping legacy keys). */
-export async function clearCache(): Promise<void> {
+export async function removeCachedSession(email: string, id: string): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(SESSION_PREFIX + scope(email) + "." + id);
+    const list = await readCachedSessions(email);
+    if (list) await writeCachedSessions(email, list.filter((entry) => entry.id !== id));
+  } catch {
+    // Best effort.
+  }
+}
+
+/**
+ * Sign-out drops this account's cache (and any pre-scoping legacy
+ * keys). With no email it drops every account's cache; with one, only
+ * that account's — a stale cleanup must not wipe a newer sign-in.
+ */
+export async function clearCache(email?: string): Promise<void> {
   try {
     const keys = await AsyncStorage.getAllKeys();
-    const cached = keys.filter(
-      (key) =>
-        key.startsWith(SESSION_PREFIX) ||
-        key.startsWith(SESSIONS_PREFIX) ||
-        key === "blud.cache.sessions"
-    );
+    const cached = keys.filter((key) => {
+      if (key === "blud.cache.sessions") return true;
+      if (!email) return key.startsWith(SESSION_PREFIX) || key.startsWith(SESSIONS_PREFIX);
+      return (
+        key.startsWith(SESSION_PREFIX + scope(email) + ".") ||
+        key === SESSIONS_PREFIX + scope(email)
+      );
+    });
     if (cached.length > 0) await Promise.all(cached.map((key) => AsyncStorage.removeItem(key)));
   } catch {
     // Nothing to clear is fine.

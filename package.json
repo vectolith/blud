@@ -23,15 +23,18 @@
     "build": "tsc -b packages/core packages/skills packages/computer packages/transport packages/sdk packages/transports packages/runtime && node -e \"require('node:fs').copyFileSync('packages/computer/src/runner.mjs', 'packages/computer/dist/src/runner.mjs')\"",
     "clean": "tsc -b --clean packages/*",
     "start": "node packages/runtime/dist/src/main.js",
-    "test": "node --test packages/computer/dist/test/*.test.js packages/transports/dist/test/*.test.js packages/sdk/dist/test/*.test.js packages/core/dist/test/*.test.js packages/runtime/dist/test/*.test.js",
+    "pretest": "npm run build",
+    "test": "node --test --test-timeout=180000 --test-concurrency=4 'packages/*/dist/test/*.test.js'",
     "typecheck": "tsc -b --force packages/core packages/skills packages/computer packages/transport packages/sdk packages/transports packages/runtime",
     "depcruise": "depcruise packages --config .dependency-cruiser.cjs",
     "check": "npm run typecheck && npm run build && npm test && npm run depcruise && npm run check:scripts",
+    "check:full": "npm run typecheck && npm run check:coverage && npm run depcruise && npm run check:scripts",
     "start:check": "node packages/runtime/dist/src/main.js --check",
     "stack": "bash scripts/stack.sh",
-    "test:coverage": "node --experimental-test-coverage --test-coverage-exclude='packages/*/dist/test/**' --test packages/computer/dist/test/*.test.js packages/transports/dist/test/*.test.js packages/sdk/dist/test/*.test.js packages/core/dist/test/*.test.js packages/runtime/dist/test/*.test.js",
-    "check:coverage": "npm run build && node --experimental-test-coverage --test-coverage-lines=94 --test-coverage-exclude='packages/*/dist/test/**' --test packages/computer/dist/test/*.test.js packages/transports/dist/test/*.test.js packages/sdk/dist/test/*.test.js packages/core/dist/test/*.test.js packages/runtime/dist/test/*.test.js",
-    "check:scripts": "bash -n scripts/stack.sh scripts/backup.sh scripts/restore-verify.sh deploy/modal/smoke.sh && node scripts/check-console.mjs"
+    "test:coverage": "npm run build && node --experimental-test-coverage --test-coverage-exclude='packages/*/dist/test/**' --test --test-timeout=180000 --test-concurrency=4 'packages/*/dist/test/*.test.js'",
+    "check:coverage": "npm run build && node --experimental-test-coverage --test-coverage-lines=94 --test-coverage-exclude='packages/*/dist/test/**' --test --test-timeout=180000 --test-concurrency=4 'packages/*/dist/test/*.test.js'",
+    "check:scripts": "bash -n scripts/*.sh deploy/modal/smoke.sh tools/native/*.sh && for f in scripts/*.mjs packages/computer/src/runner.mjs console/sw.js; do node --check \"$f\" || exit 1; done && if command -v shellcheck >/dev/null 2>&1; then shellcheck -S error scripts/*.sh deploy/modal/smoke.sh tools/native/*.sh; else echo 'shellcheck not installed; bash -n only'; fi && node scripts/check-console.mjs",
+    "audit": "npm audit --audit-level=high"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

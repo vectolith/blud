@@ -1,7 +1,7 @@
 import { execCommand } from "@blud/computer/exec.js";
 import { PathGuardError, resolveWithinReal } from "@blud/computer/fs.js";
-import { lstat, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join, relative, sep } from "node:path";
+import { lstat, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { numberArg, stringArg, ToolError, type ToolContext, type ToolRegistry } from "../tools.js";
 
 /**
@@ -124,7 +124,11 @@ interface WalkResult {
  * symlinks (a planted link must not pull another tenant's files into
  * results), and stops at MAX_WALK_FILES.
  */
-async function walk(rootAbs: string, maxFiles = MAX_WALK_FILES): Promise<WalkResult> {
+async function walk(
+  rootAbs: string,
+  maxFiles = MAX_WALK_FILES,
+  options: { skipAccountsAtRoot?: boolean } = {}
+): Promise<WalkResult> {
   const files: WalkedFile[] = [];
   const dirs: string[] = [];
   const skippedDirs: string[] = [];
@@ -145,6 +149,14 @@ async function walk(rootAbs: string, maxFiles = MAX_WALK_FILES): Promise<WalkRes
       const rel = toPosix(relative(rootAbs, abs));
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) {
+        // Operator scope at the workspace root: accounts/ holds every
+        // tenant's workspace. Never walk it (repo_map/code_search/
+        // symbol_search/diagnostics/test detection would otherwise
+        // read tenant code into the operator's results).
+        if (options.skipAccountsAtRoot && depth === 0 && entry.name === "accounts") {
+          skippedDirs.push(rel);
+          continue;
+        }
         if (SKIP_DIRS.has(entry.name)) { skippedDirs.push(rel); continue; }
         if (depth >= 24 || dirs.length >= 5000) { truncated = true; continue; }
         dirs.push(rel);
@@ -191,6 +203,11 @@ async function resolveProjectDir(
   return { abs, rel: requested === "." ? "." : toPosix(requested.replace(/\/+$/, "")) };
 }
 
+/** Operator turn whose project dir IS the workspace root (accounts/ lives there). */
+function isOperatorRoot(ctx: ToolContext, projectAbs: string): boolean {
+  return !ctx.accountId && resolve(projectAbs) === resolve(ctx.workspaceDir);
+}
+
 function clampInt(value: number, min: number, max: number): number {
   return Math.min(Math.max(Math.floor(value) || min, min), max);
 }
@@ -217,6 +234,11 @@ async function runJailed(ctx: ToolContext, cwd: string, command: string, options
     maxBytes: ctx.config.exec.maxBytes,
     network: options.network ?? ctx.config.exec.network,
     signal: ctx.signal,
+    // Operator scope: mask tenant workspaces. The jail only masks
+    // dirs inside the bound cwd, so this bites exactly when cwd is
+    // the workspace root; a subdirectory project cannot see accounts/
+    // either way (it is outside the bind).
+    ...(!ctx.accountId ? { maskDirs: [join(ctx.workspaceDir, "accounts")] } : {}),
     ...(options.env ? { env: options.env } : {})
   });
 }
@@ -416,7 +438,9 @@ async function repoMap(args: Record<string, unknown>, ctx: ToolContext): Promise
   const maxFiles = clampInt(numberArg(args, "max_files", 2000), 10, MAX_WALK_FILES);
   const maxDepth = clampInt(numberArg(args, "max_depth", 6), 1, 12);
   const includeSymbols = args.include_symbols !== false;
-  const { files, dirs, truncated, skippedDirs } = await walk(project.abs, maxFiles);
+  const { files, dirs, truncated, skippedDirs } = await walk(project.abs, maxFiles, {
+    skipAccountsAtRoot: isOperatorRoot(ctx, project.abs)
+  });
 
   const languages = new Map<string, { language: string; files: number; lines: number; bytes: number }>();
   const symbolFiles: { file: string; symbols: CodeSymbol[] }[] = [];
@@ -511,9 +535,11 @@ function compilePattern(pattern: string, useRegex: boolean, caseSensitive: boole
 async function searchFiles(
   projectAbs: string,
   regex: RegExp,
-  options: { glob?: string; context: number; maxResults: number }
+  options: { glob?: string; context: number; maxResults: number; skipAccountsAtRoot?: boolean }
 ): Promise<{ matches: SearchMatch[]; filesSearched: number; truncated: boolean }> {
-  const { files } = await walk(projectAbs);
+  const { files } = await walk(projectAbs, MAX_WALK_FILES, {
+    skipAccountsAtRoot: options.skipAccountsAtRoot
+  });
   const matches: SearchMatch[] = [];
   let filesSearched = 0;
   let truncated = false;
@@ -555,7 +581,8 @@ async function codeSearch(args: Record<string, unknown>, ctx: ToolContext): Prom
   const context = clampInt(numberArg(args, "context", 0), 0, 5);
   const maxResults = clampInt(numberArg(args, "max_results", 50), 1, 200);
   const result = await searchFiles(project.abs, regex, {
-    ...(glob ? { glob } : {}), context, maxResults
+    ...(glob ? { glob } : {}), context, maxResults,
+    skipAccountsAtRoot: isOperatorRoot(ctx, project.abs)
   });
   return {
     root: project.rel,
@@ -577,7 +604,9 @@ async function symbolSearch(args: Record<string, unknown>, ctx: ToolContext): Pr
   const glob = typeof args.glob === "string" && args.glob ? args.glob : undefined;
   const maxResults = clampInt(numberArg(args, "max_results", 50), 1, 200);
 
-  const { files } = await walk(project.abs);
+  const { files } = await walk(project.abs, MAX_WALK_FILES, {
+    skipAccountsAtRoot: isOperatorRoot(ctx, project.abs)
+  });
   const definitions: { file: string; line: number; kind: string }[] = [];
   const definitionKeys = new Set<string>();
   for (const file of files) {
@@ -593,7 +622,8 @@ async function symbolSearch(args: Record<string, unknown>, ctx: ToolContext): Pr
   }
   const word = new RegExp("\\b" + symbol.replace(/\$/g, "\\$") + "\\b");
   const { matches, truncated } = await searchFiles(project.abs, word, {
-    ...(glob ? { glob } : {}), context: 0, maxResults: maxResults + definitions.length
+    ...(glob ? { glob } : {}), context: 0, maxResults: maxResults + definitions.length,
+    skipAccountsAtRoot: isOperatorRoot(ctx, project.abs)
   });
   const references = matches
     .filter((match) => !definitionKeys.has(match.file + ":" + match.line))
@@ -696,12 +726,19 @@ async function resolveEditPath(ctx: ToolContext, requested: string): Promise<str
   if (isSecretPath(requested)) {
     throw new ToolError("refusing to edit a secret-looking file: " + requested);
   }
+  let abs: string;
   try {
-    return await resolveWithinReal(ctx.workspaceDir, requested, { maskAccounts: !ctx.accountId });
+    abs = await resolveWithinReal(ctx.workspaceDir, requested, { maskAccounts: !ctx.accountId });
   } catch (error) {
     if (error instanceof PathGuardError) throw new ToolError(error.message);
     throw error;
   }
+  // Symlink spelling: notes.txt -> .env must refuse like .env itself.
+  const real = await realpath(abs).catch(() => abs);
+  if (isSecretPath(real)) {
+    throw new ToolError("refusing to edit a secret-looking file: " + requested);
+  }
+  return abs;
 }
 
 async function readExisting(abs: string, requested: string): Promise<string | undefined> {
@@ -1068,7 +1105,7 @@ async function diagnostics(args: Record<string, unknown>, ctx: ToolContext): Pro
   );
   const { files } = onlyFile
     ? { files: [{ rel: onlyFile, abs, size: info.size }] }
-    : await walk(projectAbs, 2000);
+    : await walk(projectAbs, 2000, { skipAccountsAtRoot: isOperatorRoot(ctx, projectAbs) });
 
   const errors: Diagnostic[] = [];
   const checked = { json: 0, node: 0, python: 0, typescript: 0 };
@@ -1238,7 +1275,9 @@ async function testRun(args: Record<string, unknown>, ctx: ToolContext): Promise
   }
   if (!command && script === "test") {
     // pytest fallback: test files or pytest config present.
-    const { files } = await walk(project.abs, 2000);
+    const { files } = await walk(project.abs, 2000, {
+      skipAccountsAtRoot: isOperatorRoot(ctx, project.abs)
+    });
     const hasPytest = files.some((file) =>
       /(^|\/)(test_[^/]+|[^/]+_test)\.py$/.test(file.rel) ||
       ["pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini"].includes(basename(file.rel))
@@ -1276,9 +1315,26 @@ async function testRun(args: Record<string, unknown>, ctx: ToolContext): Promise
 /* git (local only — no push, no credentials)                          */
 /* ------------------------------------------------------------------ */
 
-const GIT_ENV = { GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat", PAGER: "cat" };
+const GIT_ENV = {
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_PAGER: "cat",
+  PAGER: "cat",
+  // A planted global/system gitconfig (in the workspace HOME or the
+  // host /etc) must not inject hooks, fsmonitor, textconv drivers or
+  // credential helpers into tool git runs: both config layers are
+  // /dev/null, and the -c flags in git() pin the dangerous knobs
+  // regardless of repo-local config too.
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_SYSTEM: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1"
+};
 
 /** Jail scratch dirs (TMPDIR/npm cache live in the workspace): never status noise, never committed. */
+/** Tenant workspaces under the operator root: never listed, diffed or committed. */
+function isAccountsPath(path: string): boolean {
+  return path === "accounts" || path.startsWith("accounts/");
+}
+
 function isScratchPath(path: string): boolean {
   return path === ".tmp" || path.startsWith(".tmp/") || path === ".npm" || path.startsWith(".npm/");
 }
@@ -1293,7 +1349,14 @@ async function git(
   // own repo look foreign-owned to git; the workspace is per-account and
   // jailed, so trusting exactly this directory is the correct scope.
   const command =
-    "git --literal-pathspecs -c " + shellQuote("safe.directory=" + cwd) + " " +
+    "git --literal-pathspecs -c " + shellQuote("safe.directory=" + cwd) +
+    // Hooks/fsmonitor/textconv/external-diff are code execution from
+    // repo contents: a cloned repo's .git/config + .gitattributes
+    // must not run anything when the agent merely inspects or
+    // commits it. Pin them off on every git invocation.
+    " -c core.hooksPath=/dev/null -c core.fsmonitor=false" +
+    " -c core.untrackedCache=false -c core.attributesFile=/dev/null" +
+    " -c diff.external= -c credential.helper= " +
     gitArgs.map(shellQuote).join(" ");
   return runJailed(ctx, cwd, command, {
     network: false, // local operations only, even if exec network is on
@@ -1324,6 +1387,7 @@ async function requireRepo(ctx: ToolContext, cwd: string, rel: string): Promise<
 
 async function gitStatus(args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> {
   const project = await resolveProjectDir(ctx, args);
+  const operatorRoot = isOperatorRoot(ctx, project.abs);
   const state = await repoState(ctx, project.abs);
   if (state !== "repo") {
     return {
@@ -1351,6 +1415,7 @@ async function gitStatus(args: Record<string, unknown>, ctx: ToolContext): Promi
     const y = line[1] as string;
     const path = line.slice(3);
     if (isScratchPath(path)) continue;
+    if (operatorRoot && isAccountsPath(path.replace(/^"|"$/g, ""))) continue;
     if (x === "?" && y === "?") untracked.push(path);
     else {
       if (x !== " " && x !== "?") staged.push(path);
@@ -1373,6 +1438,7 @@ async function gitStatus(args: Record<string, unknown>, ctx: ToolContext): Promi
 
 async function gitDiff(args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> {
   const project = await resolveProjectDir(ctx, args);
+  const operatorRoot = isOperatorRoot(ctx, project.abs);
   await requireRepo(ctx, project.abs, project.rel);
   const staged = args.staged === true;
   const maxChars = clampInt(numberArg(args, "max_chars", 12000), 500, 60000);
@@ -1382,7 +1448,7 @@ async function gitDiff(args: Record<string, unknown>, ctx: ToolContext): Promise
     await resolveEditPath(ctx, join(project.rel === "." ? "" : project.rel, args.file));
     pathspec.push("--", args.file);
   }
-  const base = ["diff", ...(staged ? ["--cached"] : [])];
+  const base = ["diff", "--no-ext-diff", "--no-textconv", ...(staged ? ["--cached"] : [])];
   // Secret-looking files never enter results: enumerate changed
   // files first and diff only the non-secret ones explicitly.
   let effectivePathspec = pathspec;
@@ -1391,7 +1457,10 @@ async function gitDiff(args: Record<string, unknown>, ctx: ToolContext): Promise
     const names = await git(ctx, project.abs, [...base, "--name-only", "-z"]);
     const changed = names.stdout.split("\0").filter(Boolean);
     excludedSecrets = changed.filter((file) => isSecretPath(file));
-    const visible = changed.filter((file) => !isSecretPath(file) && !isScratchPath(file));
+    const visible = changed.filter(
+      (file) =>
+        !isSecretPath(file) && !isScratchPath(file) && !(operatorRoot && isAccountsPath(file))
+    );
     if (visible.length > 0) effectivePathspec = ["--", ...visible.slice(0, 500)];
     else if (changed.length > 0) effectivePathspec = ["--", ":(literal).blud-no-visible-files"];
   }
@@ -1411,6 +1480,7 @@ async function gitDiff(args: Record<string, unknown>, ctx: ToolContext): Promise
 
 async function gitCommit(args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> {
   const project = await resolveProjectDir(ctx, args);
+  const operatorRoot = isOperatorRoot(ctx, project.abs);
   const message = stringArg(args, "message").trim();
   if (!message) throw new ToolError("commit message must not be empty");
   if (message.length > 2000) throw new ToolError("commit message too long (max 2000 chars)");
@@ -1424,6 +1494,9 @@ async function gitCommit(args: Record<string, unknown>, ctx: ToolContext): Promi
     paths = args.paths as string[];
     if (paths.length === 0) throw new ToolError("paths must not be empty (omit it to commit all changes)");
     for (const path of paths) {
+      if (operatorRoot && isAccountsPath(path.replace(/^\.\//, ""))) {
+        throw new ToolError("refusing to commit tenant workspace files: " + path);
+      }
       if (isSecretPath(path)) throw new ToolError("refusing to commit a secret-looking file: " + path);
       await resolveEditPath(ctx, join(project.rel === "." ? "" : project.rel, path));
     }
@@ -1433,7 +1506,11 @@ async function gitCommit(args: Record<string, unknown>, ctx: ToolContext): Promi
     const status = await git(ctx, project.abs, ["status", "--porcelain=v1"]);
     const secrets = status.stdout.split("\n")
       .map((line) => line.slice(3).replace(/^"|"$/g, ""))
-      .filter((path) => path && !isScratchPath(path) && isSecretPath(path));
+      .filter(
+        (path) =>
+          path && !isScratchPath(path) && isSecretPath(path) &&
+          !(operatorRoot && isAccountsPath(path))
+      );
     if (secrets.length > 0) {
       throw new ToolError(
         "refusing to commit secret-looking file(s): " + secrets.join(", ") +
@@ -1445,6 +1522,15 @@ async function gitCommit(args: Record<string, unknown>, ctx: ToolContext): Promi
   // Secrets already staged before this call would ride along in the
   // commit; refuse up front instead of resetting the user's index.
   const preStaged = await git(ctx, project.abs, ["diff", "--cached", "--name-only", "-z"]);
+  const preAccounts = operatorRoot
+    ? preStaged.stdout.split("\0").filter((file) => file && isAccountsPath(file))
+    : [];
+  if (preAccounts.length > 0) {
+    throw new ToolError(
+      "refusing to commit: tenant workspace file(s) already staged: " +
+        preAccounts.slice(0, 10).join(", ") + " — unstage them first"
+    );
+  }
   const preSecrets = preStaged.stdout.split("\0").filter((file) => file && isSecretPath(file));
   if (preSecrets.length > 0) {
     throw new ToolError(
@@ -1457,13 +1543,24 @@ async function gitCommit(args: Record<string, unknown>, ctx: ToolContext): Promi
   if (!paths) {
     // Jail scratch dirs are never committed (literal pathspecs mean
     // :(exclude) magic is unavailable, so unstage them after add -A).
-    await git(ctx, project.abs, ["reset", "--quiet", "--", ".tmp", ".npm"]);
+    // Same for accounts/ at the operator root: tenant workspaces must
+    // never ride along in an operator commit.
+    await git(ctx, project.abs, [
+      "reset", "--quiet", "--", ".tmp", ".npm", ...(operatorRoot ? ["accounts"] : [])
+    ]);
   }
 
   const stagedNames = await git(ctx, project.abs, ["diff", "--cached", "--name-only"]);
   const files = stagedNames.stdout.split("\n").filter(Boolean);
   if (files.length === 0) {
     throw new ToolError("nothing to commit — working tree is clean (or the given paths are unchanged)");
+  }
+  const stagedAccounts = operatorRoot ? files.filter((path) => isAccountsPath(path)) : [];
+  if (stagedAccounts.length > 0) {
+    await git(ctx, project.abs, ["reset", "--quiet", "--", ...stagedAccounts]);
+    throw new ToolError(
+      "refusing to commit tenant workspace file(s): " + stagedAccounts.slice(0, 10).join(", ")
+    );
   }
   const stagedSecrets = files.filter((path) => isSecretPath(path));
   if (stagedSecrets.length > 0) {
@@ -1508,7 +1605,7 @@ async function gitLog(args: Record<string, unknown>, ctx: ToolContext): Promise<
   await requireRepo(ctx, project.abs, project.rel);
   const limit = clampInt(numberArg(args, "limit", 20), 1, 50);
   const result = await git(ctx, project.abs, [
-    "log", "-n", String(limit), "--date=iso-strict",
+    "log", "--no-ext-diff", "--no-textconv", "-n", String(limit), "--date=iso-strict",
     "--pretty=format:%h%x1f%an%x1f%ad%x1f%s"
   ]);
   if (result.code !== 0) {

@@ -74,15 +74,15 @@ test("estimateTokens weights CJK far above chars/4", () => {
   assert.ok(estimateTokens("a".repeat(400)) <= 110);
 });
 
-test("model chain: 400 fails over, ledger reconciles to reported usage, cooldown grows", async () => {
+test("model chain: 500 fails over, ledger reconciles to reported usage, cooldown grows", async () => {
   let now = 0;
   const failing: StreamingModelProvider = {
     name: "bad",
     async complete(): Promise<Completion> {
-      throw new ModelHttpError(400, '{"error":{"message":"unsupported"}}', null);
+      throw new ModelHttpError(500, '{"error":{"message":"unsupported"}}', null);
     },
     async completeStreaming(): Promise<Completion> {
-      throw new ModelHttpError(400, "nope", null);
+      throw new ModelHttpError(500, "nope", null);
     }
   };
   const good: StreamingModelProvider = {
@@ -144,6 +144,12 @@ test("parseModelChain dedupes exact duplicates but keeps distinct keys", () => {
     env
   );
   assert.equal(chain.length, 2);
+  // Same key VALUE under a second env name is still one quota.
+  const sameValue = parseModelChain(
+    "https://x.example/v1|m|K1|7000,https://x.example/v1|m|K3|7000",
+    { K1: "a", K3: "a" }
+  );
+  assert.equal(sameValue.length, 1);
 });
 
 test("calculate rejects prototype identifiers instead of crashing", () => {

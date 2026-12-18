@@ -22,6 +22,7 @@ function googlePayload(overrides: Record<string, unknown> = {}): Record<string, 
     sub: "user-1",
     email: "Someone@Gmail.com",
     app_metadata: { provider: "google" },
+    user_metadata: { email_verified: true },
     ...overrides
   };
 }

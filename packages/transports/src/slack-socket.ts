@@ -46,6 +46,9 @@ export class SlackSocketTransport implements Transport {
   private attempt = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private firstOpen: { resolve: () => void; reject: (error: Error) => void } | undefined;
+  private openPromise: Promise<void> | undefined;
+  private heartbeat: ReturnType<typeof setInterval> | undefined;
+  private lastFrameAt = 0;
   state: SlackSocketState = "closed";
   lastError: string | undefined;
 
@@ -95,11 +98,15 @@ export class SlackSocketTransport implements Transport {
   /** Start the loop and resolve when the first socket opens. */
   async open(): Promise<void> {
     if (this.state === "open") return;
-    const opened = new Promise<void>((resolve, reject) => {
-      this.firstOpen = { resolve, reject };
+    if (this.openPromise) return this.openPromise;
+    this.openPromise = new Promise<void>((resolve, reject) => {
+      this.firstOpen = {
+        resolve: () => { this.openPromise = undefined; resolve(); },
+        reject: (error) => { this.openPromise = undefined; reject(error); }
+      };
     });
     this.start();
-    return opened;
+    return this.openPromise;
   }
 
   private async connectOnce(): Promise<void> {
@@ -113,7 +120,17 @@ export class SlackSocketTransport implements Transport {
         headers: { authorization: "Bearer " + this.opts.appToken, "content-type": "application/x-www-form-urlencoded" },
         signal: AbortSignal.timeout(this.opts.openTimeoutMs ?? 10_000)
       });
-      const body = (await response.json().catch(() => ({}))) as { ok?: boolean; url?: string; error?: string };
+      const rawBody = await response.text().catch(() => "{}");
+      let body: { ok?: boolean; url?: string; error?: string } = {};
+      if (rawBody.length <= 65536) {
+        try {
+          body = JSON.parse(rawBody || "{}") as typeof body;
+        } catch {
+          // Non-JSON (proxy HTML on a 502, ...): report the HTTP
+          // status below, not a JSON parse error.
+          body = {};
+        }
+      }
       if (!body.ok || !body.url) throw new Error("apps.connections.open failed: " + (body.error ?? response.status));
       if (this.stopped) return;
       this.connect(body.url);
@@ -164,6 +181,18 @@ export class SlackSocketTransport implements Transport {
     socket.addEventListener("open", () => {
       this.attempt = 0;
       this.state = "open";
+      this.lastFrameAt = Date.now();
+      // Heartbeat: a half-open socket that never frames/errors must
+      // be recycled, not trusted forever.
+      if (this.heartbeat) clearInterval(this.heartbeat);
+      this.heartbeat = setInterval(() => {
+        if (this.socket !== socket) return;
+        if (Date.now() - this.lastFrameAt > 90_000) {
+          try { socket.close(); } catch { /* ignore */ }
+          onDown("heartbeat timeout");
+        }
+      }, 30_000);
+      this.heartbeat.unref?.();
       this.lastError = undefined;
       this.opts.log?.("slack socket open");
       this.firstOpen?.resolve();
@@ -172,6 +201,7 @@ export class SlackSocketTransport implements Transport {
     const onDown = (kind: string) => {
       if (closed) return;
       closed = true;
+      if (this.heartbeat) { clearInterval(this.heartbeat); this.heartbeat = undefined; }
       if (this.socket === socket) this.socket = undefined;
       if (this.stopped) {
         this.state = "closed";
@@ -184,30 +214,38 @@ export class SlackSocketTransport implements Transport {
   }
 
   private async onFrame(raw: string): Promise<void> {
+    this.lastFrameAt = Date.now();
+    if (raw.length > 1024 * 1024) return; // frame cap
     let frame: { envelope_id?: string; type?: string; payload?: SlackEnvelope };
     try {
       frame = JSON.parse(raw);
     } catch {
       return;
     }
-
-    // Ack first, inside the 3s budget, before any work.
-    if (frame.envelope_id && this.socket) {
-      try {
-        this.socket.send(JSON.stringify({ envelope_id: frame.envelope_id }));
-      } catch {
-        /* socket dying; close handler will reconnect */
+    const ack = (): void => {
+      if (frame.envelope_id && this.socket) {
+        try { this.socket.send(JSON.stringify({ envelope_id: frame.envelope_id })); }
+        catch { /* socket dying; close handler will reconnect */ }
       }
-    }
-
-    if (frame.type === "hello") return;
+    };
+    if (frame.type === "hello") { ack(); return; }
     const payload = frame.payload;
-    if (!payload || payload.type !== "event_callback") return;
-    this.queue.push(...this.events.accept(payload));
+    if (!payload || payload.type !== "event_callback") { ack(); return; }
+    // Ack only after bounded-queue acceptance: acking then dropping
+    // on a full queue would lose the event silently (Slack won't
+    // retry an acked envelope); not acking lets Slack redeliver.
+    const messages = this.events.accept(payload);
+    if (this.queue.length + messages.length > 500) {
+      this.opts.log?.("slack socket: queue full, not acking envelope for redelivery");
+      return;
+    }
+    this.queue.push(...messages);
+    ack();
   }
 
   close(): void {
     this.stopped = true;
+    if (this.heartbeat) { clearInterval(this.heartbeat); this.heartbeat = undefined; }
     this.state = "closed";
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;

@@ -12,6 +12,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode
 } from "react";
@@ -91,6 +92,14 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const [allowInsecureHttp, setAllowInsecureHttp] = useState(false);
   const [session, setSession] = useState<StoredSession | null>(null);
   const [loading, setLoading] = useState(true);
+  // Auth generation: bumped on every sign-in/out/expiry so async cleanup
+  // from a previous account can never wipe a newer session.
+  const sessionRef = useRef<StoredSession | null>(null);
+  const authGenRef = useRef(0);
+  const applySession = useCallback((next: StoredSession | null) => {
+    sessionRef.current = next;
+    setSession(next);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -99,7 +108,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         if (cancelled) return;
         setConfig(stored.config);
         setAllowInsecureHttp(stored.allowInsecureHttp);
-        setSession(storedSession);
+        applySession(storedSession);
       })
       .catch(() => {
         // An unreadable store leaves the app on "not configured" instead of guessing.
@@ -124,19 +133,24 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = useCallback(async (next: StoredSession) => {
+    if (!next.email || next.email.trim().length === 0) {
+      throw new Error("The runtime did not return an account email.");
+    }
+    authGenRef.current += 1;
     await writeSession(next);
-    setSession(next);
-  }, []);
+    applySession(next);
+  }, [applySession]);
 
   /**
-   * Manual sign-out: revoke the token server-side (best effort), then
-   * delete the SecureStore session, the runtime cache, and this
-   * account's on-device transcripts + index. The next account on this
-   * device inherits nothing.
+   * Manual sign-out: revoke the token server-side (best effort) BEFORE
+   * dropping the local session, then delete the SecureStore session,
+   * the runtime cache, and this account's on-device transcripts. The
+   * generation guard means a sign-in that somehow lands mid-cleanup
+   * is never wiped by the previous account's teardown.
    */
   const signOut = useCallback(async () => {
-    const current = session;
-    setSession(null);
+    const current = sessionRef.current;
+    const gen = authGenRef.current;
     if (current && config.baseUrl.length > 0 && baseUrlProblem(config.baseUrl, allowInsecureHttp) === null) {
       try {
         const client = createClient(config, { allowInsecureHttp, apiKey: current.token });
@@ -145,21 +159,31 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         // Offline or already revoked: local cleanup still happens.
       }
     }
-    await clearSession();
-    await clearCache();
-    if (current) await clearLocalData(current.email);
-  }, [session, config, allowInsecureHttp]);
+    if (current) {
+      await clearCache(current.email);
+      await clearLocalData(current.email);
+    }
+    if (authGenRef.current === gen) {
+      authGenRef.current += 1;
+      await clearSession();
+      applySession(null);
+    }
+  }, [config, allowInsecureHttp, applySession]);
 
   /**
    * A 401 means the token is dead, not that the user asked to leave:
    * drop the session but keep the account-scoped on-device transcripts
-   * for when the same account signs back in.
+   * for when the same account signs back in. A stale 401 from a
+   * previous account's client must not sign out the current one.
    */
-  const sessionExpired = useCallback(async () => {
-    setSession(null);
+  const sessionExpired = useCallback(async (token: string) => {
+    if (!sessionRef.current || sessionRef.current.token !== token) return;
+    const email = sessionRef.current.email;
+    authGenRef.current += 1;
+    applySession(null);
     await clearSession();
-    await clearCache();
-  }, []);
+    await clearCache(email);
+  }, [applySession]);
 
   const client = useMemo(() => {
     if (!session) return null;
@@ -172,7 +196,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       allowInsecureHttp,
       apiKey: session.token,
       onUnauthorized: () => {
-        void sessionExpired();
+        void sessionExpired(session.token);
       }
     });
   }, [config, allowInsecureHttp, session, sessionExpired]);

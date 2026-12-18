@@ -120,10 +120,7 @@ sleeping free service mostly costs a slow sign-in, not slow replies.
   (`BLUD_MEMORY_SOFT_LIMIT_MB`, 0 disables) with an honest error
   rather than an OOM kill. Idle RSS is ~82 MB (~86 MB after a
   chat turn, echo provider); turns, uploads,
-  snapshots and jailed subprocesses spend the rest. The
-  bubblewrap jail for exec/run_code may be unavailable under
-  Render's container policy, in which case the runtime logs that
-  it fell back to the weaker isolation. The blueprint sets
+  snapshots and jailed subprocesses spend the rest. The blueprint sets
   `BLUD_EXEC_NETWORK=1` so Code-mode terminal/exec can
   `npm install` and `git fetch`; delete it (or set `0`) for a
   fully offline exec — `run_code` never gets network either way.
@@ -180,7 +177,7 @@ loses nothing; a hard crash loses at most the last ~5 minutes).
 
 Activate it:
 
-1. Create a **private** repo, e.g. `blud-backups`. Private matters:
+1. Create a **private** repo, e.g. `example-backups`. Private matters:
    the snapshot is encrypted, but there is no reason to publish even
    ciphertext of your account database.
 2. Create a fine-grained personal access token
@@ -197,7 +194,7 @@ Activate it:
 
 4. In Render → your service → **Environment**, set all three:
 
-   - `BLUD_BACKUP_GITHUB_REPO` = `yourname/blud-backups`
+   - `BLUD_BACKUP_GITHUB_REPO` = `owner/example-backups`
    - `BLUD_BACKUP_GITHUB_TOKEN` = the fine-grained token
    - `BLUD_BACKUP_KEY` = the base64 key from step 3
 
@@ -225,7 +222,7 @@ Know the edges:
   password, keep the token scoped to the one repo, and rotate both
   if either leaks (rotating the key orphans old snapshots — the next
   snapshot starts fresh under the new key).
-- **Not covered:** `data/training/shares.jsonl`, workspace files
+- **Not covered:** the shared-chats training dataset, workspace files
   over the caps above, and skipped directories (`node_modules`,
   `.git`, `data`, `.tmp`). Chats/accounts/memories/jobs and ordinary
   workspace files survive; a 30 MB video in the workspace does not.
@@ -261,9 +258,8 @@ tier (300/day, no card) fits: `BLUD_SMTP_HOST=smtp-relay.brevo.com`,
 `BLUD_SMTP_PORT=587`, user = Brevo SMTP login, pass = Brevo SMTP
 key, from = a sender verified in Brevo. Sender verification and
 deliverability (SPF/DKIM/DMARC) are on you — see docs/GO-LIVE.md.
-(The live deployment uses Brevo's free tier with a verified Gmail
-sender; freemail senders can't do DKIM/DMARC, so codes may land in
-spam.) The same mailbox sends password resets and scheduled-work
+Freemail senders can't do DKIM/DMARC, so codes sent from one may
+land in spam. The same mailbox sends password resets and scheduled-work
 results. Google sign-in (below) avoids SMTP entirely.
 
 ## Google sign-in (Supabase)
@@ -271,10 +267,8 @@ results. Google sign-in (below) avoids SMTP entirely.
 "Continue with Google" runs through Supabase Auth. The runtime
 verifies the Supabase access token itself (ES256 via the project's
 JWKS; legacy HS256 projects need `BLUD_SUPABASE_JWT_SECRET`).
-`BLUD_SUPABASE_URL` may be left blank: it defaults to the built-in
-blud Supabase project, whose redirect allowlist already covers the
-live origin and the phone app's `blud://auth-callback`. Pointing at
-your own Supabase project means setting `BLUD_SUPABASE_URL` *and*
+Self-hosters should use their own Supabase project: set
+`BLUD_SUPABASE_URL` to it *and*
 adding your public origin plus `blud://auth-callback` to that
 project's Auth redirect URLs, with the Google provider enabled —
 otherwise Google sign-in fails at the redirect, not in blud. The
@@ -396,12 +390,12 @@ Render's blueprint is the maintained path; Railway is a fallback.
 
 ## Why not Modal / Hugging Face Spaces?
 
-- **Modal:** the no-card workspace budget is $1 of compute. Once spent,
-  the workspace is disabled for deploys ("exceeded its spend limit")
-  and raising the limit requires adding a payment method. The Modal
-  deployment in `deploy/modal/` still works if a card is ever added;
-  it also runs the model in-container (ash-prime), which free hosts
-  cannot do in 512 MB — hence the remote Groq model here.
+- **Modal:** the no-card workspace budget is small ($1 of compute at
+  time of writing), and raising the spend limit requires adding a
+  payment method, so it is not a durable no-card route. The Modal
+  deployment in `deploy/modal/` still works with a payment method;
+  it also runs the model in-container, which free hosts cannot do in
+  512 MB — hence the remote Groq model here.
 - **Hugging Face Docker Spaces:** now require a PRO subscription for
   Docker Spaces, so they are no longer a free route for this app.
 

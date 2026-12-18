@@ -64,7 +64,7 @@ test("adapters report a stable sender id for allowlists", async () => {
     DISCORD_BOT_TOKEN: "t",
     LINEAR_WEBHOOK_SECRET: "s",
     LINEAR_API_KEY: "k"
-  });
+  }, { fetch: (async () => new Response("{}", { status: 401 })) as typeof fetch });
 
   // Discord DM interactions carry user, guild ones member.user.
   const discord = adapters.get("discord");

@@ -53,6 +53,9 @@ const JWKS_REFETCH_MIN_MS = 60 * 1000;
 
 let jwksCache: { url: string; fetchedAt: number; keys: Jwk[] } | null = null;
 let lastForcedRefetchAt = 0;
+let jwksInFlight: Promise<Jwk[] | null> | null = null;
+const JWKS_MAX_BYTES = 256 * 1024;
+const negativeKids = new Map<string, number>();
 
 function decodeJsonPart<T>(part: string): T | null {
   try {
@@ -71,17 +74,42 @@ async function fetchJwks(jwksUrl: string, force = false): Promise<Jwk[] | null> 
   ) {
     return jwksCache.keys;
   }
-  try {
-    const res = await fetch(jwksUrl, { signal: AbortSignal.timeout(8000) });
-    if (!res.ok) return null;
-    const body = (await res.json()) as { keys?: unknown };
-    if (!Array.isArray(body.keys)) return null;
-    const keys = body.keys as Jwk[];
-    jwksCache = { url: jwksUrl, fetchedAt: Date.now(), keys };
-    return keys;
-  } catch {
-    return null;
-  }
+  if (jwksInFlight) return jwksInFlight;
+  jwksInFlight = (async (): Promise<Jwk[] | null> => {
+    try {
+      const res = await fetch(jwksUrl, { signal: AbortSignal.timeout(8000) });
+      if (!res.ok) return null;
+      const declared = Number(res.headers.get("content-length"));
+      if (Number.isFinite(declared) && declared > JWKS_MAX_BYTES) return null;
+      let raw = "";
+      if (res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let total = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.length;
+          if (total > JWKS_MAX_BYTES) { await reader.cancel().catch(() => undefined); return null; }
+          raw += decoder.decode(value, { stream: true });
+        }
+        raw += decoder.decode();
+      } else {
+        raw = await res.text();
+        if (raw.length > JWKS_MAX_BYTES) return null;
+      }
+      const body = JSON.parse(raw) as { keys?: unknown };
+      if (!Array.isArray(body.keys) || body.keys.length > 32) return null;
+      const keys = body.keys as Jwk[];
+      jwksCache = { url: jwksUrl, fetchedAt: Date.now(), keys };
+      return keys;
+    } catch {
+      return null;
+    } finally {
+      jwksInFlight = null;
+    }
+  })();
+  return jwksInFlight;
 }
 
 /** Returns the verified Google identity for a Supabase access token, or null. */
@@ -90,6 +118,7 @@ export async function verifySupabaseToken(
   supabaseUrl: string,
   jwtSecret?: string
 ): Promise<SupabaseIdentity | null> {
+  if (token.length > 8192) return null;
   const parts = token.split(".");
   if (parts.length !== 3) return null;
   const headerPart = parts[0] ?? "";
@@ -110,6 +139,8 @@ export async function verifySupabaseToken(
     const jwksUrl = base + "/auth/v1/.well-known/jwks.json";
     const findKey = (keys: Jwk[] | null) =>
       keys?.find((candidate) => typeof header.kid === "string" && candidate.kid === header.kid);
+    const kid = typeof header.kid === "string" ? header.kid : "";
+    if (kid && (negativeKids.get(kid) ?? 0) > Date.now()) return null;
     let key = findKey(await fetchJwks(jwksUrl));
     if (!key && Date.now() - lastForcedRefetchAt >= JWKS_REFETCH_MIN_MS) {
       // Unknown kid may be a just-rotated signing key: refetch once
@@ -117,7 +148,13 @@ export async function verifySupabaseToken(
       lastForcedRefetchAt = Date.now();
       key = findKey(await fetchJwks(jwksUrl, true));
     }
-    if (!key) return null;
+    if (!key) {
+      if (kid) {
+        if (negativeKids.size > 256) negativeKids.clear();
+        negativeKids.set(kid, Date.now() + JWKS_REFETCH_MIN_MS);
+      }
+      return null;
+    }
     try {
       const publicKey = createPublicKey({ key, format: "jwk" });
       valid = verifySignature("sha256", Buffer.from(signedData), { key: publicKey, dsaEncoding: "ieee-p1363" }, signature);
@@ -130,10 +167,12 @@ export async function verifySupabaseToken(
   if (payload.aud !== "authenticated") return null;
   if (typeof payload.exp !== "number" || payload.exp * 1000 <= Date.now()) return null;
   if (typeof payload.nbf === "number" && payload.nbf * 1000 > Date.now() + 60_000) return null;
-  // An explicitly unverified email must never link/sign in an account
-  // by address. (Google-issued identities normally carry a confirmed
-  // email; absence of the claim is tolerated for compatibility.)
-  if (payload.user_metadata?.email_verified === false) return null;
+  // Require positive proof the email is verified/confirmed: an absent
+  // or false claim must never link/sign in an account by address.
+  const emailVerified =
+    payload.user_metadata?.email_verified === true ||
+    (typeof payload.email_confirmed_at === "string" && payload.email_confirmed_at.length > 0);
+  if (!emailVerified) return null;
   const provider = payload.app_metadata && typeof payload.app_metadata.provider === "string" ? payload.app_metadata.provider : "";
   if (provider !== "google") return null;
   const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";

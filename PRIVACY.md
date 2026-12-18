@@ -77,8 +77,7 @@ token is never sent to your device and is excluded from data exports.
 **Opt-in, off by default for new accounts.** The Settings switch affects
 **web/server chats only** — phone chats never leave the phone and are
 never shared. While it is on, the runtime appends each web prompt and
-blud's answer to a training dataset (`data/training/shares.jsonl` on the
-operator's server).
+blud's answer to a training dataset on the operator's server.
 
 Accounts created before this change had sharing on by default; those
 accounts keep their existing setting and see a one-time notice in Settings
@@ -86,15 +85,13 @@ explaining it.
 
 Each shared turn stores the prompt, the answer, a random id, a time, and
 your account id — the account id exists only so your shared turns can be
-found and deleted; it is excluded from the training export
-(`scripts/training-export.mjs` emits only the prompt and answer), and your
-email is never stored with a shared turn. Turning sharing off deletes your
-previously shared turns. Deleting your account deletes them too. Shared
-turns recorded before account ids were stored cannot be attributed to an
-account, so they cannot be deleted by opt-out or account deletion; the
-operator can erase them with the offline purge script
-(`scripts/purge-legacy-shares.mjs`, documented in `docs/GO-LIVE.md`),
-which removes every shared turn that carries no account id.
+found and deleted; it is excluded from the training export (which emits
+only the prompt and answer), and your email is never stored with a shared
+turn. Turning sharing off deletes your previously shared turns. Deleting
+your account deletes them too. Shared turns recorded before account ids
+were stored cannot be attributed to an account, so they cannot be
+deleted by opt-out or account deletion; the operator can remove them
+with an offline purge.
 
 ## Retention and deletion
 

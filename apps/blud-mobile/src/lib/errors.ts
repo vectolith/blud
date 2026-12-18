@@ -26,10 +26,19 @@ export function describeError(error: unknown): DescribedError {
 }
 
 export function formatError(error: DescribedError): string {
-  const head = [error.status, error.code]
-    .filter((part) => typeof part !== "undefined" && part !== "")
-    .join(" ");
-  return head.length > 0 ? head + " - " + error.message : error.message;
+  // Plain copy only: no status codes, provider names or stack strings.
+  const message = error.message || "";
+  const rawish =
+    /groq|llama|gpt-|chatgpt|claude|gemini|qwen|mistral|deepseek|provider|\bmodel\b|stack|traceback|exception|sql|fetch failed|networkerror|typeerror|econn|enotfound|http\s*\d{3}|\bat\s+\w+\s*\(/i.test(message);
+  if (error.status === 401) return "Session expired — sign in again.";
+  if (error.status === 403) return "That isn't allowed for this account.";
+  if (error.status === 404) return "That isn't available yet.";
+  if (error.status === 409) return "That conflicts with something already saved — try again.";
+  if (error.status === 413) return "That was too large to send.";
+  if (error.status === 429) return "Too many requests — wait a moment and try again.";
+  if (error.status !== undefined && error.status >= 500) return "blud hit a server hiccup — please try again.";
+  if (!message || rawish || message.length > 180) return "Something went wrong — please try again.";
+  return message;
 }
 
 export function isAbort(error: unknown): boolean {

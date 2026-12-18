@@ -8,19 +8,40 @@ commits, and expect breaking changes between any two of them.
 ## Unreleased
 
 ### Added
+- Headless Chromium browser tools: open/snapshot/click/type/
+  screenshot/eval/close over a remote CDP failover chain on small
+  hosts, or a local Chromium on bigger ones; fresh profile, with a
+  hard pause at sign-in/codes/payment.
+- Code mode: a full-stack developer workspace in the console (file
+  explorer, editor, jailed terminal, dev-server preview, git panel,
+  per-project env vars) plus repo mapping, code/symbol search,
+  multi-file edits with reviewable diffs, diagnostics and test runs.
+- Model failover chain: several models share the load, routing to
+  the least-used entry and failing over instantly on rate limits
+  instead of waiting; optional extra entries join when their key is
+  set.
+- Encrypted snapshot backup v2 for ephemeral-disk hosts: databases
+  plus capped workspace files, encrypted and restored on boot into
+  missing files only; a snapshot that cannot be restored blocks
+  further snapshots rather than overwriting the good copy.
 - Operator metrics (`GET /v1/metrics`), deep readiness health
   (`GET /healthz?deep=1`), request ids (`x-request-id`) and optional
   structured JSON logging (`BLUD_LOG_FORMAT=json`).
 - Automated consistent backups (`scripts/backup.sh`, SQLite
   `VACUUM INTO`, SHA-256 manifest, retention, optional encryption hook)
   and restore verification (`scripts/restore-verify.sh`).
-- Docker image now includes the web console and skills, pins Node 26
-  by tag + digest, and is smoke-tested in CI; Compose binds loopback
-  by default and requires an explicit model provider.
-- CI gates: console/shell syntax, root dependency audit, coverage
-  report, Modal pin-freshness warning; mobile/native workflows run on
-  pull requests; release jobs fail loudly when signing secrets are
-  missing (opt-in per dispatch).
+- Docker image now includes the web console and skills and pins
+  Node 26 by tag + digest; Compose binds loopback by default and
+  requires an explicit model provider. (A Docker image smoke job
+  is not in CI yet.)
+- CI runs typecheck, build, tests, dependency-cruiser and a SQLite
+  restart smoke on pushes to `main` and pull requests; the Mobile
+  workflow runs on pushes touching the app/packages and on manual
+  dispatch. Console/shell syntax checks run in local
+  `npm run check`; a root dependency audit, a coverage gate in CI
+  and a Modal pin-freshness warning are pending. Mobile release
+  jobs (manual dispatch) skip green, building nothing, when their
+  signing secrets are missing.
 
 ### Changed
 - Modal deployment: volume commits every 10s and on shutdown, child
@@ -29,8 +50,9 @@ commits, and expect breaking changes between any two of them.
   matched to model slots, asserting smoke test that creates no account.
 - systemd unit runs as the unprivileged `blud` user with the start
   limit in `[Unit]`; `scripts/stack.sh` tunnel is opt-in only.
-- All GitHub Actions pinned to commit SHAs; least-privilege workflow
-  permissions and job timeouts throughout.
+- Most GitHub Actions pinned to commit SHAs (a few remain on major
+  version tags — pinning those is pending); least-privilege
+  workflow permissions and job timeouts throughout.
 
 ### Security (audit batches 1–5, landed before this changelog started)
 - Tenancy: sessions/memories/jobs/workspaces scoped per account;
@@ -38,7 +60,10 @@ commits, and expect breaking changes between any two of them.
   (empty API key authorizes no one; webhooks authenticated by adapter
   signature, not the operator key).
 - Tool isolation: scrubbed exec environment, per-account workspaces
-  outside the data dir, `run_code` under Node's permission model,
+  outside the data dir, exec/`run_code` in a bubblewrap jail where
+  a working `bwrap` is available (workspace-only filesystem,
+  network off for `run_code` and by default for exec; unjailed /
+  permission-model fallback, logged, where bubblewrap is blocked),
   SSRF and symlink defenses.
 - Channel sender trust: per-sender isolated scopes, sender allowlists,
   account-linking fixes (Google pre-hijack, bound GitHub device flow,

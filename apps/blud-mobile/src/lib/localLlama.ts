@@ -1,27 +1,22 @@
 /**
- * On-device inference: Blud Lite runs on the phone's own GPU/CPU.
+ * On-device inference: blud on-device runs on the phone's own GPU/CPU.
  *
- * The weights are Qwen3-1.7B Q6_K (Apache-2.0), ~1.4 GB, downloaded once
- * from Hugging Face into the app's private documents directory — only
- * after the user consents to the size — then run by llama.rn.
- *
- * Integrity: the URL is pinned to an immutable Hugging Face revision
- * (not `main`), the downloaded file must match the exact expected byte
- * size and carry GGUF magic, and its SHA-256 (the LFS oid at the pinned
- * revision, verified against the Hugging Face API tree) is checked with
- * the native streaming file digest before the model is ever loaded.
+ * The weights (~1.4 GB) download once into the app's private documents
+ * directory — only after the user consents to the size, with a metered
+ * -connection warning — then run locally. The download URL is pinned
+ * to an immutable revision; the file must match the exact expected
+ * byte size, carry GGUF magic, and pass a SHA-256 check with the
+ * native streaming file digest before it is ever loaded.
  *
  * Resume: the download is a pausable expo-file-system DownloadTask.
- * Cancelling, backgrounding the app, and periodic checkpoints all pause
- * it and persist `task.savable()` (opaque native resume data) plus the
- * byte count in AsyncStorage, so a later launch — including after the
- * app was killed — restores it with `DownloadTask.fromSavable()` and
- * continues instead of restarting the 1.4 GB. The checkpoint pause
- * every 256 MB is what bounds the loss from a foreground kill/crash,
- * where no lifecycle hook runs. A hard network failure mid-transfer
- * produces no resume data; the next attempt then resumes from the last
- * checkpoint if one was saved, else starts over. Deleting the model
- * clears the partial file and the saved state.
+ * Cancelling, backgrounding the app, and periodic checkpoints all
+ * pause it and persist resume data plus the byte count, so a later
+ * launch continues instead of restarting. A download paused by
+ * backgrounding resumes by itself when the app returns to the
+ * foreground (consent was already given); a user-cancelled one waits
+ * for an explicit resume. Deleting blud on-device clears the partial
+ * file and the saved state, and never releases the context while a
+ * reply is generating.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
@@ -44,7 +39,7 @@ export interface LocalModelSpec {
 const MODEL_REVISION = "d7f544eead698dbd1f15126ef60b45a1e1933222";
 
 export const LOCAL_MODEL: LocalModelSpec = {
-  name: "Blud Lite (Qwen3 1.7B)",
+  name: "blud on-device",
   fileName: "qwen3-1.7b-q6_k.gguf",
   revision: MODEL_REVISION,
   url:
@@ -52,8 +47,7 @@ export const LOCAL_MODEL: LocalModelSpec = {
     MODEL_REVISION +
     "/Qwen3-1.7B-Q6_K.gguf",
   expectedBytes: 1417755200,
-  // LFS oid of Qwen3-1.7B-Q6_K.gguf at MODEL_REVISION (Hugging Face API
-  // tree, lfs.oid; lfs.size matches expectedBytes).
+  // SHA-256 of the pinned weights file (its LFS oid at MODEL_REVISION).
   sha256: "6a9cadec4883df6f3efcf337103479dcc6a3efa9f5f8cc64a904dba57808207a",
   contextSize: 4096
 };
@@ -101,6 +95,14 @@ let contextPromise: Promise<LlamaContext> | null = null;
 let activeContext: LlamaContext | null = null;
 let activeContextSize = LOCAL_MODEL.contextSize;
 let cancelRequested = false;
+// Generation-scoped cancellation: each reply gets a generation; a stop
+// tap cancels exactly that generation, never a later reply, and a stop
+// pressed while the context is still loading is not forgotten.
+let generationSeq = 0;
+let activeGeneration = 0;
+let activeGenerationPromise: Promise<string> | null = null;
+const cancelledGenerations = new Set<number>();
+let backgroundPausedDownload = false;
 let activeDownload: DownloadTask | null = null;
 // Why the active download is being paused: "user" (cancel tap) and
 // "background" stop it until the user resumes; "checkpoint" pauses only
@@ -157,7 +159,7 @@ function storageProblem(remainingBytes: number = LOCAL_MODEL.expectedBytes): str
     const free = Paths.availableDiskSpace;
     if (free > 0 && free < remainingBytes + 256 * 1024 * 1024) {
       return (
-        "Not enough free storage for the on-device model: it needs about " +
+        "Not enough free storage for blud on-device: it needs about " +
         String(Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10) +
         " GB plus working room. Free up space, then try again."
       );
@@ -179,14 +181,14 @@ async function verifyModelFile(file: File, checkHash = true): Promise<void> {
   try {
     if (file.size !== LOCAL_MODEL.expectedBytes) {
       throw new Error(
-        "Model download is incomplete (" + String(file.size ?? 0) + " of " + String(LOCAL_MODEL.expectedBytes) + " bytes)."
+        "Download is incomplete (" + String(file.size ?? 0) + " of " + String(LOCAL_MODEL.expectedBytes) + " bytes)."
       );
     }
     const handle = file.open();
     try {
       const head = await handle.readBytes(4);
       if (String.fromCharCode(...head) !== "GGUF") {
-        throw new Error("Downloaded model file is not a GGUF file. It was deleted; download it again.");
+        throw new Error("The downloaded file was corrupted. It was deleted; download it again.");
       }
     } finally {
       handle.close();
@@ -194,7 +196,7 @@ async function verifyModelFile(file: File, checkHash = true): Promise<void> {
     if (checkHash) {
       const digest = await file.digest("SHA-256");
       if (digest.toLowerCase() !== LOCAL_MODEL.sha256.toLowerCase()) {
-        throw new Error("Model download failed its SHA-256 check and was deleted. Download it again on a trusted connection.");
+        throw new Error("The download failed its integrity check and was deleted. Download it again on a trusted connection.");
       }
     }
   } catch (caught) {
@@ -399,7 +401,7 @@ export function ensureLocalContext(): Promise<LlamaContext> {
         discardDownload = false;
         if (!modelDownloaded() && !(await modelConsentGiven())) {
           setPhase({ phase: "needs-consent" });
-          const error = new Error("The on-device model has not been downloaded yet.");
+          const error = new Error("blud on-device has not been downloaded yet.");
           error.name = "NeedsConsent";
           throw error;
         }
@@ -456,6 +458,8 @@ export function ensureLocalContext(): Promise<LlamaContext> {
  */
 export function cancelLocalReply(): void {
   cancelRequested = true;
+  backgroundPausedDownload = false;
+  if (activeGeneration) cancelledGenerations.add(activeGeneration);
   pauseActiveDownload("user");
   const context = activeContext as unknown as { stopCompletion?: () => void } | null;
   try {
@@ -480,16 +484,35 @@ function pauseActiveDownload(reason: "user" | "background"): void {
 // lose everything since the last checkpoint. The user resumes from the
 // consent card or Settings when they come back.
 AppState.addEventListener("change", (state) => {
-  if (state === "background" || state === "inactive") pauseActiveDownload("background");
+  if (state === "background" || state === "inactive") {
+    if (activeDownload && activeDownload.state === "active") backgroundPausedDownload = true;
+    pauseActiveDownload("background");
+  } else if (state === "active" && backgroundPausedDownload) {
+    // Consent was already given for this download; pick it back up
+    // instead of leaving a paused partial until the user finds Resume.
+    backgroundPausedDownload = false;
+    void modelConsentGiven().then((consented) => {
+      if (consented && !modelDownloaded()) void ensureLocalContext().catch(() => undefined);
+    });
+  }
 });
 
 export async function deleteLocalModel(): Promise<void> {
   discardDownload = true;
   cancelRequested = true;
+  backgroundPausedDownload = false;
+  if (activeGeneration) cancelledGenerations.add(activeGeneration);
   try {
     activeDownload?.cancel();
   } catch {
     // Already finished.
+  }
+  // Never release the context (or delete its file) mid-generation:
+  // stop the reply and wait for it to unwind first.
+  if (activeGenerationPromise) {
+    const context = activeContext as unknown as { stopCompletion?: () => void } | null;
+    try { context?.stopCompletion?.(); } catch { /* nothing running */ }
+    await activeGenerationPromise.catch(() => undefined);
   }
   if (activeContext) {
     await activeContext.release().catch(() => undefined);
@@ -507,35 +530,46 @@ export async function deleteLocalModel(): Promise<void> {
   setPhase({ phase: "idle" });
 }
 
-export async function streamLocalReply(
+export function streamLocalReply(
   turns: LocalTurn[],
   onUpdate: (textSoFar: string) => void
 ): Promise<string> {
-  const context = await ensureLocalContext();
-  cancelRequested = false;
-  const fitted = fitTurnsToContext(SYSTEM_PROMPT, turns, {
-    contextSize: activeContextSize,
-    nPredict: N_PREDICT
-  });
-  let text = "";
-  const result = await context.completion(
-    {
-      messages: fitted.messages,
-      n_predict: N_PREDICT,
-      temperature: 0.7,
-      top_p: 0.9
-    },
-    (data: TokenData) => {
-      if (cancelRequested) return;
-      text += data.token ?? "";
-      onUpdate(text);
+  const generation = ++generationSeq;
+  activeGeneration = generation;
+  const run = (async (): Promise<string> => {
+    const context = await ensureLocalContext();
+    if (cancelledGenerations.has(generation)) throw abortError();
+    cancelRequested = false;
+    const fitted = fitTurnsToContext(SYSTEM_PROMPT, turns, {
+      contextSize: activeContextSize,
+      nPredict: N_PREDICT
+    });
+    let text = "";
+    const result = await context.completion(
+      {
+        messages: fitted.messages,
+        n_predict: N_PREDICT,
+        temperature: 0.7,
+        top_p: 0.9
+      },
+      (data: TokenData) => {
+        if (cancelledGenerations.has(generation)) return;
+        text += data.token ?? "";
+        onUpdate(text);
+      }
+    );
+    const finalText = (result as { text?: string }).text;
+    if (typeof finalText === "string" && finalText.length >= text.length) text = finalText;
+    if (cancelledGenerations.has(generation) || cancelRequested) {
+      if (text.length > 0) onUpdate(text);
+      throw abortError();
     }
-  );
-  const finalText = (result as { text?: string }).text;
-  if (typeof finalText === "string" && finalText.length >= text.length) text = finalText;
-  if (cancelRequested) {
-    if (text.length > 0) onUpdate(text);
-    throw abortError();
-  }
-  return text;
+    return text;
+  })();
+  activeGenerationPromise = run;
+  return run.finally(() => {
+    cancelledGenerations.delete(generation);
+    if (activeGeneration === generation) activeGeneration = 0;
+    if (activeGenerationPromise === run) activeGenerationPromise = null;
+  });
 }
