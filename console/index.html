@@ -62,6 +62,7 @@
     // toolbar/keyboard covers the bottom — adding it again double-counts
     // it. When the viewport reaches the screen bottom, keep a reduced
     // inset so the disclaimer sits flush above the home indicator.
+    document.documentElement.classList.toggle("kbOpen", covered > 80);
     root.setProperty("--safe-bottom", (covered > 4 ? 0 : Math.max(2, envSafeBottom() * 0.45)) + "px");
   }
   if (vv) { vv.addEventListener("resize", syncAppHeight); vv.addEventListener("scroll", syncAppHeight); }
@@ -721,10 +722,7 @@ body.codeMode #scrim{display:none!important}
  #codeView[data-pane="terminal"] #bottomTabs,#codeView[data-pane="preview"] #bottomTabs{display:none}
  .treeRow{min-height:44px}
  .modeToggle button{min-height:40px;padding:0 11px}
- body.codeMode #searchBtn,body.codeMode #artifactsBtn,body.codeMode #newChatTop{display:none}
-}
-@media(max-width:560px){
- #artifactsBtn{display:none}
+ body.codeMode #newChatTop{display:none}
 }
 
 /* ===== audit fixes: a11y, tap targets, mobile overflow ===== */
@@ -775,8 +773,6 @@ body{position:fixed;left:0;right:0;top:0;height:100vh;height:100dvh;height:var(-
 .md .linkHost{font-size:.82em;color:var(--muted);text-decoration:none}
 .mdimgTap{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;margin:6px 0;padding:10px 12px;border:1px dashed var(--border);border-radius:var(--r-sm);background:var(--raised);color:var(--muted);font-size:13px;text-align:left}
 .artBadge{display:inline-flex;align-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:99px;background:var(--accent);color:var(--accentContrast);font-size:11px;font-weight:700;justify-content:center}
-#artifactsBtn{position:relative}
-#artifactsBtn .artBadge{position:absolute;top:1px;right:1px}
 .interactiveNote{margin:0 0 10px;padding:9px 12px;border:1px solid var(--border);border-radius:12px;background:var(--raised);color:var(--muted);font-size:13px;line-height:1.45}
 /* overlays follow the visual viewport (keyboard), not the layout one */
 .overlayWrap,#view-settings,#confirmWrap,#voiceWrap,#diffWrap{top:var(--vv-top);height:var(--vv-height);bottom:auto;left:0;right:0;padding-left:max(14px,env(safe-area-inset-left));padding-right:max(14px,env(safe-area-inset-right))}
@@ -1043,7 +1039,6 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
 }
 @media(max-width:660px){
   #topbar{min-height:52px}
-  #settingsBtn,#artifactsBtn{display:none}
   #log{gap:24px;padding:18px 16px 10px}
   .u,.uWrap{max-width:88%}
   #empty{padding:10px 16px 8px}
@@ -1060,7 +1055,6 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
 .composerRow{align-items:flex-end}
 #q{height:40px;min-height:40px;max-height:128px;padding:9px 4px;line-height:22px;overflow-y:auto;transition:height .15s ease}
 #composer .iconbtn{width:40px;height:40px;flex:none}
-#voiceBtn{display:none}
 #composer:not(.hasText):not(.isBusy) #send{display:none}
 #composer.hasText #mic,#composer.isBusy #mic{display:none}
 #mic{color:var(--on)}
@@ -1177,6 +1171,247 @@ input[type=email],input[type=password],input[type=text]{border-radius:14px}
 .skel{border-radius:14px}
 @media(prefers-reduced-motion:reduce){.starter,.topic{transition:none}.starter:hover,.topic:hover{transform:none}}
 #changePwBtn,#revokeOthersBtn,#exportBtn,#savePersonalBtn,#ghTokenBtn,#deleteAcctBtn{margin-top:10px}
+
+/* ===== mascot identity + bubble chat + decluttered shell (2026-12) =====
+   blud's own mascot: header avatar with name pill overlapping under it,
+   home greeting, sign-in, and the single working indicator. Search,
+   artifacts and settings live in the drawer (search input, Library,
+   drawer foot) and on Cmd/Ctrl-K; the top bar keeps only menu,
+   mascot/name, Chat/Code and new chat. */
+:root{--bubble-b:#333331;--bubble-u:#24507E;--bubble-u-on:#EAF4FF}
+:root[data-theme="light"]{--bubble-b:#F0EEE9;--bubble-u:#D9EAFB;--bubble-u-on:#10314F}
+/* top bar: left / center / right grid so the mascot never collides
+   with the Chat/Code toggle */
+#topbar{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;min-height:66px;padding-top:calc(4px + env(safe-area-inset-top));padding-bottom:4px}
+.tbSide{display:flex;align-items:center;gap:2px;min-width:0}
+.tbRight{justify-self:end}
+#topbar .modeToggle{margin:0}
+body.settingsOpen #topbar .modeToggle{display:none}
+.modeToggle button{padding:0 12px}
+#brand{flex:none;display:flex;flex-direction:column;align-items:center;justify-self:center;gap:0;line-height:1}
+.brandAvatar{position:relative;display:block;width:44px;height:44px;flex:none}
+.brandAvatarClip{display:block;width:44px;height:44px;border-radius:999px;overflow:hidden;background:var(--inset);border:1px solid var(--hairline)}
+.brandAvatarClip img{display:block;width:100%;height:100%;object-fit:cover;transform:scale(1.3)}
+.brandAvatar .statusDot{position:absolute;right:0;bottom:1px;width:10px;height:10px;border:2px solid var(--surface);box-sizing:border-box}
+.brandName{position:relative;z-index:1;margin-top:-10px;background:var(--raised);border:1px solid var(--hairline);border-radius:999px;padding:2px 11px;font-size:12.5px;font-weight:650;letter-spacing:-.01em;line-height:1.35;box-shadow:0 2px 8px rgba(0,0,0,.14)}
+.drawerBrand{display:inline-flex;align-items:center;gap:8px}
+.drawerMascot{display:block;width:30px;height:30px;border-radius:999px;overflow:hidden;background:var(--inset);border:1px solid var(--hairline);flex:none}
+.drawerMascot img{display:block;width:100%;height:100%;object-fit:cover;transform:scale(1.3)}
+#libArtifacts .artBadge{margin-left:auto;position:static}
+@media(max-width:380px){
+  #brand{display:flex}
+  #topbar{min-height:62px}
+  .brandAvatar,.brandAvatarClip{width:40px;height:40px}
+  .modeToggle button{padding:0 8px;font-size:12.5px}
+}
+@media(min-width:900px){
+  /* Desktop chat keeps the sidebar brand (drawer mascot); the top
+     bar returns in code mode, where the drawer is hidden. */
+  #topbar{display:none}
+  body.codeMode #topbar{display:grid;min-height:62px}
+}
+/* sign-in + home mascot */
+.authMascot{align-self:center;width:84px;height:84px;object-fit:contain;margin-bottom:-2px}
+#homeMascot{width:82px;height:82px;object-fit:contain;align-self:center;flex:none}
+#empty h2{margin-top:6px}
+/* home void: greeting + starters + topics + composer are one group,
+   centered vertically; in-chat the composer stays flush at the bottom.
+   Auto margins collapse when the group overflows (keyboard/small
+   screens) and the column scrolls instead of clipping. */
+body.homeMode #view{overflow-y:auto}
+body.homeMode #empty{flex:none;overflow:visible;margin-top:auto}
+body.homeMode #empty>#homeMascot{margin-top:0}
+body.homeMode #empty>#topicsWrap{margin-bottom:0}
+body.homeMode #empty:not(:has(#topicsWrap:not([hidden])))>.starters{margin-bottom:0}
+body.homeMode #composerWrap{margin-bottom:auto;padding-top:14px}
+@media(max-height:700px){
+  #homeMascot{width:58px;height:58px}
+  body.homeMode #composerWrap{padding-top:10px}
+}
+/* bubbles: assistant soft gray, user soft blue, consistent geometry */
+#log{gap:20px}
+.bRow{align-self:stretch}
+.b{background:var(--bubble-b);color:var(--on);border-radius:20px;padding:10px 15px;width:fit-content;max-width:85%;line-height:1.6}
+.uWrap{max-width:85%}
+.u{background:var(--bubble-u);color:var(--bubble-u-on);border-radius:20px;padding:10px 15px;line-height:1.55;box-shadow:none}
+.u .note{color:color-mix(in srgb,var(--bubble-u-on) 72%,transparent)}
+@media(min-width:900px){.b{max-width:80%}.uWrap{max-width:75%}}
+/* markdown inside bubbles */
+.b .md code{background:color-mix(in srgb,var(--on) 9%,transparent)}
+.b .md blockquote{background:color-mix(in srgb,var(--on) 6%,transparent)}
+.b .md th{background:color-mix(in srgb,var(--on) 7%,transparent)}
+.b .codeBlock,.b .tableWrap{margin-bottom:10px}
+.b .md>*:last-child{margin-bottom:0}
+/* message actions + timestamps: one tight row under the bubble */
+.msgActions{align-items:center;gap:1px;margin:3px 0 0 2px}
+.msgActions .iconbtn{width:38px;height:38px;border-radius:999px}
+.msgActions .msgMeta{margin:0 4px;font-size:11.5px;white-space:nowrap}
+.uWrap .msgActions{margin:3px 2px 0 0}
+/* working indicator: the mascot (blinking), single instance, in a
+   soft gray pill; replaced by the reply bubble once text streams */
+.working{display:inline-flex;align-items:center;gap:9px;background:var(--bubble-b);border-radius:999px;padding:5px 15px 5px 6px;color:var(--muted);font-size:14px}
+.wMascot{width:36px;height:36px;object-fit:contain;flex:none}
+/* error presentation: one calm inline card, actions grouped */
+.errCard{align-self:flex-start;max-width:85%;background:color-mix(in srgb,var(--danger) 8%,var(--surface));border:1px solid color-mix(in srgb,var(--danger) 32%,transparent);border-radius:18px;padding:11px 14px;line-height:1.5}
+.errActions{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}
+.errActions button{margin-top:0}
+.errActions:empty{display:none}
+/* composer: mic and send both visible with text (mic left of send);
+   send is a 36px accent disc inset from the pill edge, one accent
+   color in every state (send, disabled, stop morph) */
+#composer.hasText #mic{display:inline-flex}
+#composer.isBusy #mic{display:none}
+#composer #send{width:36px;height:36px;margin:2px 2px 2px 0;background:var(--accent);color:var(--accentContrast)}
+#composer #send:disabled{background:var(--accent);color:var(--accentContrast);opacity:.45}
+#composer #send.isStop{background:var(--accent);color:var(--accentContrast)}
+#composer #mic{width:40px;height:40px}
+@media(hover:hover){#composer #send:hover:not(:disabled){background:var(--accent);filter:brightness(1.08)}}
+@media(forced-colors:active){
+  .b,.u,.working,.errCard,.brandName{border:1px solid ButtonText}
+}
+
+/* ===== navigation expansion: drawer tabs, tab bar, profile sheet =====
+   Original layout in the class of modern assistant apps, mapped to
+   blud's real surfaces (chat, library, goals, code, memory). */
+:root{--nav-sel:var(--raised);--sheet-shadow:0 24px 70px rgba(0,0,0,.42)}
+:root[data-theme="light"]{--nav-sel:#FFFFFF;--sheet-shadow:0 24px 60px rgba(31,30,27,.18)}
+/* drawer: big title, pill nav rows, chat peeking on mobile */
+#drawer{width:min(340px,88vw);border-right:0;border-radius:0 28px 28px 0;box-shadow:none}
+#drawer.open{box-shadow:var(--sheet-shadow)}
+#scrim{background:rgba(10,10,9,.44);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px)}
+#drawerHead{padding:calc(14px + env(safe-area-inset-top)) 12px 6px 20px}
+.drawerBrand{display:inline-flex;align-items:center;gap:11px;background:none;border:0;padding:4px 6px 4px 0;color:var(--on);border-radius:999px;text-align:left}
+.drawerTitle{font-size:30px;font-weight:700;letter-spacing:-.035em;line-height:1}
+.drawerMascot{width:38px;height:38px}
+#drawerBody{padding:4px 12px 16px;gap:2px}
+#drawerBody .sectionLabel{font-size:12px;letter-spacing:.09em;margin:20px 0 7px;padding:0 12px}
+#drawerBody .sectionLabel:first-child{margin-top:8px}
+.navRow{display:flex;align-items:center;gap:13px;width:100%;min-height:52px;padding:8px 14px;border:0;border-radius:999px;background:none;color:var(--on);font:inherit;font-size:16.5px;font-weight:550;text-align:left;transition:background .16s ease,transform .12s ease}
+.navRow .ic{width:22px;height:22px;color:var(--muted);flex:none}
+.navRow .dName{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.navRow .dMeta{font-size:13px;color:var(--muted);white-space:nowrap}
+.navRow[aria-current="page"]{background:var(--nav-sel);box-shadow:0 3px 14px rgba(0,0,0,.13)}
+.navRow[aria-current="page"] .ic{color:var(--on)}
+@media(hover:hover){.navRow:hover{background:var(--hover)}.navRow[aria-current="page"]:hover{background:var(--nav-sel)}}
+.navRow:active{transform:scale(.985)}
+#libArtifacts .artBadge{margin-left:auto;position:static}
+.drawerLabelRow{padding:0 12px;margin:20px 0 7px}
+.drawerLabelRow .sectionLabel{margin:0;padding:0}
+.srow{border-radius:999px}
+.srow.active{background:var(--nav-sel);box-shadow:0 3px 14px rgba(0,0,0,.10)}
+.sopen{padding:9px 14px;min-height:52px}
+.sopen .t{font-size:15.5px}
+.sopen .m{font-size:12.5px}
+.projRow.activeProj{background:var(--nav-sel)}
+#drawerFoot{display:flex;align-items:center;gap:10px;padding:10px max(14px,env(safe-area-inset-right)) calc(10px + var(--safe-bottom)) max(14px,env(safe-area-inset-left));border-top:0}
+.drawerCircle{width:50px;height:50px;flex:none;border-radius:999px;border:1px solid var(--hairline);background:var(--raised);color:var(--on);display:inline-flex;align-items:center;justify-content:center;box-shadow:0 4px 16px rgba(0,0,0,.12)}
+.drawerCircle .ic{width:21px;height:21px}
+.drawerSearchPill{flex:1;min-width:0;min-height:50px;border-radius:999px;border:1px solid var(--hairline);background:var(--raised);color:var(--muted);display:flex;align-items:center;justify-content:center;gap:8px;font:inherit;font-size:16px;font-weight:550;box-shadow:0 4px 16px rgba(0,0,0,.12)}
+.drawerSearchPill .ic{width:19px;height:19px}
+@media(min-width:900px){
+  #drawer{width:304px;border-radius:0;border-right:1px solid var(--hairline)}
+  #drawer.open{box-shadow:none}
+}
+/* bottom tab bar: floating pill under the composer, mobile web only.
+   In-flow (never covers composer/content); hidden for keyboard/drawer. */
+#tabBar{flex:none;display:flex;justify-content:center;padding:2px 12px calc(8px + var(--safe-bottom))}
+.tabBarPill{display:flex;align-items:center;gap:2px;padding:5px;border-radius:999px;background:var(--raised);border:1px solid var(--hairline);box-shadow:0 10px 34px rgba(0,0,0,.20)}
+.tabBtn{width:54px;height:46px;border:0;border-radius:999px;background:none;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;transition:background .16s ease,color .16s ease,transform .12s ease}
+.tabBtn .ic{width:23px;height:23px}
+.tabBtn[aria-current="page"]{background:var(--inset);color:var(--on)}
+.tabBtn:active{transform:scale(.94)}
+html.kbOpen #tabBar,body.qFocus #tabBar,body.drawerOpen #tabBar{display:none}
+@media(min-width:900px){#tabBar{display:none}}
+/* header: tappable mascot, live status under the name while working */
+#topbar{min-height:82px}
+@media(min-width:900px){body.codeMode #topbar{min-height:82px}}
+#brandBtn{display:flex;flex-direction:column;align-items:center;background:none;border:0;padding:0;color:inherit;border-radius:20px}
+.brandName{display:flex;flex-direction:column;align-items:center}
+#brandStatus{font-size:11px;font-weight:550;color:var(--muted);line-height:1.3;white-space:nowrap;font-variant-numeric:tabular-nums}
+body.isBusy .brandAvatarClip img,body.isBusy .profileAvatar img{animation:mascotBob 1.15s ease-in-out infinite}
+@keyframes mascotBob{0%,100%{transform:scale(1.3) translateY(0)}50%{transform:scale(1.3) translateY(-2.5px)}}
+.profileAvatar img{animation:none}
+body.isBusy .profileAvatar img{animation:profileBob 1.15s ease-in-out infinite}
+@keyframes profileBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+/* profile / status sheet */
+#profileWrap{align-items:flex-end;padding:0}
+.profileCard{position:relative;width:100%;max-width:560px;max-height:calc(var(--vv-height) - 18px);display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--hairline);border-radius:30px 30px 0 0;box-shadow:var(--sheet-shadow);animation:sheet .3s var(--ease);padding:10px 20px calc(16px + var(--safe-bottom))}
+.profileGrab{width:44px;height:5px;border-radius:999px;background:var(--border);margin:2px auto 8px;flex:none;touch-action:none}
+#profileClose{position:absolute;top:14px;right:14px;background:var(--inset);color:var(--muted)}
+.profileHead{display:flex;flex-direction:column;align-items:center;text-align:center;flex:none}
+.profileAvatar{position:relative;width:104px;height:104px}
+.profileAvatarClip{display:block;width:104px;height:104px;border-radius:999px;overflow:hidden;background:var(--inset);border:1px solid var(--hairline)}
+.profileAvatarClip img{display:block;width:100%;height:100%;object-fit:cover;transform:scale(1.18)}
+#profileEdit{position:absolute;right:-2px;bottom:2px;width:36px;height:36px;border-radius:999px;border:2px solid var(--surface);background:var(--raised);color:var(--on);display:inline-flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.20)}
+#profileEdit .ic{width:16px;height:16px}
+#profileName{margin:12px 0 2px;font-size:27px;font-weight:700;letter-spacing:-.03em;line-height:1.1}
+#profileStatus{margin:0;color:var(--muted);font-size:14.5px;font-variant-numeric:tabular-nums}
+#avatarPicker{display:flex;gap:10px;margin-top:14px}
+.avatarChoice{display:flex;flex-direction:column;align-items:center;gap:5px;border:1px solid var(--hairline);background:var(--raised);color:var(--on);border-radius:18px;padding:9px 14px;font:inherit;font-size:13px;font-weight:550}
+.avatarChoice img{width:46px;height:46px;border-radius:999px;object-fit:cover}
+.avatarChoice[aria-pressed="true"]{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 35%,transparent)}
+.profileTabs{display:flex;gap:3px;margin:18px 0 4px;padding:4px;border-radius:999px;background:var(--inset);flex:none}
+.profileTab{flex:1;min-height:46px;border:0;border-radius:999px;background:none;color:var(--muted);display:inline-flex;align-items:center;justify-content:center}
+.profileTab .ic{width:21px;height:21px}
+.profileTab[aria-selected="true"]{background:var(--raised);color:var(--on);box-shadow:0 3px 12px rgba(0,0,0,.16)}
+#profileBody{overflow-y:auto;min-height:180px;padding:10px 2px 4px;overscroll-behavior:contain}
+#profileBody h3{margin:8px 2px 10px;font-size:18px;font-weight:650;letter-spacing:-.015em}
+#profileBody .sectionLabel{margin:18px 2px 8px}
+.sheetRow{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:10px 14px;border:1px solid var(--hairline);border-radius:18px;background:var(--raised);color:var(--on);text-align:left;font:inherit;margin-bottom:9px}
+.sheetRow .ic{width:20px;height:20px;color:var(--muted);flex:none}
+.sheetRowMain{flex:1;min-width:0}
+.sheetRowTitle{font-size:15.5px;font-weight:600;overflow-wrap:anywhere}
+.sheetRowSub{font-size:13px;color:var(--muted);margin-top:2px;line-height:1.45;overflow-wrap:anywhere}
+.sheetNote{color:var(--muted);font-size:14.5px;line-height:1.6;margin:6px 2px 14px}
+.sheetEmpty{color:var(--muted);font-size:15px;line-height:1.6;text-align:center;padding:26px 16px}
+#profileBody textarea,#profileBody input[type=text]{width:100%;border:1px solid var(--border);border-radius:16px;background:var(--raised);color:var(--on);font:inherit;font-size:16px;padding:12px 14px;resize:vertical}
+@media(min-width:900px){
+  #profileWrap{align-items:center;padding:18px}
+  .profileCard{border-radius:30px;max-height:calc(var(--vv-height) - 36px)}
+}
+/* density: larger type, generous rows, soft sheets/menus everywhere */
+.panelCard{border-radius:28px;box-shadow:var(--sheet-shadow)}
+.panelHead{padding:18px 20px 8px}
+.panelHead h2{font-size:21px}
+.panelBody{padding:8px 20px calc(22px + var(--safe-bottom));display:flex;flex-direction:column;gap:9px}
+@media(max-width:899px){.panelCard{border-radius:28px 28px 0 0}}
+.listRow{padding:14px 16px;border-radius:18px}
+.listRow .lrTitle{font-size:15.5px;line-height:1.45}
+.listRow .lrSub{font-size:13px;line-height:1.45}
+.artListRow{min-height:60px;padding:11px 16px;border-radius:18px}
+.artListRow .alName{font-size:15.5px}
+.artListRow .alSub{font-size:13px}
+#artifactPanel{border-radius:28px 28px 0 0;box-shadow:var(--sheet-shadow)}
+@media(min-width:900px){#artifactPanel{border-radius:0}}
+#settingsScroll{border-radius:28px;box-shadow:var(--sheet-shadow);padding:20px 20px 24px}
+.settingsHead h2{font-size:23px}
+.box{border-radius:18px;padding:15px 17px;font-size:15px;line-height:1.55}
+.seg{padding:5px}
+.seg button{min-height:48px;font-size:14.5px}
+#ctxMenu{border-radius:20px;padding:6px;box-shadow:var(--sheet-shadow)}
+.ctxItem{min-height:48px;font-size:15.5px;border-radius:14px;padding:10px 14px}
+#slashMenu{border-radius:20px}
+.slashItem{min-height:50px;font-size:15.5px;border-radius:14px}
+.searchCard{border-radius:26px;box-shadow:var(--sheet-shadow)}
+.searchRow{min-height:56px;font-size:15.5px;border-radius:16px}
+#confirmCard{border-radius:26px;box-shadow:var(--sheet-shadow)}
+@media(forced-colors:active){
+  .navRow[aria-current="page"],.tabBtn[aria-current="page"],.profileTab[aria-selected="true"],.srow.active{border:1px solid ButtonText}
+  .profileCard,.tabBarPill{border:1px solid ButtonText}
+}
+
+/* connectors hub */
+.connectorCard{display:flex;flex-direction:column;gap:9px}
+.connectorCard .listRow{align-items:center}
+.statusPill{flex:none;font-size:12px;font-weight:650;padding:5px 11px;border-radius:999px;background:var(--inset);color:var(--muted)}
+.statusPill.connected{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
+.statusPill.needs_setup{background:color-mix(in srgb,var(--warn) 20%,transparent);color:var(--warn)}
+.connectorActions{display:flex;flex-wrap:wrap;gap:9px}
+.setupSteps{margin:0;padding:13px 16px 13px 36px;border:1px solid var(--hairline);border-radius:18px;background:var(--raised);font-size:14.5px;line-height:1.6}
+.setupSteps li{margin:4px 0}
+.connectorKeyForm{display:flex;flex-direction:column;gap:8px}
+.connectorKeyForm input{width:100%;border:1px solid var(--border);border-radius:14px;background:var(--raised);color:var(--on);font:inherit;font-size:16px;padding:12px 14px}
+@media(forced-colors:active){.statusPill{border:1px solid ButtonText}}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -1237,11 +1472,15 @@ input[type=email],input[type=password],input[type=text]{border-radius:14px}
 <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a6.5 6.5 0 0 1 13 0v1"/><path d="M16 5.2a3.5 3.5 0 0 1 0 5.9M17.5 13.6a6.5 6.5 0 0 1 4 5.4v1"/></symbol>
 <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><line x1="6" y1="10" x2="6" y2="10.01"/><line x1="10" y1="10" x2="10" y2="10.01"/><line x1="14" y1="10" x2="14" y2="10.01"/><line x1="18" y1="10" x2="18" y2="10.01"/><line x1="7" y1="14" x2="17" y2="14"/></symbol>
 <symbol id="i-chart" viewBox="0 0 24 24"><line x1="4" y1="20" x2="20" y2="20"/><rect x="6" y="12" width="3" height="8"/><rect x="11" y="8" width="3" height="12"/><rect x="16" y="4" width="3" height="16"/></symbol>
+<symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.7a8.5 8.5 0 1 1 16.1-3.8z"/></symbol>
+<symbol id="i-activity" viewBox="0 0 24 24"><polyline points="3 12 8 12 11 5 14 19 17 12 21 12"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10z"/><polyline points="9 11.5 11.2 13.7 15 9.8"/></symbol>
 <symbol id="i-code" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></symbol>
 </defs></svg>
 
 <div id="boot" role="status" aria-label="Loading blud"><span class="bootDots"><i></i><i></i><i></i></span></div>
 <section id="signin" hidden>
+  <img class="authMascot" src="/mascot.png" data-mascot alt="" width="84" height="84">
   <h1>blud</h1>
   <p id="authLede">Your personal AI assistant — sign in to continue.</p>
   <form id="sf">
@@ -1290,57 +1529,57 @@ input[type=email],input[type=password],input[type=text]{border-radius:14px}
 
 <section id="main" hidden>
   <header id="topbar">
-    <button id="menuBtn" class="iconbtn" type="button" aria-label="Conversations" title="Conversations" aria-expanded="false" aria-controls="drawer"><svg class="ic"><use href="#i-menu"/></svg></button>
-    <button id="settingsBack" class="iconbtn" type="button" hidden aria-label="Back" title="Back"><svg class="ic"><use href="#i-back"/></svg></button>
-    <h1 id="brand"><span class="brandName">blud</span><span id="statusDot" class="statusDot" role="img" title="Connection status: checking" aria-label="Connection status: checking"></span></h1>
-    <div class="modeToggle" role="group" aria-label="Mode"><button type="button" data-mode-btn="chat" aria-pressed="true">Chat</button><button type="button" data-mode-btn="code" aria-pressed="false"><svg class="ic"><use href="#i-code"/></svg>Code</button></div>
-    <button id="searchBtn" class="iconbtn" type="button" aria-label="Search chats" title="Search chats (⌘K)"><svg class="ic"><use href="#i-search"/></svg></button>
-    <button id="artifactsBtn" class="iconbtn" type="button" aria-label="Artifacts" title="Artifacts"><svg class="ic"><use href="#i-layers"/></svg><span id="artBadge" class="artBadge" hidden></span></button>
-    <button id="newChatTop" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-compose"/></svg></button>
-    <button id="settingsBtn" class="iconbtn" type="button" aria-label="Settings" title="Settings"><svg class="ic"><use href="#i-settings"/></svg></button>
+    <div class="tbSide tbLeft">
+      <button id="menuBtn" class="iconbtn" type="button" aria-label="Conversations" title="Conversations" aria-expanded="false" aria-controls="drawer"><svg class="ic"><use href="#i-menu"/></svg></button>
+      <button id="settingsBack" class="iconbtn" type="button" hidden aria-label="Back" title="Back"><svg class="ic"><use href="#i-back"/></svg></button>
+    </div>
+    <h1 id="brand"><button id="brandBtn" type="button" aria-label="blud status and profile" aria-haspopup="dialog"><span class="brandAvatar"><span class="brandAvatarClip"><img src="/mascot.png" data-mascot alt="" width="44" height="44"></span><span id="statusDot" class="statusDot" role="img" title="Connection status: checking" aria-label="Connection status: checking"></span></span><span class="brandName"><span>blud</span><span id="brandStatus" hidden></span></span></button></h1>
+    <div class="tbSide tbRight">
+      <div class="modeToggle" role="group" aria-label="Mode"><button type="button" data-mode-btn="chat" aria-pressed="true">Chat</button><button type="button" data-mode-btn="code" aria-pressed="false"><svg class="ic"><use href="#i-code"/></svg>Code</button></div>
+      <button id="newChatTop" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-compose"/></svg></button>
+    </div>
   </header>
   <div id="body">
     <aside id="drawer" aria-label="Sidebar">
-      <div id="drawerHead"><span>blud</span><div class="headActions"><button id="drawerNew" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-compose"/></svg></button><button id="drawerClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic"><use href="#i-close"/></svg></button></div></div>
-      <div class="modeToggle" id="drawerMode" role="group" aria-label="Mode"><button type="button" data-mode-btn="chat" aria-pressed="true">Chat</button><button type="button" data-mode-btn="code" aria-pressed="false"><svg class="ic"><use href="#i-code"/></svg>Code</button></div>
-          <div class="drawerSearch"><svg class="ic"><use href="#i-search"/></svg><input id="chatSearch" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off"></div>
-          <button id="drawerNewChat" class="newChatBtn" type="button"><svg class="ic"><use href="#i-compose"/></svg><span>New chat</span></button>
-          <div id="drawerBody">
-            <div class="drawerLabelRow"><p class="sectionLabel" id="drawerListLabel">Conversations</p><button id="archivedToggle" class="miniBtn" type="button">Archived</button></div>
-            <div id="drawerList"></div>
-            <div class="drawerLabelRow"><p class="sectionLabel">Projects</p><button id="newProjectBtn" class="miniBtn" type="button"><svg class="ic"><use href="#i-plus"/></svg>New</button></div>
-            <div id="dProjects"></div>
-            <p class="sectionLabel">Library</p>
-            <div id="dLibrary">
-              <button id="libArtifacts" class="drow" type="button"><svg class="ic"><use href="#i-layers"/></svg><span class="dName">Artifacts</span></button>
-              <button id="libMemory" class="drow" type="button"><svg class="ic"><use href="#i-book"/></svg><span class="dName">Memory</span></button>
-              <button id="libTodos" class="drow" type="button"><svg class="ic"><use href="#i-todo"/></svg><span class="dName">Todos</span></button>
-              <button id="libGoals" class="drow" type="button"><svg class="ic"><use href="#i-target"/></svg><span class="dName">Goals</span></button>
-              <button id="libPeople" class="drow" type="button"><svg class="ic"><use href="#i-people"/></svg><span class="dName">People</span></button>
-            </div>
-            <p class="sectionLabel">Connections</p>
-            <div id="dConnections"></div>
-            <div class="dDevice" id="dGhDevice" hidden>
-              <code id="dGhCode"></code>
-              <button id="dGhOpenBtn" class="iconbtn outlineBtn" type="button" aria-label="Open GitHub to authorize" title="Open GitHub to authorize"><svg class="ic"><use href="#i-login"/></svg></button>
-            </div>
-          </div>
-          <div id="drawerFoot">
-            <span id="sbEmail"></span>
-            <button id="sideSettings" class="iconbtn" type="button" aria-label="Settings" title="Settings"><svg class="ic"><use href="#i-settings"/></svg></button>
-            <button id="sideSignOut" class="iconbtn signOutLabeled" type="button" aria-label="Sign out" title="Sign out"><svg class="ic"><use href="#i-logout"/></svg><span>Sign out</span></button>
-          </div>
-        </aside>
+      <div id="drawerHead"><button id="drawerBrand" class="drawerBrand" type="button" aria-label="blud status and profile" aria-haspopup="dialog"><span class="drawerMascot"><img src="/mascot.png" data-mascot alt="" width="38" height="38"></span><span class="drawerTitle">blud</span></button><div class="headActions"><button id="drawerClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic"><use href="#i-close"/></svg></button></div></div>
+      <div id="drawerBody">
+        <p class="sectionLabel">Tabs</p>
+        <nav aria-label="Main">
+          <button class="navRow" type="button" data-tab="chat" aria-current="page"><svg class="ic"><use href="#i-chat"/></svg><span class="dName">Main chat</span></button>
+          <button id="libArtifacts" class="navRow" type="button" data-tab="library"><svg class="ic"><use href="#i-layers"/></svg><span class="dName">Library</span><span id="artBadge" class="artBadge" hidden></span></button>
+          <button class="navRow" type="button" data-tab="goals"><svg class="ic"><use href="#i-target"/></svg><span class="dName">Goals</span></button>
+          <button class="navRow" type="button" data-tab="code"><svg class="ic"><use href="#i-code"/></svg><span class="dName">Code</span></button>
+          <button id="libMemory" class="navRow" type="button" data-tab="memory"><svg class="ic"><use href="#i-book"/></svg><span class="dName">Memory</span></button>
+        </nav>
+        <p class="sectionLabel">More</p>
+        <div id="dConnections"></div>
+        <div class="dDevice" id="dGhDevice" hidden>
+          <code id="dGhCode"></code>
+          <button id="dGhOpenBtn" class="iconbtn outlineBtn" type="button" aria-label="Open GitHub to authorize" title="Open GitHub to authorize"><svg class="ic"><use href="#i-login"/></svg></button>
+        </div>
+        <button class="navRow" type="button" data-tab="settings"><svg class="ic"><use href="#i-settings"/></svg><span class="dName">Settings</span></button>
+        <div class="drawerLabelRow"><p class="sectionLabel" id="drawerListLabel">Chats</p><button id="archivedToggle" class="miniBtn" type="button">Archived</button></div>
+        <div id="drawerList"></div>
+        <div class="drawerLabelRow"><p class="sectionLabel">Projects</p><button id="newProjectBtn" class="miniBtn" type="button"><svg class="ic"><use href="#i-plus"/></svg>New</button></div>
+        <div id="dProjects"></div>
+      </div>
+      <div id="drawerFoot">
+        <button id="sideSettings" class="drawerCircle" type="button" aria-label="Settings" title="Settings"><svg class="ic"><use href="#i-settings"/></svg></button>
+        <button id="drawerSearchBtn" class="drawerSearchPill" type="button"><svg class="ic"><use href="#i-search"/></svg><span>Search</span></button>
+        <button id="drawerNewChat" class="drawerCircle" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-compose"/></svg></button>
+      </div>
+    </aside>
     <div id="scrim" hidden aria-hidden="true"></div>
 
     <div id="view" role="main" aria-label="Chat">
           <div id="offlineBanner" hidden role="status"><svg class="ic"><use href="#i-alert"/></svg><span>You're offline — messages will queue and send when you reconnect.</span></div>
           <div id="empty">
+            <img id="homeMascot" src="/mascot.png" data-mascot alt="" width="82" height="82">
             <h2 id="greeting">How can I help you?</h2>
             <p class="lede">I can search the web, check weather &amp; news, set reminders, write and code, connect GitHub, and remember what matters.</p>
             <div class="starters" id="starters"></div>
             <div id="topicsWrap" hidden>
-              <p class="sectionLabel">Popular topics</p>
+              <p class="sectionLabel">Try a topic</p>
               <div class="topics" id="topics"></div>
             </div>
           </div>
@@ -1356,7 +1595,6 @@ input[type=email],input[type=password],input[type=text]{border-radius:14px}
         <button id="attachBtn" class="iconbtn outlineBtn" type="button" aria-label="Attach, research or voice" title="Attach, research or voice" aria-haspopup="menu" aria-expanded="false"><svg class="ic"><use href="#i-plus"/></svg></button>
         <label class="srOnly" for="q">Message blud</label>
         <textarea id="q" rows="1" placeholder="Message" autocomplete="off" autocapitalize="sentences" role="combobox" aria-expanded="false" aria-controls="slashMenu" aria-autocomplete="list"></textarea>
-        <button id="voiceBtn" class="iconbtn outlineBtn" type="button" aria-label="Voice mode" title="Voice mode"><svg class="ic"><use href="#i-wave"/></svg></button>
         <button id="mic" class="iconbtn outlineBtn" type="button" hidden aria-label="Dictate" title="Dictate" aria-pressed="false"><svg class="ic"><use href="#i-mic"/></svg></button>
         <button id="send" class="iconbtn primary" type="submit" aria-label="Send" title="Send" disabled><svg class="ic sendIcon"><use href="#i-send"/></svg><svg class="ic stopIcon" hidden><use href="#i-stop"/></svg></button>
         </div>
@@ -1627,21 +1865,51 @@ input[type=email],input[type=password],input[type=text]{border-radius:14px}
           </div>
     </div>
   </div>
+  <nav id="tabBar" aria-label="Main tabs"><div class="tabBarPill">
+    <button class="tabBtn" type="button" data-tab="chat" aria-current="page" aria-label="Main chat" title="Main chat"><svg class="ic"><use href="#i-chat"/></svg></button>
+    <button class="tabBtn" type="button" data-tab="library" aria-label="Library" title="Library"><svg class="ic"><use href="#i-layers"/></svg></button>
+    <button class="tabBtn" type="button" data-tab="goals" aria-label="Goals" title="Goals"><svg class="ic"><use href="#i-target"/></svg></button>
+    <button class="tabBtn" type="button" data-tab="code" aria-label="Code" title="Code"><svg class="ic"><use href="#i-code"/></svg></button>
+    <button class="tabBtn" type="button" data-tab="memory" aria-label="Memory" title="Memory"><svg class="ic"><use href="#i-book"/></svg></button>
+  </div></nav>
 </section>
+<div id="profileWrap" class="overlayWrap" hidden role="dialog" aria-modal="true" aria-labelledby="profileName">
+  <div class="profileCard" id="profileCard">
+    <div class="profileGrab" id="profileGrab" aria-hidden="true"></div>
+    <button id="profileClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic"><use href="#i-close"/></svg></button>
+    <div class="profileHead">
+      <div class="profileAvatar"><span class="profileAvatarClip"><img id="profileMascot" src="/mascot.png" data-mascot alt="" width="104" height="104"></span><button id="profileEdit" type="button" aria-label="Change mascot" title="Change mascot" aria-expanded="false"><svg class="ic"><use href="#i-pencil"/></svg></button></div>
+      <h2 id="profileName">blud</h2>
+      <p id="profileStatus" role="status">Checking…</p>
+      <div id="avatarPicker" hidden role="group" aria-label="Mascot style">
+        <button class="avatarChoice" type="button" data-mascot-choice="/mascot.png" aria-pressed="true"><img src="/mascot.png" alt=""><span>Classic</span></button>
+        <button class="avatarChoice" type="button" data-mascot-choice="/mascot-blob.png" aria-pressed="false"><img src="/mascot-blob.png" alt=""><span>Blob</span></button>
+      </div>
+    </div>
+    <div class="profileTabs" role="tablist" aria-label="blud status sections">
+      <button class="profileTab" type="button" role="tab" data-profile-tab="activity" aria-selected="true" aria-label="Activity" title="Activity"><svg class="ic"><use href="#i-activity"/></svg></button>
+      <button class="profileTab" type="button" role="tab" data-profile-tab="approvals" aria-selected="false" aria-label="Approvals and permissions" title="Approvals"><svg class="ic"><use href="#i-shield"/></svg></button>
+      <button class="profileTab" type="button" role="tab" data-profile-tab="browser" aria-selected="false" aria-label="Browser" title="Browser"><svg class="ic"><use href="#i-globe"/></svg></button>
+      <button class="profileTab" type="button" role="tab" data-profile-tab="memory" aria-selected="false" aria-label="Memory" title="Memory"><svg class="ic"><use href="#i-book"/></svg></button>
+      <button class="profileTab" type="button" role="tab" data-profile-tab="soul" aria-selected="false" aria-label="Soul and persona" title="Soul"><svg class="ic"><use href="#i-sparkle"/></svg></button>
+    </div>
+    <div id="profileBody" role="tabpanel"></div>
+  </div>
+</div>
 <div id="ctxMenu" hidden role="menu" aria-label="Chat options"></div>
 
-<aside id="artifactPanel" hidden role="dialog" aria-label="Artifacts">
+<aside id="artifactPanel" hidden role="dialog" aria-label="Library">
   <div class="artHead">
     <button id="artBack" class="iconbtn" type="button" hidden aria-label="All artifacts" title="All artifacts"><svg class="ic"><use href="#i-back"/></svg></button>
     <div style="flex:1;min-width:0">
-      <div class="aTitle" id="artTitle">Artifacts</div>
+      <div class="aTitle" id="artTitle">Library</div>
       <div class="aKind" id="artKind"></div>
     </div>
     <button id="artCopy" class="iconbtn" type="button" hidden aria-label="Copy" title="Copy"><svg class="ic"><use href="#i-copy"/></svg></button>
     <button id="artDownload" class="iconbtn" type="button" hidden aria-label="Download" title="Download"><svg class="ic"><use href="#i-download"/></svg></button>
     <button id="artCode" class="iconbtn" type="button" hidden aria-label="Open in Code" title="Open in Code"><svg class="ic"><use href="#i-code"/></svg></button>
     <button id="artFull" class="iconbtn" type="button" aria-label="Fullscreen" title="Fullscreen"><svg class="ic"><use href="#i-expand"/></svg></button>
-    <button id="artClose" class="iconbtn" type="button" aria-label="Close artifacts" title="Close"><svg class="ic"><use href="#i-close"/></svg></button>
+    <button id="artClose" class="iconbtn" type="button" aria-label="Close library" title="Close"><svg class="ic"><use href="#i-close"/></svg></button>
   </div>
   <div class="artNote" id="artNote" hidden></div>
   <div id="artifactBody"></div>
@@ -1737,9 +2005,71 @@ function friendlyError(raw, fallback, status) {
     : status === 0 ? "Couldn't reach blud — check your connection and try again." : "";
   if (!t || t === "unauthorized") return byStatus || fallback || "Something went wrong — please try again.";
   const rawish = /groq|llama|gpt-|chatgpt|claude|gemini|qwen|mistral|deepseek|openai|anthropic|provider|\bmodel\b|tool_call|tool result|stack|traceback|exception|sql|sqlite|postgres|supabase|fetch failed|networkerror|typeerror|referenceerror|syntaxerror|econn|enotfound|etimedout|http\s*\d{3}|status\s*\d{3}|\bat\s+\w+\s*\(|\.js:\d+|internal server|bad gateway|service unavailable/i.test(t);
-  const actionable = /password|verification code|reset code|6-digit|email|account|sign in|signed in|already registered|not found|too (large|long|many)|rate limit|github (authorization|sign-in|rejected)|token|sharing|unavailable yet|try again|check your/i.test(t);
+  const actionable = /password|verification code|reset code|6-digit|email|account|sign in|signed in|already registered|not found|too (large|long|many)|rate limit|github (authorization|sign-in|rejected)|token|reconnect|expired|sharing|unavailable yet|try again|check your/i.test(t);
   if (!rawish && actionable && t.length <= 180 && !/[<>{}]/.test(t)) return t;
   return byStatus || fallback || "Something went wrong — please try again.";
+}
+/* Structured error info: the server may attach code/action fields
+   (e.g. code "github_reconnect") to an error payload or SSE error
+   event. Normalize them (also inferring a GitHub reconnect from the
+   message when fields are absent) so the chat can show ONE specific
+   presentation with the right action — and a Retry only when a retry
+   can actually help. Unknown/absent fields degrade gracefully. */
+function errorInfoFrom(src, status, message) {
+  const pick = (...vals) => {
+    for (const v of vals) {
+      if (typeof v === "string" && /^[a-z][a-z0-9_-]{0,63}$/i.test(v.trim())) return v.trim().toLowerCase();
+    }
+    return "";
+  };
+  const nested = src && typeof src === "object" && src.error && typeof src.error === "object" ? src.error : {};
+  let code = pick(src && src.code, src && src.errorCode, nested.code, nested.errorCode);
+  let action = pick(src && src.action, nested.action);
+  const text = String(message || (src && (src.message || (typeof src.error === "string" ? src.error : nested.message))) || "");
+  if (!code && /github/i.test(text) && /not connected/i.test(text)) code = "github_not_connected";
+  if (!code && /github/i.test(text) && /(reconnect|expired|revoked|unauthori[sz]ed|authorization|token)/i.test(text)) code = "github_reconnect";
+  // Normalize the server's action names (reconnect_github,
+  // connect_github, ...) to the affordances this client renders.
+  // Other github_* codes (rate limited, request failed) keep no
+  // reconnect action — reconnecting would not fix them.
+  if (code === "github_reconnect" || /reconnect/.test(action)) action = "github_reconnect";
+  else if (code === "github_not_connected" || /connect_github/.test(action)) action = "github_connect";
+  else if (/^(open_)?(settings|connections)$/.test(action)) action = "open_connections";
+  else action = "";
+  const explicit = src && typeof src.retryable === "boolean" ? src.retryable
+    : typeof nested.retryable === "boolean" ? nested.retryable : null;
+  const retryable = explicit !== null ? explicit
+    : action ? false
+    : /auth|permission|forbidden|not_found|too_large|invalid|rejected|stopped/.test(code) ? false
+    : [400, 401, 403, 404, 409, 413].includes(status) ? false : true;
+  return { code, action, retryable };
+}
+function errorCopy(info, fallbackText) {
+  // Keep the server's specific copy when it already names the cause;
+  // only replace a generic fallback with the reconnect explanation.
+  if (info && info.action === "github_reconnect" && !/github/i.test(fallbackText || "")) {
+    return "GitHub connection expired — reconnect GitHub, then send your message again.";
+  }
+  return fallbackText;
+}
+/* Reconnect/settings action: open Settings and land on Connections. */
+function openConnectionsSettings() {
+  openSettings();
+  setTimeout(() => {
+    const status = $("ghStatus");
+    if (status) status.scrollIntoView({ block: "center" });
+    const btn = $("ghConnectBtn");
+    if (btn && btn.offsetParent !== null) btn.focus({ preventScroll: true });
+  }, 60);
+}
+function errorActionBtn(action) {
+  if (action !== "github_reconnect" && action !== "github_connect" && action !== "open_connections") return null;
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "btnOutline small";
+  b.textContent = action === "github_reconnect" ? "Reconnect GitHub"
+    : action === "github_connect" ? "Connect GitHub" : "Open settings";
+  b.onclick = () => openConnectionsSettings();
+  return b;
 }
 function fetchWithTimeout(url, opts, ms) {
   const ctl = new AbortController();
@@ -1946,10 +2276,10 @@ function show(screen) {
 }
 function setView(next) {
   settingsOpen = next === "settings";
+  document.body.classList.toggle("settingsOpen", settingsOpen);
   $("view").hidden = settingsOpen || document.body.classList.contains("codeMode");
   $("view-settings").hidden = !settingsOpen;
   $("newChatTop").hidden = settingsOpen;
-  $("settingsBtn").hidden = settingsOpen;
   $("menuBtn").hidden = settingsOpen;
   $("settingsBack").hidden = !settingsOpen;
 }
@@ -2249,7 +2579,7 @@ function setMode(next) {
 
     function clearSensitiveInputs() {
       for (const id of ["pw", "code", "rpw", "rcode", "curPw", "newPw", "delPw",
-                        "ghToken", "customInstructions", "persona", "envValue", "q"]) {
+                        "ghToken", "customInstructions", "persona", "envValue", "q", "soulInstructions", "soulPersona"]) {
         const n = $(id); if (n) n.value = "";
       }
       const fi = $("fileInput"); if (fi) fi.value = "";
@@ -2300,7 +2630,6 @@ function setMode(next) {
       sessions = []; projects = []; activeProjectId = null;
       researchMode = false; archivedView = false; sessionQuery = "";
       sessionsOffline = false; sessionsError = "";
-      $("chatSearch").value = "";
       $("archivedToggle").textContent = "Archived";
       for (const a of attachments) if (a.thumbUrl) URL.revokeObjectURL(a.thumbUrl);
       attachments = [];
@@ -2314,7 +2643,7 @@ function setMode(next) {
       clearSensitiveInputs();
       for (const id of ["email", "remail"]) { const n = $(id); if (n) n.value = ""; }
       $("vemail").textContent = "";
-      $("acctEmail").textContent = ""; $("sbEmail").textContent = "";
+      $("acctEmail").textContent = "";
       $("ghCode").textContent = ""; $("dGhCode").textContent = "";
       $("ghStatus").textContent = "Not connected";
       $("acctSessions").replaceChildren();
@@ -2322,7 +2651,7 @@ function setMode(next) {
       $("shareChats").checked = false;
       $("shareNotice").hidden = true;
       $("ghDevice").hidden = true; $("dGhDevice").hidden = true;
-      closePanel(); closeSearch(); closeVoice(); closeArtifactPanel(); hideCtxMenu();
+      closePanel(); closeSearch(); closeVoice(); closeArtifactPanel(); hideCtxMenu(); closeProfileSheet(true); setActiveTab("chat");
       $("onboardWrap").hidden = true;
       if (window.bludResetCode) window.bludResetCode();
       renderAttachChips(); renderComposerBar(); renderProjects(); renderSessions();
@@ -2472,11 +2801,14 @@ function fmtTime(ts) { return ts ? new Date(ts).toLocaleTimeString([], { hour: "
 /* ---------- health / skills ---------- */
 let health = null;
 let healthInFlightEpoch = null;
+let connState = { cls: "", label: "checking" };
 function setConnStatus(cls, label) {
+  connState = { cls, label };
   const dot = $("statusDot");
   dot.className = "statusDot" + (cls ? " " + cls : "");
   dot.title = "Connection status: " + label;
   dot.setAttribute("aria-label", dot.title);
+  syncLiveStatus();
 }
 async function loadHealth() {
   const epoch = accountEpoch;
@@ -2520,7 +2852,7 @@ async function loadHealth() {
     }
     const STARTERS = [
       { label: "What can you do?", hint: "See blud's capabilities", icon: "sparkle", prompt: "What can you do? Give me a quick tour of your capabilities with examples I can try." },
-      { label: "Weather today", hint: "Forecast near me", icon: "cloud", prompt: "What's the weather today? Ask me where I am if you need to." },
+      { label: "Weather today", hint: "Forecast for your city", icon: "cloud", prompt: "What's the weather today? Ask me where I am if you need to." },
       { label: "Latest news", hint: "Top headlines now", icon: "globe", prompt: "What are the latest top news headlines?" },
       { label: "Remind me", hint: "Set a reminder", icon: "bell", prompt: "Remind me to " },
       { label: "Plan my week", hint: "Organize your time", icon: "calendar", prompt: "Help me plan my week. Ask me what's on my plate first." },
@@ -2551,19 +2883,20 @@ function syncDrawerA11y() {
   $("menuBtn").setAttribute("aria-expanded", String($("drawer").classList.contains("open")));
 }
 function openDrawer() {
-  $("drawer").classList.add("open"); $("scrim").hidden = false; syncDrawerA11y();
+  $("drawer").classList.add("open"); $("scrim").hidden = false;
+  document.body.classList.add("drawerOpen"); syncDrawerA11y();
   if (window.innerWidth < 900) $("drawerClose").focus();
 }
 function closeDrawer() {
   const hadFocus = $("drawer").contains(document.activeElement);
-  $("drawer").classList.remove("open"); $("scrim").hidden = true; syncDrawerA11y();
+  $("drawer").classList.remove("open"); $("scrim").hidden = true;
+  document.body.classList.remove("drawerOpen"); syncDrawerA11y();
   if (hadFocus && window.innerWidth < 900 && !$("main").hidden) $("menuBtn").focus();
 }
 window.addEventListener("resize", syncDrawerA11y);
     $("menuBtn").onclick = () => { openDrawer(); loadSessions(true); }; // opening always refreshes; throttle is for background calls
 $("drawerClose").onclick = closeDrawer;
 $("scrim").onclick = closeDrawer;
-$("drawerNew").onclick = () => { newChat(); closeDrawer(); };
 $("newChatTop").onclick = () => newChat();
 
 let sessionsOffline = false;
@@ -2669,7 +3002,7 @@ function renderSessions() {
   const scrollKeep = $("drawerBody") ? $("drawerBody").scrollTop : 0;
   box.replaceChildren();
   const head = $("drawerListLabel");
-  if (head && !archivedView) head.textContent = sessionsOffline ? "Conversations · offline" : "Conversations";
+  if (head && !archivedView) head.textContent = sessionsOffline ? "Chats · offline" : "Chats";
   if (sessionsError) {
     const err = el("div", "dim", sessionsError);
     err.setAttribute("role", "alert");
@@ -2727,29 +3060,29 @@ function renderSessions() {
 
         /* ---------- drawer: connections & plugins ---------- */
     let drawerGh = { connected: false, login: null };
-    function openGithubConnect() {
-      if (drawerGh.connected) { closeDrawer(); setView("settings"); return; }
-      $("ghConnectBtn").click();
-    }
     function renderDrawerConnections() {
       const box = $("dConnections");
       if (!box) return;
       box.replaceChildren();
       const row = document.createElement("button");
       row.type = "button";
-      row.className = "drow";
+      row.className = "navRow";
       row.id = "dGhRow";
+      row.dataset.tab = "connectors";
+      if (activeTab === "connectors") row.setAttribute("aria-current", "page");
       const dot = document.createElement("span");
       dot.className = "dDot" + (drawerGh.connected ? " on" : "");
       const name = document.createElement("span");
       name.className = "dName";
-      name.textContent = "GitHub";
+      name.textContent = "Connectors";
       const meta = document.createElement("span");
       meta.className = "dMeta";
-      meta.textContent = drawerGh.connected ? "@" + drawerGh.login : "Connect";
-      row.append(dot, name, meta);
-      row.insertAdjacentHTML("beforeend", '<svg class="ic g"><use href="#i-github"/></svg>');
-      row.onclick = openGithubConnect;
+      meta.textContent = connectorsSummary && connectorsSummary.total > 1
+        ? connectorsSummary.connected + " connected"
+        : drawerGh.connected ? "GitHub @" + drawerGh.login : "GitHub";
+      row.insertAdjacentHTML("afterbegin", '<svg class="ic"><use href="#i-plug"/></svg>');
+      row.append(name, meta, dot);
+      row.onclick = () => goTab("connectors");
       box.appendChild(row);
     }
 
@@ -2759,7 +3092,12 @@ function renderSessions() {
     let offlineNote = ""; // shown above a transcript that came from the local cache
 
     function clearTurns() { stopSpeaking(); revokeTurnObjectUrls(); turns = []; offlineNote = ""; renderTurns(); }
-function setInput(text) { $("q").value = text; autoGrow(); $("q").focus(); }
+function setInput(text) {
+  if (document.body.classList.contains("codeMode") && window.bludSetMode) {
+    window.bludSetMode("chat"); setActiveTab("chat");
+  }
+  $("q").value = text; autoGrow(); $("q").focus();
+}
 function autoGrow() {
   const q = $("q"), composer = $("composer");
   const prev = q.style.height || "40px";
@@ -2795,6 +3133,7 @@ function renderTurns(streamText) {
   const showEmpty = turns.length === 0 && streamText === undefined && !busy && offlineNote === "";
   $("empty").hidden = !showEmpty;
   log.hidden = showEmpty;
+  document.body.classList.toggle("homeMode", showEmpty);
   if (showEmpty) {
     const hr = new Date().getHours();
     $("greeting").textContent = hr < 5 ? "Up late?" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
@@ -2805,6 +3144,7 @@ function renderTurns(streamText) {
   const lastAssistantIdx = turns.map((t) => t.role).lastIndexOf("assistant");
   turns.forEach((t, idx) => {
     const sig = [t.role, t.text, t.ts || "", t.queued ? 1 : 0, t.note || "",
+      t.action || "", t.errorAction || "", t.retryable ? 1 : 0,
       (t.attachments || []).length, idx === lastAssistantIdx ? 1 : 0,
       busy ? 1 : 0, sessionId || "", (t.followUps || []).join("|")].join("\u0001");
     const cachedNode = turnNodeCache.get(t);
@@ -2816,12 +3156,12 @@ function renderTurns(streamText) {
       if (t.attachments && t.attachments.length) d.appendChild(attachmentEls(t.attachments));
       if (t.text) d.appendChild(document.createTextNode(t.text));
       const acts = document.createElement("div"); acts.className = "msgActions";
+      if (t.ts) { const meta = document.createElement("span"); meta.className = "msgMeta"; meta.textContent = fmtTime(t.ts); acts.appendChild(meta); }
+      if (t.queued) { const meta = document.createElement("span"); meta.className = "msgMeta"; meta.textContent = "Queued — will send when you're back online"; acts.appendChild(meta); }
       acts.appendChild(actionBtn("copy", "Copy message", (b) => copyText(t.text, b)));
       if (sessionId && !busy && !t.queued) {
         acts.appendChild(actionBtn("pencil", "Edit message", () => editTurn(idx)));
       }
-      if (t.ts) { const meta = document.createElement("span"); meta.className = "msgMeta"; meta.textContent = fmtTime(t.ts); acts.appendChild(meta); }
-      if (t.queued) { const meta = document.createElement("span"); meta.className = "msgMeta"; meta.textContent = "Queued — will send when you're back online"; acts.appendChild(meta); }
       wrap.append(d, acts); remember(wrap);
       return;
     }
@@ -2830,13 +3170,17 @@ function renderTurns(streamText) {
       card.innerHTML = '<svg class="ic"><use href="#i-alert"/></svg>';
       const body = document.createElement("div");
       const msg = document.createElement("div"); msg.textContent = t.text; body.appendChild(msg);
+      const errActs = document.createElement("div"); errActs.className = "errActions";
+      const actionBtnEl = errorActionBtn(t.action);
+      if (actionBtnEl) errActs.appendChild(actionBtnEl);
       const lastUser = [...turns.slice(0, idx)].reverse().find((x) => x.role === "user");
-      if (lastUser && !busy) {
+      if (lastUser && !busy && t.retryable === true) {
         const retry = document.createElement("button");
         retry.type = "button"; retry.className = "btnOutline small"; retry.textContent = "Retry";
         retry.onclick = () => { turns = turns.filter((x) => x !== t); send(lastUser.text, { existingTurn: lastUser }); };
-        body.appendChild(retry);
+        errActs.appendChild(retry);
       }
+      if (errActs.childNodes.length) body.appendChild(errActs);
       card.appendChild(body); remember(card);
       return;
     }
@@ -2860,6 +3204,12 @@ function renderTurns(streamText) {
     if ("speechSynthesis" in window) acts.appendChild(speakButton(t.text));
     if (idx === lastAssistantIdx && sessionId && !busy) {
       acts.appendChild(actionBtn("refresh", "Regenerate reply", () => regenerate()));
+    }
+    const turnAction = errorActionBtn(t.errorAction);
+    if (turnAction) {
+      const errActs = document.createElement("div"); errActs.className = "errActions";
+      errActs.appendChild(turnAction);
+      main.appendChild(errActs);
     }
     const metaBits = [t.ts ? fmtTime(t.ts) : "", t.note || ""].filter(Boolean).join(" · ");
     if (metaBits) { const meta = document.createElement("span"); meta.className = "msgMeta"; meta.textContent = metaBits; acts.appendChild(meta); }
@@ -2887,7 +3237,8 @@ function renderTurns(streamText) {
       const c = document.createElement("span"); c.className = "cursor"; c.setAttribute("aria-hidden", "true");
       body.appendChild(c);
       main.appendChild(body);
-      if (liveTools.some((t) => t.ok === undefined)) main.appendChild(workingEl());
+      // No working indicator alongside streaming text: the bubble
+      // replaces the mascot, so it never doubles while responding.
     }
     row.append(main); log.appendChild(row);
   }
@@ -2898,6 +3249,7 @@ let streamPaintQueued = false;
 let streamPaintText = "";
 function updateStream(text) {
   streamPaintText = text;
+  syncLiveStatus();
   if (streamPaintQueued) return;
   streamPaintQueued = true;
   requestAnimationFrame(() => {
@@ -2917,7 +3269,9 @@ function updateScrollBtn() {
   // Sit just above the composer whatever its current height (multiline
   // text, attachment chips, mode chips) instead of a fixed offset.
   const wrap = $("composerWrap");
-  if (wrap) $("scrollBottom").style.bottom = (wrap.offsetHeight + 10) + "px";
+  const bar = $("tabBar");
+  const barH = bar && getComputedStyle(bar).display !== "none" ? bar.offsetHeight : 0;
+  if (wrap) $("scrollBottom").style.bottom = (wrap.offsetHeight + barH + 10) + "px";
 }
 
 /* ---------- markdown (XSS-safe: DOM nodes only, never innerHTML from text) ---------- */
@@ -3093,10 +3447,7 @@ let workTimer = null;
 /* Generic activity verb for the working indicator — deliberately no
    tool names. Derived from the running tool's family only. */
 function workingVerb() {
-  if (researchMode) {
-    const verbs = ["Searching sources", "Reading", "Comparing", "Synthesizing"];
-    return verbs[Math.floor((Date.now() - workStartedAt) / 4000) % verbs.length];
-  }
+  if (researchMode) return "Researching";
   const running = liveTools.find((t) => t.ok === undefined);
   if (!running) return "Thinking";
   const n = running.name;
@@ -3106,10 +3457,35 @@ function workingVerb() {
   if (/^(exec|run_code)/.test(n)) return "Working";
   return "Working";
 }
+const BLINK_FRAMES = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => "/mascot-blink/frame-" + i + ".png");
+let blinkPreloaded = false;
 function workingEl() {
+  // Single instance only: a stale indicator from an earlier render
+  // path is removed before the new one is created.
+  for (const stale of log.querySelectorAll(".working")) stale.remove();
+  if (!blinkPreloaded) {
+    blinkPreloaded = true;
+    for (const src of BLINK_FRAMES) { const pre = new Image(); pre.src = src; }
+  }
   const wrap = document.createElement("div");
   wrap.className = "working"; wrap.setAttribute("role", "status");
   wrap.setAttribute("aria-label", "blud is working");
+  const mascot = document.createElement("img");
+  mascot.className = "wMascot"; mascot.alt = ""; mascot.width = 36; mascot.height = 36;
+  mascot.src = BLINK_FRAMES[0];
+  // Open frame held ~1.2s, then the blink plays over ~0.4s. Still
+  // under prefers-reduced-motion.
+  if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const delays = [1200, 50, 50, 50, 90, 50, 50, 50];
+    let frame = 0;
+    const step = () => {
+      if (!document.body.contains(mascot)) return;
+      frame = (frame + 1) % BLINK_FRAMES.length;
+      mascot.src = BLINK_FRAMES[frame];
+      setTimeout(step, delays[frame]);
+    };
+    setTimeout(step, delays[0]);
+  }
   const verb = document.createElement("span");
   verb.className = "wVerb"; verb.textContent = workingVerb() + "…";
   const elapsed = document.createElement("span");
@@ -3118,6 +3494,7 @@ function workingEl() {
     const secs = Math.max(0, Math.floor((Date.now() - workStartedAt) / 1000));
     elapsed.textContent = secs >= 3 ? secs + "s" : "";
     verb.textContent = workingVerb() + "…";
+    syncLiveStatus();
   };
   tick();
   if (workTimer) clearInterval(workTimer);
@@ -3125,9 +3502,7 @@ function workingEl() {
     if (!document.body.contains(elapsed)) { clearInterval(workTimer); workTimer = null; return; }
     tick();
   }, 1000);
-  const dots = document.createElement("span"); dots.className = "wDots"; dots.setAttribute("aria-hidden", "true");
-  dots.innerHTML = "<i></i><i></i><i></i>";
-  wrap.append(dots, verb, elapsed);
+  wrap.append(mascot, verb, elapsed);
   return wrap;
 }
 let stickBottom = true;
@@ -3223,6 +3598,7 @@ function speakButton(text) {
 }
 
 function newChat(keepMode) {
+  setActiveTab("chat");
   if (!keepMode && document.body.classList.contains("codeMode") && window.bludSetMode) window.bludSetMode("chat");
   chatEpoch += 1;
   stopSpeaking();
@@ -3247,6 +3623,7 @@ function newChat(keepMode) {
 }
 
 async function openSession(id, keepMode) {
+  setActiveTab("chat");
   if (!keepMode && document.body.classList.contains("codeMode") && window.bludSetMode) window.bludSetMode("chat");
   stickBottom = true;
   chatEpoch += 1;
@@ -3290,14 +3667,16 @@ async function openSession(id, keepMode) {
       offlineNote = "Offline — showing the copy saved on this device.";
       renderTurns();
     } else {
-      turns = [{ role: "err", text: "Could not load this conversation. Try again." }];
+      turns = [{ role: "err", text: "Could not load this conversation. Try again.", retryable: false }];
       renderTurns();
     }
   }
 }
 
 function setBusy(next) {
+  if (next && !busy) workStartedAt = Date.now();
   busy = next;
+  document.body.classList.toggle("isBusy", next);
   const sendBtn = $("send");
   sendBtn.classList.toggle("isStop", next);
   sendBtn.setAttribute("aria-label", next ? "Stop" : "Send");
@@ -3305,6 +3684,7 @@ function setBusy(next) {
   sendBtn.querySelector(".sendIcon").hidden = next;
   sendBtn.querySelector(".stopIcon").hidden = !next;
   autoGrow();
+  syncLiveStatus();
 }
 
 function cacheCurrentTranscript() {
@@ -3331,7 +3711,7 @@ async function streamChat(url, payload, ctl, epoch, idempotencyKey) {
   const sentToken = token;
   const live = () => epoch === chatEpoch && acct === accountEpoch;
   let out = "";
-  const result = { out: "", errored: "", stopped: false, offline: false, status: 0, truncated: false };
+  const result = { out: "", errored: "", errorInfo: null, stopped: false, offline: false, status: 0, truncated: false };
   let sawDone = false;
   let idleTimer = null;
   const armIdle = () => {
@@ -3358,6 +3738,8 @@ async function streamChat(url, payload, ctl, epoch, idempotencyKey) {
     if (!r.ok || !r.body) {
       const body = await r.json().catch(() => ({}));
       result.errored = friendlyError(body.error || body.message, "Something went wrong — please try again.", r.status);
+      result.errorInfo = errorInfoFrom(body, r.status, result.errored);
+      result.errored = errorCopy(result.errorInfo, result.errored);
       return result;
     }
     const reader = r.body.getReader();
@@ -3370,7 +3752,7 @@ async function streamChat(url, payload, ctl, epoch, idempotencyKey) {
         if (!line.startsWith("data:")) continue;
         let ev;
         try { ev = JSON.parse(line.slice(5).trim()); } catch { continue; }
-        if (eventName === "done" || ev.type === "done" || ev.type === "complete") sawDone = true;
+        if (eventName === "done" || ev.type === "done" || ev.type === "complete" || ev.type === "turn_end") sawDone = true;
         if (ev.sessionId && !sessionId && live()) { sessionId = ev.sessionId; setActiveSession(sessionId); }
         if (ev.type === "tool_call") {
           // Tracked only for the generic working verb; never rendered.
@@ -3386,9 +3768,13 @@ async function streamChat(url, payload, ctl, epoch, idempotencyKey) {
         else if (ev.type === "delta" && typeof ev.text === "string" && ev.text) { out = ev.text; if (live()) { streamOut = out; updateStream(out); } }
         else if (ev.type === "message" && ev.message && ev.message.role === "assistant" && ev.message.content) { out = ev.message.content; if (live()) { streamOut = out; updateStream(out); } }
         else if (ev.type === "artifact" && (ev.path || ev.artifact)) {
-          if (live()) noteArtifactsReady(1);
+          if (live()) noteArtifactsReady(1, ev.path || (ev.artifact && ev.artifact.path) || "");
         }
-        else if (ev.type === "error") { result.errored = friendlyError(ev.message || ev.error, "Something went wrong — please try again."); }
+        else if (ev.type === "error") {
+          result.errored = friendlyError(ev.message || ev.error, "Something went wrong — please try again.");
+          result.errorInfo = errorInfoFrom(ev, result.status, result.errored);
+          result.errored = errorCopy(result.errorInfo, result.errored);
+        }
       }
       if (eventName === "done") sawDone = true;
     };
@@ -3521,19 +3907,34 @@ function finishTurn(res, userTurn, opts, epoch) {
   if (res.truncated && !res.out && !errored) {
     errored = "Connection ended before blud finished — please try again.";
   }
+  const info = res.errorInfo || errorInfoFrom(null, res.status, errored);
+  if (res.stopped && info.code === "stopped") errored = "";
+  if (errored) errored = errorCopy(info, errored);
+  // The server may deliver the classified failure as the assistant
+  // reply itself (no error event): a short reply naming the GitHub
+  // reconnect/connect step still earns its action button.
+  if (!errored && res.out && res.out.length <= 280 && !info.action) {
+    const inferred = errorInfoFrom(null, 0, res.out);
+    if (inferred.action) { info.code = inferred.code; info.action = inferred.action; }
+  }
   if (res.out) {
     const turn = {
       role: "assistant", text: res.out, ts: Date.now(),
       note: res.stopped ? "Stopped" : (res.truncated || res.offline ? "Connection lost — reply may be incomplete" : undefined),
-      followUps: res.out && !res.stopped ? followUpsFor(res.out, userTurn && userTurn.text) : undefined
+      // The reply already explains the error: keep one presentation
+      // and attach only the action (e.g. Reconnect GitHub), if any.
+      errorAction: info.action ? info.action : undefined,
+      followUps: res.out && !res.stopped && !errored && !info.action ? followUpsFor(res.out, userTurn && userTurn.text) : undefined
     };
     turns.push(turn);
   }
   liveTools = [];
-  $("streamStatus").textContent = errored ? errored
+  $("streamStatus").textContent = errored && !res.out ? errored
     : res.out ? "blud replied: " + res.out.replace(/[#>*_`~|\[\]()]/g, " ").replace(/\s+/g, " ").trim().slice(0, 140)
     : "";
-  if (errored) turns.push({ role: "err", text: errored });
+  if (errored && !res.out) {
+    turns.push({ role: "err", text: errored, code: info.code, action: info.action, retryable: info.retryable });
+  }
   renderTurns();
   setBusy(false);
   if (res.out) {
@@ -3567,7 +3968,11 @@ async function regenerate() {
     setBusy(false);
     turns = snapshot;
     if (res.status === 404 || res.status === 405) unavailable("Regenerate");
-    else if (!res.stopped) turns = [...snapshot, { role: "err", text: res.offline ? "Connection lost — kept the previous reply." : scrubError(res.errored) }];
+    else if (!res.stopped) {
+      const info = res.errorInfo || errorInfoFrom(null, res.status, res.errored);
+      turns = [...snapshot, { role: "err", retryable: false, code: info.code, action: info.action,
+        text: res.offline ? "Connection lost — kept the previous reply." : errorCopy(info, scrubError(res.errored)) }];
+    }
     renderTurns();
     return;
   }
@@ -3618,7 +4023,9 @@ function editTurn(idx) {
       // Edit rejected/unreachable: restore the original thread locally.
       setBusy(false);
       t.text = originalText;
-      turns = [...snapshot, { role: "err", text: res.offline ? "Connection lost — edit not applied." : scrubError(res.errored) }];
+      const info = res.errorInfo || errorInfoFrom(null, res.status, res.errored);
+      turns = [...snapshot, { role: "err", retryable: false, code: info.code, action: info.action,
+        text: res.offline ? "Connection lost — edit not applied." : errorCopy(info, scrubError(res.errored)) }];
       renderTurns();
       return;
     }
@@ -3764,21 +4171,22 @@ $("q").addEventListener("keydown", (e) => {
     function openSettings() {
       settingsReturnFocus = document.activeElement;
       closeDrawer();
+      setActiveTab("settings");
       setView("settings");
       loadAccountSettings();
       loadPersonalSettings();
       $("settingsClose").focus();
     }
     function closeSettings() {
+      setActiveTab(baseTab());
       setView("chat");
       renderTurns(busy ? streamOut : undefined);
       loadSessions(true);
       restoreFocus(settingsReturnFocus);
     }
-    $("settingsBtn").onclick = openSettings;
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        const overlayOpen = ["confirmWrap","panelWrap","searchWrap","voiceWrap","onboardWrap","diffWrap","ctxMenu","slashMenu"]
+        const overlayOpen = ["confirmWrap","panelWrap","searchWrap","voiceWrap","onboardWrap","diffWrap","ctxMenu","slashMenu","profileWrap"]
           .some((id) => !$(id).hidden) || !$("artifactPanel").hidden;
         if (overlayOpen) return; // the topmost layer handles its own Escape
         if (settingsOpen) closeSettings();
@@ -3798,9 +4206,8 @@ $("q").addEventListener("keydown", (e) => {
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     });
-    $("sideSettings").onclick = () => $("settingsBtn").click();
+    $("sideSettings").onclick = () => openSettings();
     $("settingsClose").onclick = () => closeSettings();
-    $("sideSignOut").onclick = () => $("signOutBtn").click();
 $("settingsBack").onclick = () => closeSettings();
 
     async function loadSharing() {
@@ -3984,6 +4391,12 @@ $("settingsBack").onclick = () => closeSettings();
             if (!r.ok || staleAccount(epoch)) return;
             const data = await r.json();
             if (staleAccount(epoch)) return;
+            const deviceReady = !!data.githubClientId;
+            $("ghConnectBtn").disabled = !deviceReady;
+            if (!deviceReady) {
+              $("ghDeviceHint").textContent =
+                "One-tap GitHub sign-in isn't set up on this server — connect with a token below instead.";
+            }
             const gh = (data.providers || []).find((p) => p.provider === "github");
                 const connected = !!(gh && gh.connected);
                 $("ghStatus").textContent = connected ? ("@" + gh.login) : "Not connected";
@@ -4100,9 +4513,9 @@ $("settingsBack").onclick = () => closeSettings();
       dropForeignCache();
       clearSensitiveInputs();
           $("acctEmail").textContent = email;
-          $("sbEmail").textContent = email;
           loadSharing();
           loadConnections();
+          refreshConnectorsSummary();
           setView("chat");
   show("main");
   syncDrawerA11y();
@@ -4510,25 +4923,32 @@ let currentArtifact = null;
 let artifactSeq = 0; // {path,name,kind,content,mime,updatedAt}
 let artifactReturnFocus = null;
 let artifactBadgeCount = 0;
-function noteArtifactsReady(count) {
+const artifactBadgePaths = new Set();
+function noteArtifactsReady(count, path) {
+  if (path) {
+    if (artifactBadgePaths.has(path)) return;
+    artifactBadgePaths.add(path);
+    count = 1;
+  }
   artifactBadgeCount += count;
   const badge = $("artBadge");
   if (badge) { badge.textContent = String(artifactBadgeCount); badge.hidden = artifactBadgeCount === 0; }
-  $("artifactsBtn").setAttribute("aria-label",
-    artifactBadgeCount ? "Artifacts (" + artifactBadgeCount + " new)" : "Artifacts");
+  $("libArtifacts").setAttribute("aria-label",
+    artifactBadgeCount ? "Library (" + artifactBadgeCount + " new)" : "Library");
 }
-function clearArtifactBadge() { artifactBadgeCount = 0; noteArtifactsReady(0); }
+function clearArtifactBadge() { artifactBadgeCount = 0; artifactBadgePaths.clear(); noteArtifactsReady(0); }
 function noteArtifactsInText(text) {
-  const found = detectArtifacts(text);
-  if (found.length) noteArtifactsReady(found.length);
+  for (const found of detectArtifacts(text)) noteArtifactsReady(1, found.path);
 }
 function openArtifactPanel() {
+  setActiveTab("library");
   if ($("artifactPanel").hidden) artifactReturnFocus = document.activeElement;
   $("artifactPanel").hidden = false;
   clearArtifactBadge();
   $("artClose").focus();
 }
 function closeArtifactPanel() {
+  if (activeTab === "library") setActiveTab(baseTab());
   artifactSeq += 1;
   $("artifactPanel").hidden = true;
   $("artifactPanel").classList.remove("fs");
@@ -4579,8 +4999,8 @@ async function showArtifactList() {
   const seq = ++artifactSeq;
   currentArtifact = null;
   openArtifactPanel();
-  $("artTitle").textContent = "Artifacts";
-  $("artKind").textContent = sessionId ? "This chat" : "All chats";
+  $("artTitle").textContent = "Library";
+  $("artKind").textContent = "Everything blud made for you";
   $("artBack").hidden = true;
   $("artCopy").hidden = true;
   $("artDownload").hidden = true;
@@ -4592,8 +5012,8 @@ async function showArtifactList() {
   if (seq !== artifactSeq || $("artifactPanel").hidden) return;
   body.replaceChildren();
   if (!ok) {
-    body.appendChild(emptyState(status === 404 ? "Artifacts aren't available yet." :
-      "Couldn't load artifacts. Check your connection and try again."));
+    body.appendChild(emptyState(status === 404 ? "Library isn't available yet." :
+      "Couldn't load your library. Check your connection and try again."));
     return;
   }
   if (!items.length) {
@@ -4763,6 +5183,7 @@ function closePanel() {
   panelSeq += 1;
   $("panelWrap").hidden = true;
   if (panelOnClose) { const f = panelOnClose; panelOnClose = null; f(); }
+  else if (["goals", "memory", "connectors"].includes(activeTab)) setActiveTab(baseTab());
   restoreFocus(panelReturnFocus);
   panelReturnFocus = null;
 }
@@ -4831,7 +5252,8 @@ function projectMenu(proj, anchor) {
     } }
   ]);
 }
-function editProject(proj) {
+function editProject(proj, returnTo) {
+  if (returnTo) panelOnClose = returnTo;
   openPanel(proj ? "Edit project" : "New project", (body) => {
     const nameLabel = el("label", "fieldLabel", "Name");
     nameLabel.htmlFor = "projName";
@@ -4864,9 +5286,10 @@ function editProject(proj) {
       }
       save.disabled = false;
       if (res.ok) {
+        const created = res.body.project || res.body;
+        if (!proj && created && created.id) panelOnClose = null;
         closePanel();
         await loadProjects();
-        const created = res.body.project || res.body;
         if (!proj && created && created.id) newChatInProject(created.id);
         toast(proj ? "Project saved" : "Project created");
       } else if (res.status === 404) {
@@ -4966,23 +5389,426 @@ async function openPersonalPanel(kind) {
       }
       const items = Array.isArray(res.body) ? res.body : (res.body[kind] || res.body.items || []);
       if (!items.length) {
-        body.appendChild(emptyState(cfg.empty, "Ask blud", () => { closePanel(); closeDrawer(); setInput(cfg.prompt); }));
+        body.appendChild(emptyState(cfg.empty, "Ask blud", () => { panelOnClose = null; closePanel(); closeDrawer(); setInput(cfg.prompt); }));
         return;
       }
-      for (const item of items) {
-        const row = el("div", "listRow");
-        const main = el("div", "lrMain");
-        const title = item.title || item.name || item.text || item.label || "Untitled";
-        main.appendChild(el("div", "lrTitle", (item.done || item.completed ? "✓ " : "") + title));
-        const sub = [item.status ? String(item.status).replace(/[_-]+/g, " ") : "", item.dueAt ? "Due " + new Date(item.dueAt).toLocaleDateString() : "",
-          item.email, item.notes || item.description || item.detail, item.relationship]
-          .filter(Boolean).join(" · ");
-        if (sub) main.appendChild(el("div", "lrSub", sub));
-        row.append(iconEl(cfg.icon), main);
-        body.appendChild(row);
-      }
+      for (const item of items) body.appendChild(personalRow(item, kind));
     })();
   });
+}
+
+
+function personalRow(item, kind) {
+  const cfg = PERSONAL[kind];
+  const row = el("div", "listRow");
+  const main = el("div", "lrMain");
+  const title = item.title || item.name || item.text || item.label || "Untitled";
+  main.appendChild(el("div", "lrTitle", (item.done || item.completed ? "✓ " : "") + title));
+  const due = item.dueAt || item.due;
+  const sub = [item.status ? String(item.status).replace(/[_-]+/g, " ") : "",
+    due ? "Due " + new Date(due).toLocaleDateString() : "",
+    item.email, item.notes || item.description || item.detail, item.relationship]
+    .filter(Boolean).join(" · ");
+  if (sub) main.appendChild(el("div", "lrSub", sub));
+  row.append(iconEl(cfg.icon), main);
+  return row;
+}
+async function fetchPersonal(kind) {
+  const res = await apiJson("/v1/personal/" + kind);
+  if (!res.ok) return { ok: false, status: res.status, items: [] };
+  return { ok: true, status: res.status,
+    items: Array.isArray(res.body) ? res.body : (res.body[kind] || res.body.items || []) };
+}
+/* Goals tab: todos + goals from the real /v1/personal API. */
+function openGoalsPanel() {
+  openPanel("Goals", (body, seq) => {
+    body.appendChild(el("div", "dim", "Loading…"));
+    (async () => {
+      const [todos, goals] = await Promise.all([fetchPersonal("todos"), fetchPersonal("goals")]);
+      if (panelStale(seq)) return;
+      body.replaceChildren();
+      const section = (kind, data) => {
+        const cfg = PERSONAL[kind];
+        body.appendChild(el("p", "sectionLabel", cfg.title));
+        if (!data.ok) {
+          body.appendChild(emptyState(data.status === 404
+            ? cfg.title + " aren't available yet."
+            : "Couldn't load " + cfg.title.toLowerCase() + ". Check your connection."));
+          return;
+        }
+        if (!data.items.length) {
+          body.appendChild(emptyState(cfg.empty, "Ask blud",
+            () => { panelOnClose = null; closePanel(); setInput(cfg.prompt); }));
+          return;
+        }
+        for (const item of data.items) body.appendChild(personalRow(item, kind));
+      };
+      section("goals", goals);
+      section("todos", todos);
+    })();
+  });
+}
+/* Memory tab: projects + memory entries (+ people), reusing the
+   existing project editor and memory rows. */
+function openMemoryHomePanel() {
+  openPanel("Memory", (body, seq) => {
+    const projHead = el("div", "drawerLabelRow");
+    projHead.style.margin = "4px 0 2px"; projHead.style.padding = "0 2px";
+    const newBtn = el("button", "miniBtn", "New project"); newBtn.type = "button";
+    newBtn.onclick = () => editProject(null, () => openMemoryHomePanel());
+    projHead.append(el("p", "sectionLabel", "Projects"), newBtn);
+    body.appendChild(projHead);
+    if (!projects.length) {
+      body.appendChild(emptyState("No projects yet. Group chats with shared instructions."));
+    }
+    for (const proj of projects) {
+      const row = el("div", "listRow");
+      const main = el("div", "lrMain");
+      const count = sessions.filter((s) => s.projectId === proj.id).length;
+      main.append(el("div", "lrTitle", proj.name),
+        el("div", "lrSub", [count ? count + (count === 1 ? " chat" : " chats") : "No chats yet",
+          proj.instructions || ""].filter(Boolean).join(" · ")));
+      const open = el("button", "iconbtn"); open.type = "button";
+      open.setAttribute("aria-label", "New chat in " + proj.name);
+      open.appendChild(iconEl("compose"));
+      open.onclick = () => { panelOnClose = null; closePanel(); newChatInProject(proj.id); };
+      const edit = el("button", "iconbtn"); edit.type = "button";
+      edit.setAttribute("aria-label", "Edit project " + proj.name);
+      edit.appendChild(iconEl("pencil"));
+      edit.onclick = () => editProject(proj, () => openMemoryHomePanel());
+      row.append(iconEl("folder"), main, open, edit);
+      body.appendChild(row);
+    }
+    body.appendChild(el("p", "sectionLabel", "What blud remembers"));
+    const memBox = el("div", ""); memBox.style.display = "contents";
+    memBox.appendChild(el("div", "dim", "Loading…"));
+    body.appendChild(memBox);
+    const peopleBtn = el("button", "btnOutline", "People blud knows"); peopleBtn.type = "button";
+    peopleBtn.onclick = () => {
+      panelOnClose = () => openMemoryHomePanel();
+      openPersonalPanel("people");
+    };
+    const soulBtn = el("button", "btnOutline", "Persona & instructions"); soulBtn.type = "button";
+    soulBtn.onclick = () => { panelOnClose = null; closePanel(); openProfileSheet("soul"); };
+    body.append(peopleBtn, soulBtn);
+    (async () => {
+      const res = await apiJson("/v1/memory");
+      if (panelStale(seq)) return;
+      memBox.replaceChildren();
+      if (!res.ok) {
+        memBox.appendChild(emptyState(res.status === 404
+          ? "Memory isn't available yet." : "Couldn't load memory. Check your connection."));
+        return;
+      }
+      const items = Array.isArray(res.body) ? res.body : (res.body.memories || res.body.items || []);
+      if (!items.length) {
+        memBox.appendChild(emptyState("Nothing remembered yet. Tell blud “remember that…” in chat and it will show up here.",
+          "Try it", () => { panelOnClose = null; closePanel(); setInput("Remember that "); }));
+        return;
+      }
+      for (const item of items) memBox.appendChild(memoryRow(item, memBox));
+    })();
+  });
+}
+/* Connectors hub: searchable catalog from GET /v1/connectors when the
+   server offers it, with connect/test/disconnect wired to that API.
+   Until then (404) it falls back honestly to the one real connection
+   that exists today — GitHub via /v1/connections — and never claims
+   anything is connected that the server didn't say. API keys are
+   typed into a password field, sent once, and cleared; they are
+   never echoed or stored on this device. */
+let connectorsSummary = null; // {connected,total} once the catalog loads
+const CONNECTOR_ICONS = {
+  github: "github", google: "google", gmail: "google", drive: "folder",
+  calendar: "calendar", slack: "chat", discord: "chat", notion: "book",
+  linear: "target", jira: "todo", trello: "todo", todoist: "todo",
+  spotify: "wave", youtube: "monitor", twitter: "chat", x: "chat",
+  telegram: "send", whatsapp: "chat", dropbox: "folder", figma: "layers",
+  stripe: "chart", shopify: "chart", airtable: "layers", sheets: "layers"
+};
+function connectorIcon(entry) {
+  const raw = String(entry.icon || entry.id || "").toLowerCase().replace(/[^a-z]/g, "");
+  if (CONNECTOR_ICONS[raw]) return CONNECTOR_ICONS[raw];
+  const id = String(entry.id || "").toLowerCase();
+  for (const key of Object.keys(CONNECTOR_ICONS)) if (id.includes(key)) return CONNECTOR_ICONS[key];
+  return "plug";
+}
+function normalizeConnector(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const id = String(raw.id || raw.provider || raw.slug || "").trim();
+  if (!id) return null;
+  const statusRaw = String(raw.status || "").toLowerCase().replace(/[\s-]+/g, "_");
+  const status = raw.connected === true || statusRaw === "connected" ? "connected"
+    : ["needs_setup", "setup_required", "needs_configuration", "pending_setup"].includes(statusRaw)
+      ? "needs_setup" : "available";
+  const authRaw = String(raw.auth || raw.authType || raw.auth_type || "").toLowerCase();
+  const auth = /api.?key|token|pat/.test(authRaw) ? "api_key"
+    : /oauth|device/.test(authRaw) ? "oauth" : authRaw || "";
+  const steps = Array.isArray(raw.setupSteps || raw.setup_steps || raw.steps)
+    ? (raw.setupSteps || raw.setup_steps || raw.steps) : [];
+  return {
+    id,
+    name: String(raw.name || raw.title || id),
+    description: String(raw.description || raw.summary || ""),
+    icon: raw.icon,
+    status,
+    auth,
+    accountLabel: String(raw.accountLabel || raw.account_label || raw.login || raw.account || ""),
+    setupSteps: steps.map((s) => typeof s === "string" ? { text: s }
+      : { text: String((s && (s.text || s.title || s.label || s.detail)) || ""),
+          url: s && typeof s.url === "string" ? s.url : "" }).filter((s) => s.text),
+    setupUrl: typeof (raw.setupUrl || raw.setup_url) === "string" ? (raw.setupUrl || raw.setup_url) : ""
+  };
+}
+async function fetchConnectors(loadFallback = true) {
+  const res = await apiJson("/v1/connectors");
+  if (res.ok) {
+    const list = Array.isArray(res.body) ? res.body
+      : (res.body.connectors || res.body.items || res.body.catalog || []);
+    const entries = list.map(normalizeConnector).filter(Boolean);
+    return { ok: true, fallback: false, entries };
+  }
+  if (res.status === 404 || res.status === 405) {
+    if (loadFallback) await loadConnections();
+    return { ok: true, fallback: true, entries: [{
+      id: "github", name: "GitHub",
+      description: "Repos, issues and pull requests blud can act on for you.",
+      icon: "github",
+      status: drawerGh.connected ? "connected" : "available",
+      auth: "oauth",
+      accountLabel: drawerGh.connected ? "@" + drawerGh.login : "",
+      setupSteps: [], setupUrl: ""
+    }] };
+  }
+  return { ok: false, status: res.status, fallback: false, entries: [] };
+}
+async function refreshConnectorsSummary() {
+  const { ok, entries } = await fetchConnectors(false);
+  if (!ok) return;
+  connectorsSummary = {
+    connected: entries.filter((e) => e.status === "connected").length,
+    total: entries.length
+  };
+  renderDrawerConnections();
+}
+function openHttpsUrl(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol === "https:") { window.open(u.href, "_blank", "noopener"); return true; }
+  } catch { /* fall through */ }
+  return false;
+}
+function openConnectorsPanel() {
+  openPanel("Connectors", (body, seq) => {
+    const searchWrap = el("div", "drawerSearch");
+    searchWrap.style.margin = "2px 0 4px";
+    searchWrap.innerHTML = '<svg class="ic"><use href="#i-search"/></svg>';
+    const search = document.createElement("input");
+    search.type = "search"; search.placeholder = "Search connectors";
+    search.setAttribute("aria-label", "Search connectors"); search.autocomplete = "off";
+    searchWrap.appendChild(search);
+    const listBox = el("div", "");
+    listBox.style.display = "contents";
+    body.append(searchWrap, listBox);
+    let entries = [];
+    let fallback = false;
+    let query = "";
+    const render = () => {
+      if (panelStale(seq)) return;
+      listBox.replaceChildren();
+      const visible = entries.filter((e) => !query ||
+        (e.name + " " + e.description + " " + e.status.replace("_", " ")).toLowerCase().includes(query));
+      if (!visible.length) {
+        listBox.appendChild(emptyState(entries.length
+          ? "No connectors match “" + query + "”." : "No connectors available yet."));
+      }
+      for (const entry of visible) listBox.appendChild(connectorRow(entry, fallback, reload));
+      if (fallback) {
+        listBox.appendChild(el("p", "dim",
+          "The full connectors catalog isn't available on this server yet — showing the connection that exists today."));
+      }
+    };
+    const reload = async () => {
+      const data = await fetchConnectors();
+      if (panelStale(seq)) return;
+      if (!data.ok) {
+        listBox.replaceChildren(emptyState("Couldn't load connectors. Check your connection and try again."));
+        return;
+      }
+      entries = data.entries;
+      fallback = data.fallback;
+      connectorsSummary = {
+        connected: entries.filter((e) => e.status === "connected").length,
+        total: entries.length
+      };
+      renderDrawerConnections();
+      render();
+    };
+    search.addEventListener("input", () => {
+      query = search.value.trim().toLowerCase();
+      render();
+    });
+    listBox.appendChild(el("div", "dim", "Loading…"));
+    reload();
+  });
+}
+function connectorRow(entry, fallback, reload) {
+  const wrap = el("div", "connectorCard");
+  const row = el("div", "listRow");
+  const main = el("div", "lrMain");
+  main.append(el("div", "lrTitle", entry.name));
+  const sub = [entry.description,
+    entry.status === "connected" && entry.accountLabel ? "Connected as " + entry.accountLabel : ""]
+    .filter(Boolean).join(" ");
+  if (sub) main.appendChild(el("div", "lrSub", sub));
+  const pill = el("span", "statusPill " + entry.status,
+    entry.status === "connected" ? "Connected"
+      : entry.status === "needs_setup" ? "Needs setup" : "Connect");
+  row.append(iconEl(connectorIcon(entry)), main, pill);
+  wrap.appendChild(row);
+  if (entry.status === "needs_setup" && entry.setupSteps.length) {
+    const steps = el("ol", "setupSteps");
+    for (const step of entry.setupSteps) {
+      const li = el("li", "", step.text);
+      if (step.url && /^https:\/\//.test(step.url)) {
+        li.appendChild(document.createTextNode(" "));
+        const a = document.createElement("a");
+        a.href = step.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open";
+        li.appendChild(a);
+      }
+      steps.appendChild(li);
+    }
+    wrap.appendChild(steps);
+  }
+  if (entry.setupUrl && /^https:\/\//.test(entry.setupUrl)) {
+    const a = el("button", "btnOutline small", "Open setup page"); a.type = "button";
+    a.onclick = () => openHttpsUrl(entry.setupUrl);
+    wrap.appendChild(a);
+  }
+  const actions = el("div", "connectorActions");
+  const note = el("p", "dim", ""); note.style.textAlign = "left"; note.hidden = true;
+  const say = (text) => { note.textContent = text; note.hidden = !text; };
+  const busyBtn = async (btn, fn) => {
+    btn.disabled = true;
+    try { await fn(); } finally { btn.disabled = false; }
+  };
+  if (entry.status === "connected") {
+    const test = el("button", "btnOutline small", fallback ? "Check status" : "Test");
+    test.type = "button";
+    test.onclick = () => busyBtn(test, async () => {
+      if (fallback) {
+        await loadConnections();
+        say(drawerGh.connected
+          ? "GitHub is connected as @" + drawerGh.login + "."
+          : "GitHub no longer looks connected.");
+        reload();
+        return;
+      }
+      const res = await apiJson("/v1/connectors/" + encodeURIComponent(entry.id) + "/test",
+        jsonOpts("POST", {}));
+      if (res.ok && res.body.ok !== false) {
+        say(String(res.body.message || res.body.detail || (entry.name + " connection works.")));
+      } else if (res.ok && res.body.ok === false) {
+        say(String(res.body.message || res.body.detail || "The test didn't pass — try reconnecting."));
+      } else if (res.status === 404 || res.status === 405) {
+        say("Testing isn't available for " + entry.name + " yet.");
+      } else {
+        say(friendlyError(res.body.error, "The test didn't pass — try reconnecting.", res.status));
+      }
+    });
+    const disc = el("button", "btnOutline small dangerText", "Disconnect");
+    disc.type = "button";
+    disc.onclick = () => busyBtn(disc, async () => {
+      if (!(await confirmDialog(
+        "Disconnect " + entry.name + "? blud will no longer be able to act on it.",
+        "Disconnect", true))) return;
+      let res = fallback
+        ? await apiJson("/v1/connections/github", { method: "DELETE" })
+        : await apiJson("/v1/connectors/" + encodeURIComponent(entry.id), { method: "DELETE" });
+      if (!res.ok && !fallback && entry.id === "github" && (res.status === 404 || res.status === 405)) {
+        res = await apiJson("/v1/connections/github", { method: "DELETE" });
+      }
+      if (res.ok) { toast(entry.name + " disconnected"); await loadConnections(); reload(); }
+      else say(friendlyError(res.body.error, "Couldn't disconnect " + entry.name + ".", res.status));
+    });
+    actions.append(test, disc);
+  } else if (entry.auth === "api_key") {
+    const form = el("form", "connectorKeyForm");
+    const label = el("label", "fieldLabel", entry.name + " API key");
+    const input = document.createElement("input");
+    input.type = "password"; input.autocomplete = "off";
+    input.autocapitalize = "none"; input.spellcheck = false;
+    input.placeholder = "Paste key — sent once, never stored here";
+    input.setAttribute("aria-label", entry.name + " API key");
+    label.htmlFor = input.id = "connKey-" + entry.id.replace(/[^A-Za-z0-9_-]/g, "-");
+    const submit = el("button", "btnPrimary small", "Connect"); submit.type = "submit";
+    form.append(label, input, submit);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const token = input.value.trim();
+      input.value = ""; // clear immediately; the key is never kept on device
+      if (!token) { say("Paste a key first."); return; }
+      busyBtn(submit, async () => {
+        let res = await apiJson("/v1/connectors/" + encodeURIComponent(entry.id) + "/connect",
+          jsonOpts("POST", { token }));
+        if (!res.ok && entry.id === "github" && (res.status === 404 || res.status === 405)) {
+          res = await apiJson("/v1/connections/github/token", jsonOpts("POST", { token }));
+        }
+        if (res.ok) { toast(entry.name + " connected"); await loadConnections(); reload(); }
+        else say(friendlyError(res.body.error, "Couldn't connect " + entry.name + " with that key.", res.status));
+      });
+    };
+    wrap.appendChild(form);
+  } else {
+    const connect = el("button", "btnPrimary small",
+      entry.status === "needs_setup" ? "Connect anyway" : "Connect");
+    connect.type = "button";
+    connect.onclick = () => busyBtn(connect, async () => {
+      if (fallback && entry.id === "github") {
+        panelOnClose = null; closePanel(); openConnectionsSettings();
+        return;
+      }
+      const res = await apiJson("/v1/connectors/" + encodeURIComponent(entry.id) + "/connect",
+        jsonOpts("POST", {}));
+      if (res.ok) {
+        const b = res.body || {};
+        const url = b.url || b.redirectUrl || b.authorizeUrl || b.verificationUri || "";
+        const code = b.userCode || b.code || "";
+        if (code) say("Enter this code to authorize: " + code);
+        if (url && openHttpsUrl(url)) {
+          say((code ? "Enter code " + code + " in the page that opened, then " : "Finish authorizing in the page that opened, then ") +
+            "come back and check the connection.");
+          connect.textContent = "Check connection";
+          connect.onclick = () => busyBtn(connect, reload);
+          return;
+        }
+        if (b.connected === true || b.status === "connected") {
+          toast(entry.name + " connected"); await loadConnections(); reload(); return;
+        }
+        say(String(b.message || "Follow the steps to finish connecting " + entry.name + "."));
+        connect.textContent = "Check connection";
+        connect.onclick = () => busyBtn(connect, reload);
+        return;
+      }
+      if ((res.status === 404 || res.status === 405) && entry.id === "github") {
+        panelOnClose = null; closePanel(); openConnectionsSettings();
+        return;
+      }
+      say(res.status === 404 || res.status === 405
+        ? "Connecting " + entry.name + " isn't available yet."
+        : friendlyError(res.body.error, "Couldn't start connecting " + entry.name + ".", res.status));
+    });
+    actions.appendChild(connect);
+    if (fallback && entry.id === "github") {
+      const manage = el("button", "btnOutline small", "Use a token instead");
+      manage.type = "button";
+      manage.onclick = () => { panelOnClose = null; closePanel(); openConnectionsSettings(); };
+      actions.appendChild(manage);
+    }
+  }
+  if (actions.childNodes.length) wrap.appendChild(actions);
+  wrap.appendChild(note);
+  return wrap;
 }
 
 /* ---------- settings: personalization, usage, push ---------- */
@@ -5131,6 +5957,13 @@ async function refreshPushStatus() {
       : "Notifications are blocked in your browser settings.";
     btn.textContent = "Notifications blocked";
     btn.disabled = true;
+    return;
+  }
+  const keyRes = await apiJson("/v1/push/key");
+  const serverKey = keyRes.ok && (keyRes.body.publicKey || keyRes.body.key || keyRes.body.vapidPublicKey);
+  if (!serverKey) {
+    status.textContent = "Notifications aren't set up on this server yet, so blud can't send push notifications.";
+    btn.hidden = true;
     return;
   }
   btn.disabled = false;
@@ -5299,19 +6132,336 @@ $("archivedToggle").onclick = () => {
   archivedView = !archivedView;
   $("archivedToggle").textContent = archivedView ? "← Chats" : "Archived";
   $("archivedToggle").setAttribute("aria-pressed", String(archivedView));
-  $("drawerListLabel").textContent = archivedView ? "Archived" : "Conversations";
+  $("drawerListLabel").textContent = archivedView ? "Archived" : "Chats";
   loadSessions(true);
 };
 
+/* ---------- navigation tabs + live status + profile sheet ---------- */
+let activeTab = "chat";
+function baseTab() { return document.body.classList.contains("codeMode") ? "code" : "chat"; }
+function setActiveTab(tab) {
+  activeTab = tab;
+  for (const b of document.querySelectorAll("[data-tab]")) {
+    if (b.dataset.tab === tab) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  }
+}
+window.bludSyncModeTab = (next) => {
+  if (activeTab === "chat" || activeTab === "code") setActiveTab(next);
+};
+function closeOverlaysForTab() {
+  if (!$("panelWrap").hidden) { panelOnClose = null; closePanel(); }
+  if (!$("artifactPanel").hidden) closeArtifactPanel();
+  if (settingsOpen) closeSettings();
+}
+function goTab(tab) {
+  closeDrawer();
+  if (tab === "chat" || tab === "code") {
+    closeOverlaysForTab();
+    if (window.bludSetMode) window.bludSetMode(tab);
+    setActiveTab(tab);
+    return;
+  }
+  if (settingsOpen) closeSettings();
+  setActiveTab(tab);
+  if (tab === "library") showArtifactList();
+  else if (tab === "goals") openGoalsPanel();
+  else if (tab === "memory") openMemoryHomePanel();
+  else if (tab === "connectors") openConnectorsPanel();
+  else if (tab === "settings") openSettings();
+}
+for (const b of document.querySelectorAll("[data-tab]")) {
+  b.onclick = () => goTab(b.dataset.tab);
+}
+
+/* Live status: header name pill + profile sheet share one source —
+   the existing working state (busy, generic verb, elapsed). No tool
+   names, no model name, ever. */
+function liveVerb() { return streamOut ? "Writing" : workingVerb(); }
+function liveElapsed() {
+  const secs = Math.max(0, Math.floor((Date.now() - workStartedAt) / 1000));
+  return secs >= 3 ? secs + "s" : "";
+}
+function profileStatusText() {
+  if (busy) return "Working: " + liveVerb() + "…" + (liveElapsed() ? " · " + liveElapsed() : "");
+  if (connState.label === "connected") return "Connected";
+  if (connState.label === "offline") return "Offline";
+  if (connState.label === "server trouble") return "Server trouble";
+  return "Checking…";
+}
+function syncLiveStatus() {
+  const status = $("brandStatus");
+  if (status) {
+    const text = busy ? liveVerb() + "…" + (liveElapsed() ? " " + liveElapsed() : "") : "";
+    if (status.textContent !== text) status.textContent = text;
+    status.hidden = !busy;
+  }
+  const ps = $("profileStatus");
+  if (ps && !$("profileWrap").hidden) {
+    const text = profileStatusText();
+    if (ps.textContent !== text) ps.textContent = text;
+  }
+}
+
+/* Mascot variant: a real device-level choice between the shipped
+   mascot assets, applied everywhere the mascot appears. */
+const MASCOT_STORE = "blud.mascot";
+function mascotChoice() {
+  const saved = storeGet(MASCOT_STORE);
+  return saved === "/mascot-blob.png" ? saved : "/mascot.png";
+}
+function applyMascotChoice() {
+  const src = mascotChoice();
+  for (const img of document.querySelectorAll("[data-mascot]")) {
+    if (img.getAttribute("src") !== src) img.src = src;
+  }
+  for (const b of document.querySelectorAll("[data-mascot-choice]")) {
+    b.setAttribute("aria-pressed", String(b.dataset.mascotChoice === src));
+  }
+}
+applyMascotChoice();
+for (const b of document.querySelectorAll("[data-mascot-choice]")) {
+  b.onclick = () => { storeSet(MASCOT_STORE, b.dataset.mascotChoice); applyMascotChoice(); };
+}
+$("profileEdit").onclick = () => {
+  const picker = $("avatarPicker");
+  picker.hidden = !picker.hidden;
+  $("profileEdit").setAttribute("aria-expanded", String(!picker.hidden));
+};
+
+/* Bottom tab bar hides for the on-screen keyboard: visualViewport
+   (html.kbOpen, synced in the head script) plus composer focus. */
+$("q").addEventListener("focus", () => document.body.classList.add("qFocus"));
+$("q").addEventListener("blur", () => document.body.classList.remove("qFocus"));
+
+/* ---------- profile / status sheet ---------- */
+let profileReturnFocus = null;
+let profileSeq = 0;
+let profileTab = "activity";
+function sheetRow(icon, title, sub, actionLabel, actionFn) {
+  const row = el(actionFn ? "button" : "div", "sheetRow");
+  if (actionFn) { row.type = "button"; row.onclick = actionFn; }
+  const main = el("span", "sheetRowMain");
+  main.append(el("div", "sheetRowTitle", title));
+  if (sub) main.append(el("div", "sheetRowSub", sub));
+  row.append(iconEl(icon), main);
+  if (actionLabel) row.append(el("span", "dMeta", actionLabel));
+  return row;
+}
+function openProfileSheet(tab) {
+  if ($("profileWrap").hidden) profileReturnFocus = document.activeElement;
+  closeDrawer();
+  $("profileWrap").hidden = false;
+  $("avatarPicker").hidden = true;
+  $("profileEdit").setAttribute("aria-expanded", "false");
+  syncLiveStatus();
+  selectProfileTab(tab || profileTab || "activity");
+  $("profileClose").focus();
+}
+function closeProfileSheet(silent) {
+  if ($("profileWrap").hidden) return;
+  profileSeq += 1;
+  $("profileWrap").hidden = true;
+  if (!silent) restoreFocus(profileReturnFocus);
+  profileReturnFocus = null;
+}
+$("brandBtn").onclick = () => openProfileSheet();
+$("drawerBrand").onclick = () => openProfileSheet();
+$("profileClose").onclick = () => closeProfileSheet();
+$("profileWrap").addEventListener("click", (e) => {
+  if (e.target === $("profileWrap")) closeProfileSheet();
+});
+for (const b of document.querySelectorAll("[data-profile-tab]")) {
+  b.onclick = () => selectProfileTab(b.dataset.profileTab);
+}
+let profileTouchY = null;
+$("profileCard").addEventListener("touchstart", (e) => {
+  profileTouchY = e.touches[0].clientY;
+}, { passive: true });
+$("profileCard").addEventListener("touchend", (e) => {
+  if (profileTouchY !== null && e.changedTouches[0].clientY - profileTouchY > 72 &&
+      $("profileBody").scrollTop <= 0) closeProfileSheet();
+  profileTouchY = null;
+}, { passive: true });
+
+function selectProfileTab(tab) {
+  profileTab = tab;
+  for (const b of document.querySelectorAll("[data-profile-tab]")) {
+    b.setAttribute("aria-selected", String(b.dataset.profileTab === tab));
+  }
+  const seq = ++profileSeq;
+  const body = $("profileBody");
+  body.replaceChildren();
+  if (tab === "activity") renderProfileActivity(body);
+  else if (tab === "approvals") renderProfileApprovals(body, seq);
+  else if (tab === "browser") renderProfileBrowser(body);
+  else if (tab === "memory") renderProfileMemory(body, seq);
+  else if (tab === "soul") renderProfileSoul(body, seq);
+}
+function snippet(text, max) {
+  const clean = String(text || "").replace(/[#>*_`~|[\]()]/g, " ").replace(/\s+/g, " ").trim();
+  return clean.length > max ? clean.slice(0, max) + "…" : clean;
+}
+function renderProfileActivity(body) {
+  body.appendChild(el("h3", "", "Activity"));
+  body.appendChild(sheetRow("activity",
+    busy ? "Working: " + liveVerb() + "…" : profileStatusText(),
+    busy ? "Started " + (liveElapsed() || "just now") + " ago in this chat."
+      : sendQueue.length ? sendQueue.length + " message(s) queued to send when you reconnect."
+      : "Nothing running right now."));
+  const recent = turns.filter((t) => t.role === "user" || t.role === "assistant").slice(-6).reverse();
+  if (recent.length) {
+    body.appendChild(el("p", "sectionLabel", "This chat"));
+    for (const t of recent) {
+      body.appendChild(sheetRow(t.role === "user" ? "chat" : "sparkle",
+        t.role === "user" ? "You" : "blud",
+        snippet(t.text, 130) + (t.ts ? " · " + fmtTime(t.ts) : "")));
+    }
+  }
+  if (sessions.length) {
+    body.appendChild(el("p", "sectionLabel", "Recent chats"));
+    for (const s of sessions.slice(0, 5)) {
+      body.appendChild(sheetRow("chat", s.title || s.preview || "Chat",
+        relativeTime(s.updatedAt), "Open",
+        () => { closeProfileSheet(true); openSession(s.id); closeDrawer(); }));
+    }
+  }
+  if (!recent.length && !sessions.length) {
+    body.appendChild(el("div", "sheetEmpty", "No activity yet. Send blud a message and it will show up here."));
+  }
+}
+async function renderProfileApprovals(body, seq) {
+  body.appendChild(el("h3", "", "Approvals & permissions"));
+  body.appendChild(el("div", "dim", "Loading…"));
+  const [me, sharing] = await Promise.all([
+    apiJson("/v1/auth/me"), apiJson("/v1/account/sharing")]);
+  if (seq !== profileSeq || $("profileWrap").hidden) return;
+  if (me.ok && me.body.account) accountDetails = me.body.account;
+  await loadConnections();
+  if (seq !== profileSeq || $("profileWrap").hidden) return;
+  body.replaceChildren(el("h3", "", "Approvals & permissions"));
+  const owner = !!(accountDetails && accountDetails.isOwner);
+  body.appendChild(sheetRow("shield",
+    owner ? "Owner account" : "Standard account",
+    owner
+      ? "Code and terminal commands may run unjailed when the server allows it. Everything else stays scoped to your account."
+      : "Code and terminal commands run sandboxed for your account."));
+  body.appendChild(sheetRow("plug", "Connectors",
+    drawerGh.connected ? "GitHub connected as @" + drawerGh.login + "."
+      : "GitHub is not connected yet.",
+    "Open", () => { closeProfileSheet(true); goTab("connectors"); }));
+  if (sharing.ok) {
+    body.appendChild(sheetRow("share", "Chat sharing",
+      sharing.body.sharing
+        ? "On — web chats help improve blud. Manage it in Settings."
+        : "Off — your chats are not shared. Manage it in Settings.",
+      "Settings", () => { closeProfileSheet(true); openSettings(); }));
+  }
+  const notif = "Notification" in window ? Notification.permission : "unsupported";
+  body.appendChild(sheetRow("bell", "Notifications",
+    notif === "granted" ? "Allowed on this device."
+      : notif === "denied" ? "Blocked in this browser."
+      : notif === "unsupported" ? "Not supported in this browser."
+      : "Not turned on yet.",
+    "Settings", () => { closeProfileSheet(true); openSettings(); }));
+  body.appendChild(el("p", "sectionLabel", "Account"));
+  body.appendChild(sheetRow("people", email || "Signed in", "This browser's blud account."));
+  const out = el("button", "btnOutline", "Sign out"); out.type = "button";
+  out.id = "sideSignOut";
+  out.onclick = () => { closeProfileSheet(true); $("signOutBtn").click(); };
+  body.appendChild(out);
+}
+function renderProfileBrowser(body) {
+  body.appendChild(el("h3", "", "Browser"));
+  const info = health && typeof health.browser === "object" ? health.browser : null;
+  const entries = info ? Object.entries(info).filter(([k, v]) =>
+    ["string", "number", "boolean"].includes(typeof v) &&
+    !/model|provider|token|key|secret|url/i.test(k)) : [];
+  if (entries.length) {
+    for (const [k, v] of entries.slice(0, 8)) {
+      body.appendChild(sheetRow("globe",
+        k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase()),
+        String(v)));
+    }
+  } else {
+    body.appendChild(el("p", "sheetNote",
+      "The web console isn't told which browser lane is active, so this sheet can't honestly show one. " +
+      "blud can still open and read pages when a task needs it" +
+      (busy && liveVerb() === "Searching" ? " — it is searching right now." : ".")));
+  }
+  const ask = el("button", "btnOutline", "Ask blud to check a page"); ask.type = "button";
+  ask.onclick = () => { closeProfileSheet(true); goTab("chat"); setInput("Open this page and summarize it: "); };
+  body.appendChild(ask);
+}
+async function renderProfileMemory(body, seq) {
+  body.appendChild(el("h3", "", "Memory"));
+  body.appendChild(el("div", "dim", "Loading…"));
+  const res = await apiJson("/v1/memory");
+  if (seq !== profileSeq || $("profileWrap").hidden) return;
+  body.replaceChildren(el("h3", "", "Memory"));
+  if (!res.ok) {
+    body.appendChild(el("div", "sheetEmpty", res.status === 404
+      ? "Memory isn't available yet." : "Couldn't load memory. Check your connection."));
+    return;
+  }
+  const items = Array.isArray(res.body) ? res.body : (res.body.memories || res.body.items || []);
+  if (!items.length) {
+    body.appendChild(el("div", "sheetEmpty",
+      "Nothing remembered yet. Tell blud “remember that…” in chat and it will show up here."));
+  }
+  for (const item of items.slice(0, 8)) body.appendChild(memoryRow(item, body));
+  const all = el("button", "btnOutline", "Projects, people & all memory"); all.type = "button";
+  all.onclick = () => { closeProfileSheet(true); goTab("memory"); };
+  body.appendChild(all);
+}
+async function renderProfileSoul(body, seq) {
+  body.appendChild(el("h3", "", "Soul"));
+  body.appendChild(el("p", "sheetNote",
+    "How blud comes across and what it always keeps in mind. Saved to your account and used in every chat."));
+  const personaLabel = el("label", "fieldLabel", "Persona"); personaLabel.htmlFor = "soulPersona";
+  const persona = document.createElement("input");
+  persona.id = "soulPersona"; persona.type = "text";
+  persona.placeholder = "e.g. Warm, direct, a bit playful"; persona.autocomplete = "off";
+  const instLabel = el("label", "fieldLabel", "Custom instructions"); instLabel.htmlFor = "soulInstructions";
+  const inst = document.createElement("textarea");
+  inst.id = "soulInstructions"; inst.rows = 4;
+  inst.placeholder = "e.g. Keep answers short. I prefer metric units.";
+  const msg = el("p", "dim", "Loading…"); msg.style.textAlign = "left";
+  const save = el("button", "btnPrimary"); save.type = "button";
+  save.appendChild(el("span", "", "Save"));
+  body.append(personaLabel, persona, instLabel, inst, msg, save);
+  const res = await apiJson("/v1/account/settings");
+  if (seq !== profileSeq || $("profileWrap").hidden) return;
+  if (res.ok) {
+    const s = res.body.settings || res.body;
+    persona.value = s.persona || "";
+    inst.value = s.customInstructions || "";
+    msg.textContent = "";
+  } else {
+    msg.textContent = res.status === 404
+      ? "Personalization isn't available yet." : "Couldn't load your settings. Check your connection.";
+  }
+  save.onclick = async () => {
+    save.disabled = true;
+    const payload = { customInstructions: inst.value.trim(), persona: persona.value.trim() };
+    const put = await apiJson("/v1/account/settings", jsonOpts("PUT", payload));
+    save.disabled = false;
+    if (put.ok) {
+      $("customInstructions").value = payload.customInstructions;
+      $("persona").value = payload.persona;
+      msg.textContent = "Saved.";
+      toast("Personalization saved");
+    } else {
+      msg.textContent = put.status === 404
+        ? "Personalization isn't available yet."
+        : friendlyError(put.body.error, "Couldn't save.", put.status);
+    }
+  };
+}
+
 /* ---------- drawer library + topbar wiring ---------- */
-$("libArtifacts").onclick = () => { closeDrawer(); showArtifactList(); };
-$("libMemory").onclick = () => { closeDrawer(); openMemoryPanel(); };
-$("libTodos").onclick = () => { closeDrawer(); openPersonalPanel("todos"); };
-$("libGoals").onclick = () => { closeDrawer(); openPersonalPanel("goals"); };
-$("libPeople").onclick = () => { closeDrawer(); openPersonalPanel("people"); };
-$("artifactsBtn").onclick = () => showArtifactList();
-$("searchBtn").onclick = () => openSearch();
-$("voiceBtn").onclick = () => openVoice();
+$("drawerSearchBtn").onclick = () => { closeDrawer(); openSearch(); };
+$("drawerNewChat").onclick = () => { newChat(); closeDrawer(); };
 $("settingsMemoryBtn").onclick = () => openMemoryPanel();
 $("shortcutsBtn").onclick = () => openShortcuts();
 
@@ -5520,6 +6670,7 @@ document.addEventListener("keydown", (e) => {
     }
     if (!$("diffWrap").hidden) return; // diff overlay handles its own Escape
     if (!$("onboardWrap").hidden) { endOnboard(); return; }
+    if (!$("profileWrap").hidden) { closeProfileSheet(); return; }
     if (!$("searchWrap").hidden) { closeSearch(); return; }
     if (!$("panelWrap").hidden) { closePanel(); return; }
     if (!$("artifactPanel").hidden) { closeArtifactPanel(); return; }
@@ -5528,7 +6679,7 @@ document.addEventListener("keydown", (e) => {
   }
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement && document.activeElement.tagName || "") ||
     (document.activeElement && document.activeElement.isContentEditable);
-  const modalOpen = ["confirmWrap","panelWrap","searchWrap","voiceWrap","onboardWrap","diffWrap"]
+  const modalOpen = ["confirmWrap","panelWrap","searchWrap","voiceWrap","onboardWrap","diffWrap","profileWrap"]
     .some((id) => !$(id).hidden);
   if (e.key === "?" && !typing && !modalOpen && !$("main").hidden) { e.preventDefault(); openShortcuts(); }
 });
@@ -5536,7 +6687,7 @@ document.addEventListener("keydown", (e) => {
 /* Focus trap for modal overlays (confirm/onboard/diff/voice/panel/search). */
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Tab") return;
-  let wrap = ["confirmWrap", "onboardWrap", "diffWrap", "voiceWrap", "panelWrap", "searchWrap"]
+  let wrap = ["confirmWrap", "onboardWrap", "diffWrap", "voiceWrap", "profileWrap", "panelWrap", "searchWrap"]
     .map((id) => $(id)).find((n) => n && !n.hidden);
   if (!wrap && !$("artifactPanel").hidden && (window.innerWidth < 900 || $("artifactPanel").classList.contains("fs"))) {
     wrap = $("artifactPanel");
@@ -5687,7 +6838,7 @@ function speakReply(text) {
 /* ---------- onboarding ---------- */
 const ONBOARD_STEPS = [
   { title: "Meet blud", text: "blud is your personal AI assistant. Just ask — it can search the web, check the weather and news, set reminders, write, code, and remember what matters to you." },
-  { title: "Attach, research, create", text: "Tap + beside the message box to attach photos or files, start Deep research, or open voice mode. You can also type a slash command, like /image or /remind. Anything blud creates for you is kept in Artifacts until you open it." },
+  { title: "Attach, research, create", text: "Tap + beside the message box to attach photos or files, start Deep research, or open voice mode. You can also type a slash command, like /image or /remind. Anything blud creates for you is kept in your Library until you open it." },
   { title: "Make it yours", text: "Group chats into projects, each with its own instructions. In Settings you can add custom instructions and choose how blud responds. Press ? anytime to see keyboard shortcuts." }
 ];
 let onboardStep = 0;
@@ -5779,19 +6930,6 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("beforeunload", saveDraft);
 setInterval(() => { if (!$("main").hidden && navigator.onLine && !document.hidden) loadHealth(); }, 60000);
 
-    $("chatSearch").addEventListener("input", (e) => {
-      sessionQuery = e.target.value.trim().toLowerCase();
-      renderSessions();
-      clearTimeout(sessionSearchTimer);
-      sessionSearchTimer = setTimeout(loadSessions, 280);
-    });
-    $("drawerNewChat").onclick = () => { newChat(); closeDrawer(); };
-    $("chatSearch").addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && e.target.value) {
-        e.stopPropagation();
-        e.target.value = ""; sessionQuery = ""; renderSessions(); loadSessions(true);
-      }
-    });
     let touchX = null;
     $("drawer").addEventListener("touchstart", (e) => { touchX = e.touches[0].clientX; }, { passive: true });
     $("drawer").addEventListener("touchend", (e) => {
@@ -5902,6 +7040,7 @@ setInterval(() => { if (!$("main").hidden && navigator.onLine && !document.hidde
     }
     $("codeView").hidden = !code;
     if (!settingsOpen) $("view").hidden = code;
+    if (window.bludSyncModeTab) window.bludSyncModeTab(next);
     storeSet("blud.mode", next);
     if (code) startCode();
   }
@@ -5911,7 +7050,7 @@ setInterval(() => { if (!$("main").hidden && navigator.onLine && !document.hidde
   }
   // Picking a chat from the drawer returns to Chat mode.
   $("drawer").addEventListener("click", (e) => {
-    if (e.target.closest(".sopen, #drawerNewChat, #drawerNew, #newProjectBtn")) setMode("chat");
+    if (e.target.closest(".sopen, #drawerNewChat, #newProjectBtn")) setMode("chat");
   });
   function setPane(pane) {
     $("codeView").dataset.pane = pane;

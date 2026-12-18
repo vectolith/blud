@@ -24,3 +24,10 @@ export {
   type PushSubscriptionRecord
 } from "./push.js";
 export { heartbeatMinutes, runHeartbeat } from "./heartbeat.js";
+export {
+  ConnectorService,
+  ConnectorServiceError,
+  type ConnectorCatalogEntry,
+  type ConnectorStatus,
+  type ConnectorTestResult
+} from "./connectors.js";

@@ -1,11 +1,13 @@
 /**
  * The composer: a slim single-line pill (48px) pinned to the bottom.
- * "+" on the left, mic on the right while empty, send disc replaces the
- * mic once there is text, and morphs to stop in the same spot while
- * responding. It grows line by line up to 5 lines, then scrolls inside;
- * the radius relaxes from full pill to 24px when multiline.
+ * "+" on the left only when an attach handler exists; on the right the
+ * mic (when a dictation handler exists) sits beside the 36px send disc
+ * once there is text, and that disc morphs to stop in the same spot
+ * while responding. No handler, no button — nothing dead renders. It
+ * grows line by line up to 5 lines, then scrolls inside; the radius
+ * relaxes from full pill to 24px when multiline.
  *
- * The discs are 40px visually; hitSlop takes every target past 44px.
+ * The discs are 36px visually; hitSlop takes every target past 44px.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
@@ -27,7 +29,7 @@ export interface ComposerProps {
   onStop?: () => void;
   /** Optional: rendered as the "+" button only when provided. */
   onAttach?: () => void;
-  /** Optional: rendered as the mic button (empty state) only when provided. */
+  /** Optional: rendered beside send only when provided. */
   onMic?: () => void;
 }
 
@@ -38,7 +40,7 @@ export interface ComposerHandle {
 const LINE = 22;
 const MAX_LINES = 5;
 /** One line of text plus the input's vertical padding. */
-const SINGLE_LINE_HEIGHT = LINE + 18;
+const SINGLE_LINE_HEIGHT = LINE + 14;
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
   { value, onChangeText, onSend, placeholder, disabled = false, busy = false, onStop, onAttach, onMic },
@@ -82,13 +84,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         <Pressable
           onPress={onAttach}
           disabled={disabled}
-          hitSlop={6}
+          hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="Attach"
           accessibilityState={{ disabled }}
           style={withPressed(styles.sideBtn, disabled)}
         >
-          <Icon name="plus" size={22} color={palette.onSurface} />
+          <Icon name="plus" size={21} color={palette.onSurface} />
         </Pressable>
       ) : null}
       <TextInput
@@ -107,21 +109,34 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         accessibilityLabel="Message"
         accessibilityState={{ disabled }}
       />
+      {onMic && !busy ? (
+        <Pressable
+          onPress={onMic}
+          disabled={disabled}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Dictate"
+          accessibilityState={{ disabled }}
+          style={withPressed(styles.sideBtn, disabled)}
+        >
+          <Icon name="mic" size={21} color={palette.onSurface} />
+        </Pressable>
+      ) : null}
       {busy && onStop ? (
         <Pressable
           onPress={onStop}
-          hitSlop={6}
+          hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="Stop reply"
           style={withPressed([styles.send, { backgroundColor: palette.onSurface }])}
         >
-          <Icon name="stop" size={18} color={palette.surface} />
+          <Icon name="stop" size={16} color={palette.surface} />
         </Pressable>
       ) : hasText ? (
         <Pressable
           onPress={onSend}
           disabled={!canSend}
-          hitSlop={6}
+          hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="Send"
           accessibilityState={{ disabled: !canSend }}
@@ -132,21 +147,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         >
           <Icon
             name="send"
-            size={18}
+            size={17}
             color={canSend ? palette.accentContrast : palette.onSurfaceMuted}
           />
-        </Pressable>
-      ) : onMic && !busy ? (
-        <Pressable
-          onPress={onMic}
-          disabled={disabled}
-          hitSlop={6}
-          accessibilityRole="button"
-          accessibilityLabel="Dictate"
-          accessibilityState={{ disabled }}
-          style={withPressed(styles.sideBtn, disabled)}
-        >
-          <Icon name="mic" size={22} color={palette.onSurface} />
         </Pressable>
       ) : null}
     </View>
@@ -158,32 +161,32 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "flex-end",
     borderWidth: 1,
-    // 1 border + 3 + 40px disc + 3 + 1 border = the 48px pill, exactly.
-    paddingHorizontal: 4,
-    paddingVertical: 3,
+    // 1 border + 5 + 36px disc + 5 + 1 border = the 48px pill, exactly.
+    paddingHorizontal: 5,
+    paddingVertical: 5,
     gap: 2,
     minHeight: 48
   },
   input: {
     flex: 1,
-    minHeight: 40,
-    maxHeight: LINE * MAX_LINES + 18,
-    paddingTop: 9,
-    paddingBottom: 9,
+    minHeight: 36,
+    maxHeight: LINE * MAX_LINES + 14,
+    paddingTop: 7,
+    paddingBottom: 7,
     paddingHorizontal: 8,
     fontSize: 16,
     lineHeight: LINE
   },
   sideBtn: {
-    width: 40,
-    height: 40,
+    width: 36,
+    height: 36,
     borderRadius: radii.pill,
     alignItems: "center",
     justifyContent: "center"
   },
   send: {
-    width: 40,
-    height: 40,
+    width: 36,
+    height: 36,
     borderRadius: radii.pill,
     alignItems: "center",
     justifyContent: "center"

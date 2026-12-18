@@ -35,12 +35,23 @@ export interface Connection {
   login: string;
   scopes: string[];
   connectedAt: string;
+  /** True once the provider rejected the stored token (needs reconnect). */
+  stale: boolean;
+  needsReconnect: boolean;
 }
 
 export interface ProviderStatus {
   provider: string;
   connected: boolean;
   login: string | null;
+  /**
+   * The stored token was rejected by the provider (e.g. GitHub 401):
+   * the row still exists (connected stays true so the login and
+   * disconnect affordance remain), but clients must prompt to
+   * reconnect instead of presenting a healthy connection.
+   */
+  stale: boolean;
+  needsReconnect: boolean;
 }
 
 export const PROVIDERS = ["github"] as const;
@@ -52,6 +63,7 @@ interface Row {
   login: string;
   scopes: string;
   connected_at: string;
+  stale_at: string | null;
 }
 
 const GITHUB_API = "https://api.github.com";
@@ -205,8 +217,17 @@ export class Connections {
       "CREATE TABLE IF NOT EXISTS connections (" +
         "account_id TEXT NOT NULL, provider TEXT NOT NULL, token TEXT NOT NULL, " +
         "login TEXT NOT NULL, scopes TEXT NOT NULL DEFAULT '', connected_at TEXT NOT NULL, " +
+        "stale_at TEXT, " +
         "PRIMARY KEY (account_id, provider))"
     );
+    // Additive migration for databases created before stale marking:
+    // one nullable column, no rewrite of existing rows.
+    const columns = this.db.prepare("PRAGMA table_info(connections)").all() as unknown as {
+      name: string;
+    }[];
+    if (!columns.some((column) => column.name === "stale_at")) {
+      this.db.exec("ALTER TABLE connections ADD COLUMN stale_at TEXT");
+    }
     this.migratePlaintext();
   }
 
@@ -275,7 +296,7 @@ export class Connections {
 
   private row(accountId: string, provider: string): Row | undefined {
     return this.db
-      .prepare("SELECT provider, token, login, scopes, connected_at FROM connections WHERE account_id = ? AND provider = ?")
+      .prepare("SELECT provider, token, login, scopes, connected_at, stale_at FROM connections WHERE account_id = ? AND provider = ?")
       .get(accountId, provider) as unknown as Row | undefined;
   }
 
@@ -296,31 +317,70 @@ export class Connections {
   get(accountId: string, provider: string): Connection | undefined {
     const row = this.row(accountId, provider);
     if (!row) return undefined;
+    const stale = Boolean(row.stale_at);
     return {
       provider: row.provider,
       login: row.login,
       scopes: row.scopes ? row.scopes.split(",").filter(Boolean) : [],
-      connectedAt: row.connected_at
+      connectedAt: row.connected_at,
+      stale,
+      needsReconnect: stale
     };
   }
 
   status(accountId: string): ProviderStatus[] {
     return PROVIDERS.map((provider) => {
       const connection = this.get(accountId, provider);
-      return { provider, connected: Boolean(connection), login: connection?.login ?? null };
+      return {
+        provider,
+        connected: Boolean(connection),
+        login: connection?.login ?? null,
+        stale: connection?.stale ?? false,
+        needsReconnect: connection?.needsReconnect ?? false
+      };
     });
   }
 
-  set(accountId: string, provider: Provider, token: string, login: string, scopes: string[] = []): Connection {
+  /**
+   * Store a credential for any connector id (github, notion, slack, …;
+   * see the catalog in @blud/core/tools/connectors.js). PROVIDERS above
+   * stays the legacy /v1/connections status list; the connectors
+   * catalog derives its own per-account status from get().
+   */
+  set(accountId: string, provider: string, token: string, login: string, scopes: string[] = []): Connection {
     const now = new Date().toISOString();
     this.db
       .prepare(
-        "INSERT INTO connections (account_id, provider, token, login, scopes, connected_at) VALUES (?, ?, ?, ?, ?, ?) " +
+        "INSERT INTO connections (account_id, provider, token, login, scopes, connected_at, stale_at) VALUES (?, ?, ?, ?, ?, ?, NULL) " +
           "ON CONFLICT(account_id, provider) DO UPDATE SET token = excluded.token, login = excluded.login, " +
-          "scopes = excluded.scopes, connected_at = excluded.connected_at"
+          "scopes = excluded.scopes, connected_at = excluded.connected_at, stale_at = NULL"
       )
       .run(accountId, provider, this.encrypt(accountId, provider, token), login, scopes.join(","), now);
-    return { provider, login, scopes, connectedAt: now };
+    return { provider, login, scopes, connectedAt: now, stale: false, needsReconnect: false };
+  }
+
+  /**
+   * Record that the provider rejected the stored token (GitHub 401 /
+   * bad credentials, or an unreadable stored token): status then
+   * reports stale/needsReconnect until a fresh token is set.
+   * Idempotent — the first stale instant is kept. Returns whether a
+   * connection row exists to mark.
+   */
+  markStale(accountId: string, provider: string): boolean {
+    const result = this.db
+      .prepare(
+        "UPDATE connections SET stale_at = COALESCE(stale_at, ?) WHERE account_id = ? AND provider = ?"
+      )
+      .run(new Date().toISOString(), accountId, provider);
+    return Number(result.changes) > 0;
+  }
+
+  /** Clear the stale mark after a live re-verification succeeds. */
+  clearStale(accountId: string, provider: string): boolean {
+    const result = this.db
+      .prepare("UPDATE connections SET stale_at = NULL WHERE account_id = ? AND provider = ?")
+      .run(accountId, provider);
+    return Number(result.changes) > 0;
   }
 
   remove(accountId: string, provider: string): boolean {

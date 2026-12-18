@@ -425,6 +425,32 @@ test("github device flow: device code never leaves the server, poll is account-b
     });
     assert.equal(pat.status, 200);
     assert.deepEqual(connections.get(b.id, "github")?.scopes, ["repo"]);
+
+    // A rejected token is a classified, non-retryable payload — no
+    // raw provider status headlined to the client.
+    const badPat = await fetch(h.base + "/v1/connections/github/token", {
+      method: "POST",
+      headers: jsonHeaders(b.token),
+      body: JSON.stringify({ token: "ghp_dead" })
+    });
+    assert.equal(badPat.status, 400);
+    const badBody = (await badPat.json()) as Record<string, unknown>;
+    assert.equal(badBody.code, "github_token_rejected");
+    assert.equal(badBody.action, "reconnect_github");
+    assert.equal(badBody.retryable, false);
+    assert.doesNotMatch(String(badBody.error), /401|Bad credentials/);
+
+    // Once the stored token is marked stale (GitHub 401 in a turn),
+    // connection status says needsReconnect instead of healthy.
+    connections.markStale(b.id, "github");
+    const status = await fetch(h.base + "/v1/connections", {
+      headers: { authorization: "Bearer " + b.token }
+    });
+    assert.equal(status.status, 200);
+    const providers = ((await status.json()) as { providers: Record<string, unknown>[] }).providers;
+    assert.deepEqual(providers, [
+      { provider: "github", connected: true, login: "octo", stale: true, needsReconnect: true }
+    ]);
   } finally {
     await h.close();
     await rm(root, { recursive: true, force: true });

@@ -32,7 +32,21 @@ export type IconName =
   | "pencil"
   | "plus"
   | "mic"
-  | "search";
+  | "search"
+  | "menu"
+  | "chat"
+  | "library"
+  | "target"
+  | "code"
+  | "memory"
+  | "folder"
+  | "file"
+  | "chevron"
+  | "globe"
+  | "shield"
+  | "activity"
+  | "clock"
+  | "plug";
 
 export interface IconProps {
   name: IconName;
@@ -234,6 +248,106 @@ export function Icon({ name, size = 22, color }: IconProps) {
           <Line x1={16} y1={3} x2={16} y2={7} {...s} />
           <Line x1={8} y1={3} x2={8} y2={7} {...s} />
           <Line x1={3} y1={10} x2={21} y2={10} {...s} />
+        </Svg>
+      );
+
+    case "menu":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Line x1={4} y1={7} x2={20} y2={7} {...s} />
+          <Line x1={4} y1={12} x2={16} y2={12} {...s} />
+          <Line x1={4} y1={17} x2={20} y2={17} {...s} />
+        </Svg>
+      );
+    case "chat":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5z" {...s} />
+        </Svg>
+      );
+    case "library":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4a1 1 0 0 0-1-1H6.5A2.5 2.5 0 0 0 4 5.5z" {...s} />
+          <Path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5" {...s} />
+        </Svg>
+      );
+    case "target":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Circle cx={12} cy={12} r={9} {...s} />
+          <Circle cx={12} cy={12} r={5} {...s} />
+          <Circle cx={12} cy={12} r={1.4} fill={c} />
+        </Svg>
+      );
+    case "code":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Polyline points="8 6 3 12 8 18" {...s} />
+          <Polyline points="16 6 21 12 16 18" {...s} />
+          <Line x1={13.5} y1={4} x2={10.5} y2={20} {...s} />
+        </Svg>
+      );
+    case "memory":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M12 3l9 5-9 5-9-5z" {...s} />
+          <Path d="M3 13l9 5 9-5" {...s} />
+        </Svg>
+      );
+    case "folder":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" {...s} />
+        </Svg>
+      );
+    case "file":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" {...s} />
+          <Polyline points="14 3 14 8 19 8" {...s} />
+        </Svg>
+      );
+    case "chevron":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Polyline points="9 5 16 12 9 19" {...s} />
+        </Svg>
+      );
+    case "globe":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Circle cx={12} cy={12} r={9} {...s} />
+          <Line x1={3} y1={12} x2={21} y2={12} {...s} />
+          <Path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z" {...s} />
+        </Svg>
+      );
+    case "shield":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z" {...s} />
+          <Polyline points="9 12 11.2 14.2 15 10" {...s} />
+        </Svg>
+      );
+    case "activity":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Polyline points="3 12 8 12 11 5 14 19 17 12 21 12" {...s} />
+        </Svg>
+      );
+    case "clock":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Circle cx={12} cy={12} r={9} {...s} />
+          <Polyline points="12 7 12 12 15.5 14" {...s} />
+        </Svg>
+      );
+    case "plug":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M9 2v6M15 2v6" {...s} />
+          <Path d="M6 8h12v3a6 6 0 0 1-12 0z" {...s} />
+          <Line x1={12} y1={17} x2={12} y2={22} {...s} />
         </Svg>
       );
     case "sparkle":

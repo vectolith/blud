@@ -34,6 +34,20 @@ export interface Palette {
   ring: string;
   /** Errors and destructive actions. Never the accent: blue is not a warning. */
   danger: string;
+  /** Assistant bubble: soft gray, a step above the page. */
+  bubbleAssistant: string;
+  /** User bubble: soft blue. */
+  bubbleUser: string;
+  /** Text on the user bubble. */
+  onBubbleUser: string;
+  /** Code/table wells inside the assistant bubble (must read against it). */
+  bubbleInset: string;
+  /** Dimming behind the drawer and sheets. */
+  scrim: string;
+  /** Selected tab/row pill: a soft accent wash. */
+  selectedPill: string;
+  /** Live/connected dot. */
+  live: string;
 }
 
 export const palettes: Record<ColorSchemeName, Palette> = {
@@ -47,7 +61,14 @@ export const palettes: Record<ColorSchemeName, Palette> = {
     accent: "#5EB8FF", // send disc / links
     accentContrast: "#04263F", // dark glyph on the bright accent disc
     ring: "#5EB8FF",
-    danger: "#FF9D94"
+    danger: "#FF9D94",
+    bubbleAssistant: "#333331",
+    bubbleUser: "#1F425E", // soft blue; white text on it is ~10.5:1
+    onBubbleUser: "#FFFFFF",
+    bubbleInset: "#262624",
+    scrim: "rgba(0,0,0,0.55)",
+    selectedPill: "#3A3A37",
+    live: "#5FD68B"
   },
   light: {
     surface: "#FAF9F7", // off-white, not pure white
@@ -59,7 +80,14 @@ export const palettes: Record<ColorSchemeName, Palette> = {
     accent: "#0B5FA5", // the dark accent darkened until it reads on white
     accentContrast: "#FFFFFF",
     ring: "#0B5FA5",
-    danger: "#B3261E"
+    danger: "#B3261E",
+    bubbleAssistant: "#EFEDE8",
+    bubbleUser: "#D9E9F8", // soft blue; dark text on it is ~13.5:1
+    onBubbleUser: "#1F1E1B",
+    bubbleInset: "#FFFFFF",
+    scrim: "rgba(31,30,27,0.38)",
+    selectedPill: "#E9E6DF",
+    live: "#1E7B45"
   }
 };
 
@@ -73,7 +101,44 @@ export const typography = {
   body: { fontSize: 16, lineHeight: 24, fontWeight: "400" },
   /** Compact controls: starter pills, topic pills, button labels. */
   label: { fontSize: 13, lineHeight: 18, fontWeight: "600" },
-  caption: { fontSize: 12, lineHeight: 16, fontWeight: "500" }
+  caption: { fontSize: 12, lineHeight: 16, fontWeight: "500" },
+  /** Drawer wordmark / sheet name. */
+  wordmark: { fontSize: 32, lineHeight: 38, fontWeight: "700" },
+  /** Screen titles on the tab screens. */
+  headline: { fontSize: 22, lineHeight: 28, fontWeight: "700" },
+  /** Dense list rows: drawer chats, library, goals, memory. */
+  row: { fontSize: 15, lineHeight: 20, fontWeight: "500" },
+  /** Section eyebrows (TABS / MORE / CHATS). */
+  eyebrow: { fontSize: 11, lineHeight: 14, fontWeight: "700" }
+} as const;
+
+/**
+ * Soft elevation for floating surfaces (tab bar, drawer, sheets, status
+ * pill). One shadow family everywhere so nothing floats at a different
+ * height than its neighbours.
+ */
+export const shadows = {
+  floating: {
+    shadowColor: "#000000",
+    shadowOpacity: 0.16,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 8
+  },
+  sheet: {
+    shadowColor: "#000000",
+    shadowOpacity: 0.22,
+    shadowRadius: 28,
+    shadowOffset: { width: 0, height: -4 },
+    elevation: 16
+  },
+  card: {
+    shadowColor: "#000000",
+    shadowOpacity: 0.07,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2
+  }
 } as const;
 
 /** The layout column is sized for a 375px-wide phone and grows from there. */

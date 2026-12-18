@@ -1,0 +1,1895 @@
+/**
+ * Connectors: real, per-account links to external platforms (Notion,
+ * Slack, Telegram, Discord, Spotify, Google, an OpenAI-compatible
+ * endpoint, and GitHub via tools/github.ts).
+ *
+ * Honesty rules, enforced here and in the runtime's connector service:
+ * - A connector is "connected" only after a live API call with the
+ *   user's own credential succeeded; the credential is stored
+ *   encrypted by the runtime and only ever resolved for the account
+ *   that owns the turn (ToolContext.connectionToken).
+ * - Platforms that need an operator-registered OAuth app for a durable
+ *   sign-in (Spotify, Google) report needs_setup until that app is
+ *   configured. A user-pasted access token still works and is verified
+ *   live, but setupSteps say plainly that it expires (~1 hour) — it is
+ *   never presented as a durable OAuth connection.
+ * - Every request goes to a fixed provider host, except the
+ *   OpenAI-compatible connector whose base URL the user supplies.
+ *   That one is https-only and every request rides fetchLimited
+ *   (SSRF-guarded, DNS-pinned, credential headers dropped on
+ *   cross-origin redirects), so private/loopback/metadata addresses
+ *   are refused at connect, test and tool time alike.
+ * - Credentials never appear in tool results, errors or logs. The
+ *   Telegram bot token rides in the request path (that is Telegram's
+ *   API shape), so error detail here never includes a request URL.
+ *
+ * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
+ */
+import { isIP } from "node:net";
+import { fetchLimited, isBlockedAddress, type FetchResult } from "@blud/computer/http.js";
+import { ToolError, numberArg, stringArg, type ToolContext, type ToolRegistry } from "../tools.js";
+
+export type ConnectorId =
+  | "github"
+  | "notion"
+  | "slack"
+  | "telegram"
+  | "discord"
+  | "spotify"
+  | "google_gmail"
+  | "google_calendar"
+  | "google_drive"
+  | "openai_compatible";
+
+export type ConnectorAuth = "oauth" | "api_key" | "token" | "bot_token";
+
+export interface ConnectorDefinition {
+  id: ConnectorId;
+  name: string;
+  description: string;
+  /** Icon key for clients (they map it to their own icon set). */
+  icon: string;
+  auth: ConnectorAuth;
+  /** Agent tools this connector provides once connected. */
+  tools: string[];
+  /** Exact steps to connect, shown by clients verbatim. */
+  setupSteps: string[];
+  /**
+   * Operator env vars that must be set for a durable OAuth sign-in.
+   * When any is missing (and the account has not connected with a
+   * pasted token) the connector reports needs_setup, never available.
+   */
+  operatorEnv?: string[];
+  /** A user-pasted token/key can connect this today (verified live). */
+  tokenPaste: boolean;
+}
+
+export const GITHUB_CONNECTOR_TOOLS = [
+  "github_whoami",
+  "github_list_repos",
+  "github_search_repos",
+  "github_list_issues",
+  "github_get_issue",
+  "github_create_issue",
+  "github_add_comment",
+  "github_list_pull_requests",
+  "github_create_pull_request",
+  "github_create_or_update_file",
+  "github_api"
+];
+
+const GOOGLE_OPERATOR_ENV = ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"];
+const GOOGLE_TOKEN_STEPS = (api: string, scope: string): string[] => [
+  "Durable sign-in needs an operator-registered Google OAuth app: in Google Cloud Console create an OAuth client (Web application), enable the " +
+    api +
+    ", and set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET on the server. \"Sign in with Google\" alone does not grant " +
+    api +
+    " access — it only proves identity, and no Google API token is stored from it.",
+  "You can connect today by pasting a Google access token with the " +
+    scope +
+    " scope (e.g. from Google's OAuth Playground). It is verified live and stored encrypted, but Google access tokens expire after about an hour, after which you reconnect with a fresh one."
+];
+
+export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
+  {
+    id: "github",
+    name: "GitHub",
+    description: "Repositories, issues and pull requests on your GitHub account.",
+    icon: "github",
+    auth: "oauth",
+    tools: GITHUB_CONNECTOR_TOOLS,
+    setupSteps: [
+      "Use \"Connect GitHub\" in Settings (device sign-in, when the operator has set GITHUB_CLIENT_ID), or",
+      "Paste a personal access token from github.com/settings/tokens. It is verified against GitHub before it is stored encrypted."
+    ],
+    tokenPaste: true
+  },
+  {
+    id: "notion",
+    name: "Notion",
+    description: "Search and read pages in Notion workspaces you share with the integration.",
+    icon: "notion",
+    auth: "token",
+    tools: ["notion_search", "notion_get_page"],
+    setupSteps: [
+      "In Notion, open Settings → Connections → Develop or manage integrations and create an internal integration.",
+      "Copy its Internal Integration Secret (starts with ntn_ or secret_) and paste it here.",
+      "Share each page/database you want Blud to see with that integration (page ••• menu → Connections). Unshared pages stay invisible."
+    ],
+    tokenPaste: true
+  },
+  {
+    id: "slack",
+    name: "Slack",
+    description: "List channels, read recent history and post messages as your Slack bot.",
+    icon: "slack",
+    auth: "bot_token",
+    tools: ["slack_list_channels", "slack_channel_history", "slack_post_message"],
+    setupSteps: [
+      "Create a Slack app at api.slack.com/apps for your workspace.",
+      "Under OAuth & Permissions add bot scopes: channels:read, groups:read, channels:history, groups:history, chat:write — then install the app to the workspace.",
+      "Copy the Bot User OAuth Token (starts with xoxb-) and paste it here. Invite the bot to private channels it should read or post in."
+    ],
+    tokenPaste: true
+  },
+  {
+    id: "telegram",
+    name: "Telegram",
+    description: "Send messages as your Telegram bot and see recent chats it received.",
+    icon: "telegram",
+    auth: "bot_token",
+    tools: ["telegram_bot_info", "telegram_get_updates", "telegram_send_message"],
+    setupSteps: [
+      "Message @BotFather in Telegram, run /newbot and copy the bot token it gives you.",
+      "Paste the token here. The bot can only message chats that have started it (or groups it was added to) — telegram_get_updates shows those chat ids."
+    ],
+    tokenPaste: true
+  },
+  {
+    id: "discord",
+    name: "Discord",
+    description: "List servers/channels your Discord bot is in and post messages as it.",
+    icon: "discord",
+    auth: "bot_token",
+    tools: ["discord_list_guilds", "discord_list_channels", "discord_send_message"],
+    setupSteps: [
+      "Create an application at discord.com/developers/applications, add a Bot, and copy its token.",
+      "Invite the bot to your server with View Channel + Send Messages permissions (OAuth2 URL Generator, scope bot).",
+      "Paste the bot token here. It only sees servers it was invited to."
+    ],
+    tokenPaste: true
+  },
+  {
+    id: "spotify",
+    name: "Spotify",
+    description: "Your Spotify profile, top tracks and catalog search.",
+    icon: "spotify",
+    auth: "oauth",
+    tools: ["spotify_me", "spotify_top_tracks", "spotify_search"],
+    setupSteps: [
+      "Durable sign-in needs an operator-registered Spotify app: create one at developer.spotify.com/dashboard and set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET on the server.",
+      "You can connect today by pasting a Spotify user access token with the user-read-private and user-top-read scopes. It is verified live and stored encrypted, but Spotify access tokens expire after about an hour, after which you reconnect with a fresh one."
+    ],
+    operatorEnv: ["SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET"],
+    tokenPaste: true
+  },
+  {
+    id: "google_gmail",
+    name: "Gmail",
+    description: "Search/read message headers and send mail from your Gmail account.",
+    icon: "gmail",
+    auth: "oauth",
+    tools: ["gmail_search", "gmail_send"],
+    setupSteps: GOOGLE_TOKEN_STEPS("Gmail API", "gmail.readonly + gmail.send"),
+    operatorEnv: GOOGLE_OPERATOR_ENV,
+    tokenPaste: true
+  },
+  {
+    id: "google_calendar",
+    name: "Google Calendar",
+    description: "List upcoming events on your primary calendar and create events.",
+    icon: "google-calendar",
+    auth: "oauth",
+    tools: ["google_calendar_list_events", "google_calendar_create_event"],
+    setupSteps: GOOGLE_TOKEN_STEPS("Google Calendar API", "calendar.events"),
+    operatorEnv: GOOGLE_OPERATOR_ENV,
+    tokenPaste: true
+  },
+  {
+    id: "google_drive",
+    name: "Google Drive",
+    description: "Search files in your Google Drive.",
+    icon: "google-drive",
+    auth: "oauth",
+    tools: ["google_drive_search"],
+    setupSteps: GOOGLE_TOKEN_STEPS("Google Drive API", "drive.readonly"),
+    operatorEnv: GOOGLE_OPERATOR_ENV,
+    tokenPaste: true
+  },
+  {
+    id: "openai_compatible",
+    name: "OpenAI-compatible endpoint",
+    description: "List models and chat through any OpenAI-compatible API you supply (your key, your endpoint).",
+    icon: "openai",
+    auth: "api_key",
+    tools: ["openai_list_models", "openai_chat"],
+    setupSteps: [
+      "Enter the provider's https base URL (for example https://api.openai.com/v1) and your API key for it.",
+      "The endpoint must be publicly reachable over https — private, loopback and link-local addresses are refused. The key is verified by listing models, then stored encrypted."
+    ],
+    tokenPaste: true
+  }
+];
+
+export const CONNECTOR_IDS = CONNECTOR_CATALOG.map((definition) => definition.id);
+
+export function connectorDefinition(id: string): ConnectorDefinition | undefined {
+  return CONNECTOR_CATALOG.find((definition) => definition.id === id);
+}
+
+/** Tool name -> connector that must be connected for it to be offered. */
+export const CONNECTOR_TOOL_PROVIDERS: ReadonlyMap<string, ConnectorId> = new Map(
+  CONNECTOR_CATALOG.flatMap((definition) =>
+    definition.tools.map((tool) => [tool, definition.id] as [string, ConnectorId])
+  )
+);
+
+/* ------------------------------------------------------------ credentials */
+
+/** What the user supplies at connect time (never echoed back). */
+export interface ConnectorCredentialInput {
+  token?: string;
+  apiKey?: string;
+  baseUrl?: string;
+}
+
+/**
+ * The stored form of a credential (encrypted at rest by the runtime).
+ * Plain tokens store as themselves; the OpenAI-compatible connector
+ * stores a small JSON envelope so its base URL travels with the key
+ * under the same encryption. The base URL is configuration, not a
+ * secret, but keeping one encrypted blob means disconnect deletes
+ * everything and nothing about the endpoint leaks through status.
+ */
+export function encodeConnectorCredential(
+  id: ConnectorId,
+  input: ConnectorCredentialInput
+): string {
+  if (id === "openai_compatible") {
+    const baseUrl = validateOpenAiBaseUrl(input.baseUrl ?? "");
+    return JSON.stringify({ v: 1, baseUrl, apiKey: (input.apiKey ?? input.token ?? "").trim() });
+  }
+  const token = (input.token ?? input.apiKey ?? "").trim();
+  if (!token) {
+    throw new ConnectorProblem(
+      "connector_credential_required",
+      "Paste a token to connect " + (connectorDefinition(id)?.name ?? id) + ".",
+      { retryable: false }
+    );
+  }
+  if (token.length > 4096 || /[\s\u0000-\u001f\u007f]/.test(token)) {
+    throw new ConnectorProblem(
+      "connector_credential_invalid",
+      "That does not look like a token — paste the token only, with no spaces.",
+      { retryable: false }
+    );
+  }
+  return token;
+}
+
+export interface DecodedCredential {
+  token: string;
+  baseUrl?: string;
+}
+
+export function decodeConnectorCredential(id: ConnectorId, stored: string): DecodedCredential {
+  if (id !== "openai_compatible") return { token: stored };
+  try {
+    const parsed = JSON.parse(stored) as { baseUrl?: unknown; apiKey?: unknown };
+    if (typeof parsed.baseUrl === "string" && parsed.baseUrl) {
+      return {
+        token: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
+        baseUrl: validateOpenAiBaseUrl(parsed.baseUrl)
+      };
+    }
+  } catch (error) {
+    if (error instanceof ConnectorProblem) throw error;
+    /* fall through to the corrupt-credential problem below */
+  }
+  throw new ConnectorProblem(
+    "openai_compatible_reconnect",
+    "Your OpenAI-compatible endpoint connection needs to be reconnected in Settings.",
+    { retryable: false, authFailure: true, action: "reconnect_openai_compatible" }
+  );
+}
+
+/**
+ * Validate a user-supplied OpenAI-compatible base URL. https only, no
+ * embedded credentials/query/fragment, no localhost/private names, no
+ * private/loopback/link-local IP literals (isBlockedAddress covers
+ * metadata 169.254.169.254 and IPv6 embeddings). Hostnames are
+ * additionally resolved, validated and pinned per request by
+ * fetchLimited, so a public name resolving to a private address is
+ * refused at request time too. Returns the normalized base (no
+ * trailing slash).
+ */
+export function validateOpenAiBaseUrl(raw: string): string {
+  const blocked = (message: string): ConnectorProblem =>
+    new ConnectorProblem("connector_endpoint_blocked", message, { retryable: false });
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    throw blocked("Enter a valid https base URL, for example https://api.openai.com/v1.");
+  }
+  if (url.protocol !== "https:") {
+    throw blocked("The endpoint base URL must start with https:// — plain http would expose your API key.");
+  }
+  if (url.username || url.password) {
+    throw blocked("The base URL must not contain a username or password; put the key in the API key field.");
+  }
+  if (url.search || url.hash) {
+    throw blocked("The base URL must not contain a query string or fragment.");
+  }
+  const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  if (!host) throw blocked("The base URL has no host.");
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    !host.includes(".")
+  ) {
+    throw blocked("That endpoint host is not a public address, so it cannot be connected.");
+  }
+  if (isIP(host) && isBlockedAddress(host)) {
+    throw blocked("That endpoint address is private or reserved, so it cannot be connected.");
+  }
+  const port = url.port ? Number(url.port) : 443;
+  if (port !== 443 && port < 1024) {
+    throw blocked("That endpoint port is not allowed; use 443 or a port above 1023.");
+  }
+  const path = url.pathname.replace(/\/+$/, "");
+  return "https://" + url.host + path;
+}
+
+/* ---------------------------------------------------------------- errors */
+
+/**
+ * A classified connector failure. `message` is the only user-facing
+ * text; `detail` is operator-log material (provider status/error code,
+ * never a credential or a credential-bearing URL). authFailure means
+ * the stored credential itself was rejected: the connection is marked
+ * stale and the recovery is reconnecting, not retrying.
+ */
+export class ConnectorProblem extends Error {
+  readonly code: string;
+  readonly action?: string;
+  readonly retryable: boolean;
+  readonly authFailure: boolean;
+  readonly detail?: string;
+
+  constructor(
+    code: string,
+    message: string,
+    options: { action?: string; retryable?: boolean; authFailure?: boolean; detail?: string } = {}
+  ) {
+    super(message);
+    this.name = "ConnectorProblem";
+    this.code = code;
+    if (options.action) this.action = options.action;
+    this.retryable = options.retryable ?? true;
+    this.authFailure = options.authFailure ?? false;
+    if (options.detail) this.detail = options.detail;
+  }
+
+  toToolError(): ToolError {
+    return new ToolError(this.message, {
+      code: this.code,
+      ...(this.action ? { action: this.action } : {}),
+      retryable: this.retryable,
+      ...(this.detail ? { detail: this.detail } : {})
+    });
+  }
+}
+
+function reconnectProblem(id: ConnectorId, detail: string): ConnectorProblem {
+  const name = connectorDefinition(id)?.name ?? id;
+  return new ConnectorProblem(
+    id + "_reconnect",
+    "Your " + name + " connection has expired or was rejected — reconnect it in Settings to continue.",
+    { action: "reconnect_" + id, retryable: false, authFailure: true, detail }
+  );
+}
+
+function notConnectedProblem(id: ConnectorId): ConnectorProblem {
+  const name = connectorDefinition(id)?.name ?? id;
+  return new ConnectorProblem(
+    id + "_not_connected",
+    name + " is not connected for this account. Connect it in Settings first.",
+    { action: "connect_" + id, retryable: false }
+  );
+}
+
+/* ------------------------------------------------------------- transport */
+
+/** The fetch seam: fetchLimited's shape (SSRF-guarded, DNS-pinned). */
+export type ConnectorFetch = (
+  url: string,
+  options: {
+    timeoutMs: number;
+    maxBytes: number;
+    method?: "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
+    headers?: Record<string, string>;
+    body?: string;
+    signal?: AbortSignal;
+  }
+) => Promise<FetchResult>;
+
+const defaultFetch: ConnectorFetch = (url, options) => fetchLimited(url, options);
+
+interface ProviderReply {
+  status: number;
+  json: Record<string, unknown>;
+}
+
+function parseJsonObject(text: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * One provider request. Network/SSRF failures become classified
+ * problems; HTTP status handling is the caller's (each provider
+ * signals auth failure differently). Detail never carries the URL —
+ * Telegram's path contains the bot token.
+ */
+async function providerRequest(
+  id: ConnectorId,
+  fetchFn: ConnectorFetch,
+  url: string,
+  options: {
+    method?: "GET" | "POST";
+    headers?: Record<string, string>;
+    body?: unknown;
+    signal?: AbortSignal;
+    maxBytes?: number;
+  } = {}
+): Promise<ProviderReply> {
+  const name = connectorDefinition(id)?.name ?? id;
+  let result: FetchResult;
+  try {
+    result = await fetchFn(url, {
+      timeoutMs: 20_000,
+      maxBytes: options.maxBytes ?? 1024 * 1024,
+      method: options.method ?? "GET",
+      headers: {
+        accept: "application/json",
+        "user-agent": "blud-runtime",
+        ...(options.body !== undefined ? { "content-type": "application/json" } : {}),
+        ...(options.headers ?? {})
+      },
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      ...(options.signal ? { signal: options.signal } : {})
+    });
+  } catch (error) {
+    const raw = error instanceof Error ? error.message : String(error);
+    if (/non-public address|embedded credentials|only http and https/i.test(raw)) {
+      throw new ConnectorProblem(
+        "connector_endpoint_blocked",
+        "That endpoint resolves to a private or reserved address, so it cannot be connected.",
+        { retryable: false, detail: name + " request refused: " + raw }
+      );
+    }
+    throw new ConnectorProblem(
+      id + "_unreachable",
+      name + " could not be reached just now — try again in a moment.",
+      { retryable: true, detail: name + " request failed: " + raw }
+    );
+  }
+  return { status: result.status, json: parseJsonObject(result.text) };
+}
+
+function bearer(token: string): Record<string, string> {
+  return { authorization: "Bearer " + token };
+}
+
+function str(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function limitOf(args: Record<string, unknown>, fallback: number, max: number): number {
+  return Math.min(Math.max(Math.trunc(numberArg(args, "limit", fallback)), 1), max);
+}
+
+/* ------------------------------------------------------- provider clients */
+
+export interface ConnectorVerifyResult {
+  /** Human label for the connected account (login, bot name, email…). */
+  accountLabel: string;
+  scopes: string[];
+}
+
+interface ClientOptions {
+  fetchFn?: ConnectorFetch;
+  signal?: AbortSignal;
+}
+
+/** Generic non-auth provider failure (5xx, unexpected 4xx). */
+function requestFailed(id: ConnectorId, status: number, providerError?: string): ConnectorProblem {
+  const name = connectorDefinition(id)?.name ?? id;
+  return new ConnectorProblem(
+    id + "_request_failed",
+    status >= 500
+      ? name + " couldn't complete that request — try again in a moment."
+      : name + " couldn't complete that request.",
+    {
+      retryable: status >= 500 || status === 429,
+      detail:
+        name + " answered " + status + (providerError ? " (" + providerError.slice(0, 200) + ")" : "")
+    }
+  );
+}
+
+/* Notion ------------------------------------------------------------------ */
+
+const NOTION_API = "https://api.notion.com/v1";
+const NOTION_HEADERS = { "notion-version": "2022-06-28" };
+
+async function notionRequest(
+  token: string,
+  method: "GET" | "POST",
+  path: string,
+  body: unknown,
+  options: ClientOptions
+): Promise<Record<string, unknown>> {
+  const reply = await providerRequest("notion", options.fetchFn ?? defaultFetch, NOTION_API + path, {
+    method,
+    headers: { ...bearer(token), ...NOTION_HEADERS },
+    ...(body !== undefined ? { body } : {}),
+    ...(options.signal ? { signal: options.signal } : {})
+  });
+  if (reply.status === 401 || reply.json.code === "unauthorized") {
+    throw reconnectProblem("notion", "Notion answered " + reply.status + " (unauthorized)");
+  }
+  if (reply.status < 200 || reply.status >= 300) {
+    throw requestFailed("notion", reply.status, str(reply.json.code) ?? str(reply.json.message));
+  }
+  return reply.json;
+}
+
+function notionTitle(page: Record<string, unknown>): string {
+  const properties = page.properties;
+  if (properties && typeof properties === "object") {
+    for (const value of Object.values(properties as Record<string, unknown>)) {
+      const prop = value as { type?: unknown; title?: unknown };
+      if (prop?.type === "title" && Array.isArray(prop.title)) {
+        const text = prop.title
+          .map((part) => str((part as { plain_text?: unknown }).plain_text) ?? "")
+          .join("")
+          .trim();
+        if (text) return text;
+      }
+    }
+  }
+  const childPage = page.child_page as { title?: unknown } | undefined;
+  return str(childPage?.title) ?? str(page.title) ?? "(untitled)";
+}
+
+function notionPageSummary(page: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id: str(page.id) ?? null,
+    object: str(page.object) ?? null,
+    title: notionTitle(page),
+    url: str(page.url) ?? null,
+    lastEditedTime: str(page.last_edited_time) ?? null
+  };
+}
+
+/* Slack ------------------------------------------------------------------- */
+
+const SLACK_API = "https://slack.com/api";
+const SLACK_AUTH_ERRORS = new Set([
+  "invalid_auth",
+  "not_authed",
+  "token_revoked",
+  "token_expired",
+  "account_inactive",
+  "org_login_required"
+]);
+
+async function slackRequest(
+  token: string,
+  method: string,
+  params: Record<string, string> | undefined,
+  body: unknown,
+  options: ClientOptions
+): Promise<Record<string, unknown>> {
+  const query = params ? "?" + new URLSearchParams(params).toString() : "";
+  const reply = await providerRequest(
+    "slack",
+    options.fetchFn ?? defaultFetch,
+    SLACK_API + "/" + method + query,
+    {
+      method: body !== undefined ? "POST" : "GET",
+      headers: bearer(token),
+      ...(body !== undefined ? { body } : {}),
+      ...(options.signal ? { signal: options.signal } : {})
+    }
+  );
+  const error = str(reply.json.error);
+  if (reply.status === 401 || (error && SLACK_AUTH_ERRORS.has(error))) {
+    throw reconnectProblem("slack", "Slack answered " + reply.status + " (" + (error ?? "unauthorized") + ")");
+  }
+  if (reply.json.ok !== true) {
+    if (error === "missing_scope") {
+      throw new ConnectorProblem(
+        "slack_missing_scope",
+        "Your Slack bot is missing a permission for that. Add the scopes listed in Settings → Connectors → Slack, reinstall the app, then reconnect.",
+        { action: "reconnect_slack", retryable: false, detail: "Slack missing_scope on " + method }
+      );
+    }
+    throw requestFailed("slack", reply.status >= 400 ? reply.status : 400, error);
+  }
+  return reply.json;
+}
+
+/* Telegram ---------------------------------------------------------------- */
+
+async function telegramRequest(
+  token: string,
+  method: string,
+  body: unknown,
+  options: ClientOptions
+): Promise<Record<string, unknown>> {
+  // The token is in the path by Telegram's design; it must never reach
+  // an error detail or log, so nothing below formats the URL.
+  const reply = await providerRequest(
+    "telegram",
+    options.fetchFn ?? defaultFetch,
+    "https://api.telegram.org/bot" + token + "/" + method,
+    {
+      method: body !== undefined ? "POST" : "GET",
+      ...(body !== undefined ? { body } : {}),
+      ...(options.signal ? { signal: options.signal } : {})
+    }
+  );
+  if (reply.status === 401 || reply.json.error_code === 401) {
+    throw reconnectProblem("telegram", "Telegram answered 401 (unauthorized bot token)");
+  }
+  if (reply.json.ok !== true) {
+    throw requestFailed(
+      "telegram",
+      reply.status >= 400 ? reply.status : 400,
+      str(reply.json.description)
+    );
+  }
+  const result = reply.json.result;
+  return result && typeof result === "object" && !Array.isArray(result)
+    ? (result as Record<string, unknown>)
+    : { result: result ?? null };
+}
+
+/* Discord ----------------------------------------------------------------- */
+
+const DISCORD_API = "https://discord.com/api/v10";
+
+async function discordRequest(
+  token: string,
+  method: "GET" | "POST",
+  path: string,
+  body: unknown,
+  options: ClientOptions
+): Promise<unknown> {
+  const reply = await providerRequest("discord", options.fetchFn ?? defaultFetch, DISCORD_API + path, {
+    method,
+    headers: { authorization: "Bot " + token },
+    ...(body !== undefined ? { body } : {}),
+    ...(options.signal ? { signal: options.signal } : {})
+  });
+  if (reply.status === 401) {
+    throw reconnectProblem("discord", "Discord answered 401 (unauthorized bot token)");
+  }
+  if (reply.status < 200 || reply.status >= 300) {
+    throw requestFailed("discord", reply.status, str(reply.json.message));
+  }
+  // List endpoints answer a bare JSON array, which parseJsonObject
+  // drops; callers that need arrays use discordList below.
+  return reply.json;
+}
+
+async function discordList(
+  token: string,
+  path: string,
+  options: ClientOptions
+): Promise<Record<string, unknown>[]> {
+  const fetchFn = options.fetchFn ?? defaultFetch;
+  let result: FetchResult;
+  try {
+    result = await fetchFn(DISCORD_API + path, {
+      timeoutMs: 20_000,
+      maxBytes: 1024 * 1024,
+      method: "GET",
+      headers: { accept: "application/json", authorization: "Bot " + token },
+      ...(options.signal ? { signal: options.signal } : {})
+    });
+  } catch (error) {
+    const raw = error instanceof Error ? error.message : String(error);
+    throw new ConnectorProblem("discord_unreachable", "Discord could not be reached just now — try again in a moment.", {
+      retryable: true,
+      detail: "Discord request failed: " + raw
+    });
+  }
+  if (result.status === 401) {
+    throw reconnectProblem("discord", "Discord answered 401 (unauthorized bot token)");
+  }
+  if (result.status < 200 || result.status >= 300) {
+    throw requestFailed("discord", result.status, str(parseJsonObject(result.text).message));
+  }
+  try {
+    const parsed = JSON.parse(result.text) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (entry): entry is Record<string, unknown> =>
+            Boolean(entry) && typeof entry === "object" && !Array.isArray(entry)
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/* Spotify / Google (Bearer access-token APIs) ------------------------------ */
+
+async function bearerApiRequest(
+  id: ConnectorId,
+  token: string,
+  method: "GET" | "POST",
+  url: string,
+  body: unknown,
+  options: ClientOptions
+): Promise<Record<string, unknown>> {
+  const reply = await providerRequest(id, options.fetchFn ?? defaultFetch, url, {
+    method,
+    headers: bearer(token),
+    ...(body !== undefined ? { body } : {}),
+    ...(options.signal ? { signal: options.signal } : {})
+  });
+  const errorObject = reply.json.error as { status?: unknown; message?: unknown } | string | undefined;
+  const providerMessage =
+    typeof errorObject === "string" ? errorObject : str(errorObject?.message);
+  if (reply.status === 401) {
+    throw reconnectProblem(id, (connectorDefinition(id)?.name ?? id) + " answered 401 (token expired or rejected)");
+  }
+  if (reply.status === 403 && /insufficient|scope|permission/i.test(providerMessage ?? "")) {
+    const name = connectorDefinition(id)?.name ?? id;
+    throw new ConnectorProblem(
+      id + "_missing_scope",
+      "That " + name + " token does not include the permission this needs. Reconnect in Settings with a token that has the scopes listed there.",
+      { action: "reconnect_" + id, retryable: false, detail: name + " answered 403: " + (providerMessage ?? "") }
+    );
+  }
+  if (reply.status < 200 || reply.status >= 300) {
+    throw requestFailed(id, reply.status, providerMessage);
+  }
+  return reply.json;
+}
+
+const SPOTIFY_API = "https://api.spotify.com/v1";
+const GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me";
+const CALENDAR_API = "https://www.googleapis.com/calendar/v3";
+const DRIVE_API = "https://www.googleapis.com/drive/v3";
+
+/* OpenAI-compatible -------------------------------------------------------- */
+
+async function openAiRequest(
+  credential: DecodedCredential,
+  method: "GET" | "POST",
+  path: string,
+  body: unknown,
+  options: ClientOptions
+): Promise<Record<string, unknown>> {
+  const baseUrl = credential.baseUrl ?? "";
+  const reply = await providerRequest(
+    "openai_compatible",
+    options.fetchFn ?? defaultFetch,
+    baseUrl + path,
+    {
+      method,
+      headers: credential.token ? bearer(credential.token) : {},
+      ...(body !== undefined ? { body } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+      maxBytes: 2 * 1024 * 1024
+    }
+  );
+  const errorObject = reply.json.error as { message?: unknown } | string | undefined;
+  const providerMessage =
+    typeof errorObject === "string" ? errorObject : str(errorObject?.message);
+  if (reply.status === 401 || reply.status === 403) {
+    throw reconnectProblem(
+      "openai_compatible",
+      "endpoint answered " + reply.status + (providerMessage ? ": " + providerMessage.slice(0, 200) : "")
+    );
+  }
+  if (reply.status < 200 || reply.status >= 300) {
+    throw requestFailed("openai_compatible", reply.status, providerMessage);
+  }
+  return reply.json;
+}
+
+function openAiModels(json: Record<string, unknown>): string[] {
+  const data = Array.isArray(json.data) ? json.data : [];
+  return data
+    .map((entry) => str((entry as { id?: unknown }).id))
+    .filter((id): id is string => Boolean(id))
+    .slice(0, 200);
+}
+
+/* Verify (connect + test) -------------------------------------------------- */
+
+/**
+ * Live-verify a credential against its provider and resolve the
+ * account label. Throws ConnectorProblem on any failure — callers
+ * store nothing unless this returns. GitHub is verified by the
+ * runtime's existing GitHub seam, not here.
+ */
+export async function verifyConnectorCredential(
+  id: ConnectorId,
+  storedCredential: string,
+  options: ClientOptions = {}
+): Promise<ConnectorVerifyResult> {
+  const credential = decodeConnectorCredential(id, storedCredential);
+  const token = credential.token;
+  switch (id) {
+    case "notion": {
+      const me = await notionRequest(token, "GET", "/users/me", undefined, options);
+      return { accountLabel: str(me.name) ?? "Notion integration", scopes: [] };
+    }
+    case "slack": {
+      const auth = await slackRequest(token, "auth.test", undefined, undefined, options);
+      const team = str(auth.team);
+      const user = str(auth.user);
+      return {
+        accountLabel: [user, team].filter(Boolean).join(" @ ") || "Slack bot",
+        scopes: []
+      };
+    }
+    case "telegram": {
+      const me = await telegramRequest(token, "getMe", undefined, options);
+      const username = str(me.username);
+      return {
+        accountLabel: username ? "@" + username : (str(me.first_name) ?? "Telegram bot"),
+        scopes: []
+      };
+    }
+    case "discord": {
+      const me = (await discordRequest(token, "GET", "/users/@me", undefined, options)) as Record<
+        string,
+        unknown
+      >;
+      return { accountLabel: str(me.username) ?? "Discord bot", scopes: [] };
+    }
+    case "spotify": {
+      const me = await bearerApiRequest("spotify", token, "GET", SPOTIFY_API + "/me", undefined, options);
+      return { accountLabel: str(me.display_name) ?? str(me.id) ?? "Spotify account", scopes: [] };
+    }
+    case "google_gmail": {
+      const profile = await bearerApiRequest(
+        "google_gmail",
+        token,
+        "GET",
+        GMAIL_API + "/profile",
+        undefined,
+        options
+      );
+      return { accountLabel: str(profile.emailAddress) ?? "Gmail account", scopes: [] };
+    }
+    case "google_calendar": {
+      const primary = await bearerApiRequest(
+        "google_calendar",
+        token,
+        "GET",
+        CALENDAR_API + "/users/me/calendarList/primary",
+        undefined,
+        options
+      );
+      return { accountLabel: str(primary.id) ?? str(primary.summary) ?? "Google Calendar", scopes: [] };
+    }
+    case "google_drive": {
+      const about = await bearerApiRequest(
+        "google_drive",
+        token,
+        "GET",
+        DRIVE_API + "/about?fields=user(displayName,emailAddress)",
+        undefined,
+        options
+      );
+      const user = about.user as { displayName?: unknown; emailAddress?: unknown } | undefined;
+      return {
+        accountLabel: str(user?.emailAddress) ?? str(user?.displayName) ?? "Google Drive",
+        scopes: []
+      };
+    }
+    case "openai_compatible": {
+      const models = openAiModels(await openAiRequest(credential, "GET", "/models", undefined, options));
+      const host = new URL(credential.baseUrl ?? "").host;
+      return {
+        accountLabel: host + (models.length ? " (" + models.length + " models)" : ""),
+        scopes: []
+      };
+    }
+    case "github":
+      throw new ConnectorProblem(
+        "github_verify_via_runtime",
+        "GitHub is verified through its own sign-in flow.",
+        { retryable: false }
+      );
+  }
+}
+
+/* ------------------------------------------------------------ agent tools */
+
+function textArg(args: Record<string, unknown>, key: string, max: number): string {
+  const value = stringArg(args, key).trim();
+  if (!value) throw new ToolError("argument " + key + " must not be empty");
+  if (value.length > max) {
+    throw new ToolError("argument " + key + " is too long (max " + max + " chars); split it into smaller pieces");
+  }
+  return value;
+}
+
+function optionalTextArg(args: Record<string, unknown>, key: string, max: number): string | undefined {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new ToolError("argument " + key + " must be a string");
+  const trimmed = value.trim();
+  if (trimmed.length > max) throw new ToolError("argument " + key + " is too long (max " + max + " chars)");
+  return trimmed || undefined;
+}
+
+/**
+ * Registers every connector tool except GitHub's (tools/github.ts).
+ * Tools are grouped by connector id for lazy loading; the agent only
+ * offers a connector's tools when that account has it connected, and
+ * each tool re-checks at call time (a disconnect mid-turn must not
+ * leave a usable credential path). Auth failures mark the stored
+ * connection stale so Settings can prompt a reconnect.
+ */
+export function registerConnectorTools(
+  registry: ToolRegistry,
+  fetchFn: ConnectorFetch = defaultFetch
+): void {
+  const credentialOf = async (
+    id: ConnectorId,
+    ctx: ToolContext
+  ): Promise<DecodedCredential> => {
+    if (!ctx.connectionToken) throw notConnectedProblem(id).toToolError();
+    let stored: string | undefined;
+    try {
+      stored = await ctx.connectionToken(id);
+    } catch (error) {
+      // Unreadable stored credential (corrupt row / rotated key): a
+      // stale connection with friendly copy, raw detail stays out.
+      try {
+        await ctx.connectionStale?.(id);
+      } catch {
+        /* best-effort status marking */
+      }
+      throw reconnectProblem(
+        id,
+        "stored credential could not be read: " +
+          (error instanceof Error ? error.message : String(error))
+      ).toToolError();
+    }
+    if (!stored) throw notConnectedProblem(id).toToolError();
+    try {
+      return decodeConnectorCredential(id, stored);
+    } catch (error) {
+      if (error instanceof ConnectorProblem && error.authFailure) {
+        try {
+          await ctx.connectionStale?.(id);
+        } catch {
+          /* best-effort */
+        }
+      }
+      throw error instanceof ConnectorProblem ? error.toToolError() : error;
+    }
+  };
+
+  /** Run a provider call, translating problems + stale-marking auth failures. */
+  const run = async <T>(
+    id: ConnectorId,
+    ctx: ToolContext,
+    call: (credential: DecodedCredential, options: ClientOptions) => Promise<T>
+  ): Promise<T> => {
+    const credential = await credentialOf(id, ctx);
+    try {
+      return await call(credential, {
+        fetchFn,
+        ...(ctx.signal ? { signal: ctx.signal } : {})
+      });
+    } catch (error) {
+      if (error instanceof ConnectorProblem) {
+        if (error.authFailure) {
+          try {
+            await ctx.connectionStale?.(id);
+          } catch {
+            /* best-effort status marking */
+          }
+        }
+        throw error.toToolError();
+      }
+      throw error;
+    }
+  };
+
+  const keywords = (id: ConnectorId, extra: string[]): string[] => [
+    id.replace(/_/g, " "),
+    ...extra
+  ];
+
+  /* Notion */
+  registry.register({
+    name: "notion_search",
+    group: "notion",
+    keywords: keywords("notion", ["notion page", "notion database", "workspace pages"]),
+    description:
+      "Search the connected Notion workspace (only pages/databases shared with the integration) by title text. Empty query lists recently edited pages.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Title text to search for (optional)." },
+        limit: { type: "number", description: "Max results (default 10, max 50)." }
+      },
+      required: []
+    },
+    async run(args, ctx) {
+      const query = optionalTextArg(args, "query", 500);
+      return run("notion", ctx, async (credential, options) => {
+        const json = await notionRequest(
+          credential.token,
+          "POST",
+          "/search",
+          {
+            ...(query ? { query } : {}),
+            page_size: limitOf(args, 10, 50),
+            sort: { direction: "descending", timestamp: "last_edited_time" }
+          },
+          options
+        );
+        const results = Array.isArray(json.results) ? json.results : [];
+        return {
+          results: results
+            .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+            .map(notionPageSummary),
+          hasMore: json.has_more === true
+        };
+      });
+    }
+  });
+
+  registry.register({
+    name: "notion_get_page",
+    group: "notion",
+    keywords: keywords("notion", ["notion page"]),
+    description: "Read one Notion page's title, properties summary and URL by page id (from notion_search).",
+    parameters: {
+      type: "object",
+      properties: { pageId: { type: "string", description: "Notion page id." } },
+      required: ["pageId"]
+    },
+    async run(args, ctx) {
+      const pageId = textArg(args, "pageId", 64);
+      if (!/^[0-9a-fA-F-]{32,36}$/.test(pageId)) {
+        throw new ToolError("pageId must be a Notion page id (uuid), got: " + pageId);
+      }
+      return run("notion", ctx, async (credential, options) => {
+        const page = await notionRequest(
+          credential.token,
+          "GET",
+          "/pages/" + encodeURIComponent(pageId),
+          undefined,
+          options
+        );
+        const properties: Record<string, string> = {};
+        const rawProperties = page.properties;
+        if (rawProperties && typeof rawProperties === "object") {
+          for (const [name, value] of Object.entries(rawProperties as Record<string, unknown>)) {
+            const prop = value as Record<string, unknown>;
+            const type = str(prop.type) ?? "";
+            if (type === "title" || type === "rich_text") {
+              const parts = Array.isArray(prop[type]) ? (prop[type] as unknown[]) : [];
+              properties[name] = parts
+                .map((part) => str((part as { plain_text?: unknown }).plain_text) ?? "")
+                .join("")
+                .slice(0, 500);
+            } else if (type === "select") {
+              properties[name] = str((prop.select as { name?: unknown } | null)?.name) ?? "";
+            } else if (type === "checkbox") {
+              properties[name] = prop.checkbox === true ? "true" : "false";
+            } else if (type === "url" || type === "email" || type === "phone_number") {
+              properties[name] = str(prop[type]) ?? "";
+            }
+          }
+        }
+        return { ...notionPageSummary(page), properties };
+      });
+    }
+  });
+
+  /* Slack */
+  registry.register({
+    name: "slack_list_channels",
+    group: "slack",
+    keywords: keywords("slack", ["slack channel", "slack workspace"]),
+    description: "List Slack channels the connected bot can see (public and private it belongs to).",
+    parameters: {
+      type: "object",
+      properties: { limit: { type: "number", description: "Max channels (default 50, max 200)." } },
+      required: []
+    },
+    async run(args, ctx) {
+      return run("slack", ctx, async (credential, options) => {
+        const json = await slackRequest(
+          credential.token,
+          "conversations.list",
+          {
+            types: "public_channel,private_channel",
+            limit: String(limitOf(args, 50, 200)),
+            exclude_archived: "true"
+          },
+          undefined,
+          options
+        );
+        const channels = Array.isArray(json.channels) ? json.channels : [];
+        return {
+          channels: channels
+            .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+            .map((channel) => ({
+              id: str(channel.id) ?? null,
+              name: str(channel.name) ?? null,
+              isPrivate: channel.is_private === true,
+              isMember: channel.is_member === true,
+              topic: str((channel.topic as { value?: unknown } | undefined)?.value) ?? null
+            }))
+        };
+      });
+    }
+  });
+
+  registry.register({
+    name: "slack_channel_history",
+    group: "slack",
+    keywords: keywords("slack", ["slack messages", "slack history", "slack channel"]),
+    description: "Read recent messages in a Slack channel by channel id (from slack_list_channels). The bot must be a member.",
+    parameters: {
+      type: "object",
+      properties: {
+        channel: { type: "string", description: "Slack channel id, e.g. C0123456789." },
+        limit: { type: "number", description: "Max messages (default 20, max 100)." }
+      },
+      required: ["channel"]
+    },
+    async run(args, ctx) {
+      const channel = textArg(args, "channel", 64);
+      return run("slack", ctx, async (credential, options) => {
+        const json = await slackRequest(
+          credential.token,
+          "conversations.history",
+          { channel, limit: String(limitOf(args, 20, 100)) },
+          undefined,
+          options
+        );
+        const messages = Array.isArray(json.messages) ? json.messages : [];
+        return {
+          channel,
+          messages: messages
+            .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+            .map((message) => ({
+              user: str(message.user) ?? str(message.username) ?? null,
+              text: (str(message.text) ?? "").slice(0, 2000),
+              ts: str(message.ts) ?? null
+            }))
+            .reverse()
+        };
+      });
+    }
+  });
+
+  registry.register({
+    name: "slack_post_message",
+    group: "slack",
+    keywords: keywords("slack", ["post to slack", "slack message", "send slack"]),
+    description: "Post a message to a Slack channel as the connected bot. Confirm with the user before posting anything they did not dictate.",
+    parameters: {
+      type: "object",
+      properties: {
+        channel: { type: "string", description: "Slack channel id (from slack_list_channels) or #channel-name." },
+        text: { type: "string", description: "Message text (Slack mrkdwn)." }
+      },
+      required: ["channel", "text"]
+    },
+    async run(args, ctx) {
+      const channel = textArg(args, "channel", 128);
+      const text = textArg(args, "text", 8000);
+      return run("slack", ctx, async (credential, options) => {
+        const json = await slackRequest(
+          credential.token,
+          "chat.postMessage",
+          undefined,
+          { channel, text },
+          options
+        );
+        return { posted: true, channel: str(json.channel) ?? channel, ts: str(json.ts) ?? null };
+      });
+    }
+  });
+
+  /* Telegram */
+  registry.register({
+    name: "telegram_bot_info",
+    group: "telegram",
+    keywords: keywords("telegram", ["telegram bot"]),
+    description: "Show the connected Telegram bot's identity (username, name).",
+    parameters: { type: "object", properties: {}, required: [] },
+    async run(_args, ctx) {
+      return run("telegram", ctx, async (credential, options) => {
+        const me = await telegramRequest(credential.token, "getMe", undefined, options);
+        return {
+          id: typeof me.id === "number" ? me.id : null,
+          username: str(me.username) ?? null,
+          firstName: str(me.first_name) ?? null,
+          canJoinGroups: me.can_join_groups === true
+        };
+      });
+    }
+  });
+
+  registry.register({
+    name: "telegram_get_updates",
+    group: "telegram",
+    keywords: keywords("telegram", ["telegram chats", "telegram messages", "telegram chat id"]),
+    description:
+      "List recent messages the Telegram bot received, with chat ids usable by telegram_send_message. Note: polling updates conflicts with a webhook set on the same bot.",
+    parameters: {
+      type: "object",
+      properties: { limit: { type: "number", description: "Max updates (default 10, max 50)." } },
+      required: []
+    },
+    async run(args, ctx) {
+      return run("telegram", ctx, async (credential, options) => {
+        // getUpdates answers an array in result; telegramRequest wraps
+        // non-object results as { result }.
+        const wrapped = await telegramRequest(
+          credential.token,
+          "getUpdates",
+          { limit: limitOf(args, 10, 50), timeout: 0, allowed_updates: ["message"] },
+          options
+        );
+        const updates = Array.isArray(wrapped.result) ? wrapped.result : [];
+        return {
+          updates: updates
+            .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+            .map((update) => {
+              const message = (update.message ?? {}) as Record<string, unknown>;
+              const chat = (message.chat ?? {}) as Record<string, unknown>;
+              const from = (message.from ?? {}) as Record<string, unknown>;
+              return {
+                updateId: typeof update.update_id === "number" ? update.update_id : null,
+                chatId: typeof chat.id === "number" ? chat.id : null,
+                chatType: str(chat.type) ?? null,
+                chatTitle: str(chat.title) ?? str(chat.username) ?? null,
+                from: str(from.username) ?? str(from.first_name) ?? null,
+                text: (str(message.text) ?? "").slice(0, 1000)
+              };
+            })
+        };
+      });
+    }
+  });
+
+  registry.register({
+    name: "telegram_send_message",
+    group: "telegram",
+    keywords: keywords("telegram", ["send telegram", "telegram message"]),
+    description:
+      "Send a Telegram message as the connected bot to a chat id (from telegram_get_updates) or @channelusername. The bot can only reach chats that started it or groups it is in. Confirm with the user before sending anything they did not dictate.",
+    parameters: {
+      type: "object",
+      properties: {
+        chatId: { type: "string", description: "Numeric chat id or @channelusername." },
+        text: { type: "string", description: "Message text (max 4096 chars)." }
+      },
+      required: ["chatId", "text"]
+    },
+    async run(args, ctx) {
+      const chatIdRaw = textArg(args, "chatId", 64);
+      const text = textArg(args, "text", 4096);
+      const chatId: number | string = /^-?\d+$/.test(chatIdRaw) ? Number(chatIdRaw) : chatIdRaw;
+      if (typeof chatId === "string" && !/^@[A-Za-z0-9_]{4,}$/.test(chatId)) {
+        throw new ToolError("chatId must be a numeric chat id or @channelusername, got: " + chatIdRaw);
+      }
+      return run("telegram", ctx, async (credential, options) => {
+        const sent = await telegramRequest(
+          credential.token,
+          "sendMessage",
+          { chat_id: chatId, text },
+          options
+        );
+        const chat = (sent.chat ?? {}) as Record<string, unknown>;
+        return {
+          sent: true,
+          messageId: typeof sent.message_id === "number" ? sent.message_id : null,
+          chatId: typeof chat.id === "number" ? chat.id : chatId
+        };
+      });
+    }
+  });
+
+  /* Discord */
+  registry.register({
+    name: "discord_list_guilds",
+    group: "discord",
+    keywords: keywords("discord", ["discord server", "discord guild"]),
+    description: "List Discord servers (guilds) the connected bot belongs to.",
+    parameters: { type: "object", properties: {}, required: [] },
+    async run(_args, ctx) {
+      return run("discord", ctx, async (credential, options) => {
+        const guilds = await discordList(credential.token, "/users/@me/guilds", options);
+        return {
+          guilds: guilds.slice(0, 100).map((guild) => ({
+            id: str(guild.id) ?? null,
+            name: str(guild.name) ?? null
+          }))
+        };
+      });
+    }
+  });
+
+  registry.register({
+    name: "discord_list_channels",
+    group: "discord",
+    keywords: keywords("discord", ["discord channel", "discord server"]),
+    description: "List text channels in a Discord server by guild id (from discord_list_guilds).",
+    parameters: {
+      type: "object",
+      properties: { guildId: { type: "string", description: "Discord guild (server) id." } },
+      required: ["guildId"]
+    },
+    async run(args, ctx) {
+      const guildId = textArg(args, "guildId", 32);
+      if (!/^\d{5,25}$/.test(guildId)) throw new ToolError("guildId must be a numeric Discord id");
+      return run("discord", ctx, async (credential, options) => {
+        const channels = await discordList(
+          credential.token,
+          "/guilds/" + guildId + "/channels",
+          options
+        );
+        return {
+          guildId,
+          channels: channels
+            .filter((channel) => channel.type === 0 || channel.type === 5)
+            .slice(0, 200)
+            .map((channel) => ({
+              id: str(channel.id) ?? null,
+              name: str(channel.name) ?? null,
+              topic: str(channel.topic) ?? null
+            }))
+        };
+      });
+    }
+  });
+
+  registry.register({
+    name: "discord_send_message",
+    group: "discord",
+    keywords: keywords("discord", ["send discord", "discord message", "post to discord"]),
+    description:
+      "Post a message to a Discord channel as the connected bot (channel id from discord_list_channels). Confirm with the user before posting anything they did not dictate.",
+    parameters: {
+      type: "object",
+      properties: {
+        channelId: { type: "string", description: "Discord channel id." },
+        text: { type: "string", description: "Message text (max 2000 chars)." }
+      },
+      required: ["channelId", "text"]
+    },
+    async run(args, ctx) {
+      const channelId = textArg(args, "channelId", 32);
+      if (!/^\d{5,25}$/.test(channelId)) throw new ToolError("channelId must be a numeric Discord id");
+      const text = textArg(args, "text", 2000);
+      return run("discord", ctx, async (credential, options) => {
+        const sent = (await discordRequest(
+          credential.token,
+          "POST",
+          "/channels/" + channelId + "/messages",
+          { content: text },
+          options
+        )) as Record<string, unknown>;
+        return { sent: true, messageId: str(sent.id) ?? null, channelId };
+      });
+    }
+  });
+
+  /* Spotify */
+  registry.register({
+    name: "spotify_me",
+    group: "spotify",
+    keywords: keywords("spotify", ["spotify profile", "spotify account"]),
+    description: "Show the connected Spotify account's profile.",
+    parameters: { type: "object", properties: {}, required: [] },
+    async run(_args, ctx) {
+      return run("spotify", ctx, async (credential, options) => {
+        const me = await bearerApiRequest("spotify", credential.token, "GET", SPOTIFY_API + "/me", undefined, options);
+        return {
+          id: str(me.id) ?? null,
+          displayName: str(me.display_name) ?? null,
+          email: str(me.email) ?? null,
+          product: str(me.product) ?? null,
+          followers:
+            typeof (me.followers as { total?: unknown } | undefined)?.total === "number"
+              ? ((me.followers as { total: number }).total)
+              : null
+        };
+      });
+    }
+  });
+
+  const trackSummary = (track: Record<string, unknown>): Record<string, unknown> => ({
+    id: str(track.id) ?? null,
+    name: str(track.name) ?? null,
+    artists: (Array.isArray(track.artists) ? track.artists : [])
+      .map((artist) => str((artist as { name?: unknown }).name))
+      .filter(Boolean),
+    album: str((track.album as { name?: unknown } | undefined)?.name) ?? null,
+    url: str((track.external_urls as { spotify?: unknown } | undefined)?.spotify) ?? null
+  });
+
+  registry.register({
+    name: "spotify_top_tracks",
+    group: "spotify",
+    keywords: keywords("spotify", ["top tracks", "spotify listening", "my music"]),
+    description: "List the connected Spotify account's top tracks.",
+    parameters: {
+      type: "object",
+      properties: {
+        limit: { type: "number", description: "Max tracks (default 10, max 50)." },
+        timeRange: {
+          type: "string",
+          enum: ["short_term", "medium_term", "long_term"],
+          description: "short_term ≈ 4 weeks, medium_term ≈ 6 months, long_term ≈ years."
+        }
+      },
+      required: []
+    },
+    async run(args, ctx) {
+      const timeRange = optionalTextArg(args, "timeRange", 32) ?? "medium_term";
+      if (!["short_term", "medium_term", "long_term"].includes(timeRange)) {
+        throw new ToolError("timeRange must be short_term, medium_term or long_term");
+      }
+      return run("spotify", ctx, async (credential, options) => {
+        const json = await bearerApiRequest(
+          "spotify",
+          credential.token,
+          "GET",
+          SPOTIFY_API +
+            "/me/top/tracks?limit=" +
+            limitOf(args, 10, 50) +
+            "&time_range=" +
+            encodeURIComponent(timeRange),
+          undefined,
+          options
+        );
+        const items = Array.isArray(json.items) ? json.items : [];
+        return {
+          tracks: items
+            .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+            .map(trackSummary)
+        };
+      });
+    }
+  });
+
+  registry.register({
+    name: "spotify_search",
+    group: "spotify",
+    keywords: keywords("spotify", ["search spotify", "find song", "find artist"]),
+    description: "Search Spotify's catalog for tracks and artists.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Search text." },
+        limit: { type: "number", description: "Max results per type (default 5, max 20)." }
+      },
+      required: ["query"]
+    },
+    async run(args, ctx) {
+      const query = textArg(args, "query", 500);
+      return run("spotify", ctx, async (credential, options) => {
+        const json = await bearerApiRequest(
+          "spotify",
+          credential.token,
+          "GET",
+          SPOTIFY_API +
+            "/search?type=track,artist&limit=" +
+            limitOf(args, 5, 20) +
+            "&q=" +
+            encodeURIComponent(query),
+          undefined,
+          options
+        );
+        const tracks = (json.tracks as { items?: unknown } | undefined)?.items;
+        const artists = (json.artists as { items?: unknown } | undefined)?.items;
+        return {
+          tracks: (Array.isArray(tracks) ? tracks : [])
+            .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+            .map(trackSummary),
+          artists: (Array.isArray(artists) ? artists : [])
+            .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+            .map((artist) => ({
+              id: str(artist.id) ?? null,
+              name: str(artist.name) ?? null,
+              genres: Array.isArray(artist.genres) ? artist.genres.slice(0, 5) : [],
+              url: str((artist.external_urls as { spotify?: unknown } | undefined)?.spotify) ?? null
+            }))
+        };
+      });
+    }
+  });
+
+  /* Gmail */
+  registry.register({
+    name: "gmail_search",
+    group: "google_gmail",
+    keywords: keywords("google_gmail", ["gmail", "email inbox", "search email", "my email"]),
+    description:
+      "Search the connected Gmail account (Gmail search syntax, e.g. from:alice newer_than:7d) and return sender/subject/date/snippet for each match.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Gmail search query (optional; empty = most recent)." },
+        limit: { type: "number", description: "Max messages (default 5, max 10)." }
+      },
+      required: []
+    },
+    async run(args, ctx) {
+      const query = optionalTextArg(args, "query", 1000);
+      const limit = limitOf(args, 5, 10);
+      return run("google_gmail", ctx, async (credential, options) => {
+        const list = await bearerApiRequest(
+          "google_gmail",
+          credential.token,
+          "GET",
+          GMAIL_API +
+            "/messages?maxResults=" +
+            limit +
+            (query ? "&q=" + encodeURIComponent(query) : ""),
+          undefined,
+          options
+        );
+        const stubs = (Array.isArray(list.messages) ? list.messages : [])
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+          .slice(0, limit);
+        const messages: Record<string, unknown>[] = [];
+        for (const stub of stubs) {
+          const id = str(stub.id);
+          if (!id) continue;
+          const full = await bearerApiRequest(
+            "google_gmail",
+            credential.token,
+            "GET",
+            GMAIL_API +
+              "/messages/" +
+              encodeURIComponent(id) +
+              "?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date",
+            undefined,
+            options
+          );
+          const headers = (
+            (full.payload as { headers?: unknown } | undefined)?.headers ?? []
+          ) as { name?: unknown; value?: unknown }[];
+          const header = (name: string): string | null =>
+            str(headers.find((entry) => str(entry.name)?.toLowerCase() === name)?.value) ?? null;
+          messages.push({
+            id,
+            from: header("from"),
+            subject: header("subject"),
+            date: header("date"),
+            snippet: (str(full.snippet) ?? "").slice(0, 300)
+          });
+        }
+        return { messages };
+      });
+    }
+  });
+
+  registry.register({
+    name: "gmail_send",
+    group: "google_gmail",
+    keywords: keywords("google_gmail", ["gmail", "send email", "email someone"]),
+    description:
+      "Send an email from the connected Gmail account. Confirm recipient, subject and body with the user before sending anything they did not dictate.",
+    parameters: {
+      type: "object",
+      properties: {
+        to: { type: "string", description: "Recipient email address." },
+        subject: { type: "string", description: "Subject line." },
+        body: { type: "string", description: "Plain-text body." }
+      },
+      required: ["to", "subject", "body"]
+    },
+    async run(args, ctx) {
+      const to = textArg(args, "to", 320);
+      if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(to)) {
+        throw new ToolError("to must be an email address, got: " + to);
+      }
+      const subject = textArg(args, "subject", 500).replace(/[\r\n]+/g, " ");
+      const body = textArg(args, "body", 20000);
+      return run("google_gmail", ctx, async (credential, options) => {
+        const raw = Buffer.from(
+          "To: " + to + "\r\nSubject: " + subject + "\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n" + body,
+          "utf8"
+        ).toString("base64url");
+        const sent = await bearerApiRequest(
+          "google_gmail",
+          credential.token,
+          "POST",
+          GMAIL_API + "/messages/send",
+          { raw },
+          options
+        );
+        return { sent: true, id: str(sent.id) ?? null, to };
+      });
+    }
+  });
+
+  /* Google Calendar */
+  registry.register({
+    name: "google_calendar_list_events",
+    group: "google_calendar",
+    keywords: keywords("google_calendar", ["google calendar", "my calendar", "upcoming events", "agenda"]),
+    description: "List upcoming events on the connected account's primary Google Calendar.",
+    parameters: {
+      type: "object",
+      properties: {
+        timeMin: { type: "string", description: "ISO start bound (default: now)." },
+        timeMax: { type: "string", description: "ISO end bound (optional)." },
+        limit: { type: "number", description: "Max events (default 10, max 50)." }
+      },
+      required: []
+    },
+    async run(args, ctx) {
+      const timeMin = optionalTextArg(args, "timeMin", 64) ?? new Date().toISOString();
+      const timeMax = optionalTextArg(args, "timeMax", 64);
+      for (const [key, value] of [["timeMin", timeMin], ["timeMax", timeMax]] as const) {
+        if (value && Number.isNaN(Date.parse(value))) {
+          throw new ToolError(key + " must be an ISO datetime, got: " + value);
+        }
+      }
+      return run("google_calendar", ctx, async (credential, options) => {
+        const json = await bearerApiRequest(
+          "google_calendar",
+          credential.token,
+          "GET",
+          CALENDAR_API +
+            "/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=" +
+            limitOf(args, 10, 50) +
+            "&timeMin=" +
+            encodeURIComponent(new Date(timeMin).toISOString()) +
+            (timeMax ? "&timeMax=" + encodeURIComponent(new Date(timeMax).toISOString()) : ""),
+          undefined,
+          options
+        );
+        const items = Array.isArray(json.items) ? json.items : [];
+        return {
+          events: items
+            .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+            .map((event) => ({
+              id: str(event.id) ?? null,
+              summary: str(event.summary) ?? "(no title)",
+              start:
+                str((event.start as { dateTime?: unknown; date?: unknown } | undefined)?.dateTime) ??
+                str((event.start as { date?: unknown } | undefined)?.date) ??
+                null,
+              end:
+                str((event.end as { dateTime?: unknown; date?: unknown } | undefined)?.dateTime) ??
+                str((event.end as { date?: unknown } | undefined)?.date) ??
+                null,
+              location: str(event.location) ?? null,
+              url: str(event.htmlLink) ?? null
+            }))
+        };
+      });
+    }
+  });
+
+  registry.register({
+    name: "google_calendar_create_event",
+    group: "google_calendar",
+    keywords: keywords("google_calendar", ["google calendar", "create event", "add to calendar", "schedule meeting"]),
+    description: "Create an event on the connected account's primary Google Calendar.",
+    parameters: {
+      type: "object",
+      properties: {
+        summary: { type: "string", description: "Event title." },
+        start: { type: "string", description: "ISO start datetime." },
+        end: { type: "string", description: "ISO end datetime." },
+        description: { type: "string", description: "Optional description." },
+        location: { type: "string", description: "Optional location." }
+      },
+      required: ["summary", "start", "end"]
+    },
+    async run(args, ctx) {
+      const summary = textArg(args, "summary", 500);
+      const start = textArg(args, "start", 64);
+      const end = textArg(args, "end", 64);
+      if (Number.isNaN(Date.parse(start)) || Number.isNaN(Date.parse(end))) {
+        throw new ToolError("start and end must be ISO datetimes");
+      }
+      if (Date.parse(end) <= Date.parse(start)) throw new ToolError("end must be after start");
+      const description = optionalTextArg(args, "description", 4000);
+      const location = optionalTextArg(args, "location", 500);
+      return run("google_calendar", ctx, async (credential, options) => {
+        const created = await bearerApiRequest(
+          "google_calendar",
+          credential.token,
+          "POST",
+          CALENDAR_API + "/calendars/primary/events",
+          {
+            summary,
+            start: { dateTime: new Date(start).toISOString() },
+            end: { dateTime: new Date(end).toISOString() },
+            ...(description ? { description } : {}),
+            ...(location ? { location } : {})
+          },
+          options
+        );
+        return {
+          created: true,
+          id: str(created.id) ?? null,
+          summary,
+          url: str(created.htmlLink) ?? null
+        };
+      });
+    }
+  });
+
+  /* Google Drive */
+  registry.register({
+    name: "google_drive_search",
+    group: "google_drive",
+    keywords: keywords("google_drive", ["google drive", "drive files", "search drive"]),
+    description: "Search files in the connected Google Drive by name text (empty query lists recent files).",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Name text to search for (optional)." },
+        limit: { type: "number", description: "Max files (default 10, max 50)." }
+      },
+      required: []
+    },
+    async run(args, ctx) {
+      const query = optionalTextArg(args, "query", 500);
+      return run("google_drive", ctx, async (credential, options) => {
+        const driveQuery = query
+          ? "name contains '" + query.replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "' and trashed = false"
+          : "trashed = false";
+        const json = await bearerApiRequest(
+          "google_drive",
+          credential.token,
+          "GET",
+          DRIVE_API +
+            "/files?pageSize=" +
+            limitOf(args, 10, 50) +
+            "&orderBy=modifiedTime desc&fields=" +
+            encodeURIComponent("files(id,name,mimeType,modifiedTime,size,webViewLink)") +
+            "&q=" +
+            encodeURIComponent(driveQuery),
+          undefined,
+          options
+        );
+        const files = Array.isArray(json.files) ? json.files : [];
+        return {
+          files: files
+            .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+            .map((file) => ({
+              id: str(file.id) ?? null,
+              name: str(file.name) ?? null,
+              mimeType: str(file.mimeType) ?? null,
+              modifiedTime: str(file.modifiedTime) ?? null,
+              size: str(file.size) ?? null,
+              url: str(file.webViewLink) ?? null
+            }))
+        };
+      });
+    }
+  });
+
+  /* OpenAI-compatible */
+  registry.register({
+    name: "openai_list_models",
+    group: "openai_compatible",
+    keywords: keywords("openai_compatible", ["openai models", "list models", "custom endpoint"]),
+    description: "List models available on the connected OpenAI-compatible endpoint.",
+    parameters: { type: "object", properties: {}, required: [] },
+    async run(_args, ctx) {
+      return run("openai_compatible", ctx, async (credential, options) => {
+        const json = await openAiRequest(credential, "GET", "/models", undefined, options);
+        return { baseUrl: credential.baseUrl ?? null, models: openAiModels(json) };
+      });
+    }
+  });
+
+  registry.register({
+    name: "openai_chat",
+    group: "openai_compatible",
+    keywords: keywords("openai_compatible", ["openai chat", "ask openai", "custom model", "chat completions"]),
+    description:
+      "Send one chat completion to the connected OpenAI-compatible endpoint (model from openai_list_models) and return its reply text. This spends the user's own API quota on that endpoint.",
+    parameters: {
+      type: "object",
+      properties: {
+        model: { type: "string", description: "Model id on the endpoint." },
+        prompt: { type: "string", description: "User prompt." },
+        system: { type: "string", description: "Optional system prompt." },
+        maxTokens: { type: "number", description: "Max reply tokens (default 1024, max 8192)." },
+        temperature: { type: "number", description: "Sampling temperature 0-2 (optional)." }
+      },
+      required: ["model", "prompt"]
+    },
+    async run(args, ctx) {
+      const model = textArg(args, "model", 256);
+      const prompt = textArg(args, "prompt", 32000);
+      const system = optionalTextArg(args, "system", 8000);
+      const maxTokens = Math.min(
+        Math.max(Math.trunc(numberArg(args, "maxTokens", 1024)), 1),
+        8192
+      );
+      const temperature =
+        typeof args.temperature === "number" && Number.isFinite(args.temperature)
+          ? Math.min(Math.max(args.temperature, 0), 2)
+          : undefined;
+      return run("openai_compatible", ctx, async (credential, options) => {
+        const json = await openAiRequest(
+          credential,
+          "POST",
+          "/chat/completions",
+          {
+            model,
+            messages: [
+              ...(system ? [{ role: "system", content: system }] : []),
+              { role: "user", content: prompt }
+            ],
+            max_tokens: maxTokens,
+            ...(temperature !== undefined ? { temperature } : {})
+          },
+          options
+        );
+        const choices = Array.isArray(json.choices) ? json.choices : [];
+        const first = (choices[0] ?? {}) as {
+          message?: { content?: unknown };
+          finish_reason?: unknown;
+        };
+        const usage = json.usage as
+          | { prompt_tokens?: unknown; completion_tokens?: unknown }
+          | undefined;
+        return {
+          model: str(json.model) ?? model,
+          reply: (str(first.message?.content) ?? "").slice(0, 16000),
+          finishReason: str(first.finish_reason) ?? null,
+          usage: {
+            promptTokens: typeof usage?.prompt_tokens === "number" ? usage.prompt_tokens : null,
+            completionTokens:
+              typeof usage?.completion_tokens === "number" ? usage.completion_tokens : null
+          }
+        };
+      });
+    }
+  });
+}

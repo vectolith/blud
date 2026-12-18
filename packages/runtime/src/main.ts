@@ -25,6 +25,7 @@ import { registerComputerTools } from "@blud/core/tools/builtin.js";
 import { registerMemoryTools } from "@blud/core/tools/memory.js";
 import { registerSkillTools } from "@blud/core/tools/skills-tools.js";
 import { registerGitHubTools } from "@blud/core/tools/github.js";
+import { registerConnectorTools } from "@blud/core/tools/connectors.js";
 import { registerWebTools } from "@blud/core/tools/web.js";
 import { registerPersonalTools } from "@blud/core/tools/personal.js";
 import { registerMediaTools } from "@blud/core/tools/media.js";
@@ -284,6 +285,10 @@ async function main(): Promise<void> {
   registerMemoryTools(tools);
   registerSkillTools(tools, skills);
   registerGitHubTools(tools);
+  // Connector tools (Notion/Slack/Telegram/Discord/Spotify/Google/
+  // OpenAI-compatible): registered always, offered only to accounts
+  // that connected that platform (agent connection gate).
+  registerConnectorTools(tools);
   // Capability-parity tool groups (lazy-loaded by keyword/tool_search so
   // schema tokens stay bounded): web/world info, personal organization
   // (todo/goals/tracking/people/notes), documents/media.
@@ -445,6 +450,9 @@ async function main(): Promise<void> {
     log,
     counters,
     connectionTokenForAccount: (accountId) => async (provider) => connections.token(accountId, provider),
+    connectionStaleForAccount: (accountId) => (provider) => {
+      connections.markStale(accountId, provider);
+    },
     isOwnerAccount: (accountId) =>
       jobOwnerAccounts.details(accountId, config.env)?.isOwner ?? false,
     // Proactive delivery: cron/reminder results go to the job owner by
@@ -551,9 +559,15 @@ async function main(): Promise<void> {
       "delegate", undefined, parent?.skills ?? [], ctx.accountId
     );
     let result = "";
+    let finalResult = false;
     let error: string | undefined;
     const connectionToken = ctx.accountId
       ? async (provider: string) => connections.token(ctx.accountId as string, provider)
+      : undefined;
+    const connectionStale = ctx.accountId
+      ? (provider: string) => {
+          connections.markStale(ctx.accountId as string, provider);
+        }
       : undefined;
     try {
       // countedRun is agent.run with metrics interception, as for
@@ -568,6 +582,7 @@ async function main(): Promise<void> {
         (event) => {
           if (event.type === "message" && event.message.role === "assistant" && event.message.content.trim()) {
             result = event.message.content;
+            if (!event.message.toolCalls?.length) finalResult = true;
           }
           if (event.type === "error") error = event.message;
         },
@@ -577,7 +592,8 @@ async function main(): Promise<void> {
           // Child session is the same account's: owner exec privilege
           // carries over, data scope unchanged.
           ...(ctx.owner && ctx.accountId ? { owner: true } : {}),
-          ...(connectionToken ? { connectionToken } : {})
+          ...(connectionToken ? { connectionToken } : {}),
+          ...(connectionStale ? { connectionStale } : {})
         }
       );
     } catch (runError) {
@@ -587,7 +603,11 @@ async function main(): Promise<void> {
       log("delegate run failed: " + (runError instanceof Error ? runError.message : String(runError)));
       error = "the delegated task hit a problem and didn't finish; retry once or do it directly";
     }
-    if (error) return { sessionId: session.id, error };
+    // A final answer already produced is the one presentation: an
+    // error after it must not discard the result (or duplicate it
+    // as a failure the parent then re-explains).
+    if (error && !finalResult) return { sessionId: session.id, error };
+    if (error) log("delegate error after final result (suppressed): " + error);
     if (!result.trim()) return { sessionId: session.id, error: "the delegated task came back empty; retry once or do it directly" };
     // Retention: newest 50 delegate sessions per account scope.
     try {
@@ -1144,6 +1164,7 @@ async function main(): Promise<void> {
             try {
               const session = await agent.sessionFor("slack", message.externalId, ["computer"], scope);
               let reply = "";
+              let finalReply = false;
               let turnError: string | undefined;
               // Counted in the shared metrics, like HTTP/cron turns.
               await countedRun(
@@ -1153,13 +1174,28 @@ async function main(): Promise<void> {
                 message.text,
                 (event) => {
                   if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
+                  if (
+                    event.type === "message" &&
+                    event.message.role === "assistant" &&
+                    !event.message.toolCalls?.length &&
+                    event.message.content.trim().length > 0
+                  ) {
+                    finalReply = true;
+                  }
                   if (event.type === "error") turnError = event.message;
                 },
                 { excludeTools: ["schedule_create", "reminder_create", "schedule_list", "schedule_delete", "delegate", "delegate_parallel"] }
               );
-              if (turnError) throw new Error(turnError);
-              if (reply.trim().length > 0) await socket.send(message.replyTo, reply, message.threadId);
-              else throw new Error("empty reply");
+              // One presentation: final reply wins over a later
+              // error; without one, the friendly turn error is the
+              // notice, not a generic line stacked on it.
+              if (finalReply && reply.trim().length > 0) {
+                await socket.send(message.replyTo, reply, message.threadId);
+              } else if (turnError) {
+                await socket.send(message.replyTo, turnError, message.threadId);
+              } else if (reply.trim().length > 0) {
+                await socket.send(message.replyTo, reply, message.threadId);
+              } else throw new Error("empty reply");
             } catch (error) {
               log("slack turn failed for " + message.externalId + ": " + String(error));
               await socket

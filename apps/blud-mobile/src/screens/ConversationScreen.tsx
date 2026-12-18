@@ -35,10 +35,11 @@ import { Composer } from "../components/Composer";
 import { DownloadProgress } from "../components/DownloadProgress";
 import { Icon } from "../components/Icon";
 import { withPressed } from "../components/pressable";
-import { TypingDots } from "../components/TypingDots";
+import { MascotHeader } from "../components/Mascot";
+import { MascotBlink } from "../components/MascotBlink";
 import { API_CHANNEL, cancelStream, currentStreamGeneration } from "../lib/client";
 import { readDraft, writeDraft } from "../lib/drafts";
-import { describeError, formatError, isAbort, type DescribedError } from "../lib/errors";
+import { describeError, formatError, isAbort, isGitHubReconnect, type DescribedError } from "../lib/errors";
 import {
   cancelLocalReply,
   ensureLocalContext,
@@ -159,11 +160,14 @@ const TABLE_SEPARATOR = /^\s*\|?[\s:|-]+\|[\s:|-]*$/;
 /** Block markdown: headings, lists, quotes, tables, code fences, rules. */
 const MarkdownText = memo(function MarkdownText({
   text,
-  palette
+  palette: basePalette
 }: {
   text: string;
   palette: Palette;
 }) {
+  // Code/table wells sit inside the gray assistant bubble, so they use
+  // the bubble inset tone rather than the page inset.
+  const palette = { ...basePalette, surfaceInset: basePalette.bubbleInset };
   const color = palette.onSurface;
   const lines = text.split("\n");
   const blocks: React.ReactNode[] = [];
@@ -323,15 +327,15 @@ const MarkdownText = memo(function MarkdownText({
 const TurnRow = memo(function TurnRow({ item, palette }: { item: Turn; palette: Palette }) {
   if (item.role === "user") {
     return (
-      <View style={[styles.bubble, styles.userBubble, { backgroundColor: palette.surfaceRaised }]}>
-        <Text selectable style={[typography.body, { color: palette.onSurface }]}>
+      <View style={[styles.bubble, styles.userBubble, { backgroundColor: palette.bubbleUser }]}>
+        <Text selectable style={[typography.body, { color: palette.onBubbleUser }]}>
           {item.text}
         </Text>
       </View>
     );
   }
   return (
-    <View style={styles.assistantTurn}>
+    <View style={[styles.bubble, styles.assistantBubble, { backgroundColor: palette.bubbleAssistant }]}>
       <MarkdownText text={item.text} palette={palette} />
     </View>
   );
@@ -340,11 +344,28 @@ const TurnRow = memo(function TurnRow({ item, palette }: { item: Turn; palette: 
 export interface ConversationScreenProps {
   sessionId?: string;
   draft?: string;
-  onBack: () => void;
   onOpenSettings: () => void;
+  onOpenDrawer: () => void;
+  onOpenProfile: () => void;
+  onNewChat: () => void;
+  /** Space under the composer (tab bar / safe area), from the shell. */
+  bottomPad: number;
+  /** Live activity for the header status pill; null when idle. */
+  workingStatus: string | null;
+  onWorkingChange: (activity: string | null) => void;
 }
 
-export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }: ConversationScreenProps) {
+export function ConversationScreen({
+  sessionId,
+  draft,
+  onOpenSettings,
+  onOpenDrawer,
+  onOpenProfile,
+  onNewChat,
+  bottomPad,
+  workingStatus,
+  onWorkingChange
+}: ConversationScreenProps) {
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
   const { client, session } = useRuntime();
@@ -590,6 +611,24 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
     };
   }, [localPhase.phase]);
 
+  // Report live activity to the shell: the header status pill, drawer
+  // and profile sheet all read the same measured state.
+  const activity = busy
+    ? streamText.length > 0
+      ? "Replying"
+      : "Thinking"
+    : localPhase.phase === "downloading"
+      ? "Downloading"
+      : localPhase.phase === "verifying"
+        ? "Verifying download"
+        : localPhase.phase === "loading"
+          ? "Loading"
+          : null;
+  useEffect(() => {
+    onWorkingChange(activity);
+  }, [activity, onWorkingChange]);
+  useEffect(() => () => onWorkingChange(null), [onWorkingChange]);
+
   const renderTurn = useCallback(
     ({ item }: { item: Turn }) => <TurnRow item={item} palette={palette} />,
     [palette]
@@ -597,7 +636,7 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
 
   const needsDownload =
     (localPhase.phase === "needs-consent" || localPhase.phase === "paused") && !consentDismissed;
-  const phaseNote = needsDownload ? null : describePhase(localPhase);
+  const phaseNote = needsDownload || error ? null : describePhase(localPhase);
   const lastTurn = turns[turns.length - 1];
   const firstUser = turns.find((turn) => turn.role === "user");
   const title = firstUser
@@ -615,17 +654,29 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
     >
       <View style={styles.header}>
         <Pressable
-          onPress={onBack}
+          onPress={onOpenDrawer}
           accessibilityRole="button"
-          accessibilityLabel="Back"
+          accessibilityLabel="Open menu"
           style={withPressed(styles.headerButton)}
         >
-          <Icon name="back" size={22} color={palette.onSurface} />
+          <Icon name="menu" size={22} color={palette.onSurface} />
         </Pressable>
-        <Text numberOfLines={1} style={[typography.title, styles.headerTitle, { color: palette.onSurface }]}>
-          {title}
-        </Text>
-        <View style={styles.headerButton} />
+        <Pressable
+          onPress={onOpenProfile}
+          accessibilityRole="button"
+          accessibilityLabel={"blud profile and status. " + title}
+          style={withPressed(styles.headerCenter)}
+        >
+          <MascotHeader busy={activity !== null} status={workingStatus} />
+        </Pressable>
+        <Pressable
+          onPress={onNewChat}
+          accessibilityRole="button"
+          accessibilityLabel="New chat"
+          style={withPressed(styles.headerButton)}
+        >
+          <Icon name="plus" size={22} color={palette.onSurface} />
+        </Pressable>
       </View>
 
       {phaseNote ? (
@@ -646,6 +697,7 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
               <Pressable
                 onPress={() => cancelLocalReply()}
                 accessibilityRole="button"
+                hitSlop={6}
                 accessibilityLabel="Pause download"
                 accessibilityHint="What has downloaded is kept and can resume"
                 style={withPressed(styles.textAction)}
@@ -701,6 +753,7 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
             <Pressable
               onPress={() => setConsentDismissed(true)}
               accessibilityRole="button"
+              hitSlop={6}
               accessibilityLabel="Not now"
               style={withPressed(styles.textAction)}
             >
@@ -748,7 +801,9 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
         ListFooterComponent={
           busy ? (
             streamText.length > 0 ? (
-              <View style={styles.assistantTurn}>
+              <View
+                style={[styles.bubble, styles.assistantBubble, { backgroundColor: palette.bubbleAssistant }]}
+              >
                 <MarkdownText text={streamText} palette={palette} />
                 <Text
                   accessibilityElementsHidden
@@ -759,14 +814,17 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
                 </Text>
               </View>
             ) : (
-              <View style={styles.waiting}>
-                <TypingDots />
+              <View
+                style={[styles.bubble, styles.waiting, { backgroundColor: palette.bubbleAssistant }]}
+              >
+                <MascotBlink size={38} />
               </View>
             )
           ) : lastTurn && !error ? (
             <Pressable
               onPress={regenerate}
               accessibilityRole="button"
+              hitSlop={6}
               accessibilityLabel={lastTurn.role === "assistant" ? "Regenerate reply" : "Try again"}
               style={withPressed(styles.regenerate)}
             >
@@ -790,33 +848,37 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
 
       {error ? (
         <View style={styles.cardWrap}>
-        <View
-          accessibilityLiveRegion="polite"
-          style={[styles.card, styles.errorCard, { backgroundColor: palette.surfaceRaised, borderColor: palette.danger }]}
-        >
-          <Text style={[typography.body, { color: palette.onSurface }]}>{formatError(error)}</Text>
-          <View style={styles.cardActions}>
-            <Pressable
-              onPress={() => {
-                setError(null);
-                regenerate();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Try again"
-              style={withPressed(styles.textAction)}
-            >
-              <Text style={[typography.label, { color: palette.accent }]}>Try again</Text>
-            </Pressable>
-            <Pressable
-              onPress={onOpenSettings}
-              accessibilityRole="button"
-              accessibilityLabel="Open settings"
-              style={withPressed(styles.textAction)}
-            >
-              <Text style={[typography.label, { color: palette.accent }]}>Open Settings</Text>
-            </Pressable>
+          <View accessibilityLiveRegion="polite" style={styles.inlineError}>
+            <Text style={[typography.body, styles.inlineErrorText, { color: palette.onSurface }]}>
+              {formatError(error)}
+            </Text>
+            {isGitHubReconnect(error) ? (
+              <Pressable
+                onPress={onOpenSettings}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Open settings to reconnect GitHub"
+                style={withPressed(styles.textAction)}
+              >
+                <Text style={[typography.label, { color: palette.accent }]}>Open Settings</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={() => {
+                  setError(null);
+                  regenerate();
+                }}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Try again"
+                style={withPressed(styles.textAction)}
+              >
+                <Text style={[typography.label, { color: palette.accent }]}>Try again</Text>
+              </Pressable>
+            )}
             <Pressable
               onPress={() => setError(null)}
+              hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel="Dismiss"
               style={withPressed(styles.textAction)}
@@ -825,10 +887,9 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
             </Pressable>
           </View>
         </View>
-        </View>
       ) : null}
 
-      <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
+      <View style={[styles.footer, { paddingBottom: bottomPad }]}>
         <Composer
           value={input}
           onChangeText={updateInput}
@@ -864,24 +925,24 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center"
   },
-  headerTitle: { flex: 1, textAlign: "center" },
+  headerCenter: { flex: 1, alignItems: "center" },
   list: {
     paddingHorizontal: layout.gutter,
     paddingVertical: spacing.lg,
-    gap: spacing.xl,
+    gap: spacing.md,
     width: "100%",
     maxWidth: layout.maxWidth,
     alignSelf: "center"
   },
-  bubble: { maxWidth: "85%", paddingHorizontal: spacing.lg, paddingVertical: 10, borderRadius: 20 },
-  assistantTurn: { alignSelf: "stretch", paddingVertical: 2 },
+  bubble: { maxWidth: "85%", paddingHorizontal: 14, paddingVertical: 10, borderRadius: 20 },
+  assistantBubble: { alignSelf: "flex-start" },
   userBubble: { alignSelf: "flex-end" },
-  waiting: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", paddingVertical: 2 },
+  waiting: { alignSelf: "flex-start", paddingHorizontal: 12, paddingVertical: 6 },
   regenerate: {
     flexDirection: "row",
     alignItems: "center",
-    gap: spacing.sm,
-    minHeight: 44,
+    gap: 6,
+    minHeight: 36,
     alignSelf: "flex-start",
     paddingHorizontal: spacing.sm,
     marginLeft: -spacing.sm
@@ -924,7 +985,14 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     gap: spacing.sm
   },
-  errorCard: { marginTop: spacing.xs },
+  inlineError: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: spacing.xs,
+    paddingVertical: spacing.xs
+  },
+  inlineErrorText: { flexShrink: 1 },
   cardBody: { lineHeight: 18 },
   cardActions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.sm },
   primaryAction: {
@@ -935,9 +1003,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl
   },
   textAction: {
-    minHeight: 44,
+    minHeight: 36,
     justifyContent: "center",
-    paddingHorizontal: spacing.md
+    paddingHorizontal: spacing.sm
   },
   footer: {
     width: "100%",

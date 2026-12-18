@@ -7,7 +7,7 @@
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import { ToolError, numberArg, stringArg, type ToolRegistry } from "../tools.js";
+import { ToolError, numberArg, stringArg, type ToolContext, type ToolRegistry } from "../tools.js";
 
 const API = "https://api.github.com";
 
@@ -161,6 +161,37 @@ async function readCapped(response: Response): Promise<string> {
   return text + decoder.decode();
 }
 
+/**
+ * The one user-facing line for a dead GitHub connection. The raw
+ * provider answer ("401 Bad credentials") is operator detail: it
+ * rides in ToolError.detail for the log, never in chat, the tool
+ * result the model paraphrases, or an error card headline.
+ */
+export const GITHUB_RECONNECT_MESSAGE =
+  "Your GitHub connection has expired — reconnect it in Settings to continue.";
+
+/**
+ * True when GitHub rejected the stored token itself (revoked,
+ * expired, or otherwise no longer accepted), as opposed to refusing
+ * this particular request. A 401 with a token presented is always
+ * the token; "Bad credentials" says the same at any status. A plain
+ * 403 is usually scope/permission for one endpoint and must NOT mark
+ * the whole connection stale.
+ */
+export function isGitHubAuthFailure(status: number, message: string): boolean {
+  return status === 401 || /bad credentials|requires authentication/i.test(message);
+}
+
+/** Classified stale-connection error; `detail` is operator-log only. */
+export function githubReconnectError(detail: string): ToolError {
+  return new ToolError(GITHUB_RECONNECT_MESSAGE, {
+    code: "github_reconnect",
+    action: "reconnect_github",
+    retryable: false,
+    detail
+  });
+}
+
 function rateLimitMessage(response: Response): string | undefined {
   const remaining = response.headers.get("x-ratelimit-remaining");
   const retryAfter = response.headers.get("retry-after");
@@ -183,10 +214,14 @@ async function ghRaw(
   path: string,
   body?: unknown,
   accept?: string,
-  signal?: AbortSignal
+  ctx?: Pick<ToolContext, "signal" | "connectionStale">
 ): Promise<GitHubResponse> {
   if (!token) {
-    throw new ToolError("GitHub is not connected for this account. Connect it in Settings -> Connections first.");
+    throw new ToolError("GitHub is not connected for this account. Connect it in Settings first.", {
+      code: "github_not_connected",
+      action: "connect_github",
+      retryable: false
+    });
   }
   if (!path.startsWith("/") || path.startsWith("//")) throw new ToolError("path must start with /");
   // Normalize dot segments / duplicate slashes before the request so
@@ -212,12 +247,21 @@ async function ghRaw(
     method,
     headers,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout
+    signal: ctx?.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout
   });
   const text = await readCapped(response);
   if (!response.ok) {
     const limited = rateLimitMessage(response);
-    if (limited) throw new ToolError(limited);
+    if (limited) {
+      throw new ToolError(limited, {
+        code: "github_rate_limited",
+        userMessage: "GitHub is rate-limiting requests right now — wait a bit and try again.",
+        // Retrying the same turn right away cannot succeed; the
+        // message itself names when to try again.
+        retryable: false,
+        detail: "GitHub " + method + " " + path + " answered " + response.status + " (rate limited)"
+      });
+    }
     let message = text.slice(0, 400);
     try {
       const parsed = JSON.parse(text) as GitHubFailure & {
@@ -237,7 +281,28 @@ async function ghRaw(
     } catch {
       /* not JSON */
     }
-    throw new ToolError("GitHub " + method + " " + path + " failed (" + response.status + "): " + message);
+    const detail = "GitHub " + method + " " + path + " failed (" + response.status + "): " + message;
+    if (isGitHubAuthFailure(response.status, message)) {
+      // The stored token is dead: record that on the connection so
+      // Settings/status stop claiming a healthy link, then surface
+      // one friendly, non-retryable reconnect error. Marking is
+      // best-effort — a status-write hiccup must not mask the cause.
+      try {
+        await ctx?.connectionStale?.("github");
+      } catch {
+        /* status marking only; the reconnect error below is the point */
+      }
+      throw githubReconnectError(detail);
+    }
+    throw new ToolError(detail, {
+      code: "github_request_failed",
+      userMessage:
+        response.status >= 500
+          ? "GitHub couldn't complete that request — try again in a moment."
+          : "GitHub couldn't complete that request.",
+      retryable: response.status >= 500,
+      detail
+    });
   }
   return { status: response.status, text, headers: response.headers };
 }
@@ -263,9 +328,9 @@ async function gh(
   method: string,
   path: string,
   body?: unknown,
-  signal?: AbortSignal
+  ctx?: Pick<ToolContext, "signal" | "connectionStale">
 ): Promise<unknown> {
-  const result = await ghRaw(token, method, path, body, undefined, signal);
+  const result = await ghRaw(token, method, path, body, undefined, ctx);
   if (result.text.trim().length === 0) return { status: result.status };
   try {
     return JSON.parse(result.text) as unknown;
@@ -308,8 +373,28 @@ function issueSummary(issue: GitHubIssue): Record<string, unknown> {
 
 /** Registers the github_* tool family. Requires the turn's account to have connected GitHub. */
 export function registerGitHubTools(registry: ToolRegistry): void {
-  const tokenOf = (ctx: { connectionToken?: (provider: string) => Promise<string | undefined> }) =>
-    ctx.connectionToken ? ctx.connectionToken("github") : Promise.resolve(undefined);
+  const tokenOf = async (
+    ctx: Pick<ToolContext, "connectionToken" | "connectionStale">
+  ): Promise<string | undefined> => {
+    if (!ctx.connectionToken) return undefined;
+    try {
+      return await ctx.connectionToken("github");
+    } catch (error) {
+      // A stored token that cannot even be read back (corrupt row,
+      // rotated encryption key) is a stale connection, not a raw
+      // internal error: the resolver's message names env vars and
+      // key material, so it stays in operator detail only.
+      try {
+        await ctx.connectionStale?.("github");
+      } catch {
+        /* best-effort status marking */
+      }
+      throw githubReconnectError(
+        "stored GitHub token could not be read: " +
+          (error instanceof Error ? error.message : String(error))
+      );
+    }
+  };
 
   registry.register({
     name: "github_whoami",
@@ -319,7 +404,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
     parameters: { type: "object", properties: {}, required: [] },
     async run(_args, ctx) {
       const token = await tokenOf(ctx);
-      const user = await gh(token, "GET", "/user", undefined, ctx.signal) as Record<string, unknown>;
+      const user = await gh(token, "GET", "/user", undefined, ctx) as Record<string, unknown>;
       return { login: user.login, name: user.name ?? null, email: user.email ?? null, publicRepos: user.public_repos ?? null };
     }
   });
@@ -347,7 +432,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
         "/user/repos?per_page=" + limit + "&sort=updated&affiliation=" + encodeURIComponent(affiliation),
         undefined,
         undefined,
-        ctx.signal
+        ctx
       );
       const repos = JSON.parse(raw.text) as GitHubRepo[];
       return paged(
@@ -386,7 +471,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
         "GET",
         "/search/repositories?per_page=" + limit + "&q=" + encodeURIComponent(stringArg(args, "query")),
         undefined,
-        ctx.signal
+        ctx
       )) as { items?: GitHubRepo[]; total_count?: number };
       const items = (result.items ?? []).map((repo) => ({
         fullName: repo.full_name,
@@ -427,7 +512,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
         repoPath(args) + "/issues?state=" + encodeURIComponent(state) + "&per_page=" + limit,
         undefined,
         undefined,
-        ctx.signal
+        ctx
       );
       const issues = JSON.parse(raw.text) as GitHubIssue[];
       const includePrs = args.include_pull_requests === true;
@@ -455,7 +540,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
     async run(args, ctx) {
       const token = await tokenOf(ctx);
       const number = issueNumber(args);
-      const issue = (await gh(token, "GET", repoPath(args) + "/issues/" + number, undefined, ctx.signal)) as GitHubIssue;
+      const issue = (await gh(token, "GET", repoPath(args) + "/issues/" + number, undefined, ctx)) as GitHubIssue;
       // Latest 30 comments (newest first from the API), presented
       // oldest-to-newest. The default order returns the OLDEST 30.
       const rawComments = await ghRaw(
@@ -464,7 +549,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
         repoPath(args) + "/issues/" + number + "/comments?per_page=30&sort=created&direction=desc",
         undefined,
         undefined,
-        ctx.signal
+        ctx
       );
       const comments = JSON.parse(rawComments.text) as {
         user?: { login?: string } | null;
@@ -513,7 +598,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
         title: requiredString(args, "title", 256),
         ...(body !== undefined ? { body } : {}),
         ...(labels && labels.length > 0 ? { labels } : {})
-      }, ctx.signal)) as GitHubIssue;
+      }, ctx)) as GitHubIssue;
       return { number: issue.number, title: issue.title, url: issue.html_url };
     }
   });
@@ -537,7 +622,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
       const number = issueNumber(args);
       const comment = (await gh(token, "POST", repoPath(args) + "/issues/" + number + "/comments", {
         body: requiredString(args, "body")
-      }, ctx.signal)) as { id?: number; html_url?: string };
+      }, ctx)) as { id?: number; html_url?: string };
       return { id: comment.id, url: comment.html_url };
     }
   });
@@ -567,7 +652,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
         repoPath(args) + "/pulls?state=" + encodeURIComponent(state) + "&per_page=" + limit,
         undefined,
         undefined,
-        ctx.signal
+        ctx
       );
       const pulls = JSON.parse(raw.text) as { number: number; title: string; state: string; html_url: string; user?: { login?: string } | null; head?: { ref?: string }; base?: { ref?: string } }[];
       return paged(
@@ -610,7 +695,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
         head: requiredString(args, "head", 255),
         base: requiredString(args, "base", 255),
         ...(body !== undefined ? { body } : {})
-      }, ctx.signal)) as { number: number; html_url: string };
+      }, ctx)) as { number: number; html_url: string };
       return { number: pull.number, url: pull.html_url };
     }
   });
@@ -653,7 +738,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
         "PUT",
         repoPath(args) + "/contents/" + filePath.split("/").map(encodeURIComponent).join("/"),
         body,
-        ctx.signal
+        ctx
       )) as { content?: { html_url?: string }; commit?: { sha?: string; html_url?: string } };
       return { commit: result.commit?.sha ?? null, url: result.content?.html_url ?? null };
     }
@@ -700,7 +785,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
         throw new ToolError("argument body must be an object");
       }
       const body = args.body as Record<string, unknown> | undefined;
-      const result = await ghRaw(token, method, normalized.wire, body, undefined, ctx.signal);
+      const result = await ghRaw(token, method, normalized.wire, body, undefined, ctx);
       let parsed: unknown = result.text;
       try {
         parsed = result.text.trim().length > 0 ? (JSON.parse(result.text) as unknown) : null;

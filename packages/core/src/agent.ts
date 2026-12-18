@@ -1,6 +1,6 @@
 import { DEFAULT_EXECUTION_SAFETY, type Config } from "./config.js";
 import { summarizeSession, type SessionSummary, type Store } from "./store.js";
-import type { ToolContext, ToolRegistry } from "./tools.js";
+import { ToolError, type ToolContext, type ToolErrorInfo, type ToolRegistry } from "./tools.js";
 import {
   estimateMessageTokens,
   estimateRequestTokens,
@@ -22,6 +22,10 @@ import {
   type Usage
 } from "./model.js";
 import { relevantMemories } from "./tools/memory.js";
+import {
+  CONNECTOR_CATALOG,
+  CONNECTOR_TOOL_PROVIDERS
+} from "./tools/connectors.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -71,6 +75,8 @@ export type AgentMode = "chat" | "research";
 export interface AgentRunOptions {
   signal?: AbortSignal;
   connectionToken?: (provider: string) => Promise<string | undefined>;
+  /** Mark the session account's stored connection stale (see ToolContext.connectionStale). */
+  connectionStale?: (provider: string) => Promise<void> | void;
   /**
    * Session-owning account is the owner account (exec-gate privilege
    * only; see ToolContext.owner). The caller must have verified the
@@ -115,7 +121,22 @@ export type AgentEvent =
   // delta text is CUMULATIVE (the whole visible answer so far), matching
   // the web console and SDK contract; callers replace, not append.
   | { type: "delta"; sessionId: string; text: string }
-  | { type: "tool_result"; sessionId: string; id: string; name: string; ok: boolean; result: string }
+  | {
+      type: "tool_result";
+      sessionId: string;
+      id: string;
+      name: string;
+      ok: boolean;
+      result: string;
+      /**
+       * Classified failure detail when ok is false and the tool
+       * classified it (e.g. github_reconnect). This is NOT a turn
+       * error: the model still gets the result and explains it, so
+       * clients must not render an error card for it — at most an
+       * action affordance (error.action) beside the explanation.
+       */
+      error?: ToolErrorInfo;
+    }
   | {
       type: "turn_end";
       sessionId: string;
@@ -123,7 +144,23 @@ export type AgentEvent =
       usage?: { inputTokens: number; outputTokens: number };
       finishReason?: string;
     }
-  | { type: "error"; sessionId: string; message: string };
+  /**
+   * The turn failed without a final assistant reply. Exactly one
+   * presentation: a turn that already delivered its final assistant
+   * message never also emits this, and a tool failure the model
+   * handled is a tool_result, not this. `message` is user-safe
+   * copy; `code`/`action`/`retryable` drive the client affordance
+   * (no Retry button when retryable is false). Clients should
+   * discard any in-progress delta bubble when this arrives.
+   */
+  | {
+      type: "error";
+      sessionId: string;
+      message: string;
+      code: string;
+      action?: string;
+      retryable: boolean;
+    };
 
 export interface AgentDeps {
   config: Config;
@@ -166,6 +203,21 @@ const READ_ONLY_TOOLS = new Set([
   "github_list_issues",
   "github_get_issue",
   "github_list_pull_requests",
+  "notion_search",
+  "notion_get_page",
+  "slack_list_channels",
+  "slack_channel_history",
+  "telegram_bot_info",
+  "telegram_get_updates",
+  "discord_list_guilds",
+  "discord_list_channels",
+  "spotify_me",
+  "spotify_top_tracks",
+  "spotify_search",
+  "gmail_search",
+  "google_calendar_list_events",
+  "google_drive_search",
+  "openai_list_models",
   "tool_search",
   "web_search",
   "web_read",
@@ -601,20 +653,46 @@ function isRateLimited(error: unknown, message: string): boolean {
 }
 
 /**
- * User-facing text for reply-service failures; raw provider JSON,
- * endpoint detail, model names and network strings stay in the
- * operator log, never in chat. Wording names no provider, model,
- * tier or configuration knob — just what happened and what to do.
+ * Classified, user-safe presentation of a reply-service failure:
+ * friendly copy plus the machine-readable code/action/retryable a
+ * client needs to pick its affordance. Raw provider JSON, endpoint
+ * detail, model names, env var names and network strings stay in
+ * the operator log, never in chat. Auth/config failures are
+ * retryable:false — re-running the same turn cannot fix them, so
+ * clients must not offer Retry. Undefined = not a recognized
+ * reply-service failure (caller falls back to generic copy).
  */
-export function friendlyModelError(error: unknown): string | undefined {
+export function classifyModelError(error: unknown): ToolErrorInfo | undefined {
   const message = error instanceof Error ? error.message : String(error);
-  const setupProblem =
-    "I can't reply right now because of a setup problem on this server. Please try again later.";
+  const setupProblem: ToolErrorInfo = {
+    code: "server_setup",
+    message: "I can't reply right now because of a setup problem on this server. Please try again later.",
+    retryable: false
+  };
+  // A dead GitHub connection that somehow reaches turn level (the
+  // github_* tools classify it first) is the user's reconnect to
+  // make, not a server setup problem and never raw "401" copy.
+  if (/github/i.test(message) && /\b401\b|bad credentials/i.test(message)) {
+    return {
+      code: "github_reconnect",
+      message: "Your GitHub connection has expired — reconnect it in Settings to continue.",
+      action: "reconnect_github",
+      retryable: false
+    };
+  }
   if (isTooLarge(error, message)) {
-    return "That was too large to process — try a shorter message, smaller attachments, or start a new chat.";
+    return {
+      code: "request_too_large",
+      message: "That was too large to process — try a shorter message, smaller attachments, or start a new chat.",
+      retryable: false
+    };
   }
   if (isRateLimited(error, message)) {
-    return "blud is getting a lot of requests right now — wait a minute and try again.";
+    return {
+      code: "rate_limited",
+      message: "blud is getting a lot of requests right now — wait a minute and try again.",
+      retryable: true
+    };
   }
   // Configuration errors are not load: an empty chain ("ModelChain
   // needs at least one entry"), an unconfigured provider or a missing
@@ -632,9 +710,17 @@ export function friendlyModelError(error: unknown): string | undefined {
       return setupProblem;
     }
     if (error.status >= 500) {
-      return "Something went wrong while generating that reply — try again in a moment.";
+      return {
+        code: "reply_unavailable",
+        message: "Something went wrong while generating that reply — try again in a moment.",
+        retryable: true
+      };
     }
-    return "That request couldn't be processed — try rephrasing it, or start a new chat if it keeps happening.";
+    return {
+      code: "request_rejected",
+      message: "That request couldn't be processed — try rephrasing it, or start a new chat if it keeps happening.",
+      retryable: false
+    };
   }
   // Auth failures that arrive as plain text (wrapped/non-HTTP) are a
   // server setup problem too, never a rate limit.
@@ -642,20 +728,37 @@ export function friendlyModelError(error: unknown): string | undefined {
     return setupProblem;
   }
   if (/model (?:first-byte|idle) timeout|timed out/i.test(message)) {
-    return "That took too long and timed out — try again, or ask for something smaller.";
+    return {
+      code: "reply_timeout",
+      message: "That took too long and timed out — try again, or ask for something smaller.",
+      retryable: true
+    };
   }
   if (/fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|network|socket|model response|model stream|model returned|no choices|not JSON/i.test(message)) {
     // Server-side reachability: the user's own connection delivered
     // their message here, so don't blame it.
-    return "Could not reach the reply service from this server — try again in a moment.";
+    return {
+      code: "reply_unavailable",
+      message: "Could not reach the reply service from this server — try again in a moment.",
+      retryable: true
+    };
   }
   // Every lane exhausted/cooling down (after rate limits, auth
   // failures or outages — the chain rethrows the last error, so this
   // bare form is ambiguous): neutral wait copy, no claim about load.
   if (/model chain exhausted|all entries exhausted|cooling down|cooldown|model request failed/i.test(message)) {
-    return "I can't reply right now — wait a minute and try again.";
+    return {
+      code: "reply_unavailable",
+      message: "I can't reply right now — wait a minute and try again.",
+      retryable: true
+    };
   }
   return undefined;
+}
+
+/** User-facing text only, for callers that render a plain line. */
+export function friendlyModelError(error: unknown): string | undefined {
+  return classifyModelError(error)?.message;
 }
 
 /**
@@ -705,6 +808,46 @@ export function friendlyAttachmentError(message: string): string | undefined {
     return "Those attachments couldn't be read — try attaching them again.";
   }
   return undefined;
+}
+
+/**
+ * The single classified presentation for an unhandled turn failure:
+ * attachment validation, reply-service failures, a classified tool
+ * error that escaped the tool loop, else a generic retryable line.
+ * Raw messages never pass through — they belong in the operator log.
+ */
+export function classifyTurnError(error: unknown): ToolErrorInfo {
+  if (error instanceof ToolError && error.info) return error.info;
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const attachment = friendlyAttachmentError(rawMessage);
+  if (attachment) {
+    return { code: "invalid_attachment", message: attachment, retryable: false };
+  }
+  return (
+    classifyModelError(error) ?? {
+      code: "turn_failed",
+      message:
+        "Something went wrong while working on that — try again. If it keeps happening, start a new chat.",
+      retryable: true
+    }
+  );
+}
+
+/**
+ * Model-facing text for a classified tool failure. The friendly
+ * message leads (it is what the model should relay, in its own
+ * words); non-retryable failures say so explicitly so the model
+ * does not loop on a call that cannot succeed. No raw provider
+ * status or internal detail ever rides along.
+ */
+export function toolFailureText(info: ToolErrorInfo): string {
+  return (
+    "tool failed: " +
+    info.message +
+    (info.retryable
+      ? ""
+      : " Do not retry this — retrying will not fix it. Tell the user plainly what they need to do.")
+  );
 }
 
 /**
@@ -1093,7 +1236,17 @@ export class Agent {
   private allowedTools(session: SessionRecord): Set<string> | null {
     const active = this.activeSkills(session);
     if (active.length === 0) return null;
-    return new Set([...ALWAYS_ALLOWED_TOOLS, ...this.deps.skills.toolsForSkills(active)]);
+    // Connector tools are allowed in skill-scoped sessions (cron jobs
+    // acting for their owner) but remain connection-gated in run()
+    // and lazy-loaded by keyword/tool_search, so an unconnected
+    // platform's tools are never offered and a connected one's
+    // schemas only ride along when relevant. They are not part of
+    // ALWAYS_ALLOWED_TOOLS: that set is the always-offered core.
+    return new Set([
+      ...ALWAYS_ALLOWED_TOOLS,
+      ...CONNECTOR_CATALOG.flatMap((definition) => definition.tools),
+      ...this.deps.skills.toolsForSkills(active)
+    ]);
   }
 
   systemPrompt(
@@ -1105,6 +1258,18 @@ export class Agent {
       projectInstructions?: string;
       /** Pre-retrieved memory texts (bounded here) for auto-injection. */
       memories?: string[];
+      /**
+       * Display names of platforms THIS account has connected, resolved
+       * from stored credentials for this turn. Undefined = caller did
+       * not resolve connections (no claim is made either way); an empty
+       * array is a positive statement that nothing is connected.
+       */
+      connectedConnectors?: string[];
+      /**
+       * Tool groups actually eligible this turn (after skill scope,
+       * exclusions and the connection gate), for an honest manifest.
+       */
+      availableToolGroups?: string[];
     } = {}
   ): string {
     const config = this.deps.config;
@@ -1152,12 +1317,23 @@ export class Agent {
       const manifest: string[] = [];
       if (offered.has("exec")) {
         manifest.push(
-          "You have a real shell in your workspace (exec): git clone, curl, npm/yarn/pnpm install, builds, lint, typecheck and test suites all run there, plus file read/write/edit tools."
+          "You have a real shell in your workspace (exec): builds, lint, typecheck, test suites and local git run there, plus file read/write/edit tools. Network-using shell commands (git clone, curl, package installs) depend on this deployment's exec-network setting — try them and report the actual error if refused; web/http_fetch tools are the always-available network path."
         );
       }
       if (offered.has("tool_search")) {
+        // Enumerate only groups that are really eligible this turn:
+        // claiming browser/delegation/etc. when skill scope, config
+        // or a missing connection withholds them teaches the model to
+        // promise capabilities it cannot invoke.
+        const groups = (extras.availableToolGroups ?? []).filter(
+          (group) => group && group !== "core"
+        );
         manifest.push(
-          "More tools exist than are shown (code/git, browser, web, personal, documents, delegation): call tool_search with the capability in plain words to activate them."
+          groups.length > 0
+            ? "More tools exist than are shown (groups: " +
+                [...new Set(groups)].sort().join(", ") +
+                "): call tool_search with the capability in plain words to activate them."
+            : "More tools may exist than are shown: call tool_search with the capability in plain words to check and activate them."
         );
       }
       parts.push(
@@ -1165,6 +1341,30 @@ export class Agent {
         "Tools you can call (schemas attached): " + specs.map((spec) => spec.name).join(", ") + ".",
         ...manifest,
         "Call tools yourself whenever the request needs one; never write a tool name or tool-call syntax in a reply. Never claim you cannot do something (no shell, no network, cannot pull a repository, cannot browse) without first calling tool_search and trying the relevant tool; if it fails, report the actual error. Do not tell the user to run commands locally when you can run them. If a call failed, fix the problem before retrying it. When you have the results, answer in plain text."
+      );
+    }
+    if (extras.connectedConnectors !== undefined) {
+      // The connection reality for this account, stated exactly:
+      // connected platforms may be claimed, everything else must not.
+      parts.push(
+        "",
+        extras.connectedConnectors.length > 0
+          ? "Connected platforms for this account: " +
+              extras.connectedConnectors.join(", ") +
+              ". Their tools are available (activate via tool_search if not shown)." +
+              (() => {
+                const missing = CONNECTOR_CATALOG.map((definition) => definition.name).filter(
+                  (name) => !extras.connectedConnectors?.includes(name)
+                );
+                return missing.length > 0
+                  ? " These platforms are NOT connected: " +
+                      missing.join(", ") +
+                      " — never claim access to them or invent their data; tell the user to connect them in Settings → Connectors."
+                  : "";
+              })()
+          : "No external platforms are connected for this account (not " +
+              CONNECTOR_CATALOG.map((definition) => definition.name).join(", ") +
+              "). Never claim access to any of them or invent their data — if asked, tell the user to connect the platform in Settings → Connectors."
       );
     }
     // Per-turn blocks, after the stable prefix: relevant memories,
@@ -1472,6 +1672,24 @@ export class Agent {
       this.deps.meter?.add(usage);
     };
 
+    // One-presentation bookkeeping for the catch below:
+    // - finalReplyDelivered: finish() already sent the assistant
+    //   message, so a later throw (e.g. its persist) must not ALSO
+    //   emit a generic error card next to that reply.
+    // - pendingToolError: the latest classified tool failure the
+    //   model has not yet had a successful step to handle. If that
+    //   next step fails, the turn error is THIS failure's friendly
+    //   presentation (e.g. github_reconnect), not a generic card.
+    //   A successful completion clears it: the model handled it.
+    // - reconnectByProvider: once a platform says the stored
+    //   credential is dead, further calls to that connector this turn
+    //   short-circuit with the same error instead of re-hitting the
+    //   API with a known-bad credential.
+    let finalReplyDelivered = false;
+    let deliveredSteps = 0;
+    let pendingToolError: ToolErrorInfo | undefined;
+    const reconnectByProvider = new Map<string, ToolErrorInfo>();
+
     try {
       // Validate before anything is stored: a bad attachment fails the
       // send with a clear error instead of poisoning history.
@@ -1516,7 +1734,33 @@ export class Agent {
           );
         }
       }
-      const promptExtras = {
+      // Connector tools are only offered when this account has that
+      // platform connected, so the model never tries to call a
+      // connection that does not exist — and the manifest below names
+      // exactly the connected set. Every catalog provider is probed
+      // (cheap stored-credential lookups), so the manifest is exact
+      // even if an embedding registered only some connector tools.
+      // A resolver that THROWS means a connection
+      // exists but its stored credential cannot be read back (corrupt
+      // row/rotated key): still offer the tools, so the call surfaces
+      // the friendly reconnect error and marks the connection stale
+      // instead of silently pretending it was never connected.
+      const connectedProviders = new Set<string>();
+      if (options.connectionToken) {
+        for (const provider of CONNECTOR_CATALOG.map((definition) => definition.id)) {
+          try {
+            if (await options.connectionToken(provider)) connectedProviders.add(provider);
+          } catch (error) {
+            this.deps.log?.(
+              provider +
+                " connection credential unreadable (tools offered so the turn can surface reconnect): " +
+                (error instanceof Error ? error.message : String(error))
+            );
+            connectedProviders.add(provider);
+          }
+        }
+      }
+      const promptExtras: Parameters<Agent["systemPrompt"]>[2] = {
         ...(options.mode ? { mode: options.mode } : {}),
         ...(options.customInstructions
           ? { customInstructions: options.customInstructions }
@@ -1524,7 +1768,17 @@ export class Agent {
         ...(options.projectInstructions
           ? { projectInstructions: options.projectInstructions }
           : {}),
-        memories: injectedMemories
+        memories: injectedMemories,
+        // Only claim a connection state when a resolver was supplied
+        // for this turn (account turns); operator/channel turns make
+        // no claim. Display names, in catalog order.
+        ...(options.connectionToken
+          ? {
+              connectedConnectors: CONNECTOR_CATALOG.filter((definition) =>
+                connectedProviders.has(definition.id)
+              ).map((definition) => definition.name)
+            }
+          : {})
       };
 
       const workspaceDir = this.workspaceDirFor(session.accountId);
@@ -1537,29 +1791,38 @@ export class Agent {
         ...(session.accountId ? { accountId: session.accountId } : {}),
         ...(options.owner && session.accountId ? { owner: true } : {}),
         signal,
-        ...(options.connectionToken ? { connectionToken: options.connectionToken } : {})
+        ...(options.connectionToken ? { connectionToken: options.connectionToken } : {}),
+        ...(options.connectionStale ? { connectionStale: options.connectionStale } : {})
       };
 
-      // GitHub tools are only offered when this account has GitHub connected,
-      // so the model never tries to call a connection that does not exist.
-      let githubConnected = false;
-      if (options.connectionToken) {
-        try {
-          githubConnected = Boolean(await options.connectionToken("github"));
-        } catch {
-          githubConnected = false;
-        }
-      }
       const excluded = new Set(options.excludeTools ?? []);
       // Skill-tools enforcement: a session with active skills is only
       // offered those skills' declared tools plus the core set.
-      // excludeTools and the GitHub-connection gate narrow further.
+      // excludeTools and the connector-connection gate narrow further:
+      // a connector tool is eligible only when its platform is in
+      // connectedProviders for this account.
       const allowed = this.allowedTools(session);
       const eligible = this.deps.tools
         .specs()
         .filter((spec) => allowed === null || allowed.has(spec.name))
         .filter((spec) => !excluded.has(spec.name))
-        .filter((spec) => !spec.name.startsWith("github_") || githubConnected);
+        .filter((spec) => {
+          const provider = CONNECTOR_TOOL_PROVIDERS.get(spec.name);
+          return !provider || connectedProviders.has(provider);
+        })
+        // Browser tools are only eligible when a lane is actually
+        // configured (remote chain or local Chromium); offering them
+        // otherwise makes the manifest claim a browser this
+        // deployment does not have.
+        .filter(
+          (spec) =>
+            !spec.name.startsWith("browser_") ||
+            this.deps.config.browser.chain.length > 0 ||
+            this.deps.config.browser.chromiumPath.trim().length > 0
+        );
+      promptExtras.availableToolGroups = eligible
+        .map((spec) => this.deps.tools.get(spec.name)?.group ?? "")
+        .filter(Boolean);
       // Lazy tool groups (unscoped sessions only; skill-scoped sessions
       // already get an explicit set): core/ungrouped tools always ride
       // along, grouped tools only when the message matches their
@@ -1597,7 +1860,17 @@ export class Agent {
         );
       const specs =
         allowed !== null
-          ? eligible
+          ? // Skill-scoped sessions get their declared set, but
+            // connector tools (always-allowed above) stay lazy:
+            // keyword/recent-use loads them, tool_search activates
+            // the rest, so a cron turn does not carry every connected
+            // platform's schemas.
+            eligible.filter(
+              (spec) =>
+                !CONNECTOR_TOOL_PROVIDERS.has(spec.name) ||
+                recentlyUsed.has(spec.name) ||
+                keywordHit(spec.name)
+            )
           : eligible.filter((spec) => {
               if (options.mode === "research" && researchTools.has(spec.name)) return true;
               if (codingIntent) {
@@ -1784,6 +2057,11 @@ export class Agent {
         };
         session.messages.push(assistant);
         send({ type: "message", sessionId, message: assistant });
+        // The reply is on screen from here: if persist (or anything
+        // after) throws, the catch must not stack an error card on
+        // top of it — one presentation per turn.
+        finalReplyDelivered = true;
+        deliveredSteps = steps;
         await this.persist(session);
         send({
           type: "turn_end",
@@ -1821,11 +2099,19 @@ export class Agent {
         const stepSpecs = toolsDisabled ? [] : specs;
         const completion = await completeStep(stepSpecs);
         throwIfAborted();
+        // The model got its step after any tool failure and chose
+        // what to do next: that failure is handled now, so it must
+        // not resurface as a turn error later. (An empty final
+        // reply is the exception — nothing was explained, so the
+        // pending failure's own copy is the honest answer.)
+        const handledToolError = pendingToolError;
+        pendingToolError = undefined;
 
         if (completion.toolCalls.length === 0) {
           const content = completion.content.trim().length > 0
             ? completion.content
-            : "The model returned an empty reply — please try again.";
+            : (handledToolError?.message ??
+              "The model returned an empty reply — please try again.");
           return await finish(content, steps + 1, completion.finishReason);
         }
 
@@ -1850,7 +2136,7 @@ export class Agent {
           const cached = seenCalls.get(key);
           send({ type: "tool_call", sessionId, id: call.id, name: call.name, arguments: call.arguments });
 
-          let outcome: { ok: boolean; text: string };
+          let outcome: { ok: boolean; text: string; error?: ToolErrorInfo };
           if (cached) {
             cached.repeats += 1;
             if (cached.repeats >= 2) toolsDisabled = true;
@@ -1861,7 +2147,7 @@ export class Agent {
             };
           } else {
             // Withheld tools stay withheld even if the model names one
-            // anyway: skill-scope, excludeTools and the GitHub gate all
+            // anyway: skill-scope, excludeTools and the connection gate all
             // bind at invoke time, not just in the offered list. (This
             // also covers the tools-disabled loop-break step, where a
             // named tool is refused rather than run.) A tool that is
@@ -1870,11 +2156,26 @@ export class Agent {
             if (!toolsDisabled && !offered.has(call.name) && eligible.some((s) => s.name === call.name)) {
               ctx.activateTools?.([call.name]);
             }
+            // Credential already proven dead this turn: same friendly
+            // result, no second API hit with a known-bad credential.
+            const callProvider = CONNECTOR_TOOL_PROVIDERS.get(call.name);
+            const deadCredential = callProvider
+              ? reconnectByProvider.get(callProvider)
+              : undefined;
             outcome = callsThisStep > 16
               ? { ok: false, text: "too many tool calls in one step (max 16); call the rest next step" }
               : toolsDisabled || !offered.has(call.name)
                 ? { ok: false, text: "tool " + call.name + " is not available in this conversation" }
-                : await this.invokeTool(call, ctx);
+                : deadCredential
+                  ? { ok: false, text: toolFailureText(deadCredential), error: deadCredential }
+                  : await this.invokeTool(call, ctx);
+            if (!outcome.ok && outcome.error) {
+              pendingToolError = outcome.error;
+              const failedProvider = CONNECTOR_TOOL_PROVIDERS.get(call.name);
+              if (failedProvider && outcome.error.code === failedProvider + "_reconnect") {
+                reconnectByProvider.set(failedProvider, outcome.error);
+              }
+            }
             if (outcome.ok) {
               if (!READ_ONLY_TOOLS.has(call.name)) {
                 // Writes are never deduped (a repeat may be intended /
@@ -1925,7 +2226,8 @@ export class Agent {
             id: call.id,
             name: call.name,
             ok: outcome.ok,
-            result: outcome.text
+            result: outcome.text,
+            ...(outcome.error ? { error: outcome.error } : {})
           });
           session.messages.push({
             role: "tool",
@@ -1954,6 +2256,12 @@ export class Agent {
         // up gracefully from what was gathered instead of erroring
         // after all that work.
       }
+      // A classified failure the model never got to explain (e.g.
+      // GitHub reconnect) is the answer, not a work summary: one
+      // clear presentation, no error card stacked on it.
+      if (pendingToolError && !pendingToolError.retryable) {
+        return await finish(pendingToolError.message, steps);
+      }
       const gathered = turnOutcomes
         .slice(-6)
         .map(
@@ -1969,33 +2277,64 @@ export class Agent {
       );
     } catch (error) {
       const rawMessage = error instanceof Error ? error.message : String(error);
-      const attachmentError = friendlyAttachmentError(rawMessage);
-      const friendly = attachmentError ?? friendlyModelError(error);
       // The raw message always lands in the operator log; chat only
       // ever sees the mapped/friendly copy below.
-      if (friendly) this.deps.log?.("turn failed (user shown friendly error): " + rawMessage);
-      else this.deps.log?.("turn failed: " + rawMessage);
-      // Attachment validation is mapped to plain copy (its raw form
-      // names internal fields); every other raw message (store
-      // paths, internal state) stays in the log above, never in chat.
-      const message =
-        signal.aborted && deadline.signal.aborted
-          ? "That took too long, so I stopped it — try again, or break it into smaller pieces."
-          : signal.aborted
-            ? "Stopped."
-            : (friendly ??
-              "Something went wrong while working on that — try again. If it keeps happening, start a new chat.");
-      send({ type: "error", sessionId, message });
+      this.deps.log?.("turn failed: " + rawMessage);
       // Best-effort: a failing store must not throw out of run() and
       // mask the error (or a reply already generated).
       await this.persist(session).catch(() => undefined);
+      if (finalReplyDelivered) {
+        // The assistant reply already went out (only bookkeeping
+        // after it failed). Stacking a generic error card beside
+        // that reply is the duplication bug: close the turn
+        // instead, and let the log above carry the failure.
+        this.deps.log?.(
+          "turn error suppressed after final reply was delivered: " + rawMessage
+        );
+        send({
+          type: "turn_end",
+          sessionId,
+          steps: deliveredSteps,
+          ...(sawUsage
+            ? { usage: { inputTokens: usageTotal.inputTokens, outputTokens: usageTotal.outputTokens } }
+            : {}),
+          finishReason: "error_after_reply"
+        });
+        return events;
+      }
+      // One clear presentation, classified: an abort, else a tool
+      // failure the model never got a step to explain (its friendly
+      // copy + action, e.g. reconnect GitHub — not a generic card
+      // and not raw provider detail), else the turn failure itself.
+      const info: ToolErrorInfo =
+        signal.aborted && deadline.signal.aborted
+          ? {
+              code: "turn_timeout",
+              message:
+                "That took too long, so I stopped it — try again, or break it into smaller pieces.",
+              retryable: true
+            }
+          : signal.aborted
+            ? { code: "stopped", message: "Stopped.", retryable: false }
+            : (pendingToolError ?? classifyTurnError(error));
+      send({
+        type: "error",
+        sessionId,
+        message: info.message,
+        code: info.code,
+        ...(info.action ? { action: info.action } : {}),
+        retryable: info.retryable
+      });
       return events;
     } finally {
       if (deadlineTimer) clearTimeout(deadlineTimer);
     }
   }
 
-  private async invokeTool(call: ToolCall, ctx: ToolContext): Promise<{ ok: boolean; text: string }> {
+  private async invokeTool(
+    call: ToolCall,
+    ctx: ToolContext
+  ): Promise<{ ok: boolean; text: string; error?: ToolErrorInfo }> {
     let args: Record<string, unknown> = {};
     const rawArgs = typeof call.arguments === "string" ? call.arguments : "";
     if (rawArgs.length > 262144) {
@@ -2050,6 +2389,19 @@ export class Agent {
       return { ok: true, text: cap(text, toolResultCap(this.deps.config.agent.maxContextTokens)) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      // Classified failures (e.g. github_reconnect): the model and
+      // the client get the friendly copy + code/action/retryable;
+      // the raw provider detail goes to the operator log only.
+      if (error instanceof ToolError && error.info) {
+        this.deps.log?.(
+          "tool " + call.name + " failed [" + error.info.code + "]: " + (error.detail ?? message)
+        );
+        return {
+          ok: false,
+          text: toolFailureText({ ...error.info, message: error.message }),
+          error: error.info
+        };
+      }
       return { ok: false, text: "tool failed: " + message };
     }
   }

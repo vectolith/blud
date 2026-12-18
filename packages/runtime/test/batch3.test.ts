@@ -204,7 +204,10 @@ test("webhook batch isolation: one failing turn neither blocks nor silences othe
     assert.deepEqual(await response.json(), { accepted: 2, dropped: 0, duplicates: 0 });
     await h.server.drainWebhooks();
     assert.equal(sent.length, 2);
-    assert.ok(sent.some((entry) => /something went wrong/.test(entry.text)), "failure notice sent");
+    // The agent's friendly classified error is the notice itself;
+    // the raw provider failure never reaches the channel.
+    assert.ok(sent.some((entry) => /Something went wrong while working on that/.test(entry.text)), "failure notice sent");
+    assert.ok(!sent.some((entry) => /model exploded/.test(entry.text)), "no raw detail");
     assert.ok(sent.some((entry) => /fine: all good/.test(entry.text)), "other message answered");
   } finally {
     await h.close();

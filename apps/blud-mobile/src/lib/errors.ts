@@ -25,7 +25,25 @@ export function describeError(error: unknown): DescribedError {
   return { message: String(error) };
 }
 
+/**
+ * A stale GitHub connection the user can fix by reconnecting, when the
+ * payload says so (code or message naming GitHub plus a stale/expired/
+ * revoked/reconnect signal, or a GitHub 401). Screens use this to offer
+ * Settings instead of a plain retry that cannot succeed.
+ */
+export function isGitHubReconnect(error: DescribedError): boolean {
+  const haystack = ((error.code ?? "") + " " + (error.message ?? "")).toLowerCase();
+  if (!haystack.includes("github")) return false;
+  return (
+    error.status === 401 ||
+    /stale|expired|revoked|reconnect|unauthorized|bad credentials|invalid token/.test(haystack)
+  );
+}
+
 export function formatError(error: DescribedError): string {
+  if (isGitHubReconnect(error)) {
+    return "Your GitHub connection needs refreshing — reconnect GitHub in Settings to continue.";
+  }
   // Plain copy only: no status codes, provider names or stack strings.
   const message = error.message || "";
   const rawish =

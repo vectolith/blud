@@ -156,3 +156,55 @@ test("accounts: async scrypt login, password cap, session cap, expired cleanup",
     assert.equal(Number(expired.n), 0);
   });
 });
+
+test("connections markStale: status needsReconnect until a fresh token is set", async () => {
+  await withDir(async (dir) => {
+    const path = join(dir, "connections.db");
+    const connections = new Connections(path, { key: KEY });
+    connections.set("acct-a", "github", "tok-1", "octo", ["repo"]);
+    assert.deepEqual(connections.status("acct-a"), [
+      { provider: "github", connected: true, login: "octo", stale: false, needsReconnect: false }
+    ]);
+
+    assert.equal(connections.markStale("acct-a", "github"), true);
+    // Idempotent, and scoped to the owning account only.
+    assert.equal(connections.markStale("acct-a", "github"), true);
+    assert.equal(connections.markStale("acct-b", "github"), false);
+    assert.deepEqual(connections.status("acct-a"), [
+      { provider: "github", connected: true, login: "octo", stale: true, needsReconnect: true }
+    ]);
+    assert.equal(connections.get("acct-a", "github")?.needsReconnect, true);
+    assert.deepEqual(connections.status("acct-b"), [
+      { provider: "github", connected: false, login: null, stale: false, needsReconnect: false }
+    ]);
+
+    // Reconnecting with a fresh token clears the stale mark.
+    connections.set("acct-a", "github", "tok-2", "octo", ["repo"]);
+    assert.deepEqual(connections.status("acct-a"), [
+      { provider: "github", connected: true, login: "octo", stale: false, needsReconnect: false }
+    ]);
+    assert.equal(connections.token("acct-a", "github"), "tok-2");
+  });
+});
+
+test("connections stale_at migrates additively onto a pre-stale database", async () => {
+  await withDir(async (dir) => {
+    const path = join(dir, "connections.db");
+    const legacy = new DatabaseSync(path);
+    legacy.exec(
+      "CREATE TABLE connections (account_id TEXT NOT NULL, provider TEXT NOT NULL, " +
+        "token TEXT NOT NULL, login TEXT NOT NULL, scopes TEXT NOT NULL DEFAULT '', " +
+        "connected_at TEXT NOT NULL, PRIMARY KEY (account_id, provider))"
+    );
+    legacy.close();
+
+    const connections = new Connections(path, { key: KEY });
+    connections.set("acct-a", "github", "tok", "octo");
+    assert.equal(connections.markStale("acct-a", "github"), true);
+    assert.equal(connections.status("acct-a")[0]?.needsReconnect, true);
+    // A second construction over the migrated schema is a no-op.
+    const reopened = new Connections(path, { key: KEY });
+    assert.equal(reopened.status("acct-a")[0]?.stale, true);
+    assert.equal(reopened.token("acct-a", "github"), "tok");
+  });
+});

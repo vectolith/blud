@@ -374,7 +374,11 @@ test("cron runs in a session owned by the job's account with its token resolver"
     const sessions = await h.agent.listSessions();
     const cronSession = sessions.find((session) => session.channel === "cron");
     assert.equal(cronSession?.accountId, a.id);
-    assert.deepEqual(resolvedFor, [a.id]);
+    // The turn probes the owner's stored credentials (one lookup per
+    // connector in the catalog) — every resolution is for the job
+    // owner, never another account or the operator scope.
+    assert.ok(resolvedFor.length > 0);
+    assert.ok(resolvedFor.every((accountId) => accountId === a.id));
     assert.ok((await h.store.get<JobRecord>(JOBS, job.id))?.lastRunAt);
   } finally {
     await h.close();

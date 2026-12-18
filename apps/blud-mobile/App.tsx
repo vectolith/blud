@@ -1,12 +1,20 @@
 /**
  * Blud mobile shell.
  *
- * Two screens over one state value, plus Settings as an overlay: opening
- * Settings never unmounts the screen beneath it, so a half-typed message,
- * the scroll position, and a streaming reply all survive the round trip.
- * No navigation library: the app is two screens deep, has no deep links
- * and no history requirement yet, so a typed route value is smaller and
- * plainer than the dependency would be.
+ * One state value routes between Main chat (home / conversation) and
+ * the Library, Goals, Code and Memory tabs; the drawer, profile sheet,
+ * connectors hub and Settings are overlays that never unmount the
+ * screen beneath them, so a half-typed message, the scroll position,
+ * and a streaming reply all survive the round trip. The floating tab
+ * pill sits under the composer and hides while the keyboard is open.
+ * No navigation library: the app is shallow, has no deep links and no
+ * history requirement yet, so typed state is smaller and plainer than
+ * the dependency would be.
+ *
+ * The shell also owns live status: the conversation reports its
+ * activity (thinking / replying / downloading), the shell clocks it
+ * and checks the runtime's /healthz, and the header pill, drawer and
+ * profile sheet all read that one measured state.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
@@ -16,6 +24,8 @@ import {
   ActivityIndicator,
   Animated,
   BackHandler,
+  Keyboard,
+  Platform,
   Pressable,
   StatusBar,
   StyleSheet,
@@ -23,20 +33,37 @@ import {
   View,
   useColorScheme
 } from "react-native";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { Drawer } from "./src/components/Drawer";
+import { ProfileSheet } from "./src/components/ProfileSheet";
 import { withPressed } from "./src/components/pressable";
+import { TabBar, type TabId } from "./src/components/TabBar";
+import { useRuntimeApi } from "./src/lib/api";
 import { RuntimeProvider, useRuntime } from "./src/lib/runtime";
+import {
+  elapsedLabel,
+  useNow,
+  type ConnectionState,
+  type WorkingState
+} from "./src/lib/status";
 import { AuthScreen } from "./src/screens/AuthScreen";
+import { ConnectorsScreen } from "./src/screens/ConnectorsScreen";
 import { ConversationScreen } from "./src/screens/ConversationScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
 import { SettingsScreen } from "./src/screens/SettingsScreen";
+import {
+  CodeScreen,
+  GoalsScreen,
+  LibraryScreen,
+  MemoryScreen
+} from "./src/screens/TabScreens";
 import { ThemeProvider, useTheme } from "./src/theme/theme";
 import { palettes, radii, spacing, typography } from "./src/theme/tokens";
 
 export type Route =
   | { name: "home" }
-  | { name: "conversation"; sessionId?: string; draft?: string };
+  | { name: "conversation"; sessionId?: string; draft?: string; nonce: number };
 
 /**
  * A short settle-in for each screen: conversation slides in from the
@@ -74,46 +101,246 @@ function ScreenTransition({ kind, children }: { kind: "fade" | "push" | "rise"; 
 
 function Shell() {
   const { palette, scheme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const api = useRuntimeApi();
   const [route, setRoute] = useState<Route>({ name: "home" });
+  const [tab, setTab] = useState<TabId>("main");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [connectorsOpen, setConnectorsOpen] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [working, setWorking] = useState<WorkingState | null>(null);
+  const [connection, setConnection] = useState<ConnectionState>("checking");
+  const nonceRef = useRef(0);
+  const now = useNow(working !== null);
 
-  const goHome = useCallback(() => setRoute({ name: "home" }), []);
-  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const nextNonce = useCallback(() => {
+    nonceRef.current += 1;
+    return nonceRef.current;
+  }, []);
+
+  const goHome = useCallback(() => {
+    setTab("main");
+    setRoute({ name: "home" });
+  }, []);
+  const openSettings = useCallback(() => {
+    setDrawerOpen(false);
+    setProfileOpen(false);
+    setSettingsOpen(true);
+  }, []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const openDrawer = useCallback(() => setDrawerOpen(true), []);
+  const openProfile = useCallback(() => setProfileOpen(true), []);
 
-  // Android's back gesture closes Settings first, then pops the screen,
-  // the way a stack would.
+  const selectTab = useCallback(
+    (next: TabId) => {
+      setDrawerOpen(false);
+      setProfileOpen(false);
+      setConnectorsOpen(false);
+      if (next === "main") {
+        // Main chat from another tab lands on home; from inside a
+        // conversation it is already selected and stays put.
+        if (tab !== "main") goHome();
+        else setTab("main");
+        return;
+      }
+      setTab(next);
+      setRoute({ name: "home" });
+    },
+    [goHome, tab]
+  );
+
+  const openChat = useCallback(
+    (sessionId: string) => {
+      setDrawerOpen(false);
+      setProfileOpen(false);
+      setConnectorsOpen(false);
+      setTab("main");
+      setRoute({ name: "conversation", sessionId, nonce: nextNonce() });
+    },
+    [nextNonce]
+  );
+
+  const newChat = useCallback(() => {
+    setDrawerOpen(false);
+    setProfileOpen(false);
+    setConnectorsOpen(false);
+    setTab("main");
+    setRoute({ name: "conversation", nonce: nextNonce() });
+  }, [nextNonce]);
+
+  const startConversation = useCallback(
+    (draft: string) => {
+      setTab("main");
+      setRoute({ name: "conversation", draft, nonce: nextNonce() });
+    },
+    [nextNonce]
+  );
+
+  // The conversation reports activity; the shell clocks the stretch so
+  // "Thinking" becoming "Replying" keeps one honest elapsed time.
+  const onWorkingChange = useCallback((activity: string | null) => {
+    setWorking((current) => {
+      if (activity === null) return null;
+      if (current && current.activity === activity) return current;
+      return { activity, startedAt: current?.startedAt ?? Date.now() };
+    });
+  }, []);
+
+  // Measured connection state: /healthz answering is "Connected";
+  // no runtime configured is "on-device", never a fake green dot.
   useEffect(() => {
-    if (!settingsOpen && route.name === "home") return;
+    if (!api) {
+      setConnection("on-device");
+      return;
+    }
+    let cancelled = false;
+    const check = () => {
+      void api
+        .health()
+        .then(() => {
+          if (!cancelled) setConnection("connected");
+        })
+        .catch(() => {
+          if (!cancelled) setConnection("offline");
+        });
+    };
+    check();
+    const timer = setInterval(check, 60_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+    // Re-check when a status surface opens, so "Connected" is never stale.
+  }, [api, drawerOpen, profileOpen]);
+
+  // The tab pill hides while the keyboard is open.
+  useEffect(() => {
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const show = Keyboard.addListener(showEvent, () => setKeyboardOpen(true));
+    const hide = Keyboard.addListener(hideEvent, () => setKeyboardOpen(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+
+  // Android's back gesture closes the topmost overlay first, then
+  // returns to Main chat, the way a stack would.
+  useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       if (settingsOpen) closeSettings();
-      else goHome();
+      else if (connectorsOpen) setConnectorsOpen(false);
+      else if (profileOpen) setProfileOpen(false);
+      else if (drawerOpen) setDrawerOpen(false);
+      else if (route.name === "conversation" || tab !== "main") goHome();
+      else return false;
       return true;
     });
     return () => subscription.remove();
-  }, [closeSettings, goHome, route.name, settingsOpen]);
+  }, [closeSettings, connectorsOpen, drawerOpen, goHome, profileOpen, route.name, settingsOpen, tab]);
+
+  const workingStatus = working
+    ? "Working · " + working.activity + " · " + elapsedLabel(working.startedAt, now)
+    : null;
+  // Under the composer: safe area when the keyboard owns the bottom
+  // edge, a slim gap above the tab pill otherwise.
+  const bottomPad = keyboardOpen ? Math.max(insets.bottom, spacing.md) : spacing.sm;
+  const tabProps = { onOpenDrawer: openDrawer, onOpenProfile: openProfile };
 
   return (
     <View style={[styles.root, { backgroundColor: palette.surface }]}>
       <StatusBar barStyle={scheme === "dark" ? "light-content" : "dark-content"} />
-      {route.name === "home" ? (
-        <ScreenTransition key="home" kind="fade">
-          <HomeScreen
-          onOpenSettings={openSettings}
-          onOpenSession={(sessionId) => setRoute({ name: "conversation", sessionId })}
-            onStartConversation={(draft) => setRoute({ name: "conversation", draft })}
-          />
-        </ScreenTransition>
-      ) : (
-        <ScreenTransition key="conversation" kind="push">
-          <ConversationScreen
-          sessionId={route.sessionId}
-          draft={route.draft}
-          onBack={goHome}
-            onOpenSettings={openSettings}
-          />
-        </ScreenTransition>
-      )}
+      <View style={styles.root}>
+        {route.name === "home" ? (
+          <ScreenTransition key="home" kind="fade">
+            <HomeScreen
+              onOpenSettings={openSettings}
+              onOpenSession={openChat}
+              onStartConversation={startConversation}
+              onOpenDrawer={openDrawer}
+              onOpenProfile={openProfile}
+              onNewChat={newChat}
+              bottomPad={bottomPad}
+            />
+          </ScreenTransition>
+        ) : (
+          <ScreenTransition key={"conversation-" + route.nonce} kind="push">
+            <ConversationScreen
+              sessionId={route.sessionId}
+              draft={route.draft}
+              onOpenSettings={openSettings}
+              onOpenDrawer={openDrawer}
+              onOpenProfile={openProfile}
+              onNewChat={newChat}
+              bottomPad={bottomPad}
+              workingStatus={workingStatus}
+              onWorkingChange={onWorkingChange}
+            />
+          </ScreenTransition>
+        )}
+        {/* Tab surfaces overlay Main chat instead of replacing it, so a
+            streaming reply and a half-typed message survive tab trips. */}
+        {tab !== "main" ? (
+          <View style={[styles.overlay, { backgroundColor: palette.surface }]}>
+            <ScreenTransition key={tab} kind="fade">
+              {tab === "library" ? (
+                <LibraryScreen {...tabProps} />
+              ) : tab === "goals" ? (
+                <GoalsScreen {...tabProps} />
+              ) : tab === "code" ? (
+                <CodeScreen {...tabProps} />
+              ) : (
+                <MemoryScreen {...tabProps} />
+              )}
+            </ScreenTransition>
+          </View>
+        ) : null}
+      </View>
+      {!keyboardOpen && !settingsOpen && !connectorsOpen ? (
+        <TabBar active={tab} onSelect={selectTab} working={working !== null} />
+      ) : null}
+      <Drawer
+        open={drawerOpen}
+        activeTab={tab}
+        activeChatId={route.name === "conversation" ? route.sessionId : undefined}
+        working={working}
+        connection={connection}
+        onClose={() => setDrawerOpen(false)}
+        onSelectTab={selectTab}
+        onOpenChat={openChat}
+        onNewChat={newChat}
+        onOpenSettings={openSettings}
+        onOpenConnectors={() => {
+          setDrawerOpen(false);
+          setConnectorsOpen(true);
+        }}
+      />
+      <ProfileSheet
+        open={profileOpen}
+        working={working}
+        connection={connection}
+        onClose={() => setProfileOpen(false)}
+        onOpenTab={selectTab}
+        onOpenChat={openChat}
+        onOpenSettings={openSettings}
+      />
+      {connectorsOpen ? (
+        <View
+          accessibilityViewIsModal
+          importantForAccessibility="yes"
+          style={[styles.overlay, { backgroundColor: palette.surface }]}
+        >
+          <ScreenTransition kind="rise">
+            <ConnectorsScreen
+              onBack={() => setConnectorsOpen(false)}
+              onOpenSettings={openSettings}
+            />
+          </ScreenTransition>
+        </View>
+      ) : null}
       {settingsOpen ? (
         <View accessibilityViewIsModal importantForAccessibility="yes" style={[styles.overlay, { backgroundColor: palette.surface }]}>
           <ScreenTransition kind="rise">

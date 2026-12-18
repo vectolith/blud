@@ -58,6 +58,9 @@ export interface ProviderConnection {
   provider: string;
   connected: boolean;
   login: string | null;
+  /** Stored token was rejected by the provider; prompt to reconnect. Absent on older runtimes. */
+  stale?: boolean;
+  needsReconnect?: boolean;
 }
 
 export interface ConnectionsResult {
@@ -184,13 +187,29 @@ export class BludError extends Error {
   readonly status: number;
   readonly code: string;
   readonly body: unknown;
+  /** Recovery affordance the runtime named, e.g. "reconnect_github". */
+  readonly action?: string;
+  /**
+   * Whether re-running the same request/turn could plausibly
+   * succeed. False for auth/config failures — do not offer Retry.
+   * Absent when the runtime did not classify the failure.
+   */
+  readonly retryable?: boolean;
 
-  constructor(status: number, code: string, message: string, body: unknown) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    body: unknown,
+    options: { action?: string; retryable?: boolean } = {}
+  ) {
     super(message);
     this.name = "BludError";
     this.status = status;
     this.code = code;
     this.body = body;
+    if (options.action !== undefined) this.action = options.action;
+    if (options.retryable !== undefined) this.retryable = options.retryable;
   }
 }
 
@@ -199,6 +218,8 @@ interface ApiErrorBody {
   error?: unknown;
   error_code?: unknown;
   message?: unknown;
+  action?: unknown;
+  retryable?: unknown;
 }
 
 interface SessionResponse {
@@ -244,21 +265,39 @@ async function responseError(response: Response): Promise<BludError> {
       : typeof record.error === "string"
         ? record.error
         : response.statusText || "Blud request failed";
-  return new BludError(response.status, code, message, body);
+  return new BludError(response.status, code, message, body, {
+    ...(typeof record.action === "string" ? { action: record.action } : {}),
+    ...(typeof record.retryable === "boolean" ? { retryable: record.retryable } : {})
+  });
 }
 
 function streamEvent(name: string, data: string): ReplyEvent | undefined {
   if (name === "error") {
     // A mid-stream failure must surface, not look like a finished answer.
     let message = "stream error";
+    let code = "stream_error";
+    let action: string | undefined;
+    let retryable: boolean | undefined;
     try {
-      const payload = JSON.parse(data) as { error?: unknown; message?: unknown };
-      if (typeof payload.error === "string" && payload.error) message = payload.error;
-      else if (typeof payload.message === "string" && payload.message) message = payload.message;
+      const payload = JSON.parse(data) as {
+        error?: unknown;
+        message?: unknown;
+        code?: unknown;
+        action?: unknown;
+        retryable?: unknown;
+      };
+      if (typeof payload.message === "string" && payload.message) message = payload.message;
+      else if (typeof payload.error === "string" && payload.error) message = payload.error;
+      if (typeof payload.code === "string" && payload.code) code = payload.code;
+      if (typeof payload.action === "string" && payload.action) action = payload.action;
+      if (typeof payload.retryable === "boolean") retryable = payload.retryable;
     } catch {
       if (data.trim()) message = data.trim();
     }
-    throw new BludError(502, "stream_error", message, data);
+    throw new BludError(502, code, message, data, {
+      ...(action ? { action } : {}),
+      ...(retryable !== undefined ? { retryable } : {})
+    });
   }
   let payload: unknown;
   try {

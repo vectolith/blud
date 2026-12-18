@@ -551,7 +551,7 @@ test("connections: set/get/token/status/remove/clear with account isolation", as
   try {
     const connections = new Connections(path);
     assert.deepEqual(connections.status("acct-a"), [
-      { provider: "github", connected: false, login: null }
+      { provider: "github", connected: false, login: null, stale: false, needsReconnect: false }
     ]);
     assert.equal(connections.get("acct-a", "github"), undefined);
     assert.equal(connections.token("acct-a", "github"), undefined);
@@ -562,7 +562,7 @@ test("connections: set/get/token/status/remove/clear with account isolation", as
     assert.deepEqual(connections.get("acct-a", "github")?.scopes, ["repo", "read:user"]);
     assert.equal(connections.token("acct-a", "github"), "tok-1");
     assert.deepEqual(connections.status("acct-a"), [
-      { provider: "github", connected: true, login: "octocat" }
+      { provider: "github", connected: true, login: "octocat", stale: false, needsReconnect: false }
     ]);
     assert.equal(connections.token("acct-b", "github"), undefined, "tokens are per-account");
 
@@ -573,7 +573,9 @@ test("connections: set/get/token/status/remove/clear with account isolation", as
       provider: "github",
       login: "hubot",
       scopes: [],
-      connectedAt: connections.get("acct-a", "github")?.connectedAt
+      connectedAt: connections.get("acct-a", "github")?.connectedAt,
+      stale: false,
+      needsReconnect: false
     });
 
     connections.set("acct-b", "github", "tok-b", "other", ["repo"]);

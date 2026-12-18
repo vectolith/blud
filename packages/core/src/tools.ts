@@ -27,6 +27,13 @@ export interface ToolContext {
    * (see the runtime's Connections store). Undefined when not connected.
    */
   connectionToken?(provider: string): Promise<string | undefined>;
+  /**
+   * Mark the turn account's stored connection for `provider` as
+   * stale/needs-reconnect (e.g. GitHub answered 401 for its token).
+   * Best-effort: tools call it so connection status can surface the
+   * reconnect prompt instead of claiming a healthy connection.
+   */
+  connectionStale?(provider: string): Promise<void> | void;
   /** Lazy tool groups: activate named tools for the rest of this turn. */
   activateTools?(names: string[]): string[];
 }
@@ -57,7 +64,64 @@ export interface Tool {
   run(args: Record<string, unknown>, ctx: ToolContext): Promise<unknown>;
 }
 
-export class ToolError extends Error {}
+/**
+ * Machine-readable, user-safe description of a classified failure.
+ * `message` is the ONLY text a client may headline: plain copy with
+ * no provider status, env var names or internal detail (that lives
+ * in ToolError.detail / the operator log). `retryable` says whether
+ * re-running the same turn could plausibly succeed — auth/config
+ * failures are never retryable, so clients must not offer Retry.
+ * `action` names the recovery affordance, e.g. "reconnect_github".
+ */
+export interface ToolErrorInfo {
+  code: string;
+  message: string;
+  action?: string;
+  retryable: boolean;
+}
+
+export interface ToolErrorOptions {
+  code?: string;
+  action?: string;
+  retryable?: boolean;
+  /** Operator-only detail (raw provider status/body). Never shown to users or the model. */
+  detail?: string;
+  /**
+   * User-facing copy for info.message when the error's own message
+   * carries model-useful detail (endpoint, status) that must not
+   * headline to the user. Defaults to the message itself.
+   */
+  userMessage?: string;
+}
+
+export class ToolError extends Error {
+  readonly code?: string;
+  readonly action?: string;
+  readonly retryable?: boolean;
+  readonly detail?: string;
+  readonly userMessage?: string;
+
+  constructor(message: string, options: ToolErrorOptions = {}) {
+    super(message);
+    this.name = "ToolError";
+    if (options.code !== undefined) this.code = options.code;
+    if (options.action !== undefined) this.action = options.action;
+    if (options.retryable !== undefined) this.retryable = options.retryable;
+    if (options.detail !== undefined) this.detail = options.detail;
+    if (options.userMessage !== undefined) this.userMessage = options.userMessage;
+  }
+
+  /** The classified, user-safe payload, when this error carries one. */
+  get info(): ToolErrorInfo | undefined {
+    if (!this.code) return undefined;
+    return {
+      code: this.code,
+      message: this.userMessage ?? this.message,
+      ...(this.action ? { action: this.action } : {}),
+      retryable: this.retryable ?? true
+    };
+  }
+}
 
 export class ToolRegistry {
   private readonly tools = new Map<string, Tool>();

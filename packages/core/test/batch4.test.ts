@@ -266,7 +266,12 @@ test("a failing store on the error path never throws out of run()", async () => 
     const session = await agent.createSession("api"); // put 1
     const events = await agent.run(session.id, "hi", () => undefined); // put 2 user, put 3 fails
     assert.ok(events.some((e) => e.type === "message" && e.message.content === "answer"));
-    assert.ok(events.some((e) => e.type === "error" && /Something went wrong/.test(e.message) && !/disk full/.test(e.message)));
+    // The reply already went out: no generic error card stacked on
+    // top of it (duplication bug) — the turn just closes, and the
+    // raw store failure never reaches chat.
+    assert.ok(!events.some((e) => e.type === "error"), "no duplicate error after final reply");
+    assert.ok(events.some((e) => e.type === "turn_end" && e.finishReason === "error_after_reply"));
+    assert.ok(!JSON.stringify(events).includes("disk full"));
   } finally {
     await inner.close();
     await rm(dir, { recursive: true, force: true });

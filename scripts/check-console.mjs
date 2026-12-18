@@ -54,13 +54,14 @@ const layoutChecks = [
   [/body\{position:fixed;left:0;right:0;top:0;/, "body anchored top:0"],
   [/--vv-height:100dvh;--vv-top:0px/, "visual-viewport vars for overlays"],
   [/\.overlayWrap,#view-settings,#confirmWrap,#voiceWrap,#diffWrap\{top:var\(--vv-top\);height:var\(--vv-height\)/, "overlays anchored to visual viewport"],
-  // Compact empty state fits a phone viewport: 2-col starters, no mascot.
+  // Compact empty state fits a phone viewport: 2-col starters.
   [/\.starters\{/, "compact starters"],
   [/\.starters\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\);gap:7px\}/, "compact 2-column starters"],
   [/--tap: 44px/, "44px tap targets"],
   [/forced-colors:active/, "forced-colors support"],
   [/\[hidden\]\{display:none!important\}/, "[hidden] beats display:flex (empty/log void)"],
-  [/#empty>#greeting\{margin-top:auto\}/, "empty-state margin-auto centering"],
+  [/body\.homeMode #empty\{flex:none;overflow:visible;margin-top:auto\}/, "home group margin-auto centering"],
+  [/body\.homeMode #composerWrap\{margin-bottom:auto/, "home composer directly under topics (one centered group)"],
   [/removeProperty\("--app-height"\)/, "shell height unpinned when no keyboard (flush bottom)"],
   // Session persistence: bootstrap always asks the server (httpOnly
   // cookie may hold the session when localStorage was evicted), token
@@ -86,16 +87,21 @@ const layoutChecks = [
   [/id="send"[^>]*><svg class="ic sendIcon"/, "send button carries send icon"],
   [/class="ic stopIcon" hidden/, "send button carries stop icon (morph)"],
   [/sendBtn\.classList\.toggle\("isStop", next\)/, "send morphs to stop when busy"],
-  // Top-tier chat layout: flat neutral surfaces, plain-text assistant
-  // turns, soft user bubbles, prominent rounded composer, grouped drawer.
+  // Top-tier chat layout: flat neutral surfaces, soft gray assistant
+  // bubbles, soft blue user bubbles, prominent rounded composer,
+  // grouped drawer.
   [/--surface:#262624/, "neutral dark surface"],
   [/--surface:#FAF9F7/, "neutral light surface"],
   [/body\{background:var\(--surface\)/, "flat page background (no decorative blooms)"],
   [/\.b\{font-size:16px;line-height:1\.7/, "assistant plain-text column type"],
-  [/\.u\{background:var\(--raised\);color:var\(--on\)/, "soft neutral user bubble"],
+  [/\.b\{background:var\(--bubble-b\);color:var\(--on\);border-radius:20px;padding:10px 15px;width:fit-content;max-width:85%/, "soft gray assistant bubble"],
+  [/\.u\{background:var\(--bubble-u\);color:var\(--bubble-u-on\);border-radius:20px/, "soft blue user bubble"],
+  [/--bubble-b:#333331;--bubble-u:#24507E/, "dark bubble colors"],
+  [/--bubble-b:#F0EEE9;--bubble-u:#D9EAFB/, "light bubble colors"],
   [/#q\{font-size:16px/, "composer 16px (no iOS focus zoom)"],
   // Slim pill composer: ~48px single line, grows to 5 lines then scrolls,
-  // mic while empty, send replaces it, morphs to stop while busy.
+  // mic while empty, mic + send together with text, send morphs to
+  // stop while busy.
   [/#composer\{border-radius:999px;padding:3px/, "slim pill composer single-line"],
   [/#composer\.multi\{border-radius:24px\}/, "composer radius relaxes when multiline"],
   [/#q\{height:40px;min-height:40px;max-height:128px/, "composer 40px line, 128px (5-line) cap"],
@@ -103,7 +109,10 @@ const layoutChecks = [
   [/classList\.toggle\("multi"/, "multiline class toggled by auto-grow"],
   [/classList\.toggle\("hasText"/, "hasText class drives mic/send swap"],
   [/#composer:not\(\.hasText\):not\(\.isBusy\) #send\{display:none\}/, "send hidden while empty (mic shows)"],
-  [/#composer\.hasText #mic/, "mic hidden once text present (send shows)"],
+  [/#composer\.hasText #mic\{display:inline-flex\}/, "mic and send both visible with text"],
+  [/#composer\.isBusy #mic\{display:none\}/, "mic hidden while responding (stop shows)"],
+  [/#composer #send\{width:36px;height:36px;margin:2px 2px 2px 0;background:var\(--accent\)/, "36px inset accent send disc"],
+  [/#composer #send\.isStop\{background:var\(--accent\)/, "stop morph keeps the accent color"],
   [/placeholder="Message"/, "Message placeholder"],
   [/aria-label="Attach, research or voice"[^>]*><svg class="ic"><use href="#i-plus"/, "plus attach button"],
   [/"Previous 7 days"/, "drawer date grouping"],
@@ -124,7 +133,6 @@ for (const [pattern, label] of [
   [/showTools|Show tool activity|toolChip/, "tool activity must never be shown"],
   [/maybeAutoOpenArtifacts/, "artifacts must never auto-open"],
   [/error: http/, "raw http status errors must not reach the user"],
-  [/mascot-blob|mascot-blink|bAvatar|wMascot/, "no mascot imagery in app UI (clean interface)"],
   [/if \(!token\) \{ show\("signin"\); return; \}/, "bootstrap must ask server (cookie session) before showing login"],
   [/id="stop"/, "no separate stop button: send morphs into stop in place"],
   [/id="stop"/, "no separate stop button beside send (send morphs instead)"],
@@ -137,8 +145,37 @@ for (const [pattern, label] of [
 for (const [pattern, label] of [
   [/isStop/, "send button morphs into stop while responding"],
   [/\.starter\{border-radius:999px/, "starter boxes are pill-shaped"],
+  // Mascot identity: header avatar + name pill, home, sign-in, drawer,
+  // and the blinking working indicator.
+  [/#topbar\{display:grid;grid-template-columns:1fr auto 1fr/, "topbar left/center/right grid"],
+  [/class="brandAvatarClip"><img src="\/mascot\.png"/, "header mascot avatar"],
+  [/\.brandAvatarClip\{display:block;width:44px;height:44px;border-radius:999px/, "44px circular header avatar"],
+  [/\.brandName\{position:relative;z-index:1;margin-top:-10px/, "name pill overlaps under the avatar"],
+  [/<img id="homeMascot" src="\/mascot\.png"/, "home greeting mascot"],
+  [/#homeMascot\{width:82px;height:82px/, "home mascot sized ~82px"],
+  [/<img class="authMascot" src="\/mascot\.png"/, "sign-in mascot"],
+  [/mascot\.className = "wMascot"/, "working indicator is the mascot"],
+  [/BLINK_FRAMES = \[0, 1, 2, 3, 4, 5, 6, 7\]/, "working mascot blink frames"],
+  [/for \(const stale of log\.querySelectorAll\("\.working"\)\) stale\.remove\(\);/, "single working indicator guard"],
+  [/No working indicator alongside streaming text/, "mascot replaced by reply bubble, never doubled"],
+  // Error dedupe: one presentation; action/retry only when they help.
+  [/if \(errored && !res\.out\) \{\s*turns\.push\(\{ role: "err"/, "no error card when the reply already explains it"],
+  [/errorAction: info\.action \? info\.action : undefined/, "reconnect action rides under the explaining bubble"],
+  [/function errorInfoFrom\(src, status, message\)/, "structured error code/action parsing"],
+  [/"github_reconnect"/, "github reconnect action handled"],
+  [/t\.retryable === true/, "Retry only when a retry can help"],
+  // Drawer carries search/artifacts/settings after top-bar declutter.
+  [/id="libArtifacts"[^>]*>[\s\S]*?id="artBadge"/, "library badge lives in the drawer"],
+  [/\$\("sideSettings"\)\.onclick = \(\) => openSettings\(\);/, "settings reachable from the drawer"],
 ]) {
   if (!pattern.test(html)) { console.error(`console layout invariant missing: ${label}`); process.exit(1); }
+}
+for (const [pattern, label] of [
+  [/id="searchBtn"|id="artifactsBtn"|id="settingsBtn"/, "top bar decluttered: search/artifacts/settings moved to the drawer"],
+  [/className = "wDots"/, "working indicator is the mascot, not plain dots"],
+  [/if \(errored\) turns\.push\(\{ role: "err"/, "error card must not duplicate an explaining reply"],
+]) {
+  if (pattern.test(html)) { console.error(`console invariant broken: ${label}`); process.exit(1); }
 }
 // Polish pass: readable danger actions in both themes, >=40px
 // secondary tap targets, honest feedback states, focus restore,
@@ -150,7 +187,7 @@ for (const [pattern, label] of [
   [/dark \? "#262624" : "#FAF9F7"/, "theme-color matches flat surfaces"],
   [/classList\.toggle\("dangerBtn", danger === true\)/, "confirm danger styling only on explicit danger flag"],
   [/"Sign out others", true\)/, "sign-out-others confirm is danger-styled"],
-  [/"ctxMenu","slashMenu"\]/, "slash menu counts as overlay for Escape"],
+  [/"ctxMenu","slashMenu","profileWrap"\]/, "slash menu + profile sheet count as overlays for Escape"],
   [/lastSubmittedCode/, "OTP auto-submit guarded against per-keystroke resubmit"],
   [/SLASH_ALIASES = \{ "\/clear": "\/new" \}/, "slash alias typed-only, no duplicate menu entry"],
   [/id="searchEmpty" hidden/, "search empty state outside the listbox"],
@@ -160,7 +197,7 @@ for (const [pattern, label] of [
   [/function restoreFocus\(el\)/, "overlay focus restore with drawer fallback"],
   [/li\.className = "task"/, "markdown task lists render checkboxes"],
   [/wrap\.setAttribute\("role", "region"\); wrap\.setAttribute\("aria-label", "Table"\)/, "markdown tables are labelled regions"],
-  [/scrollBottom"\)\.style\.bottom = \(wrap\.offsetHeight \+ 10\)/, "scroll-to-bottom pill tracks composer height"],
+  [/scrollBottom"\)\.style\.bottom = \(wrap\.offsetHeight \+ barH \+ 10\)/, "scroll-to-bottom pill tracks composer + tab bar height"],
   [/row\.setAttribute\("role", "option"\)/, "search results are listbox options"],
   [/scheduleSaveDraft/, "draft saving is debounced"],
   [/aria-activedescendant/, "combobox active-descendant wiring"],
@@ -186,6 +223,92 @@ if (html.indexOf('id="drawerList"') > html.indexOf('id="dProjects"')) {
   console.error("console layout invariant broken: drawer must list chats before projects");
   process.exit(1);
 }
+
+// Navigation expansion: drawer tabs + bottom tab bar + profile sheet +
+// live status + connectors hub. Every tab maps to a real surface
+// (chat/library/goals/code/memory, connectors/settings under More);
+// no dead tabs, no fake statuses.
+for (const [pattern, label] of [
+  [/class="drawerTitle">blud</, "drawer big blud title"],
+  [/>Tabs<\/p>/, "drawer TABS section"],
+  [/>More<\/p>/, "drawer MORE section"],
+  [/data-tab="chat"[^>]*>[\s\S]*?Main chat/, "drawer Main chat tab"],
+  [/data-tab="library"[^>]*>[\s\S]*?Library/, "drawer Library tab"],
+  [/data-tab="goals"[^>]*>[\s\S]*?Goals/, "drawer Goals tab"],
+  [/data-tab="code"[^>]*>[\s\S]*?Code/, "drawer Code tab"],
+  [/data-tab="memory"[^>]*>[\s\S]*?Memory/, "drawer Memory tab"],
+  [/id="dConnections"/, "drawer Connectors row (More)"],
+  [/data-tab="settings"[^>]*>[\s\S]*?Settings/, "drawer Settings row (More)"],
+  [/id="drawerListLabel">Chats</, "drawer CHATS section"],
+  [/id="drawerSearchBtn" class="drawerSearchPill"/, "drawer bottom Search pill"],
+  [/id="drawerNewChat" class="drawerCircle"/, "drawer bottom new-chat circle"],
+  [/\$\("drawerNewChat"\)\.onclick = \(\) => \{ newChat\(\); closeDrawer\(\); \};/, "drawer new-chat circle wired"],
+  [/\.navRow\[aria-current="page"\]\{background:var\(--nav-sel\)/, "drawer selected pill highlight"],
+  [/#drawer\{width:min\(340px,88vw\)/, "drawer leaves chat peeking on mobile"],
+  [/function goTab\(tab\)/, "tab switching wired"],
+  [/function openGoalsPanel\(\)/, "goals tab is a real todos+goals view"],
+  [/fetchPersonal\("todos"\)/, "goals view reads todos API"],
+  [/fetchPersonal\("goals"\)/, "goals view reads goals API"],
+  [/function openMemoryHomePanel\(\)/, "memory tab is projects+memory"],
+  // Bottom tab bar: floating pill, mobile only, keyboard-aware.
+  [/id="tabBar" aria-label="Main tabs"/, "bottom tab bar present"],
+  [/class="tabBtn" type="button" data-tab="goals"/, "tab bar goals icon"],
+  [/\.tabBtn\[aria-current="page"\]/, "tab bar selected pill"],
+  [/html\.kbOpen #tabBar,body\.qFocus #tabBar,body\.drawerOpen #tabBar\{display:none\}/, "tab bar hides for keyboard/drawer"],
+  [/classList\.toggle\("kbOpen", covered > 80\)/, "keyboard detection from visualViewport"],
+  [/@media\(min-width:900px\)\{#tabBar\{display:none\}\}/, "tab bar hidden on desktop"],
+  // Profile/status sheet: real data only, honest unknowns.
+  [/id="brandBtn"[^>]*aria-haspopup="dialog"/, "header mascot opens profile sheet"],
+  [/id="profileWrap" class="overlayWrap" hidden role="dialog" aria-modal="true"/, "profile sheet dialog"],
+  [/data-profile-tab="activity"/, "profile Activity tab"],
+  [/data-profile-tab="approvals"/, "profile Approvals tab"],
+  [/data-profile-tab="browser"/, "profile Browser tab"],
+  [/data-profile-tab="memory"/, "profile Memory tab"],
+  [/data-profile-tab="soul"/, "profile Soul tab"],
+  [/isn't told which browser lane is active/, "browser lane honestly unknown client-side"],
+  [/accountDetails\.isOwner/, "approvals owner/exec state from account API"],
+  [/data-mascot-choice="\/mascot-blob\.png"/, "mascot variant picker uses shipped asset"],
+  [/function applyMascotChoice\(\)/, "mascot variant applied everywhere"],
+  // Live status under the header name while working.
+  [/id="brandStatus" hidden/, "header live status line"],
+  [/function syncLiveStatus\(\)/, "live status sync"],
+  [/streamOut \? "Writing" : workingVerb\(\)/, "live verb from real working state"],
+  [/body\.isBusy \.brandAvatarClip img/, "header mascot animates while busy"],
+  // Connectors hub: catalog API + honest GitHub fallback + safe keys.
+  [/apiJson\("\/v1\/connectors"\)/, "connectors catalog endpoint"],
+  [/\/v1\/connectors\/" \+ encodeURIComponent\(entry\.id\) \+ "\/connect"/, "connector connect endpoint"],
+  [/\/v1\/connectors\/" \+ encodeURIComponent\(entry\.id\) \+ "\/test"/, "connector test endpoint"],
+  [/method: "DELETE" \}\)/, "connector disconnect endpoint"],
+  [/full connectors catalog isn't available on this server yet/, "honest fallback when catalog absent"],
+  [/input\.type = "password"/, "api-key connect uses password input"],
+  [/input\.value = ""; \/\/ clear immediately/, "api key cleared, never stored on device"],
+  [/setupSteps/, "needs-setup steps from payload"],
+  [/Search connectors/, "connectors hub search"],
+  // Realness audit guards.
+  [/if \(researchMode\) return "Researching";/, "research verb is measured, not cycling phases"],
+  [/>Try a topic</, "topics are suggestions, not fake popularity"],
+  [/Everything blud made for you/, "library label matches whole-workspace list"],
+  [/artifactBadgePaths/, "library badge dedupes artifacts"],
+  [/One-tap GitHub sign-in isn't set up on this server/, "github device flow config-gated honestly"],
+  [/Notifications aren't set up on this server yet/, "push config-gated honestly"],
+]) {
+  if (!pattern.test(html)) { console.error(`console navigation invariant missing: ${label}`); process.exit(1); }
+}
+for (const [pattern, label] of [
+  [/Searching sources|Synthesizing/, "no theatrical research phases"],
+  [/Popular topics/, "no fake popularity claim"],
+  [/id="voiceBtn"/, "no permanently hidden voice button"],
+  [/Forecast near me/, "weather starter does not claim location it does not have"],
+]) {
+  if (pattern.test(html)) { console.error(`console navigation invariant broken: ${label}`); process.exit(1); }
+}
+// Drawer order: tabs before chats before projects.
+if (!(html.indexOf('data-tab="chat"') < html.indexOf('id="drawerList"') &&
+      html.indexOf('id="drawerList"') < html.indexOf('id="dProjects"'))) {
+  console.error("console layout invariant broken: drawer must order tabs, chats, projects");
+  process.exit(1);
+}
+
 // Service-worker version embeds the shell content hash.
 const shellHash = createHash("sha256").update(html).digest("hex").slice(0, 12);
 const sw = readFileSync(join(root, "console", "sw.js"), "utf8");

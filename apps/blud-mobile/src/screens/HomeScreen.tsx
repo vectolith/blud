@@ -1,10 +1,13 @@
 /**
- * Home: clean greeting, the starters, the popular topics as pills, search
- * over recent sessions, and the composer that starts a new one.
+ * Home: clean greeting, the starters, topic pills, search over recent
+ * sessions, and the composer that starts a new one.
  *
- * Nothing here is sample data except the starter prompts and topic pills,
- * which are shortcuts: each fills the composer (and focuses it, ready to
- * edit or send) and sends nothing.
+ * Nothing here is sample data except the starter prompts and topic
+ * pills, which are shortcuts: each fills the composer (and focuses it,
+ * ready to edit or send) and sends nothing. Every starter is something
+ * the on-device reply can actually do with what the user pastes or
+ * types — no thread/calendar access is implied, because there is none
+ * on this phone.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
@@ -27,25 +30,31 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Composer, type ComposerHandle } from "../components/Composer";
 import { Icon, type IconName } from "../components/Icon";
+import { MascotHeader } from "../components/Mascot";
 import { withPressed } from "../components/pressable";
 import { readCachedSessions, removeCachedSession, writeCachedSessions } from "../lib/cache";
 import { readDraft, writeDraft } from "../lib/drafts";
-import { describeError, formatError, isOffline, type DescribedError } from "../lib/errors";
+import { describeError, formatError, isGitHubReconnect, isOffline, type DescribedError } from "../lib/errors";
 import { deleteLocalSession, loadLocalIndex } from "../lib/localSessions";
 import { useRuntime } from "../lib/runtime";
 import { relativeTime } from "../lib/time";
 import { layout, radii, spacing, typography } from "../theme/tokens";
 import { useTheme } from "../theme/theme";
 
-/** Prompt starters, not results: each one fills the composer and sends nothing. */
-const STARTERS: { label: string; icon: IconName }[] = [
-  { label: "Summarize a thread", icon: "sparkle" },
-  { label: "Draft a reply", icon: "pencil" },
-  { label: "Plan my week", icon: "calendar" },
-  { label: "Explain a failure", icon: "alert" }
+/**
+ * Prompt starters, not results: each fills the composer with a prompt
+ * the on-device model can fulfil from what follows it, and sends
+ * nothing. The label is what the pill says; the prompt is what lands
+ * in the composer, ready for the user's own text after it.
+ */
+const STARTERS: { label: string; prompt: string; icon: IconName }[] = [
+  { label: "Summarize pasted text", prompt: "Summarize this text: ", icon: "sparkle" },
+  { label: "Draft a reply", prompt: "Draft a reply to this: ", icon: "pencil" },
+  { label: "Plan my week", prompt: "Help me plan my week. Here's what's on: ", icon: "calendar" },
+  { label: "Explain an error", prompt: "Explain this error in plain words: ", icon: "alert" }
 ];
 
-/** Popular topics, as short pills: tapping one puts it in the composer. */
+/** Topic pills: tapping one starts a question about that topic. */
 const TOPICS = ["Tech", "Science", "History", "Health", "Money", "Travel"];
 
 /** Search appears once the list is long enough to need it. */
@@ -55,9 +64,23 @@ export interface HomeScreenProps {
   onOpenSettings: () => void;
   onOpenSession: (sessionId: string) => void;
   onStartConversation: (draft: string) => void;
+  onOpenDrawer: () => void;
+  onOpenProfile: () => void;
+  onNewChat: () => void;
+  /** Space under the composer: safe-area when the keyboard is up, a
+      slim gap above the floating tab bar when it is not. */
+  bottomPad: number;
 }
 
-export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation }: HomeScreenProps) {
+export function HomeScreen({
+  onOpenSettings,
+  onOpenSession,
+  onStartConversation,
+  onOpenDrawer,
+  onOpenProfile,
+  onNewChat,
+  bottomPad
+}: HomeScreenProps) {
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
   const { client, session } = useRuntime();
@@ -201,20 +224,33 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <View style={styles.header}>
-        <Text style={[typography.title, { color: palette.onSurface }]}>Blud</Text>
         <Pressable
-          onPress={onOpenSettings}
+          onPress={onOpenDrawer}
           accessibilityRole="button"
-          accessibilityLabel="Settings"
+          accessibilityLabel="Open menu"
           style={withPressed(styles.headerButton)}
         >
-          <Icon name="settings" size={22} color={palette.onSurface} />
+          <Icon name="menu" size={22} color={palette.onSurface} />
+        </Pressable>
+        <Pressable
+          onPress={onNewChat}
+          accessibilityRole="button"
+          accessibilityLabel="New chat"
+          style={withPressed(styles.headerButton)}
+        >
+          <Icon name="plus" size={22} color={palette.onSurface} />
         </Pressable>
       </View>
 
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          // With nothing (or nothing yet) in Recent, the greeting,
+          // starters and topics sit centered as one group above the
+          // composer instead of stranding a void beneath them.
+          sessions === null || sessions.length === 0 ? styles.contentCentered : null
+        ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
@@ -227,33 +263,47 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
           />
         }
       >
+        <Pressable
+          onPress={onOpenProfile}
+          accessibilityRole="button"
+          accessibilityLabel="blud profile and status"
+          style={withPressed(styles.greetingMascot)}
+        >
+          <MascotHeader size={72} />
+        </Pressable>
         <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>
           How can I help?
         </Text>
         <Text style={[typography.body, styles.subtitle, { color: palette.onSurfaceMuted }]}>
-          Ask anything — replies run on this phone.
+          Replies run on this phone — no connection needed.
         </Text>
 
         {error ? (
-          <View
-            accessibilityLiveRegion="polite"
-            style={[styles.card, styles.notice, { backgroundColor: palette.surfaceRaised, borderColor: palette.danger }]}
-          >
-            <Text style={[typography.title, { color: palette.onSurface }]}>
-              Couldn't load everything
-            </Text>
-            <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+          <View accessibilityLiveRegion="polite" style={styles.inlineError}>
+            <Text style={[typography.body, styles.inlineErrorText, { color: palette.onSurface }]}>
               {formatError(error)}
             </Text>
-            <Pressable
-              onPress={() => void load()}
-              accessibilityRole="button"
-              accessibilityLabel="Try again"
-              style={withPressed([styles.retry, { borderColor: palette.border }])}
-            >
-              <Icon name="refresh" size={16} />
-              <Text style={[typography.label, { color: palette.onSurface }]}>Try again</Text>
-            </Pressable>
+            {isGitHubReconnect(error) ? (
+              <Pressable
+                onPress={onOpenSettings}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Open settings to reconnect GitHub"
+                style={withPressed(styles.inlineAction)}
+              >
+                <Text style={[typography.label, { color: palette.accent }]}>Open Settings</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={() => void load()}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Try again"
+                style={withPressed(styles.inlineAction)}
+              >
+                <Text style={[typography.label, { color: palette.accent }]}>Try again</Text>
+              </Pressable>
+            )}
           </View>
         ) : null}
 
@@ -262,7 +312,7 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
             {STARTERS.map((starter) => (
               <Pressable
                 key={starter.label}
-                onPress={() => fillComposer(starter.label)}
+                onPress={() => fillComposer(starter.prompt)}
                 hitSlop={{ top: 4, bottom: 4 }}
                 accessibilityRole="button"
                 accessibilityLabel={starter.label}
@@ -278,13 +328,13 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
           </View>
 
           <Text style={[typography.caption, styles.section, { color: palette.onSurfaceMuted }]}>
-            POPULAR TOPICS
+            TOPICS
           </Text>
           <View style={styles.topics}>
             {TOPICS.map((topic) => (
               <Pressable
                 key={topic}
-                onPress={() => fillComposer(topic + ": ")}
+                onPress={() => fillComposer("Tell me about " + topic.toLowerCase() + ": ")}
                 hitSlop={{ top: 8, bottom: 8 }}
                 accessibilityRole="button"
                 accessibilityLabel={"Ask about " + topic}
@@ -379,7 +429,7 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
         </View>
       </ScrollView>
 
-      <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
+      <View style={[styles.footer, { paddingBottom: bottomPad }]}>
         <Composer
           ref={composerRef}
           value={draft}
@@ -420,10 +470,12 @@ const styles = StyleSheet.create({
     paddingTop: spacing.md,
     paddingBottom: spacing.lg
   },
-  title: { marginTop: spacing.sm, textAlign: "center" },
+  contentCentered: { flexGrow: 1, justifyContent: "center", paddingTop: spacing.sm },
+  greetingMascot: { alignItems: "center" },
+  title: { marginTop: spacing.md, textAlign: "center" },
   subtitle: { marginTop: spacing.xs, textAlign: "center" },
   sections: { marginTop: spacing.lg },
-  starters: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  starters: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, justifyContent: "center" },
   starter: {
     flexBasis: "47%",
     flexGrow: 1,
@@ -438,7 +490,7 @@ const styles = StyleSheet.create({
   },
   starterLabel: { flex: 1 },
   section: { letterSpacing: 0.8, marginTop: spacing.lg, marginBottom: spacing.sm },
-  topics: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  topics: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, justifyContent: "center" },
   pill: {
     borderRadius: radii.pill,
     borderWidth: StyleSheet.hairlineWidth,
@@ -466,7 +518,6 @@ const styles = StyleSheet.create({
     justifyContent: "center"
   },
   loadingRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.sm },
-  card: { borderWidth: 1, borderRadius: radii.md },
   row: {
     flexDirection: "row",
     alignItems: "center",
@@ -476,17 +527,15 @@ const styles = StyleSheet.create({
     gap: spacing.md
   },
   rowMain: { flex: 1, gap: 2, minHeight: 48, justifyContent: "center" },
-  notice: { padding: spacing.lg, marginTop: spacing.lg, gap: spacing.sm },
-  retry: {
+  inlineError: {
     flexDirection: "row",
     alignItems: "center",
-    gap: spacing.sm,
-    borderWidth: 1,
-    borderRadius: radii.pill,
-    minHeight: 44,
-    paddingHorizontal: spacing.lg,
-    alignSelf: "flex-start"
+    flexWrap: "wrap",
+    gap: spacing.xs,
+    marginTop: spacing.md
   },
+  inlineErrorText: { flexShrink: 1 },
+  inlineAction: { minHeight: 36, justifyContent: "center", paddingHorizontal: spacing.sm },
   footer: {
     width: "100%",
     maxWidth: layout.maxWidth,

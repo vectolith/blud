@@ -85,6 +85,11 @@ import {
   type UploadRecord
 } from "./user-data.js";
 import { WorkspaceApi, WORKSPACE_ENV_TABLE } from "./workspace.js"; // workspace coding-environment wiring
+import { ConnectorService, ConnectorServiceError } from "./connectors.js";
+import {
+  CONNECTOR_TOOL_PROVIDERS,
+  type ConnectorFetch
+} from "@blud/core/tools/connectors.js";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
@@ -197,6 +202,8 @@ export interface ServerDeps {
   };
   /** External-image proxy fetch seam, injectable for tests. */
   imageProxyFetch?: (url: string) => Promise<ProxiedImage>;
+  /** Connector provider fetch seam, injectable for tests. Defaults to the SSRF-guarded fetch. */
+  connectorFetch?: ConnectorFetch;
 }
 
 export interface CronJobDeps {
@@ -209,6 +216,10 @@ export interface CronJobDeps {
   connectionTokenForAccount?: (
     accountId: string
   ) => (provider: string) => Promise<string | undefined>;
+  /** Mark a job owner's stored connection stale (provider rejected its token). */
+  connectionStaleForAccount?: (
+    accountId: string
+  ) => (provider: string) => Promise<void> | void;
   /** Owner-account check (exec-gate privilege) for a job's account. */
   isOwnerAccount?: (accountId: string) => boolean;
   /**
@@ -262,7 +273,12 @@ export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void
       job.accountId && deps.connectionTokenForAccount
         ? deps.connectionTokenForAccount(job.accountId)
         : undefined;
+    const connectionStale =
+      job.accountId && deps.connectionStaleForAccount
+        ? deps.connectionStaleForAccount(job.accountId)
+        : undefined;
     let resultText = "";
+    let finalReply = false;
     let turnError: string | undefined;
     try {
       await countedRun(
@@ -273,11 +289,13 @@ export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void
         (event) => {
           if (event.type === "message" && event.message.role === "assistant" && event.message.content) {
             resultText = event.message.content;
+            if (!event.message.toolCalls?.length) finalReply = true;
           }
           if (event.type === "error") turnError = event.message;
         },
         {
           ...(connectionToken ? { connectionToken } : {}),
+          ...(connectionStale ? { connectionStale } : {}),
           // Owner account's cron turns keep its unjailed-exec
           // privilege; data scope stays the job account's own.
           ...(job.accountId && deps.isOwnerAccount?.(job.accountId)
@@ -285,7 +303,11 @@ export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void
             : {})
         }
       );
-      if (turnError) throw new Error(turnError);
+      // A delivered final reply is the one presentation: an error
+      // event after it must not turn the job into a failure notice
+      // stacked on top of its own answer.
+      if (turnError && !finalReply) throw new Error(turnError);
+      if (turnError) deps.log("cron job " + job.name + " error after final reply (suppressed): " + turnError);
     } catch (error) {
       const raw = error instanceof Error ? error.message : String(error);
       deps.log("cron job " + job.name + " failed: " + raw);
@@ -404,6 +426,29 @@ function tooMany(res: ServerResponse, retryAfterMs: number, error: string): void
 function sse(res: ServerResponse, event: string, data: unknown): void {
   if (res.writableEnded) return;
   res.write("event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n");
+}
+
+/**
+ * Transport-level turn failure frame (the agent itself reports turn
+ * failures as classified error events; this is only for throws
+ * around it). Same contract as AgentEvent error: user-safe message
+ * plus code/retryable, `error` kept for older clients. Callers must
+ * NOT send this after a final assistant reply already streamed —
+ * that stacks a generic error card on the answer (duplication bug);
+ * they send `done` instead and log the throw.
+ */
+function sseTurnError(res: ServerResponse, message: string): void {
+  sse(res, "error", { error: message, message, code: "turn_failed", retryable: true });
+}
+
+/** True for a final assistant reply (not a tool-call step preamble). */
+function isFinalReply(event: AgentEvent): boolean {
+  return (
+    event.type === "message" &&
+    event.message.role === "assistant" &&
+    !event.message.toolCalls?.length &&
+    event.message.content.trim().length > 0
+  );
 }
 
 const SSE_HEADERS = {
@@ -861,6 +906,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     log: deps.log,
     counters,
     connectionTokenForAccount: (accountId) => async (provider) => connections.token(accountId, provider),
+    connectionStaleForAccount: (accountId) => (provider) => {
+      connections.markStale(accountId, provider);
+    },
     isOwnerAccount: (accountId) => accounts.details(accountId, config.env)?.isOwner ?? false,
     // Jobs created through this API deliver like main.ts-scheduled ones:
     // web push to the owner's subscriptions plus email when SMTP is
@@ -900,6 +948,16 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     verifyToken: verifyGitHubToken
   };
   const deviceFlows = new DeviceFlowStore();
+  // Connectors catalog/API logic: per-account status derived from the
+  // encrypted connections store + operator OAuth env; credentials are
+  // verified live before they are stored (see connectors.ts).
+  const connectorService = new ConnectorService({
+    connections,
+    env: config.env,
+    ...(deps.connectorFetch ? { fetchFn: deps.connectorFetch } : {}),
+    verifyGitHubToken: (token) => github.verifyToken(token),
+    log: deps.log
+  });
   const channelAllowlist = deps.channelAllowlist ?? parseChannelAllowlist(config.env);
 
   // ---- workspace coding environment (workspace.ts) ----
@@ -929,7 +987,11 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     googlePer15Minutes: envLimit(config.env, "BLUD_RATE_GOOGLE_PER_15_MINUTES", 20),
     resetPerDay: envLimit(config.env, "BLUD_RATE_RESET_PER_DAY", 5),
     resetIpPerDay: envLimit(config.env, "BLUD_RATE_RESET_IP_PER_DAY", 20),
-    imageProxyPerHour: envLimit(config.env, "BLUD_RATE_IMAGE_PROXY_PER_HOUR", 300)
+    imageProxyPerHour: envLimit(config.env, "BLUD_RATE_IMAGE_PROXY_PER_HOUR", 300),
+    // Connect/test make live provider calls with a user-supplied
+    // credential/endpoint: bound credential guessing and endpoint
+    // probing per account.
+    connectorPerMinute: envLimit(config.env, "BLUD_RATE_CONNECTOR_PER_MINUTE", 20)
   };
   const turnGate =
     deps.turnGate ??
@@ -1206,12 +1268,16 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     session: SessionRecord
   ): {
     connectionToken?: (provider: string) => Promise<string | undefined>;
+    connectionStale?: (provider: string) => void;
     owner?: boolean;
   } => {
     const account = accounts.authenticate(authToken(req));
     if (!account || !session.accountId || session.accountId !== account.id) return {};
     return {
       connectionToken: async (provider: string) => connections.token(account.id, provider),
+      connectionStale: (provider: string) => {
+        connections.markStale(account.id, provider);
+      },
       ...(accounts.isOwner(account, config.env) ? { owner: true } : {})
     };
   };
@@ -2273,6 +2339,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                   : {})
               },
               connections: connections.status(account.id),
+              connectors: connectorService.catalog(account.id),
               sessions: ownSessions,
               sessionMeta: ownMeta,
               memories: ownMemories,
@@ -2449,7 +2516,13 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             }
             const user = await github.verifyToken(token);
             if (!user) {
-              json(res, 400, { error: "GitHub rejected that token" });
+              json(res, 400, {
+                error: "GitHub rejected that token — check it and try again, or reconnect in Settings.",
+                message: "GitHub rejected that token — check it and try again, or reconnect in Settings.",
+                code: "github_token_rejected",
+                action: "reconnect_github",
+                retryable: false
+              });
               return;
             }
             const connection = connections.set(account.id, "github", token, user.login, user.scopes);
@@ -2546,6 +2619,80 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             }
             json(res, 200, { removed: connections.remove(account.id, "github") });
             return;
+          }
+
+          /* ---- connectors catalog: every platform, real status ---- */
+
+          const connectorMatch =
+            /^\/v1\/connectors(?:\/([a-z0-9_]+)(?:\/(connect|test))?)?$/.exec(path);
+          if (connectorMatch) {
+            const account = accounts.authenticate(authToken(req));
+            if (!account) {
+              json(res, 401, { error: "sign in first" });
+              return;
+            }
+            const connectorId = connectorMatch[1];
+            const connectorAction = connectorMatch[2];
+            try {
+              if (!connectorId && method === "GET") {
+                json(res, 200, { connectors: connectorService.catalog(account.id) });
+                return;
+              }
+              if (connectorId && !connectorAction && method === "DELETE") {
+                json(res, 200, connectorService.disconnect(account.id, connectorId));
+                return;
+              }
+              if (connectorId && connectorAction && method === "POST") {
+                const limit = limiter.hit(
+                  "connector|" + account.id,
+                  limits.connectorPerMinute,
+                  60 * 1000
+                );
+                if (!limit.allowed) {
+                  tooMany(res, limit.retryAfterMs, "too many connector attempts, try again later");
+                  return;
+                }
+                if (connectorAction === "test") {
+                  json(res, 200, await connectorService.test(account.id, connectorId));
+                  return;
+                }
+                let body: { token?: unknown; apiKey?: unknown; baseUrl?: unknown };
+                try {
+                  body = (await readJson(req)) as typeof body;
+                } catch {
+                  json(res, 400, { error: "invalid JSON body" });
+                  return;
+                }
+                const text = (value: unknown): string | undefined =>
+                  typeof value === "string" && value.trim() ? value : undefined;
+                const connector = await connectorService.connect(account.id, connectorId, {
+                  ...(text(body.token) ? { token: text(body.token) } : {}),
+                  ...(text(body.apiKey) ? { apiKey: text(body.apiKey) } : {}),
+                  ...(text(body.baseUrl) ? { baseUrl: text(body.baseUrl) } : {})
+                });
+                json(res, 200, { connector });
+                return;
+              }
+              json(res, 404, { error: "not found" });
+              return;
+            } catch (error) {
+              if (error instanceof ConnectorServiceError) {
+                // Detail is operator-log material (provider status);
+                // the client gets the friendly classified payload.
+                if (error.detail) {
+                  deps.log("connector " + (connectorId ?? "?") + ": " + error.detail);
+                }
+                json(res, error.status, {
+                  error: error.message,
+                  message: error.message,
+                  code: error.code,
+                  ...(error.action ? { action: error.action } : {}),
+                  retryable: error.retryable
+                });
+                return;
+              }
+              throw error;
+            }
           }
 
           if (path === "/v1/auth/logout" && method === "POST") {
@@ -2685,11 +2832,31 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         const list = await channels.list();
         // Anonymous callers (console bootstrap / CI smoke) get names
         // only; enabled state and capabilities are for principals.
+        // Reality rule: a channel with no configured adapter is not
+        // "enabled" and claims no capabilities — the static catalog
+        // describes what it WOULD do once the operator configures it
+        // (setupRequired), not what this deployment can do now.
+        // Web chat, the API and cron are intrinsic to this server.
+        const intrinsic = new Set(["web-chat", "api", "cron"]);
         json(res, 200, {
           channels:
             who.kind === "anonymous"
               ? list.map((channel) => ({ id: channel.id, label: channel.label }))
-              : list
+              : list.map((channel) => {
+                  const configured = intrinsic.has(channel.id) || adapters.has(channel.id);
+                  return {
+                    ...channel,
+                    configured,
+                    enabled: configured && channel.enabled,
+                    capabilities: configured
+                      ? channel.capabilities.filter(
+                          (capability) =>
+                            capability !== "socket-mode" ||
+                            Boolean((config.env.SLACK_APP_TOKEN ?? "").trim())
+                        )
+                      : []
+                  };
+                })
         });
         return;
       }
@@ -2713,7 +2880,21 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       }
 
       if (path === "/v1/tools" && method === "GET") {
-        json(res, 200, { tools: tools.specs() });
+        // The tool list is a capability claim, so it matches what a
+        // turn for this principal could really invoke: connector
+        // tools appear only when this account has that platform
+        // connected (the operator principal has no account
+        // connections, so connector tools are absent there too —
+        // the catalog at /v1/connectors is the per-account truth).
+        const browserConfigured =
+          config.browser.chain.length > 0 || config.browser.chromiumPath.trim().length > 0;
+        const specs = tools.specs().filter((spec) => {
+          if (spec.name.startsWith("browser_") && !browserConfigured) return false;
+          const provider = CONNECTOR_TOOL_PROVIDERS.get(spec.name);
+          if (!provider) return true;
+          return who.kind === "account" && Boolean(connections.get(who.account.id, provider));
+        });
+        json(res, 200, { tools: specs });
         return;
       }
 
@@ -3066,12 +3247,14 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           const heartbeat = setInterval(() => {
             if (!res.writableEnded) res.write(":ping\n\n");
           }, 5000);
+          let finalReply = false;
           try {
             await runTurn(
               session.id,
               text,
               (event) => {
                 if (event.type === "message" && event.message.role === "assistant") rerunOk = true;
+                if (isFinalReply(event)) finalReply = true;
                 sse(res, event.type, event);
               },
               options as Parameters<Agent["run"]>[3]
@@ -3079,7 +3262,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             sse(res, "done", { ms: Date.now() - startedAt });
           } catch (error) {
             deps.log("rerun stream failed: " + (error instanceof Error ? error.message : String(error)));
-            sse(res, "error", { error: "Something went wrong while redoing that reply — try again." });
+            // Final reply already streamed: no error card on top of it.
+            if (finalReply) sse(res, "done", { ms: Date.now() - startedAt });
+            else sseTurnError(res, "Something went wrong while redoing that reply — try again.");
           } finally {
             clearInterval(heartbeat);
             await restoreOriginal();
@@ -4044,6 +4229,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         res.write(":open\n\n");
         const startedAt = Date.now();
         let reply = "";
+        let finalReply = false;
         const collected: AgentEvent[] = [];
         const send = (event: AgentEvent) => {
           // Cumulative deltas: keep only the latest of a run (the
@@ -4056,6 +4242,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             collected.push(event);
           }
           if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
+          if (isFinalReply(event)) finalReply = true;
           sse(res, event.type, event);
         };
         // A CPU generation can run past a proxy's idle limit (Cloudflare cuts at
@@ -4078,7 +4265,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         } catch (error) {
           await idemForget();
           deps.log("message stream failed: " + (error instanceof Error ? error.message : String(error)));
-          sse(res, "error", { error: "Something went wrong while sending that — try again." });
+          // Final reply already streamed: no error card on top of it.
+          if (finalReply) sse(res, "done", { ms: Date.now() - startedAt });
+          else sseTurnError(res, "Something went wrong while sending that — try again.");
         } finally {
           clearInterval(heartbeat);
           turn.release();
@@ -4205,6 +4394,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             if (!res.writableEnded) res.write(":ping\n\n");
           }, 5000);
           let reply = "";
+          let finalReply = false;
           try {
             await withSessionLock(session.id, () =>
               runTurn(
@@ -4212,6 +4402,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                 text,
                 (event) => {
                   if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
+                  if (isFinalReply(event)) finalReply = true;
                   sse(res, event.type, event);
                 },
                 runOptions
@@ -4221,7 +4412,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             sse(res, "done", { ms: Date.now() - startedAt });
           } catch (error) {
             deps.log("chat stream failed: " + (error instanceof Error ? error.message : String(error)));
-            sse(res, "error", { error: "Something went wrong while sending that — try again." });
+            // Final reply already streamed: no error card on top of it.
+            if (finalReply) sse(res, "done", { ms: Date.now() - startedAt });
+            else sseTurnError(res, "Something went wrong while sending that — try again.");
           } finally {
             clearInterval(heartbeat);
             turn.release();
@@ -4499,21 +4692,30 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           try {
             const session = await agent.sessionFor(channelId, message.externalId, ["computer"], scope);
             let reply = "";
+            let finalReply = false;
             let turnError: string | undefined;
             await withSessionLock(session.id, () => runTurn(
               session.id,
               message.text,
               (event) => {
                 if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
+                if (isFinalReply(event)) finalReply = true;
                 // The agent reports model failures as error events, not
-                // throws; either way the user gets a failure notice.
+                // throws; either way the user gets one presentation.
                 if (event.type === "error") turnError = event.message;
               },
               { excludeTools: ["schedule_create", "reminder_create", "schedule_list", "schedule_delete", "delegate", "delegate_parallel"] }
             ));
-            if (turnError) throw new Error(turnError);
-            if (reply.trim().length > 0) await adapter.send(message.replyTo, reply, message.threadId);
-            else throw new Error("empty reply");
+            // A delivered final reply wins over any later error;
+            // without one, the agent's friendly error IS the notice
+            // (not a generic line stacked on it).
+            if (finalReply && reply.trim().length > 0) {
+              await adapter.send(message.replyTo, reply, message.threadId);
+            } else if (turnError) {
+              await adapter.send(message.replyTo, turnError, message.threadId);
+            } else if (reply.trim().length > 0) {
+              await adapter.send(message.replyTo, reply, message.threadId);
+            } else throw new Error("empty reply");
           } catch (error) {
             // Per-message isolation: one failure neither 500s the batch
             // (already acked) nor blocks the other messages. Best-effort

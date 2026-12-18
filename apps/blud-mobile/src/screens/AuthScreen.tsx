@@ -22,6 +22,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Icon } from "../components/Icon";
+import { MascotHeader } from "../components/Mascot";
 import { withPressed } from "../components/pressable";
 import { getSupabaseGoogleToken, GoogleSignInCancelled } from "../lib/google";
 import { baseUrlProblem } from "../lib/client";
@@ -417,7 +418,9 @@ export function AuthScreen() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
       >
-        <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>Blud</Text>
+        <View style={styles.mascot}>
+          <MascotHeader size={88} />
+        </View>
         <Text style={[typography.body, styles.subtitle, { color: palette.onSurfaceMuted }]}>
           {stage === "verify" || stage === "reset-confirm"
             ? "Check your email."
@@ -759,7 +762,7 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xxl,
     alignItems: "stretch"
   },
-  title: { marginTop: spacing.lg, textAlign: "center" },
+  mascot: { alignItems: "center", marginTop: spacing.md },
   subtitle: { marginTop: spacing.sm, textAlign: "center" },
   input: {
     borderWidth: 1,

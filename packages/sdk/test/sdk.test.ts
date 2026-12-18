@@ -221,6 +221,49 @@ test("SDK replies surfaces a mid-stream error event as BludError", async () => {
   assert.deepEqual(events, [{ type: "delta", text: "partial" }]);
 });
 
+test("SDK surfaces classified error code/action/retryable from stream and HTTP", async () => {
+  const streamed = new BludClient({
+    baseUrl: "https://runtime.test",
+    fetch: async () =>
+      sseResponse([
+        'event: error\ndata: {"type":"error","message":"Your GitHub connection has expired — reconnect it in Settings to continue.","code":"github_reconnect","action":"reconnect_github","retryable":false}\n\n'
+      ])
+  });
+  await assert.rejects(
+    async () => {
+      for await (const _event of streamed.replies("s", "hi")) { /* drain */ }
+    },
+    (error: unknown) =>
+      error instanceof BludError &&
+      error.code === "github_reconnect" &&
+      error.action === "reconnect_github" &&
+      error.retryable === false &&
+      !/401|Bad credentials/.test(error.message)
+  );
+
+  const http = new BludClient({
+    baseUrl: "https://runtime.test",
+    fetch: async () =>
+      jsonResponse(
+        {
+          error: "GitHub rejected that token",
+          code: "github_token_rejected",
+          action: "reconnect_github",
+          retryable: false
+        },
+        400
+      )
+  });
+  await assert.rejects(
+    () => http.connectGitHubToken("dead"),
+    (error: unknown) =>
+      error instanceof BludError &&
+      error.code === "github_token_rejected" &&
+      error.action === "reconnect_github" &&
+      error.retryable === false
+  );
+});
+
 test("SDK replies timeout is idle, not total", async () => {
   const encoder = new TextEncoder();
   // Chunks every 30ms, total ~150ms, idle timeout 90ms: must complete.
