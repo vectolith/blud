@@ -58,7 +58,7 @@ test("production without bubblewrap: exec and run_code refuse, explicit allowanc
       cwd: dir, timeoutMs: 5000, maxBytes: 4096
     });
     assert.equal(refused.code, null);
-    assert.match(refused.stderr, /refused \(403\)/);
+    assert.match(refused.stderr, /only available to this blud's owner/);
     const allowed = await execCommand("echo explicit", {
       cwd: dir, timeoutMs: 5000, maxBytes: 4096, operator: true
     });

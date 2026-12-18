@@ -6,7 +6,7 @@
     "orientation": "portrait",
     "scheme": "blud",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#050F18",
+    "backgroundColor": "#262624",
     "newArchEnabled": true,
     "icon": "./assets/icon.png",
     "ios": {

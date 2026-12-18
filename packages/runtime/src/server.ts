@@ -9,7 +9,13 @@ import { isIP } from "node:net";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { PathGuardError, resolveWithinReal } from "@blud/computer/fs.js";
 import { isBlockedAddress } from "@blud/computer/http.js";
-import type { Agent, AgentEvent, AgentRunOptions, SessionRecord } from "@blud/core/agent.js";
+import {
+  friendlyModelError,
+  type Agent,
+  type AgentEvent,
+  type AgentRunOptions,
+  type SessionRecord
+} from "@blud/core/agent.js";
 import type { Attachment } from "@blud/core/model.js";
 import type { Config } from "@blud/core/config.js";
 import type { Entity, Store } from "@blud/core/store.js";
@@ -281,7 +287,16 @@ export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void
       );
       if (turnError) throw new Error(turnError);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const raw = error instanceof Error ? error.message : String(error);
+      deps.log("cron job " + job.name + " failed: " + raw);
+      // lastError and the failure notice are user-visible: the
+      // agent's own error text is already friendly; anything else
+      // maps through friendlyModelError or a generic line, never raw.
+      const message =
+        turnError && raw === turnError
+          ? raw
+          : (friendlyModelError(error) ??
+            "Something went wrong while running it — it will try again on its next schedule.");
       const current = await deps.store.get<JobRecord>(JOBS, jobId).catch(() => undefined);
       if (current) {
         current.lastError = message.slice(0, 500);
@@ -380,6 +395,23 @@ function json(
 function tooMany(res: ServerResponse, retryAfterMs: number, error: string): void {
   json(res, 429, { error }, { "retry-after": String(Math.max(1, Math.ceil(retryAfterMs / 1000))) });
 }
+
+/**
+ * One SSE frame in ONE write: splitting event/data across writes
+ * lets a heartbeat comment land between them and doubles syscalls
+ * on the token-delta path. No-op once the response has ended.
+ */
+function sse(res: ServerResponse, event: string, data: unknown): void {
+  if (res.writableEnded) return;
+  res.write("event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n");
+}
+
+const SSE_HEADERS = {
+  "content-type": "text/event-stream; charset=utf-8",
+  "cache-control": "no-cache, no-transform",
+  connection: "keep-alive",
+  "x-accel-buffering": "no"
+} as const;
 
 /* ---- workspace disk quota, enforced on every write path ----
  * workspace.ts putFile was the only gated writer; uploads, terminal/
@@ -1363,7 +1395,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     callerKey: string
   ): { release: () => void; signal: AbortSignal } | null => {
     if (deletedAccounts.has(callerKey)) {
-      json(res, 403, { error: "account deleted" });
+      json(res, 403, { error: "this account has been deleted" });
       return null;
     }
     const byCaller = limiter.check("chat|" + callerKey, limits.chatPerMinute);
@@ -1919,7 +1951,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               try {
                 await sendPasswordResetCode(email, code);
               } catch (error) {
-                deps.log("password reset email to " + email + " failed: " + (error instanceof Error ? error.message : String(error)));
+                deps.log("password reset email failed: " + (error instanceof Error ? error.message : String(error)));
               }
             }
             json(res, 200, generic);
@@ -2432,7 +2464,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               return;
             }
             if (!githubClientId) {
-              json(res, 400, { error: "GitHub sign-in is not configured on this server; connect with a personal access token instead." });
+              json(res, 503, { error: "GitHub sign-in isn't set up on this server — connect with a personal access token instead." });
               return;
             }
             try {
@@ -2448,7 +2480,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                 interval: started.interval
               });
             } catch (error) {
-              json(res, 502, { error: error instanceof Error ? error.message : String(error) });
+              deps.log("github device flow failed: " + (error instanceof Error ? error.message : String(error)));
+              json(res, 502, { error: "GitHub sign-in didn't work just now — try again in a moment" });
             }
             return;
           }
@@ -2460,7 +2493,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               return;
             }
             if (!githubClientId) {
-              json(res, 400, { error: "GitHub sign-in is not configured on this server" });
+              json(res, 503, { error: "GitHub sign-in isn't set up on this server" });
               return;
             }
             let body: { flowId?: unknown };
@@ -2499,7 +2532,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               const connection = connections.set(account.id, "github", polled.token, user.login, scopes);
               json(res, 200, { state: "connected", provider: "github", connected: true, login: connection.login });
             } catch (error) {
-              json(res, 502, { error: error instanceof Error ? error.message : String(error) });
+              deps.log("github device flow failed: " + (error instanceof Error ? error.message : String(error)));
+              json(res, 502, { error: "GitHub sign-in didn't work just now — try again in a moment" });
             }
             return;
           }
@@ -3026,12 +3060,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           ...(await instructionsFor(who, row?.projectId))
         };
         if ((req.headers.accept ?? "").includes("text/event-stream")) {
-          res.writeHead(200, {
-            "content-type": "text/event-stream; charset=utf-8",
-            "cache-control": "no-cache, no-transform",
-            connection: "keep-alive",
-            "x-accel-buffering": "no"
-          });
+          res.writeHead(200, SSE_HEADERS);
           res.write(":open\n\n");
           const startedAt = Date.now();
           const heartbeat = setInterval(() => {
@@ -3043,19 +3072,14 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               text,
               (event) => {
                 if (event.type === "message" && event.message.role === "assistant") rerunOk = true;
-                if (res.writableEnded) return;
-                res.write("event: " + event.type + "\n");
-                res.write("data: " + JSON.stringify(event) + "\n\n");
+                sse(res, event.type, event);
               },
               options as Parameters<Agent["run"]>[3]
             );
-            if (!res.writableEnded) {
-              res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
-            }
+            sse(res, "done", { ms: Date.now() - startedAt });
           } catch (error) {
-            if (!res.writableEnded) {
-              res.write("event: error\ndata: " + JSON.stringify({ error: String(error) }) + "\n\n");
-            }
+            deps.log("rerun stream failed: " + (error instanceof Error ? error.message : String(error)));
+            sse(res, "error", { error: "Something went wrong while redoing that reply — try again." });
           } finally {
             clearInterval(heartbeat);
             await restoreOriginal();
@@ -3241,7 +3265,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           return;
         }
         if (typeof body.name !== "string" || typeof body.dataBase64 !== "string") {
-          json(res, 400, { error: "name and dataBase64 are required" });
+          json(res, 400, { error: "that upload was incomplete — try attaching the file again" });
           return;
         }
         const mime = typeof body.mime === "string" ? body.mime : "";
@@ -3253,7 +3277,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           return;
         }
         if (!/^[A-Za-z0-9+/\s]+={0,2}\s*$/.test(body.dataBase64)) {
-          json(res, 400, { error: "dataBase64 is not valid base64" });
+          json(res, 400, { error: "that file could not be read — try uploading it again" });
           return;
         }
         // Reject on encoded length BEFORE decoding: a 4 MB cap means
@@ -3315,13 +3339,13 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         // outside the tenant workspace.
         const uploadsDir = await resolveWithinReal(workspace, "uploads").catch(() => null);
         if (!uploadsDir) {
-          json(res, 400, { error: "uploads directory is not usable" });
+          json(res, 400, { error: "uploads aren't available right now — try again later" });
           return;
         }
         await mkdir(uploadsDir, { recursive: true });
         const rechecked = await resolveWithinReal(workspace, "uploads/" + storedName).catch(() => null);
         if (!rechecked) {
-          json(res, 400, { error: "uploads directory is not usable" });
+          json(res, 400, { error: "uploads aren't available right now — try again later" });
           return;
         }
         await writeFile(rechecked, bytes);
@@ -3932,18 +3956,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           }
           if (existing?.state === "done") {
             if (wantsStream && existing.events) {
-              res.writeHead(200, {
-                "content-type": "text/event-stream; charset=utf-8",
-                "cache-control": "no-cache, no-transform",
-                connection: "keep-alive",
-                "x-accel-buffering": "no"
-              });
+              res.writeHead(200, SSE_HEADERS);
               res.write(":open\n\n");
-              for (const event of existing.events) {
-                res.write("event: " + event.type + "\n");
-                res.write("data: " + JSON.stringify(event) + "\n\n");
-              }
-              res.write("event: done\ndata: {\"ms\":" + (existing.ms ?? 0) + "}\n\n");
+              for (const event of existing.events) sse(res, event.type, event);
+              sse(res, "done", { ms: existing.ms ?? 0 });
               res.end();
             } else {
               json(
@@ -4024,12 +4040,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           return;
         }
 
-        res.writeHead(200, {
-          "content-type": "text/event-stream; charset=utf-8",
-          "cache-control": "no-cache, no-transform",
-          connection: "keep-alive",
-          "x-accel-buffering": "no"
-        });
+        res.writeHead(200, SSE_HEADERS);
         res.write(":open\n\n");
         const startedAt = Date.now();
         let reply = "";
@@ -4045,9 +4056,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             collected.push(event);
           }
           if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
-          if (res.writableEnded) return;
-          res.write("event: " + event.type + "\n");
-          res.write("data: " + JSON.stringify(event) + "\n\n");
+          sse(res, event.type, event);
         };
         // A CPU generation can run past a proxy's idle limit (Cloudflare cuts at
         // 100s), so keep bytes flowing while the model thinks.
@@ -4065,12 +4074,11 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           const ms = Date.now() - startedAt;
           if (collected.some((event) => event.type === "error") && !collected.some((event) => event.type === "tool_call")) await idemForget(); else if (collected.some((event) => event.type === "error")) await idemDone(200, { events: collected }, collected, ms);
           else await idemDone(200, { events: collected }, collected, ms);
-          if (!res.writableEnded) res.write("event: done\ndata: {\"ms\":" + ms + "}\n\n");
+          sse(res, "done", { ms });
         } catch (error) {
           await idemForget();
-          if (!res.writableEnded) {
-            res.write("event: error\ndata: " + JSON.stringify({ error: String(error) }) + "\n\n");
-          }
+          deps.log("message stream failed: " + (error instanceof Error ? error.message : String(error)));
+          sse(res, "error", { error: "Something went wrong while sending that — try again." });
         } finally {
           clearInterval(heartbeat);
           turn.release();
@@ -4190,12 +4198,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         };
         const runOptions = options as Parameters<Agent["run"]>[3];
         if ((req.headers.accept ?? "").includes("text/event-stream")) {
-          res.writeHead(200, {
-            "content-type": "text/event-stream; charset=utf-8",
-            "cache-control": "no-cache, no-transform",
-            connection: "keep-alive",
-            "x-accel-buffering": "no"
-          });
+          res.writeHead(200, SSE_HEADERS);
           res.write(":open\n\n");
           const startedAt = Date.now();
           const heartbeat = setInterval(() => {
@@ -4209,21 +4212,16 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                 text,
                 (event) => {
                   if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
-                  if (res.writableEnded) return;
-                  res.write("event: " + event.type + "\n");
-                  res.write("data: " + JSON.stringify(event) + "\n\n");
+                  sse(res, event.type, event);
                 },
                 runOptions
               )
             );
             shareTurn(req, text, reply);
-            if (!res.writableEnded) {
-              res.write("event: done\ndata: {\"ms\":" + (Date.now() - startedAt) + "}\n\n");
-            }
+            sse(res, "done", { ms: Date.now() - startedAt });
           } catch (error) {
-            if (!res.writableEnded) {
-              res.write("event: error\ndata: " + JSON.stringify({ error: String(error) }) + "\n\n");
-            }
+            deps.log("chat stream failed: " + (error instanceof Error ? error.message : String(error)));
+            sse(res, "error", { error: "Something went wrong while sending that — try again." });
           } finally {
             clearInterval(heartbeat);
             turn.release();
@@ -4384,7 +4382,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         try {
           await adapter.verify(headers, raw, webhookUrl(req, path, url.search));
         } catch (error) {
-          json(res, 401, { error: (error as Error).message });
+          deps.log("channel " + channelId + ": verification failed: " + (error as Error).message);
+          json(res, 401, { error: "webhook verification failed" });
           return;
         }
 
@@ -4561,7 +4560,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         return;
       }
       if (error instanceof SyntaxError) {
-        json(res, 400, { error: "invalid json" });
+        json(res, 400, { error: "invalid JSON body" });
         return;
       }
       if (message === "request body too large") {

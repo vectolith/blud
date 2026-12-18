@@ -1,6 +1,6 @@
 # Privacy
 
-Blud has two clients — the **phone app** (`apps/blud-mobile`) and the **web
+blud has two clients — the **phone app** (`apps/blud-mobile`) and the **web
 console** — and a **runtime**: the server the operator runs. They handle
 your conversations differently, so this page is split by client. Nothing
 here is aspirational; each claim matches the code in this repository.
@@ -48,8 +48,32 @@ project.
 generates the reply with its configured model provider and stores the
 transcript on the server under your account. The browser also keeps an
 account-keyed local copy of the session list and transcripts you open, so
-they open offline; signing out deletes that copy and revokes the token.
-The token itself is kept in the browser's localStorage.
+they open offline; signing out deletes that copy, clears the session
+cookie, and revokes the token. The session token itself rides in an
+httpOnly cookie (page scripts cannot read that copy), with a second
+copy in the browser's localStorage as a fallback — that copy is
+readable by scripts running on this site, like other localStorage
+data.
+
+**Uploads and workspace files** you attach or create are stored on the
+server in your account's workspace, and attachment contents are sent to
+the model provider as part of the chat they belong to.
+
+**Browser tool.** When blud opens a page for you, it uses a separate
+browser — never your own browser or its logged-in sessions. That
+browser session is kept for your account and reused while it's active
+(until it's closed or sits idle), so cookies and site state set during
+use can persist within it. Depending on how the operator configured
+it, the browser may run on a remote browser service rather than the
+runtime itself; that service and the sites visited see its requests.
+Page contents and screenshots come back into your chat (and so to the
+model provider).
+
+**Notifications.** If you turn on web push, your browser's push
+subscription (an endpoint URL issued by your browser's push service) is
+stored on the server so scheduled-task results and check-ins can reach
+you; the push service sees that a notification was delivered. Scheduled
+results can also be emailed to your account address.
 
 ## Signing in
 

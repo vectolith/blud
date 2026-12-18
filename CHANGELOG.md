@@ -7,6 +7,17 @@ and the mobile app.
 
 ## Unreleased
 
+### Changed
+- Polish pass on user-visible text: chat, scheduled-task, browser,
+  terminal/dev-server, upload and GitHub-connection errors are now
+  plain, actionable sentences with no provider/model/configuration
+  jargon and no raw internal detail (that stays in the operator
+  log); auto chat titles
+  are cleaned up and cut at a word boundary; the PWA manifest colors
+  match the neutral palette; README/PRIVACY refreshed for the flat
+  layout, slim composer, session cookie, uploads, browser tool and
+  push notifications.
+
 ## 1.0.0 — 2026-12-18
 
 First release. blud is a personal AI assistant you open, sign in to,

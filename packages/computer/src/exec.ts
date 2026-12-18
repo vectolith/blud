@@ -235,10 +235,17 @@ export async function execCommand(command: string, options: ExecOptions): Promis
     try {
       Object.assign(env, await egressProxyEnv());
     } catch (error) {
-      return refusal(
-        "refusing to run: egress filtering proxy unavailable (" +
+      // Operator log (console.error, like jail.ts): the refusal below
+      // is deliberately generic, so the reason must land somewhere
+      // the operator can see or this failure is undiagnosable.
+      console.error(
+        "exec: egress filtering proxy unavailable (" +
           (error instanceof Error ? error.message : String(error)) +
-          "); not spawning with unfiltered network access."
+          "); refusing to run with unfiltered network access"
+      );
+      return refusal(
+        "refusing to run: the network safety filter isn't available right now, " +
+          "so commands that need network access are paused. Try again in a moment."
       );
     }
   }

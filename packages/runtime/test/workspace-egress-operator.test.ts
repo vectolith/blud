@@ -131,7 +131,7 @@ test("workspace terminal/devserver/git: 403 for accounts unjailed, operator allo
         command: "echo should-not-run"
       });
       assert.equal(terminal.status, 403, terminal.text);
-      assert.match(terminal.text, /operator/);
+      assert.match(terminal.text, /owner/);
       assert.ok(!terminal.text.includes("should-not-run\\n"));
 
       const devserver = await call(api, "/v1/workspace/devserver", account, {

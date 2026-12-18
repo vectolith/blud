@@ -10,7 +10,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as WebBrowser from "expo-web-browser";
 
 import appConfig from "../../app.json";
+import { DownloadProgress } from "../components/DownloadProgress";
 import { Icon, type IconName } from "../components/Icon";
+import { withPressed } from "../components/pressable";
 import { baseUrlProblem } from "../lib/client";
 import { describeError, formatError } from "../lib/errors";
 import { getSupabaseGoogleToken, GoogleSignInCancelled } from "../lib/google";
@@ -76,6 +78,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const [account, setAccount] = useState<{ hasPassword: boolean; googleLinked: boolean } | null>(null);
   const [accountSessions, setAccountSessions] = useState<{ id: string; createdAt: string; current: boolean }[]>([]);
   const [notice, setNotice] = useState("");
+  const [noticeIsError, setNoticeIsError] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [deletePassword, setDeletePassword] = useState("");
@@ -159,8 +162,10 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
     try {
       await client.disconnectGitHub();
       setGhLogin(null);
+      setGhError("");
     } catch {
-      // Keep the shown state when the runtime refused to disconnect.
+      // Keep the shown state, but say so: a dead-feeling button is worse.
+      setGhError("Couldn't disconnect GitHub — check your connection and try again.");
     } finally {
       setGhBusy(false);
     }
@@ -193,9 +198,10 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         setSharing(state.sharing);
         setSharingNotice(false);
         if (!on && state.deletedShares) {
-          setNotice("Sharing off. " + state.deletedShares + " previously shared turn(s) were deleted.");
+          setNoticeIsError(false); setNotice("Sharing off. " + state.deletedShares + " previously shared turn(s) were deleted.");
         }
       } catch (error) {
+        setNoticeIsError(true);
         setNotice(formatError(describeError(error)));
       } finally {
         setSharingBusy(false);
@@ -251,9 +257,11 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const run = useCallback(async (action: () => Promise<string>) => {
     setBusy(true);
     setNotice("");
+    setNoticeIsError(false);
     try {
       setNotice(await action());
     } catch (error) {
+      setNoticeIsError(true);
       setNotice(formatError(describeError(error)));
     } finally {
       setBusy(false);
@@ -270,7 +278,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
           onPress={onBack}
           accessibilityRole="button"
           accessibilityLabel="Back"
-          style={styles.headerButton}
+          style={withPressed(styles.headerButton)}
         >
           <Icon name="back" size={22} />
         </Pressable>
@@ -278,7 +286,36 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         <View style={styles.headerButton} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingBottom: spacing.xxl + insets.bottom }]}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
+      >
+        {notice.length > 0 ? (
+          <View
+            accessibilityLiveRegion="polite"
+            style={[
+              styles.noticeBanner,
+              {
+                backgroundColor: palette.surfaceRaised,
+                borderColor: noticeIsError ? palette.danger : palette.border
+              }
+            ]}
+          >
+            <Text style={[typography.caption, styles.noticeText, { color: palette.onSurface }]}>
+              {notice}
+            </Text>
+            <Pressable
+              onPress={() => setNotice("")}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss message"
+              style={withPressed(styles.noticeDismiss)}
+            >
+              <Icon name="close" size={16} color={palette.onSurfaceMuted} />
+            </Pressable>
+          </View>
+        ) : null}
         {session ? (
           <>
             <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>
@@ -305,7 +342,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                   }}
                   accessibilityRole="button"
                   accessibilityLabel="Dismiss sharing notice"
-                >
+
+                  style={withPressed(styles.textAction, false)}>
                   <Text style={[typography.body, { color: palette.accent }]}>Got it</Text>
                 </Pressable>
               </View>
@@ -325,7 +363,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                 value={sharing}
                 onValueChange={(on) => void onSharing(on)}
                 disabled={sharingBusy}
-                trackColor={{ true: palette.accent, false: palette.surfaceInset }}
+                trackColor={{ true: palette.accent, false: palette.border }}
                 thumbColor={palette.onSurface}
                 accessibilityLabel="Share my chats to help improve blud"
               />
@@ -334,10 +372,14 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
               onPress={() => void signOut()}
               accessibilityRole="button"
               accessibilityLabel="Sign out"
-              style={[styles.iconButton, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}
+              style={withPressed([
+                styles.signOutRow,
+                { backgroundColor: palette.surfaceRaised, borderColor: palette.border }
+              ])}
             >
-                  <Icon name="logout" size={22} />
-                </Pressable>
+              <Icon name="logout" size={20} />
+              <Text style={[typography.body, { color: palette.onSurface }]}>Sign out</Text>
+            </Pressable>
               </>
             ) : null}
 
@@ -361,7 +403,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                     disabled={ghBusy}
                     accessibilityRole="button"
                     accessibilityLabel="Disconnect GitHub"
-                    style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+                    accessibilityState={{ disabled: ghBusy }}
+                    style={withPressed([styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }], ghBusy)}
                   >
                     <Icon name="trash" size={20} />
                   </Pressable>
@@ -374,7 +417,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                         onPress={() => { if (!openGithubUri(ghDevice.verificationUri)) setGhError("GitHub sign-in link looked wrong — not opening it."); }}
                         accessibilityRole="button"
                         accessibilityLabel="Open GitHub to authorize"
-                        style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+                        style={withPressed([styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }])}
                       >
                         <Icon name="login" size={20} />
                       </Pressable>
@@ -389,9 +432,13 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                         disabled={ghBusy}
                         accessibilityRole="button"
                         accessibilityLabel="Connect GitHub"
-                        style={[styles.iconButton, { backgroundColor: palette.accent, borderColor: palette.accent }]}
+                        accessibilityState={{ disabled: ghBusy }}
+                        style={withPressed([styles.connectButton, { backgroundColor: palette.accent }], ghBusy)}
                       >
-                        <Icon name="github" size={20} color={palette.accentContrast} />
+                        <Icon name="github" size={18} color={palette.accentContrast} />
+                        <Text style={[typography.label, { color: palette.accentContrast }]}>
+                          {ghBusy ? "Waiting…" : "Connect"}
+                        </Text>
                       </Pressable>
                     </View>
                   )}
@@ -411,7 +458,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                     }
                     accessibilityRole="link"
                     accessibilityLabel="Create a fine-grained GitHub token"
-                  >
+
+                    style={withPressed(styles.textAction, false)}>
                     <Text style={[typography.caption, { color: palette.accent }]}>
                       github.com/settings/personal-access-tokens/new
                     </Text>
@@ -425,7 +473,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                     autoCorrect={false}
                     secureTextEntry
                     accessibilityLabel="GitHub personal access token"
-                    style={[styles.tokenInput, { color: palette.onSurface, borderColor: palette.border }]}
+                    selectionColor={palette.accent}
+                    style={[styles.tokenInput, { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
                   />
                   <Pressable
                     disabled={ghBusy || !client || ghToken.trim().length === 0}
@@ -439,7 +488,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                         return "GitHub connected" + (login ? " as @" + login : "") + ".";
                       })
                     }
-                  >
+
+                    style={withPressed(styles.textAction, ghBusy || !client || ghToken.trim().length === 0)}>
                     <Text style={[typography.body, { color: palette.accent }]}>Connect with token</Text>
                   </Pressable>
                 </View>
@@ -453,9 +503,6 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
               ACCOUNT &amp; DATA
             </Text>
             <View style={[styles.connBox, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}>
-              {notice.length > 0 ? (
-                <Text style={[typography.caption, { color: palette.onSurface }]}>{notice}</Text>
-              ) : null}
               {account?.hasPassword ? (
                 <>
                   <Text style={[typography.body, { color: palette.onSurface }]}>Change password</Text>
@@ -467,7 +514,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                     secureTextEntry
                     autoComplete="current-password"
                     accessibilityLabel="Current password"
-                    style={[styles.tokenInput, { color: palette.onSurface, borderColor: palette.border }]}
+                    selectionColor={palette.accent}
+                    style={[styles.tokenInput, { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
                   />
                   <TextInput
                     value={newPassword}
@@ -477,7 +525,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                     secureTextEntry
                     autoComplete="new-password"
                     accessibilityLabel="New password"
-                    style={[styles.tokenInput, { color: palette.onSurface, borderColor: palette.border }]}
+                    selectionColor={palette.accent}
+                    style={[styles.tokenInput, { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
                   />
                   <Pressable
                     disabled={busy || !client}
@@ -485,6 +534,9 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                     accessibilityLabel="Change password"
                     onPress={() =>
                       void run(async () => {
+                        if (newPassword.length < 8) {
+                          throw new Error("New password must be at least 8 characters.");
+                        }
                         await client?.changePassword(currentPassword, newPassword);
                         setCurrentPassword("");
                         setNewPassword("");
@@ -492,7 +544,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                         return "Password changed. Other sessions were signed out.";
                       })
                     }
-                  >
+
+                    style={withPressed(styles.textAction, busy || !client)}>
                     <Text style={[typography.body, { color: palette.accent }]}>Change password</Text>
                   </Pressable>
                 </>
@@ -503,6 +556,11 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                 </Text>
               )}
               <Text style={[typography.body, { color: palette.onSurface }]}>Signed-in sessions</Text>
+              {accountSessions.length === 0 ? (
+                <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                  Sessions appear here when the server is reachable.
+                </Text>
+              ) : null}
               {accountSessions.map((entry) => (
                 <View key={entry.id} style={styles.connectRow}>
                   <Text style={[typography.caption, styles.deviceHint, { color: palette.onSurfaceMuted }]}>
@@ -520,7 +578,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                           return "Session revoked.";
                         })
                       }
-                    >
+
+                      style={withPressed(styles.textAction, busy || !client)}>
                       <Text style={[typography.body, { color: palette.accent }]}>Revoke</Text>
                     </Pressable>
                   )}
@@ -537,7 +596,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                     return "All other sessions were signed out.";
                   })
                 }
-              >
+
+                style={withPressed(styles.textAction, busy || !client)}>
                 <Text style={[typography.body, { color: palette.accent }]}>Sign out all other sessions</Text>
               </Pressable>
               <Pressable
@@ -560,7 +620,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                     return "Export ready (" + shared.fileName + ") — it includes your server data and this phone's transcripts.";
                   })
                 }
-              >
+
+                style={withPressed(styles.textAction, busy || !client || !session)}>
                 <Text style={[typography.body, { color: palette.accent }]}>Export my data (JSON)</Text>
               </Pressable>
               <Text style={[typography.body, { color: palette.onSurface }]}>Delete account</Text>
@@ -577,7 +638,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                   secureTextEntry
                   autoComplete="current-password"
                   accessibilityLabel="Password to confirm account deletion"
-                  style={[styles.tokenInput, { color: palette.onSurface, borderColor: palette.border }]}
+                    selectionColor={palette.accent}
+                    style={[styles.tokenInput, { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
                 />
               ) : null}
               <Pressable
@@ -592,6 +654,9 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                       style: "destructive",
                       onPress: () =>
                         void run(async () => {
+                          if (account?.hasPassword && deletePassword.length === 0) {
+                            throw new Error("Enter your password to confirm account deletion.");
+                          }
                           if (account?.hasPassword) {
                             await client?.deleteAccount({ password: deletePassword });
                           } else {
@@ -609,8 +674,9 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                     }
                   ])
                 }
-              >
-                <Text style={[typography.body, { color: palette.accent }]}>Delete account…</Text>
+
+                style={withPressed(styles.textAction, busy || !client)}>
+                <Text style={[typography.body, { color: palette.danger }]}>Delete account…</Text>
               </Pressable>
             </View>
 
@@ -636,13 +702,20 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                       String(Math.round((LOCAL_MODEL.expectedBytes / 1e9) * 10) / 10) +
                       " GB. It may use mobile data on a metered connection — Wi-Fi is recommended."}
               </Text>
+              {modelPhase.phase === "downloading" ? (
+                <DownloadProgress
+                  fraction={modelPhase.progress.bytesWritten / LOCAL_MODEL.expectedBytes}
+                  label="Downloading blud on-device"
+                />
+              ) : null}
               {modelPhase.phase === "downloading" || modelPhase.phase === "loading" ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Cancel download"
+                  accessibilityLabel="Pause download"
                   onPress={() => cancelLocalReply()}
-                >
-                  <Text style={[typography.body, { color: palette.accent }]}>Cancel</Text>
+
+                  style={withPressed(styles.textAction, false)}>
+                  <Text style={[typography.body, { color: palette.accent }]}>Pause download</Text>
                 </Pressable>
               ) : modelDownloaded() ? (
                 <Pressable
@@ -654,12 +727,13 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                       {
                         text: "Delete",
                         style: "destructive",
-                        onPress: () => void deleteLocalModel().then(() => { setPartialBytes(null); setNotice("blud on-device deleted."); })
+                        onPress: () => void deleteLocalModel().then(() => { setPartialBytes(null); setNoticeIsError(false); setNotice("blud on-device deleted."); })
                       }
                     ])
                   }
-                >
-                  <Text style={[typography.body, { color: palette.accent }]}>Delete blud on-device</Text>
+
+                  style={withPressed(styles.textAction, false)}>
+                  <Text style={[typography.body, { color: palette.danger }]}>Delete blud on-device</Text>
                 </Pressable>
               ) : (
                 <>
@@ -681,7 +755,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                         return "blud on-device downloaded and ready.";
                       })
                     }
-                  >
+
+                    style={withPressed(styles.textAction, false)}>
                     <Text style={[typography.body, { color: palette.accent }]}>
                       {partialBytes !== null
                         ? "Resume download (" +
@@ -705,13 +780,14 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                             onPress: () =>
                               void deleteLocalModel().then(() => {
                                 setPartialBytes(null);
-                                setNotice("Partial download deleted.");
+                                setNoticeIsError(false); setNotice("Partial download deleted.");
                               })
                           }
                         ])
                       }
-                    >
-                      <Text style={[typography.body, { color: palette.accent }]}>Delete partial download</Text>
+
+                      style={withPressed(styles.textAction, false)}>
+                      <Text style={[typography.body, { color: palette.danger }]}>Delete partial download</Text>
                     </Pressable>
                   ) : null}
                 </>
@@ -735,7 +811,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                 autoCorrect={false}
                 keyboardType="url"
                 accessibilityLabel="Runtime URL"
-                style={[styles.tokenInput, { color: palette.onSurface, borderColor: palette.border }]}
+                    selectionColor={palette.accent}
+                    style={[styles.tokenInput, { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
               />
               <View style={styles.connectRow}>
                 <Text style={[typography.caption, styles.deviceHint, { color: palette.onSurfaceMuted }]}>
@@ -745,7 +822,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                   value={allowHttp}
                   onValueChange={setAllowHttp}
                   accessibilityLabel="Allow plain http runtime"
-                  trackColor={{ true: palette.accent, false: palette.surfaceInset }}
+                  trackColor={{ true: palette.accent, false: palette.border }}
                   thumbColor={palette.onSurface}
                 />
               </View>
@@ -763,7 +840,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                     return "Runtime URL saved.";
                   })
                 }
-              >
+
+                style={withPressed(styles.textAction, busy)}>
                 <Text style={[typography.body, { color: palette.accent }]}>Save server</Text>
               </Pressable>
               {defaultBaseUrl.length > 0 && config.baseUrl !== defaultBaseUrl ? (
@@ -780,7 +858,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                       return "Back on the default server. Sign in again.";
                     })
                   }
-                >
+
+                  style={withPressed(styles.textAction, busy)}>
                   <Text style={[typography.body, { color: palette.accent }]}>Reset to default server</Text>
                 </Pressable>
               ) : null}
@@ -799,19 +878,27 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                 accessibilityRole="button"
                 accessibilityLabel={option.label}
                 accessibilityState={{ selected }}
-                style={[
+                style={withPressed([
                   styles.mode,
                   {
                     backgroundColor: selected ? palette.accent : "transparent",
                     borderColor: selected ? palette.accent : palette.border
                   }
-                ]}
+                ])}
               >
                 <Icon
                   name={option.icon}
-                  size={20}
+                  size={18}
                   color={selected ? palette.accentContrast : palette.onSurfaceMuted}
                 />
+                <Text
+                  style={[
+                    typography.label,
+                    { color: selected ? palette.accentContrast : palette.onSurfaceMuted }
+                  ]}
+                >
+                  {option.id === "system" ? "System" : option.id === "light" ? "Light" : "Dark"}
+                </Text>
               </Pressable>
             );
           })}
@@ -835,8 +922,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    width: "100%",
+    maxWidth: layout.maxWidth,
+    alignSelf: "center",
     paddingHorizontal: layout.gutter,
-    paddingVertical: spacing.md
+    paddingVertical: spacing.xs
   },
   headerButton: {
     width: 44,
@@ -845,7 +935,57 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center"
   },
-  content: { paddingHorizontal: layout.gutter, paddingTop: spacing.lg, paddingBottom: spacing.xxl },
+  content: {
+    width: "100%",
+    maxWidth: layout.maxWidth,
+    alignSelf: "center",
+    paddingHorizontal: layout.gutter,
+    paddingTop: spacing.lg,
+    paddingBottom: spacing.xxl
+  },
+  noticeBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    marginBottom: spacing.md
+  },
+  noticeText: { flex: 1, lineHeight: 18 },
+  noticeDismiss: {
+    width: 32,
+    height: 32,
+    borderRadius: radii.pill,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  signOutRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    minHeight: 52,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md,
+    marginTop: spacing.sm
+  },
+  connectButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    minHeight: 44,
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.lg
+  },
+  /** Every text-only action gets a real 44px target. */
+  textAction: {
+    minHeight: 44,
+    justifyContent: "center",
+    alignSelf: "flex-start",
+    paddingRight: spacing.md
+  },
   sectionLabel: { letterSpacing: 1, marginTop: spacing.xl, marginBottom: spacing.sm },
   accountRow: {
     borderWidth: StyleSheet.hairlineWidth,
@@ -862,7 +1002,9 @@ const styles = StyleSheet.create({
   },
   mode: {
     flex: 1,
-    height: 44,
+    height: 52,
+    flexDirection: "row",
+    gap: spacing.sm,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: radii.sm,
@@ -895,6 +1037,7 @@ const styles = StyleSheet.create({
       deviceHint: { flex: 1 },
       tokenInput: {
         flex: 1,
+        minHeight: 48,
         borderWidth: 1,
         borderRadius: radii.md,
         paddingHorizontal: spacing.md,

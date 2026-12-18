@@ -10,8 +10,8 @@
 <p align="center">Your personal AI assistant.<br>Open it, sign in, and chat — it can also act.</p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2563eb?style=for-the-badge"></a>
-  <a href="https://github.com/vectolith/blud/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/vectolith/blud?style=for-the-badge&logo=github&color=0b0b0c"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-262624?style=for-the-badge"></a>
+  <a href="https://github.com/vectolith/blud/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/vectolith/blud?style=for-the-badge&logo=github&color=262624"></a>
 </p>
 
 ## What is blud
@@ -53,16 +53,18 @@ requests; disconnecting removes it.
 
 ## What blud can do
 
-- **Chat** — streamed replies with markdown, attachments and images,
-  voice input and read-aloud where your browser supports them,
-  searchable chat history, projects and custom instructions.
+- **Chat** — a calm, flat chat layout with a slim composer that
+  grows as you type; streamed replies with markdown, attachments and
+  images, voice input and read-aloud where your browser supports
+  them, searchable chat history, projects and custom instructions.
 - **Research and the web** — web search and page reading, deep
   research with cited sources, weather, places, news, translation
   and currency conversion.
 - **Browser** — a real headless browser for sites that need
   JavaScript or interaction: open pages, click, fill forms, take
-  screenshots. It uses a fresh profile, never your logged-in
-  sessions, and pauses for you at sign-in, codes and payment.
+  screenshots. It runs separately from your own browser — never your
+  logged-in sessions — and pauses for you at sign-in, codes and
+  payment.
 - **Memory and personal** — durable memory, notes, todos, goals and
   tracking for plans and commitments, kept per account.
 - **Scheduling** — reminders and recurring schedules, with results

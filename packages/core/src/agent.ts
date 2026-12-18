@@ -601,36 +601,166 @@ function isRateLimited(error: unknown, message: string): boolean {
 }
 
 /**
- * User-facing text for provider failures; raw provider JSON, endpoint
- * detail and network strings stay in the operator log, never in chat.
+ * User-facing text for reply-service failures; raw provider JSON,
+ * endpoint detail, model names and network strings stay in the
+ * operator log, never in chat. Wording names no provider, model,
+ * tier or configuration knob — just what happened and what to do.
  */
 export function friendlyModelError(error: unknown): string | undefined {
   const message = error instanceof Error ? error.message : String(error);
+  const setupProblem =
+    "I can't reply right now because of a setup problem on this server. Please try again later.";
   if (isTooLarge(error, message)) {
-    return "The model provider rejected that request as too large for the free tier — try a shorter message or start a new chat.";
+    return "That was too large to process — try a shorter message, smaller attachments, or start a new chat.";
   }
   if (isRateLimited(error, message)) {
-    return "The model provider's free-tier rate limit was hit — wait a minute and try again.";
+    return "blud is getting a lot of requests right now — wait a minute and try again.";
+  }
+  // Configuration errors are not load: an empty chain ("ModelChain
+  // needs at least one entry"), an unconfigured provider or a missing
+  // key will not clear by waiting a minute, and must not be reported
+  // as a rate limit.
+  if (
+    /needs at least one entry|no (?:model|provider).{0,30}(?:configured|available)|(?:model|provider).{0,30}not configured|(?:api key|credentials?).{0,30}(?:missing|not set|required|unset)|missing.{0,30}(?:api key|credentials?)/i.test(
+      message
+    )
+  ) {
+    return setupProblem;
   }
   if (error instanceof ModelHttpError) {
-    if (error.status === 401 || error.status === 403) {
-      return "The model provider rejected the configured credentials — the operator needs to check the model API key.";
-    }
-    if (error.status === 404) {
-      return "The configured model was not found at the provider — the operator needs to check the model configuration.";
+    if (error.status === 401 || error.status === 403 || error.status === 404) {
+      return setupProblem;
     }
     if (error.status >= 500) {
-      return "The model provider is having trouble right now — try again in a moment.";
+      return "Something went wrong while generating that reply — try again in a moment.";
     }
-    return "The model provider rejected that request — try rephrasing, or start a new chat if it persists.";
+    return "That request couldn't be processed — try rephrasing it, or start a new chat if it keeps happening.";
+  }
+  // Auth failures that arrive as plain text (wrapped/non-HTTP) are a
+  // server setup problem too, never a rate limit.
+  if (/\b(?:401|403)\b|unauthorized|invalid (?:api )?key|authentication (?:failed|error)|auth(?:entication)? failed/i.test(message)) {
+    return setupProblem;
   }
   if (/model (?:first-byte|idle) timeout|timed out/i.test(message)) {
-    return "The model took too long to respond — try again.";
+    return "That took too long and timed out — try again, or ask for something smaller.";
   }
   if (/fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|network|socket|model response|model stream|model returned|no choices|not JSON/i.test(message)) {
-    return "Could not reach the model provider — check the connection and try again.";
+    // Server-side reachability: the user's own connection delivered
+    // their message here, so don't blame it.
+    return "Could not reach the reply service from this server — try again in a moment.";
+  }
+  // Every lane exhausted/cooling down (after rate limits, auth
+  // failures or outages — the chain rethrows the last error, so this
+  // bare form is ambiguous): neutral wait copy, no claim about load.
+  if (/model chain exhausted|all entries exhausted|cooling down|cooldown|model request failed/i.test(message)) {
+    return "I can't reply right now — wait a minute and try again.";
   }
   return undefined;
+}
+
+/**
+ * User-facing text for attachment validation failures. model.ts
+ * messages name internal fields (dataUrl, base64, object shapes) —
+ * right for the operator log, wrong for chat — so the agent maps
+ * each known shape to plain copy here. The raw message is logged by
+ * the caller before this mapping is shown. Undefined = not an
+ * attachment validation message.
+ */
+export function friendlyAttachmentError(message: string): string | undefined {
+  const named = (name: string | undefined): string => {
+    const clean = (name ?? "").replace(/[\r\n"]+/g, " ").trim().slice(0, 80);
+    return clean && clean !== "attachment" ? "“" + clean + "”" : "That attachment";
+  };
+  let match = /^at most (\d+) attachments per message/.exec(message);
+  if (match) {
+    return (
+      "You can attach at most " + match[1] +
+      " files to one message — remove some and try again."
+    );
+  }
+  match = /^image attachment (.+?) is SVG\b/.exec(message);
+  if (match) {
+    return named(match[1]) + " is an SVG, which I can't look at — send a PNG, JPEG or WebP instead.";
+  }
+  match = /^image attachment (.+?) is too large\b/.exec(message);
+  if (match) {
+    return named(match[1]) + " is too large to send — try a smaller or lower-resolution image.";
+  }
+  match = /^image attachment (.+?) needs\b/.exec(message);
+  if (match) {
+    return (
+      named(match[1]) +
+      " couldn't be read as an image — try attaching it again, or send a PNG, JPEG or WebP."
+    );
+  }
+  match = /^text attachment (.+?) has no text content/.exec(message);
+  if (match) {
+    return named(match[1]) + " appears to be empty — try attaching it again, or paste its contents.";
+  }
+  if (
+    /^attachments must be an array/.test(message) ||
+    /^attachment \d+ (?:is not an object|kind must be)/.test(message) ||
+    /^attachment .+? text must be a string/.test(message)
+  ) {
+    return "Those attachments couldn't be read — try attaching them again.";
+  }
+  return undefined;
+}
+
+/**
+ * Auto-title for a fresh chat, from its first user message: one
+ * clean line (markdown/quote markers and a leading "please" dropped)
+ * cut at a word boundary instead of mid-word. Rename overrides.
+ */
+export function titleFromMessage(text: string): string {
+  let clean = text
+    .replace(/\s+/g, " ")
+    .trim()
+    // List markers only: a 1-2 digit number is a list item, but a
+    // leading year ("2026. goals", "2026) review") is content.
+    .replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+|\d{1,2}[.)]\s+)/, "")
+    .replace(/^please[,:]?\s+/i, "")
+    // Inline code keeps its contents verbatim (snake_case included).
+    .replace(/`([^`]+)`/g, "$1")
+    .trim();
+  // Strip paired emphasis delimiters at word boundaries only, so
+  // markers inside words survive: snake_case, a*b, 2*3, file_name.md
+  // are content, while **trip**, _hello_ and ~~old~~ are formatting.
+  // Twice, for nesting like ***both***.
+  for (let pass = 0; pass < 2; pass += 1) {
+    clean = clean.replace(
+      /(^|[\s(\[{<"'])(\*\*\*|\*\*|__|~~|\*|_)(?=\S)([\s\S]*?\S)\2(?=$|[\s)\]}>.,;:!?'"])/g,
+      "$1$3"
+    );
+  }
+  clean = clean.trim();
+  if (clean.length <= 60) return clean;
+  const cut = clean.slice(0, 60);
+  const boundary = cut.lastIndexOf(" ");
+  return (boundary > 24 ? cut.slice(0, boundary) : cut).trimEnd() + "…";
+}
+
+/**
+ * One-line snippet of a tool result for the step-limit summary,
+ * which is shown to the user verbatim: control characters and
+ * credential-shaped assignments are scrubbed, whitespace collapsed,
+ * and the cut lands on a word boundary with an ellipsis instead of
+ * mid-word.
+ */
+function stepSnippet(text: string): string {
+  const clean = text
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ")
+    .replace(/\bBearer\s+\S+/gi, "Bearer [redacted]")
+    .replace(
+      /\b(BLUD_[A-Z0-9_]+|api[_-]?key|access[_-]?token|token|secret|password)\s*[:=]\s*\S+/gi,
+      "$1=[redacted]"
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+  if (clean.length <= 200) return clean;
+  const cut = clean.slice(0, 200);
+  const boundary = cut.lastIndexOf(" ");
+  return (boundary > 80 ? cut.slice(0, boundary) : cut).trimEnd() + "…";
 }
 
 function retryAfterMs(error: unknown): number {
@@ -1357,7 +1487,7 @@ export class Agent {
         session.messages.push(userMessage);
         // Auto-title from the first user message (rename overrides).
         if (!session.title && text.trim()) {
-          session.title = text.trim().replace(/\s+/g, " ").slice(0, 60);
+          session.title = titleFromMessage(text);
         }
         // Crash-safe order: the user message is durable before the first
         // model call, so an acked message is never lost to a crash.
@@ -1642,9 +1772,9 @@ export class Agent {
           }
         }
         if (finishReason === "length") {
-          finalContent += "\n\n[Reply truncated: the model hit its output limit.]";
+          finalContent += "\n\n[That reply hit its length limit — ask me to continue.]";
         } else if (finishReason === "content_filter") {
-          finalContent += "\n\n[Reply cut short by the provider's content filter.]";
+          finalContent += "\n\n[That reply was cut short by a content filter.]";
         }
         const assistant: ChatMessage = {
           role: "assistant",
@@ -1776,7 +1906,7 @@ export class Agent {
           turnOutcomes.push({
             name: call.name,
             ok: outcome.ok,
-            snippet: outcome.text.replace(/\s+/g, " ").slice(0, 240),
+            snippet: stepSnippet(outcome.text),
             urls:
               outcome.ok &&
               ["web_search", "web_read", "news", "delegate", "delegate_parallel"].includes(call.name)
@@ -1832,20 +1962,29 @@ export class Agent {
         )
         .join("\n");
       return await finish(
-        "I ran " + turnOutcomes.length + " tool step" + (turnOutcomes.length === 1 ? "" : "s") +
-          " and hit the step limit before finishing. Latest results:\n" + gathered +
+        "I've done a lot of work on this and need to pause here before finishing. " +
+          "Here's where I got to:\n" + gathered +
           "\n\nAsk me to continue and I'll pick up from there.",
         steps
       );
     } catch (error) {
       const rawMessage = error instanceof Error ? error.message : String(error);
-      const friendly = friendlyModelError(error);
-      if (friendly) this.deps.log?.("model request failed (user shown friendly error): " + rawMessage);
+      const attachmentError = friendlyAttachmentError(rawMessage);
+      const friendly = attachmentError ?? friendlyModelError(error);
+      // The raw message always lands in the operator log; chat only
+      // ever sees the mapped/friendly copy below.
+      if (friendly) this.deps.log?.("turn failed (user shown friendly error): " + rawMessage);
       else this.deps.log?.("turn failed: " + rawMessage);
+      // Attachment validation is mapped to plain copy (its raw form
+      // names internal fields); every other raw message (store
+      // paths, internal state) stays in the log above, never in chat.
       const message =
         signal.aborted && deadline.signal.aborted
-          ? "turn timed out after " + turnTimeoutMs + "ms"
-          : (friendly ?? rawMessage);
+          ? "That took too long, so I stopped it — try again, or break it into smaller pieces."
+          : signal.aborted
+            ? "Stopped."
+            : (friendly ??
+              "Something went wrong while working on that — try again. If it keeps happening, start a new chat.");
       send({ type: "error", sessionId, message });
       // Best-effort: a failing store must not throw out of run() and
       // mask the error (or a reply already generated).

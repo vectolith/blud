@@ -11,7 +11,7 @@
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
 import {
-  closeSync, existsSync, fsyncSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync, writeSync
+  closeSync, existsSync, fsyncSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeSync
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -141,6 +141,5 @@ export function deleteSharesForAccount(dataDir: string, accountId: string): numb
     const dirFd = openSync(dirname(path), "r");
     try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
   } catch { /* dir fsync unsupported */ }
-  void statSync;
   return removed;
 }

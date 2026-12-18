@@ -460,8 +460,9 @@ test("step limit wraps up gracefully even if synthesis is rejected", async () =>
     assert.ok(!events.some((e) => e.type === "error"), "no error event");
     const final = events.filter((e) => e.type === "message").pop();
     assert.ok(final && final.type === "message");
-    assert.match(final.message.content, /step limit/);
-    assert.match(final.message.content, /did s2/);
+    assert.match(final.message.content, /need to pause here/);
+    // Latest results keep their tool name so the summary is readable.
+    assert.match(final.message.content, /- exec: did s2/);
   } finally {
     await h.cleanup();
   }

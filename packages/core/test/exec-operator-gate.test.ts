@@ -53,15 +53,15 @@ test("exec + code + run_code: non-owner refused unjailed (403), operator and own
   try {
     await assert.rejects(
       () => registry.call("exec", { command: "echo should-not-run" }, accountCtx),
-      /refused \(403\).*signed-in accounts cannot use it/s
+      /only available to this blud's owner/
     );
     await assert.rejects(
       () => registry.call("git_status", {}, accountCtx),
-      /refused \(403\)/
+      /only available to this blud's owner/
     );
     await assert.rejects(
       () => registry.call("test_run", {}, accountCtx),
-      /refused \(403\)/
+      /only available to this blud's owner/
     );
     // run_code refuses as a result object (sandbox contract), not a throw.
     const refusedCode = (await registry.call(
@@ -70,7 +70,7 @@ test("exec + code + run_code: non-owner refused unjailed (403), operator and own
       accountCtx
     )) as { ok: boolean; error?: string };
     assert.equal(refusedCode.ok, false);
-    assert.match(refusedCode.error ?? "", /refused \(403\).*owner account/s);
+    assert.match(refusedCode.error ?? "", /only available to this blud's owner/);
 
     // Owner account: same unjailed privilege, account scope intact.
     const ownerResult = (await registry.call(

@@ -67,7 +67,7 @@ const layoutChecks = [
   // persistence evicts caches on quota failure, boot splash hides on
   // first show() so refresh never flashes the login page.
   [/credentials: "same-origin"/, "fetch sends session cookie"],
-  [/function persistToken\(\)/, "token persistence with quota retry"],
+  [/function persistToken\(retried\)/, "token persistence with quota retry"],
   [/id="boot"/, "boot splash present"],
   [/\$\("boot"\); if \(boot\) boot\.hidden = true/, "boot splash hides on first show"],
   // iOS PWA voice/push: installed-app push messaging, silent
@@ -139,6 +139,47 @@ for (const [pattern, label] of [
   [/\.starter\{border-radius:999px/, "starter boxes are pill-shaped"],
 ]) {
   if (!pattern.test(html)) { console.error(`console layout invariant missing: ${label}`); process.exit(1); }
+}
+// Polish pass: readable danger actions in both themes, >=40px
+// secondary tap targets, honest feedback states, focus restore,
+// markdown task lists / bare URLs, pill-button consistency, and
+// dead-CSS guards for the removed aurora/rainbow remnants.
+for (const [pattern, label] of [
+  [/\.dangerBtn\{background:var\(--danger\);color:var\(--surface\)\}/, "danger button readable in both themes"],
+  [/\.topic,\.modeChip,\.followUp\{min-height:40px\}/, "secondary chips >=40px tap targets"],
+  [/dark \? "#262624" : "#FAF9F7"/, "theme-color matches flat surfaces"],
+  [/classList\.toggle\("dangerBtn", danger === true\)/, "confirm danger styling only on explicit danger flag"],
+  [/"Sign out others", true\)/, "sign-out-others confirm is danger-styled"],
+  [/"ctxMenu","slashMenu"\]/, "slash menu counts as overlay for Escape"],
+  [/lastSubmittedCode/, "OTP auto-submit guarded against per-keystroke resubmit"],
+  [/SLASH_ALIASES = \{ "\/clear": "\/new" \}/, "slash alias typed-only, no duplicate menu entry"],
+  [/id="searchEmpty" hidden/, "search empty state outside the listbox"],
+  [/id="voiceOrb"[^>]*><svg class="ic" aria-hidden="true"><use href="#i-wave"/, "voice orb carries a waveform icon"],
+  [/<span>System<\/span>/, "theme segment is labelled, not icon-only"],
+  [/\.codeBtn\{border-radius:999px/, "code-mode actions are pills like chat"],
+  [/function restoreFocus\(el\)/, "overlay focus restore with drawer fallback"],
+  [/li\.className = "task"/, "markdown task lists render checkboxes"],
+  [/wrap\.setAttribute\("role", "region"\); wrap\.setAttribute\("aria-label", "Table"\)/, "markdown tables are labelled regions"],
+  [/scrollBottom"\)\.style\.bottom = \(wrap\.offsetHeight \+ 10\)/, "scroll-to-bottom pill tracks composer height"],
+  [/row\.setAttribute\("role", "option"\)/, "search results are listbox options"],
+  [/scheduleSaveDraft/, "draft saving is debounced"],
+  [/aria-activedescendant/, "combobox active-descendant wiring"],
+]) {
+  if (!pattern.test(html)) { console.error(`console polish invariant missing: ${label}`); process.exit(1); }
+}
+for (const [pattern, label] of [
+  [/radial-gradient/, "no aurora/radial decorative gradients"],
+  [/\.starter:nth-child\(\d\) \.icwrap\{background:linear-gradient/, "no rainbow starter icons"],
+  [/network error -|something went wrong"|Blud is (busy|working)/, "copy is sentence-case with lowercase blud"],
+  [/color:var\(--bg\)/, "no undefined --bg variable"],
+]) {
+  if (pattern.test(html)) { console.error(`console polish invariant broken: ${label}`); process.exit(1); }
+}
+// Only functional shimmer gradients (skeleton + working verb) may remain.
+const gradientCount = (html.match(/linear-gradient/g) || []).length;
+if (gradientCount > 2) {
+  console.error(`console polish invariant broken: ${gradientCount} linear-gradients (only skeleton/working shimmer allowed)`);
+  process.exit(1);
 }
 // Drawer lists chats before projects.
 if (html.indexOf('id="drawerList"') > html.indexOf('id="dProjects"')) {

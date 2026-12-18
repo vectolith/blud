@@ -17,17 +17,18 @@ const MB = 1024 * 1024;
 
 test("devServerMemoryProblem: default 420, 0 disables, garbage falls back", () => {
   assert.equal(devServerMemoryProblem({}, 100 * MB), null);
-  assert.match(devServerMemoryProblem({}, 500 * MB) ?? "", /soft limit 420 MB/);
+  // Refusal copy is plain and tenant-facing: no RAM numbers, limit
+  // internals or env-var names, whatever the configured limit is.
+  for (const problem of [
+    devServerMemoryProblem({}, 500 * MB),
+    devServerMemoryProblem({ BLUD_MEMORY_SOFT_LIMIT_MB: "banana" }, 500 * MB),
+    devServerMemoryProblem({ BLUD_MEMORY_SOFT_LIMIT_MB: "1" }, 50 * MB)
+  ]) {
+    assert.match(problem ?? "", /server is low on memory/);
+    assert.doesNotMatch(problem ?? "", /BLUD_|\bMB\b|soft limit|RSS/i);
+  }
   assert.equal(devServerMemoryProblem({ BLUD_MEMORY_SOFT_LIMIT_MB: "0" }, 5000 * MB), null);
   assert.equal(devServerMemoryProblem({ BLUD_MEMORY_SOFT_LIMIT_MB: "6144" }, 500 * MB), null);
-  assert.match(
-    devServerMemoryProblem({ BLUD_MEMORY_SOFT_LIMIT_MB: "banana" }, 500 * MB) ?? "",
-    /soft limit 420 MB/
-  );
-  assert.match(
-    devServerMemoryProblem({ BLUD_MEMORY_SOFT_LIMIT_MB: "1" }, 50 * MB) ?? "",
-    /already using 50 MB/
-  );
 });
 
 test("dev server start is refused with 503 when RSS is past the soft limit; status still answers", async () => {
@@ -68,7 +69,9 @@ test("dev server start is refused with 503 when RSS is past the soft limit; stat
     });
     assert.equal(start.status, 503);
     const body = (await start.json()) as { error?: string };
-    assert.match(body.error ?? "", /BLUD_MEMORY_SOFT_LIMIT_MB/);
+    // Plain tenant-facing copy: no RAM numbers or env-var jargon.
+    assert.match(body.error ?? "", /server is low on memory/);
+    assert.doesNotMatch(body.error ?? "", /BLUD_|\bMB\b|soft limit|RSS/i);
 
     const status = await fetch(base + "/v1/workspace/devserver");
     assert.equal(status.status, 200, "status is never memory-gated");

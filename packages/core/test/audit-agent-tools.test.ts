@@ -16,7 +16,13 @@ import {
   type ModelProvider,
   type StreamingModelProvider
 } from "@blud/core/model.js";
-import { Agent, fitRequestBudget, friendlyModelError } from "@blud/core/agent.js";
+import {
+  Agent,
+  fitRequestBudget,
+  friendlyAttachmentError,
+  friendlyModelError,
+  titleFromMessage
+} from "@blud/core/agent.js";
 import { loadConfig, parseModelChain } from "@blud/core/config.js";
 import { registerWebTools, evaluateExpression } from "@blud/core/tools/web.js";
 import { registerMediaTools } from "@blud/core/tools/media.js";
@@ -116,11 +122,80 @@ test("model chain: 500 fails over, ledger reconciles to reported usage, cooldown
 
 test("friendlyModelError never surfaces raw provider JSON", () => {
   const raw = '{"error":{"message":"org org_123 quota","type":"x"}}';
-  for (const status of [400, 401, 404, 500]) {
+  for (const status of [400, 401, 404, 413, 429, 500]) {
     const friendly = friendlyModelError(new ModelHttpError(status, raw, null));
     assert.ok(friendly && !friendly.includes("org_123") && !friendly.includes("{"), String(status));
+    // No provider/model/tier/config jargon in user-facing text.
+    assert.doesNotMatch(friendly, /provider|model|free tier|API key|operator|quota/i, String(status));
   }
   assert.match(friendlyModelError(new Error("fetch failed")) ?? "", /Could not reach/);
+  assert.match(friendlyModelError(new Error("model chain exhausted")) ?? "", /wait a minute/);
+});
+
+test("friendlyModelError distinguishes setup/auth/cooldown from rate limits", () => {
+  // Config error: setup problem, not "wait a minute" load copy.
+  const config = friendlyModelError(new Error("ModelChain needs at least one entry")) ?? "";
+  assert.match(config, /setup problem/);
+  assert.doesNotMatch(config, /lot of requests|wait a minute/);
+  // Plain-text auth failure: setup problem, not a rate limit.
+  const auth = friendlyModelError(new Error("model request failed: 401 unauthorized")) ?? "";
+  assert.match(auth, /setup problem/);
+  assert.doesNotMatch(auth, /lot of requests/);
+  // Cooldown/exhaustion is ambiguous (auth, outage or load): neutral
+  // wait copy with no claim about request volume.
+  const cooldown = friendlyModelError(new Error("all entries exhausted, cooling down")) ?? "";
+  assert.match(cooldown, /wait a minute/);
+  assert.doesNotMatch(cooldown, /lot of requests/);
+  // A real rate limit still says so.
+  assert.match(
+    friendlyModelError(new ModelHttpError(429, "slow down", null)) ?? "",
+    /lot of requests/
+  );
+  // Network failure is server-side; never blame the user's connection.
+  const network = friendlyModelError(new Error("fetch failed")) ?? "";
+  assert.match(network, /from this server/);
+  assert.doesNotMatch(network, /your connection/);
+});
+
+test("friendlyAttachmentError maps internal validation jargon to plain copy", () => {
+  const cases: [string, RegExp][] = [
+    ["attachments must be an array", /couldn't be read/],
+    ["at most 8 attachments per message", /at most 8 files/],
+    ["attachment 0 is not an object", /couldn't be read/],
+    ["attachment 1 kind must be image, text or file", /couldn't be read/],
+    [
+      "image attachment cat.png needs a data:image/...;base64 dataUrl",
+      /cat\.png.*couldn't be read as an image/
+    ],
+    ["image attachment logo.svg is SVG, which vision models cannot read; send PNG/JPEG/WebP", /SVG/],
+    ["image attachment big.png is too large (3000001 chars, max 3000000); downscale it before sending", /too large/],
+    ["attachment notes.txt text must be a string", /couldn't be read/],
+    ["text attachment notes.txt has no text content", /appears to be empty/]
+  ];
+  for (const [raw, expected] of cases) {
+    const friendly = friendlyAttachmentError(raw) ?? "";
+    assert.match(friendly, expected, raw);
+    assert.doesNotMatch(friendly, /dataUrl|base64|object|must be a string|chars/i, raw);
+  }
+  assert.equal(friendlyAttachmentError("store exploded"), undefined);
+});
+
+test("titleFromMessage cleans markers and cuts at a word boundary", () => {
+  assert.equal(titleFromMessage("when does my passport expire?"), "when does my passport expire?");
+  assert.equal(titleFromMessage("## Please plan a **trip** to Lisbon"), "plan a trip to Lisbon");
+  assert.equal(titleFromMessage("> quoted\n\nsecond line"), "quoted second line");
+  const long = titleFromMessage(
+    "write a detailed summary of everything that happened during the long meeting yesterday afternoon"
+  );
+  assert.ok(long.length <= 61 && long.endsWith("…") && !long.includes("yesterda…"), long);
+  // Markers inside words are content, not formatting.
+  assert.equal(titleFromMessage("explain snake_case and a*b and 2*3"), "explain snake_case and a*b and 2*3");
+  assert.equal(titleFromMessage("fix `file_name.md` please"), "fix file_name.md please");
+  assert.equal(titleFromMessage("_hello_ and *world*"), "hello and world");
+  // A leading year is content; a short numbered list marker is not.
+  assert.equal(titleFromMessage("2026. goals for the year"), "2026. goals for the year");
+  assert.equal(titleFromMessage("2026) budget review"), "2026) budget review");
+  assert.equal(titleFromMessage("1. buy milk"), "buy milk");
 });
 
 test("fitRequestBudget shrinks a single huge newest user message", () => {

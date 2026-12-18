@@ -19,7 +19,7 @@ key: one build serves unlimited users.
   quant: Ash Prime is 8B, whose smallest GGUF is 5 GB, too large for a phone.
 - **First launch** — the app asks first (size, Wi-Fi, storage), then downloads
   the GGUF once into `<documents>/models/`, pinned to an immutable Hugging Face
-  revision, showing progress and offering cancel. Before the model is loaded
+  revision, showing progress and offering pause/resume. Before the model is loaded
   the file must match the exact expected byte count, carry GGUF magic, and
   pass SHA-256 verification (`file.digest("SHA-256")`, native streaming)
   against the recorded hash — the LFS oid at the pinned revision
@@ -189,22 +189,13 @@ Keep the keystore itself somewhere safe: Play Console will not accept an update
 signed with a different key. The job writes it to `RUNNER_TEMP` only and never
 commits it.
 
-## Theme tokens are provisional
+## Theme tokens
 
-`src/theme/tokens.ts` holds every colour for both schemes, and every one is
-marked PROVISIONAL. The dark values were sampled on 2026-12-14 with Pillow from
-two references: the dark design frame (near-black base, raised cards, the orb)
-and a Warp terminal screenshot (near-black tone, chip and input treatment). Each
-hex names the region it came from. The light scheme is derived, not sampled,
-because neither reference has a light frame: same hues, lightness flipped, then
-stepped to a legible ratio.
-
-Measured contrast is in the file's header: 19.3:1 for body text in dark, 16.8:1
-in light. The send-disc glyph was the one weak spot at 2.8:1, under the 3:1 icon
-threshold; `accentContrast` in dark moved from `#EAFBFF` to `#FFFFFF`, which
-measures 3.00:1 on the unchanged `#2599F8` disc. That clears the threshold by the
-thinnest margin there is, because white is the lightest glyph that disc can
-carry. Re-cut the palette with a designer before this is called a brand.
+`src/theme/tokens.ts` holds every colour for both schemes: the calm neutral
+system shared with the web console, flat surfaces only (no gradients or
+decorative blooms). Measured contrast for each text pairing is in the file's
+header; `border` is a decorative hairline below 3:1 on purpose, and `danger`
+(not the accent) carries errors and destructive actions.
 
 ## CI
 
@@ -259,8 +250,6 @@ phoned home.
   token; the connections API exposes no `tokenType`/scopes field to record
   or display (see the GitHub App plan in `docs/DEVELOPMENT.md`).
 
-- **Theme tokens are provisional** — see above; re-cut the palette with a designer
-  before this is called a brand.
 
 ## Licence
 

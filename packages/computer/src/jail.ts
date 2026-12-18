@@ -216,12 +216,13 @@ export function unjailedAllowed(env: Record<string, string | undefined> = proces
 export class UnjailedOperatorOnlyError extends Error {
   readonly statusCode = 403;
   constructor() {
+    // User-facing (workspace routes and tool results show it
+    // verbatim): no env-var or sandbox-implementation jargon. The
+    // mechanism is documented at operatorOnlyUnjailedRefusal below.
     super(
-      "refused (403): the bubblewrap sandbox jail is unavailable on this host and " +
-        "BLUD_ALLOW_UNJAILED=1 is set, so shell/terminal/dev-server/git/run_code would " +
-        "run unjailed with host-wide filesystem and network access. Unjailed execution " +
-        "is restricted to the operator and the owner account; other signed-in accounts cannot use it. Restore a " +
-        "working bubblewrap jail to re-enable these for accounts."
+      "The terminal, dev server, git and code runs are only available to this " +
+        "blud's owner on this server, because the sandbox that would isolate " +
+        "them for other accounts isn't available here."
     );
     this.name = "UnjailedOperatorOnlyError";
   }
@@ -283,15 +284,22 @@ export function isForbiddenChildEnvName(name: string): boolean {
   );
 }
 
-/** Thrown/refused when the jail is unavailable and unjailed runs are not allowed. */
+/**
+ * Thrown/refused when the jail is unavailable and unjailed runs are
+ * not allowed. The message is user-facing (tool results / workspace
+ * 503 show it verbatim), so it carries no env-var instructions; the
+ * raw reason rides along for operator logs.
+ */
 export class JailUnavailableError extends Error {
+  readonly reason: string;
   constructor(reason: string) {
     super(
-      "refusing to run unjailed: bubblewrap jail unavailable (" + reason + "). " +
-        "Install bubblewrap and allow user namespaces, or set BLUD_ALLOW_UNJAILED=1 " +
-        "to explicitly accept host-wide exec (not recommended with accounts enabled)."
+      "refusing to run unjailed: the sandbox isn't available on this server, " +
+        "so the terminal, dev server, git and code runs are turned off rather " +
+        "than run without isolation."
     );
     this.name = "JailUnavailableError";
+    this.reason = reason;
   }
 }
 

@@ -2628,7 +2628,7 @@ test("server jobs: validation, limits, ownership, malformed JSON", async () => {
     // Malformed JSON is a 400 everywhere, not a 500.
     const malformed = await createJob(account.token, "{nope");
     assert.equal(malformed.status, 400);
-    assert.deepEqual(malformed.body, { error: "invalid json" });
+    assert.deepEqual(malformed.body, { error: "invalid JSON body" });
 
     // Create (far-future expression: never fires during the test),
     // list scoping, delete scoping.
@@ -2824,8 +2824,13 @@ test("cron runner: missing/disabled jobs, operator scope, delivery, failure", as
   assert.equal(counters.turnErrors, 1);
   const boom = await store.get(JOBS, "job_boom");
   assert.ok(boom?.lastRunAt);
-  assert.match(boom?.lastError ?? "", /model exploded/);
+  assert.match(boom?.lastError ?? "", /Something went wrong/);
+  // Raw failure detail stays in the operator log, never in the
+  // user-visible lastError or failure notice.
+  assert.ok(!(boom?.lastError ?? "").includes("model exploded"));
+  assert.ok(logs.some((line) => line.includes("model exploded")));
   assert.equal(delivered.length, 1);
   const notice = delivered[delivered.length - 1] as { name: string; text: string } | undefined;
-  assert.match(notice?.text ?? "", /failed: model exploded/);
+  assert.match(notice?.text ?? "", /failed: Something went wrong/);
+  assert.ok(!(notice?.text ?? "").includes("model exploded"));
 });

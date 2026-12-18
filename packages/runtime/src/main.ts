@@ -542,7 +542,7 @@ async function main(): Promise<void> {
       : undefined;
     const gateKey = ctx.accountId ?? "operator";
     if (delegateBudget && !delegateBudget(gateKey)) {
-      return { sessionId: "", error: "per-account daily delegate budget exhausted" };
+      return { sessionId: "", error: "the daily limit for delegated work is used up; do this directly instead, or tell the user it can run tomorrow" };
     }
     const releaseGate = delegateGate ? delegateGate.acquire(gateKey) : () => undefined;
     if (!releaseGate) return { sessionId: "", error: "too many conversations running at once" };
@@ -582,11 +582,13 @@ async function main(): Promise<void> {
       );
     } catch (runError) {
       // agent.run reports turn failures as error events; a throw here
-      // is infrastructure (store/lock), surfaced the same way.
-      error = runError instanceof Error ? runError.message : String(runError);
+      // is infrastructure (store/lock). Raw detail goes to the log;
+      // the model (and possibly the user) gets a plain line.
+      log("delegate run failed: " + (runError instanceof Error ? runError.message : String(runError)));
+      error = "the delegated task hit a problem and didn't finish; retry once or do it directly";
     }
     if (error) return { sessionId: session.id, error };
-    if (!result.trim()) return { sessionId: session.id, error: "delegate returned no text" };
+    if (!result.trim()) return { sessionId: session.id, error: "the delegated task came back empty; retry once or do it directly" };
     // Retention: newest 50 delegate sessions per account scope.
     try {
       const mine = (await store.list<{ id: string; channel: string; accountId?: string; createdAt: string }>("sessions"))

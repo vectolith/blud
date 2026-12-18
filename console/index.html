@@ -25,6 +25,7 @@
   var mode = "system"; try { mode = localStorage.getItem("blud.theme") || "system"; } catch (e) {}
   var dark = mode === "dark" || (mode === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  var tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.setAttribute("content", dark ? "#262624" : "#FAF9F7");
   // Anchor the app shell to the *visual* viewport. 100dvh alone leaves
   // the composer floating/overlapping on iOS Safari (dynamic toolbars,
   // keyboard): visualViewport.height is the actually-visible height, so
@@ -124,7 +125,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 /* shell */
 #main { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
 #topbar { display: flex; align-items: center; gap: 2px; padding: calc(3px + env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) 3px max(6px, env(safe-area-inset-left)); border-bottom: 1px solid var(--hairline); }
-#brand { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 16px; letter-spacing: -.02em; flex: 1; min-width: 0; }
+#brand { margin: 0; display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 16px; letter-spacing: -.02em; flex: 1; min-width: 0; }
 .ic { width: 19px; height: 19px; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .ic.g { stroke: none; }
 .iconbtn { background: none; border: 0; color: var(--on); width: var(--tap); height: var(--tap); padding: 0; border-radius: var(--r-full); display: inline-flex; align-items: center; justify-content: center; flex: none; transition: background .12s ease, color .12s ease, transform .12s ease; }
@@ -160,7 +161,6 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
     .dDevice code { font-size: 18px; letter-spacing: 2px; font-weight: 600; flex: 1; }
 .srow { display: flex; align-items: center; gap: 4px; border-radius: var(--r-sm); transition: background .12s ease; }
 @media (hover: hover) { .srow:hover { background: var(--hover); } }
-.srow.active { background: var(--raised); }
 .sopen { flex: 1; min-width: 0; min-height: var(--tap); background: none; border: 0; color: var(--on); text-align: left; padding: 7px 10px; display: flex; flex-direction: column; gap: 2px; }
 .sopen .t { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sopen .m { font-size: 11px; color: var(--muted); }
@@ -194,9 +194,8 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
     .starter { display: flex; align-items: center; gap: 10px; min-height: 52px; text-align: left; color: var(--on); background: var(--raised); border: 1px solid var(--border); font: inherit; transition: border-color .15s ease, background .15s ease, transform .15s ease, box-shadow .15s ease; padding: 11px 14px; border-radius: var(--r-md); }
     .topic { color: var(--on); background: var(--raised); border: 1px solid var(--border); font: inherit; font-size: 13px; font-weight: 500; min-height: var(--tap); padding: 8px 14px; border-radius: var(--r-full); transition: border-color .15s ease, background .15s ease, transform .15s ease; }
 @media (hover: hover) {
-  .starter:hover, .topic:hover { border-color: var(--accent); transform: translateY(-2px); box-shadow: var(--shadow); }
+  .starter:hover, .topic:hover { border-color: var(--accent); }
 }
-.starter:active, .topic:active { transform: scale(.985); }
 .icwrap { width: 34px; height: 34px; border-radius: 10px; background: var(--inset); display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .stxt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .slabel { font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
@@ -220,7 +219,6 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 @keyframes micPulse { 50% { opacity: .55; } }
 #composer .iconbtn.outlineBtn { border: 0; background: transparent; color: var(--on); }
 #composer #send { background: var(--accent); color: var(--accentContrast); }
-#stop { color: var(--on); }
 
 /* settings */
 #view-settings { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.5); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; padding: 12px; }
@@ -269,9 +267,8 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .box input[type="password"] { width: 100%; box-sizing: border-box; margin: 4px 0; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--r-md, 10px); background: var(--inset); color: inherit; font: inherit; }
 
 /* ===== redesign layer (2026-12) ===== */
-:root{--accent2:#6D4BD8;--grad:linear-gradient(135deg,#0B6FD0,var(--accent2));--ok:#34c759;--warn:#ff9f0a;--code-bg:#0A1622;--ease:cubic-bezier(.32,.72,0,1)}
+:root{--grad:var(--accent);--ok:#34c759;--warn:#ff9f0a;--code-bg:#0A1622;--ease:cubic-bezier(.32,.72,0,1)}
 :root[data-theme="light"]{--code-bg:#0E2233}
-body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),transparent 60%),radial-gradient(700px 420px at -10% 110%,rgba(124,92,255,.12),transparent 60%),var(--surface)}
 #main{height:100vh;height:100dvh}
 #topbar{position:relative;z-index:15;background:color-mix(in srgb,var(--surface) 82%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 .brandName{letter-spacing:-.02em}
@@ -370,12 +367,7 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
 .switch[aria-checked="true"]::after{left:22px}
 /* empty / starters */
 .starter{border-radius:18px}
-.icwrap{color:#fff;background:var(--grad)}
-.starter:nth-child(2) .icwrap{background:linear-gradient(135deg,#0ea5a4,#2599F8)}
-.starter:nth-child(3) .icwrap{background:linear-gradient(135deg,#f59e0b,#ef4444)}
-.starter:nth-child(4) .icwrap{background:linear-gradient(135deg,#7C5CFF,#ec4899)}
-.starter:nth-child(5) .icwrap{background:linear-gradient(135deg,#22c55e,#0ea5a4)}
-.starter:nth-child(6) .icwrap{background:linear-gradient(135deg,#2599F8,#22d3ee)}
+.icwrap{color:var(--muted);background:var(--inset)}
 /* composer */
 #composerWrap{width:100%;max-width:var(--content);margin:0 auto;padding:0 10px}
 #composer{width:100%;margin:4px 0 0;border-radius:26px;padding:5px 5px 5px 16px}
@@ -526,7 +518,7 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
 .searchRow .srT{font-weight:600;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .searchRow .srM{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* voice overlay */
-#voiceWrap{position:fixed;inset:0;z-index:110;background:radial-gradient(700px 500px at 50% 20%,rgba(37,153,248,.22),transparent 65%),var(--surface);display:flex;flex-direction:column;align-items:center;padding:calc(16px + env(safe-area-inset-top)) 22px calc(22px + env(safe-area-inset-bottom));text-align:center}
+#voiceWrap{position:fixed;inset:0;z-index:110;background:var(--surface);display:flex;flex-direction:column;align-items:center;padding:calc(16px + env(safe-area-inset-top)) 22px calc(22px + env(safe-area-inset-bottom));text-align:center}
 #voiceClose{align-self:flex-end}
 .voiceOrb{width:148px;height:148px;border-radius:99px;border:0;background:var(--grad);display:flex;align-items:center;justify-content:center;margin-top:8dvh;box-shadow:0 18px 50px rgba(37,153,248,.4);transition:transform .25s var(--ease)}
 .voiceOrb.listening{animation:orbPulse 1.6s ease-in-out infinite}
@@ -866,7 +858,7 @@ body{bottom:0}
 #topbar .modeToggle{margin:0 auto}
 /* compact pill home + send/stop morph */
 #send{transition:background .15s ease,transform .15s ease}
-#send.isStop{background:var(--on);color:var(--bg)}
+#send.isStop{background:var(--on);color:var(--surface)}
 #send .stopIcon{width:16px;height:16px}
 #empty{padding:10px 14px 6px}
 #empty h2{font-size:22px;margin:2px 0 3px}
@@ -1075,6 +1067,116 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
 #attachBtn{color:var(--on)}
 @media(max-width:660px){#scrollBottom{bottom:118px}}
 @media(prefers-reduced-motion:reduce){#q,#composer{transition:none}}
+
+/* ===== polish pass: feedback, contrast, tap targets, hierarchy ===== */
+:root[data-theme="light"]{--ok:#1E7A34;--warn:#96600A}
+button:disabled{cursor:default}
+.dangerBtn{background:var(--danger);color:var(--surface)}
+#mic[aria-pressed="true"]{background:var(--danger);color:var(--surface)}
+.codeBtn.primary{color:var(--accentContrast)}
+.topic,.modeChip,.followUp{min-height:40px}
+@media(hover:hover){
+ .btnPrimary:hover:not(:disabled),.codeBtn.primary:hover:not(:disabled){filter:brightness(1.07)}
+ .btnOutline:hover:not(:disabled),.codeBtn:hover:not(:disabled),.scriptBtn:hover,.modeChip:hover,.fileChip:hover,.mdimgTap:hover,.searchRow:hover,.slashItem:hover,.edTab:hover,.seg button:hover{border-color:var(--muted);background:var(--hover)}
+ .textBtn:hover{text-decoration:underline;text-underline-offset:3px}
+ .codeCopy:hover{background:rgba(255,255,255,.10)}
+ .srow:hover .smenu,.projRow:hover .smenu{opacity:1}
+}
+.btnPrimary:active:not(:disabled),.btnOutline:active:not(:disabled),.codeBtn:active:not(:disabled),.starter:active,.topic:active,.modeChip:active,.followUp:active,.artifactBtn:active,.scriptBtn:active{transform:scale(.98)}
+.btnPrimary,.btnOutline,.codeBtn,.topic,.modeChip,.followUp,.artifactBtn,.scriptBtn{transition:background .15s ease,border-color .15s ease,filter .15s ease,transform .12s ease,opacity .15s ease}
+::placeholder{color:var(--muted);opacity:1}
+#shareChats{width:22px;height:22px;flex:none;accent-color:var(--accent);cursor:pointer}
+.seg button{gap:7px;font-size:13.5px;font-weight:550}
+.seg button .ic{width:17px;height:17px}
+.dangerText{color:var(--danger)}
+.tableWrap table{border-collapse:collapse;width:100%;font-size:13.5px}
+.tableWrap th,.tableWrap td{padding:8px 11px;text-align:left;border-bottom:1px solid var(--hairline);vertical-align:top;overflow-wrap:anywhere}
+.tableWrap th{background:var(--inset);font-weight:600}
+.tableWrap tr:last-child td{border-bottom:0}
+.tableWrap:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.md li.task{list-style:none;margin-left:-22px}
+.md li.task input{width:16px;height:16px;margin:0 7px 0 0;vertical-align:-2px;accent-color:var(--accent)}
+.md li>ul,.md li>ol{margin:4px 0 2px}
+.attachChip.error{padding-right:92px}
+.attachChip .aRetry{right:44px}
+.toast{max-width:100%;overflow-wrap:anywhere}
+.voiceOrb{color:var(--accentContrast)}
+.voiceOrb .ic{width:52px;height:52px}
+.voiceOrb:disabled{opacity:.45;cursor:default}
+#composer.dragOver{outline:2px dashed var(--accent);outline-offset:-6px}
+.panelBody::-webkit-scrollbar,.searchResults::-webkit-scrollbar,.codeScroll::-webkit-scrollbar,#termOut::-webkit-scrollbar{width:6px}
+.panelBody::-webkit-scrollbar-thumb,.searchResults::-webkit-scrollbar-thumb,.codeScroll::-webkit-scrollbar-thumb,#termOut::-webkit-scrollbar-thumb{background:var(--border);border-radius:99px}
+@media(hover:hover){.msgActions:has([aria-pressed="true"]){opacity:1}}
+@media(forced-colors:active){
+ .toast,.seg button[aria-pressed="true"],.modeChip[aria-pressed="true"],.srow.active,.switch::before{border:1px solid ButtonText}
+ .voiceOrb{border:2px solid ButtonText}
+}
+@media(prefers-reduced-motion:reduce){#log{scroll-behavior:auto}}
+
+/* ===== visual refinement: one coherent system across chat/code/settings ===== */
+/* radius + button consistency: pill actions everywhere, soft cards */
+.codeBtn{border-radius:999px;padding:0 16px}
+.artifactBtn{border-radius:999px;padding:7px 16px}
+.codeInput{border-radius:12px;background:var(--surface)}
+#bottomTabs button[data-btab]{border-radius:999px}
+.edTab{border-radius:12px 12px 0 0}
+.treeRow,.gitRow,.hitRow{border-radius:10px}
+#slashMenu{border-radius:16px;padding:6px}
+.slashItem{border-radius:10px}
+.searchRow{border-radius:12px}
+.artListRow{border-radius:16px}
+.attachChip{border-radius:16px;background:var(--raised);border-color:var(--hairline)}
+.attachChip .aFile{border-radius:10px}
+.box,.listRow{padding:13px 15px}
+#confirmCard{border-radius:22px;padding:22px}
+.toast{font-size:14px;padding:11px 20px}
+/* depth: borders + shadows tuned per theme */
+:root{--shadow:0 16px 48px rgba(0,0,0,.42)}
+:root[data-theme="light"]{--shadow:0 16px 44px rgba(31,30,27,.14)}
+#composer{box-shadow:0 6px 28px rgba(0,0,0,.14)}
+:root[data-theme="light"] #composer{box-shadow:0 6px 28px rgba(31,30,27,.10)}
+#ctxMenu,#slashMenu{box-shadow:var(--shadow)}
+/* focus rings follow the accent in both themes (no hardcoded blue) */
+input:focus,textarea:focus{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 22%,transparent)}
+.drawerSearch:focus-within,.searchInputRow:focus-within{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 28%,transparent)}
+#composer.dragOver{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 25%,transparent)}
+/* auth + home refinement */
+#signin h1,#verify h1,#reset h1{font-size:30px}
+#signin form,#verify form,#reset form{padding:22px;border-radius:26px}
+.fieldLabel{color:var(--muted);font-weight:550}
+input[type=email],input[type=password],input[type=text]{border-radius:14px}
+.starter,.topic{transition:background .18s ease,border-color .18s ease,transform .18s ease}
+@media(hover:hover){
+ .listRow:hover,.artListRow:hover{border-color:var(--muted)}
+ #composer .iconbtn:hover{background:var(--hover)}
+}
+.srow.active .t{font-weight:600}
+/* markdown typography */
+.md blockquote{background:color-mix(in srgb,var(--inset) 65%,transparent);border-radius:0 12px 12px 0;padding:10px 14px}
+.md li::marker{color:var(--muted)}
+.md img.mdimg{border-radius:14px;border:1px solid var(--hairline)}
+.md a{text-decoration-color:color-mix(in srgb,var(--accent) 55%,transparent)}
+.md th{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+.md hr{margin:20px 0}
+.codeBlock{border-radius:14px}
+.errCard .ic{background:color-mix(in srgb,var(--danger) 16%,transparent);border-radius:999px;padding:5px;width:28px;height:28px}
+/* code mode matches the chat surfaces */
+#codeSide{background:var(--drawer-bg)}
+.treeRow.sel{background:var(--hover);box-shadow:none}
+#edCrumbs{background:transparent}
+#edStatus{background:transparent}
+#codeBottom{background:transparent}
+#termOut{border-radius:0}
+.scriptBtn{border-radius:999px}
+#edEmpty .ic{width:64px;height:64px;padding:18px;border-radius:999px;background:var(--inset);color:var(--muted);opacity:1}
+/* purposeful motion, 150-250ms */
+.modeToggle button,.seg button,.drow,.srow,.treeRow,.edTab,#bottomTabs button[data-btab]{transition:background .18s ease,color .18s ease,border-color .18s ease}
+.onboardDots i{transition:width .22s ease,background .22s ease}
+#drawer{transition:transform .24s cubic-bezier(.32,.72,0,1)}
+.voiceOrb{box-shadow:0 18px 50px color-mix(in srgb,var(--accent) 38%,transparent)}
+.skel{border-radius:14px}
+@media(prefers-reduced-motion:reduce){.starter,.topic{transition:none}.starter:hover,.topic:hover{transform:none}}
+#changePwBtn,#revokeOthersBtn,#exportBtn,#savePersonalBtn,#ghTokenBtn,#deleteAcctBtn{margin-top:10px}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -1144,9 +1246,9 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
   <p id="authLede">Your personal AI assistant — sign in to continue.</p>
   <form id="sf">
     <label class="fieldLabel" for="email">Email</label>
-    <input id="email" type="email" placeholder="email" autocomplete="email" autocapitalize="none" spellcheck="false" required>
+    <input id="email" type="email" placeholder="you@example.com" autocomplete="email" autocapitalize="none" spellcheck="false" required>
     <label class="fieldLabel" for="pw">Password</label>
-    <div class="pwWrap"><input id="pw" type="password" placeholder="password (8+ characters)" autocomplete="current-password" required><button type="button" class="pwToggle" data-pw="pw" aria-label="Show password" title="Show password"><svg class="ic"><use href="#i-eye"/></svg></button></div>
+    <div class="pwWrap"><input id="pw" type="password" placeholder="Password" autocomplete="current-password" required><button type="button" class="pwToggle" data-pw="pw" aria-label="Show password" title="Show password"><svg class="ic"><use href="#i-eye"/></svg></button></div>
     <div class="authRow"><span></span><button id="forgot" type="button" class="textBtn">Forgot password?</button></div>
     <button id="go" type="submit" class="btnPrimary" aria-label="Sign in"><span id="goLabel">Sign in</span></button>
     <div class="divider" aria-hidden="true"><span>or</span></div>
@@ -1188,9 +1290,9 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
 
 <section id="main" hidden>
   <header id="topbar">
-    <button id="menuBtn" class="iconbtn" type="button" aria-label="Conversations" title="Conversations"><svg class="ic"><use href="#i-menu"/></svg></button>
+    <button id="menuBtn" class="iconbtn" type="button" aria-label="Conversations" title="Conversations" aria-expanded="false" aria-controls="drawer"><svg class="ic"><use href="#i-menu"/></svg></button>
     <button id="settingsBack" class="iconbtn" type="button" hidden aria-label="Back" title="Back"><svg class="ic"><use href="#i-back"/></svg></button>
-    <div id="brand"><span class="brandName">blud</span><span id="statusDot" class="statusDot" role="img" title="Checking connection" aria-label="Connection status: checking"></span></div>
+    <h1 id="brand"><span class="brandName">blud</span><span id="statusDot" class="statusDot" role="img" title="Connection status: checking" aria-label="Connection status: checking"></span></h1>
     <div class="modeToggle" role="group" aria-label="Mode"><button type="button" data-mode-btn="chat" aria-pressed="true">Chat</button><button type="button" data-mode-btn="code" aria-pressed="false"><svg class="ic"><use href="#i-code"/></svg>Code</button></div>
     <button id="searchBtn" class="iconbtn" type="button" aria-label="Search chats" title="Search chats (⌘K)"><svg class="ic"><use href="#i-search"/></svg></button>
     <button id="artifactsBtn" class="iconbtn" type="button" aria-label="Artifacts" title="Artifacts"><svg class="ic"><use href="#i-layers"/></svg><span id="artBadge" class="artBadge" hidden></span></button>
@@ -1229,9 +1331,9 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
             <button id="sideSignOut" class="iconbtn signOutLabeled" type="button" aria-label="Sign out" title="Sign out"><svg class="ic"><use href="#i-logout"/></svg><span>Sign out</span></button>
           </div>
         </aside>
-    <div id="scrim" hidden></div>
+    <div id="scrim" hidden aria-hidden="true"></div>
 
-    <div id="view">
+    <div id="view" role="main" aria-label="Chat">
           <div id="offlineBanner" hidden role="status"><svg class="ic"><use href="#i-alert"/></svg><span>You're offline — messages will queue and send when you reconnect.</span></div>
           <div id="empty">
             <h2 id="greeting">How can I help you?</h2>
@@ -1251,7 +1353,7 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
         <div id="attachChips"></div>
         <div id="composerBar"></div>
         <div class="composerRow">
-        <button id="attachBtn" class="iconbtn outlineBtn" type="button" aria-label="Attach, research or voice" title="Attach, research or voice" aria-haspopup="menu"><svg class="ic"><use href="#i-plus"/></svg></button>
+        <button id="attachBtn" class="iconbtn outlineBtn" type="button" aria-label="Attach, research or voice" title="Attach, research or voice" aria-haspopup="menu" aria-expanded="false"><svg class="ic"><use href="#i-plus"/></svg></button>
         <label class="srOnly" for="q">Message blud</label>
         <textarea id="q" rows="1" placeholder="Message" autocomplete="off" autocapitalize="sentences" role="combobox" aria-expanded="false" aria-controls="slashMenu" aria-autocomplete="list"></textarea>
         <button id="voiceBtn" class="iconbtn outlineBtn" type="button" aria-label="Voice mode" title="Voice mode"><svg class="ic"><use href="#i-wave"/></svg></button>
@@ -1263,7 +1365,7 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
       </div>
     </div>
 
-    <div id="codeView" data-pane="files" hidden aria-label="Code workspace">
+    <div id="codeView" data-pane="files" hidden role="main" aria-label="Code workspace">
       <nav id="codeMobileTabs" aria-label="Code panes">
         <button type="button" data-pane-btn="files" aria-pressed="true">Files</button>
         <button type="button" data-pane-btn="editor" aria-pressed="false">Editor</button>
@@ -1277,7 +1379,7 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
             <button type="button" data-side="files" aria-pressed="true" aria-label="Files" title="Files"><svg class="ic"><use href="#i-folder"/></svg></button>
             <button type="button" data-side="search" aria-pressed="false" aria-label="Search workspace" title="Search workspace"><svg class="ic"><use href="#i-search"/></svg></button>
             <button type="button" data-side="git" aria-pressed="false" aria-label="Git" title="Git"><svg class="ic"><use href="#i-github"/></svg></button>
-            <button type="button" data-side="env" aria-pressed="false" aria-label="Environment variables" title="Environment variables"><svg class="ic"><use href="#i-keyboard"/></svg></button>
+            <button type="button" data-side="env" aria-pressed="false" aria-label="Environment" title="Environment"><svg class="ic"><use href="#i-keyboard"/></svg></button>
           </nav>
           <section class="codeSidePanel" id="side-files" aria-label="File explorer">
             <div class="codeSideHead"><h3>Files</h3>
@@ -1331,9 +1433,9 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
               </form>
             </div>
           </section>
-          <section class="codeSidePanel" id="side-env" hidden aria-label="Environment variables">
-            <div class="codeSideHead"><h3>Env vars</h3>
-              <button id="envRefresh" class="codeToolBtn" type="button" aria-label="Refresh env vars" title="Refresh"><svg class="ic"><use href="#i-refresh"/></svg></button>
+          <section class="codeSidePanel" id="side-env" hidden aria-label="Environment">
+            <div class="codeSideHead"><h3>Environment</h3>
+              <button id="envRefresh" class="codeToolBtn" type="button" aria-label="Refresh environment" title="Refresh environment"><svg class="ic"><use href="#i-refresh"/></svg></button>
             </div>
             <div class="codeScroll">
               <p class="codeHint">Values are write-only — only names are shown.</p>
@@ -1379,7 +1481,7 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
               <button type="button" data-btab="terminal" aria-pressed="true">Terminal</button>
               <button type="button" data-btab="preview" aria-pressed="false">Preview</button>
               <span class="spacer"></span>
-              <button id="bottomMax" class="codeToolBtn" type="button" aria-label="Expand panel" title="Expand panel"><svg class="ic"><use href="#i-expand"/></svg></button>
+              <button id="bottomMax" class="codeToolBtn" type="button" aria-label="Expand panel" title="Expand panel" aria-pressed="false"><svg class="ic"><use href="#i-expand"/></svg></button>
               <button id="bottomHide" class="codeToolBtn" type="button" aria-label="Hide panel" title="Hide panel"><svg class="ic"><use href="#i-close"/></svg></button>
             </div>
             <div id="termPane">
@@ -1440,21 +1542,21 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
                 <input id="curPw" type="password" autocomplete="current-password">
                 <label class="fieldLabel" for="newPw">New password</label>
                 <input id="newPw" type="password" autocomplete="new-password" placeholder="8+ characters">
-                <button id="changePwBtn" type="button" class="textBtn">Change password</button>
+                <button id="changePwBtn" type="button" class="btnOutline small">Change password</button>
               </div>
               <p id="noPwNote" hidden style="opacity:.75">This account signs in with Google and has no password. Use “Forgot password?” on the sign-in screen to set one.</p>
               <p class="sectionLabel">Signed-in sessions</p>
               <div id="acctSessions"></div>
-              <button id="revokeOthersBtn" type="button" class="textBtn">Sign out all other sessions</button>
+              <button id="revokeOthersBtn" type="button" class="btnOutline small">Sign out all other sessions</button>
               <br>
-              <button id="exportBtn" type="button" class="textBtn">Export my data (JSON)</button>
+              <button id="exportBtn" type="button" class="btnOutline small">Export my data (JSON)</button>
               <p class="sectionLabel">Delete account</p>
               <p style="opacity:.75">Deletes your account, server chats, memories, jobs, GitHub connection, workspace, and shared training turns. This cannot be undone.</p>
               <div id="deletePwBox">
                 <label class="fieldLabel" for="delPw">Password</label>
                 <input id="delPw" type="password" autocomplete="current-password">
               </div>
-              <button id="deleteAcctBtn" type="button" class="textBtn">Delete account…</button>
+              <button id="deleteAcctBtn" type="button" class="btnOutline small dangerText">Delete account…</button>
               <p id="acctMsg" role="status" aria-live="polite"></p>
             </div>
 
@@ -1464,7 +1566,7 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
           <textarea id="customInstructions" class="setTextarea" rows="3" placeholder="e.g. Keep answers short. I prefer metric units."></textarea>
           <label class="fieldLabel" for="persona">Persona</label>
           <input id="persona" type="text" placeholder="e.g. Warm, direct, a bit playful" autocomplete="off">
-          <button id="savePersonalBtn" type="button" class="textBtn">Save personalization</button>
+          <button id="savePersonalBtn" type="button" class="btnOutline small">Save personalization</button>
           <p id="personalMsg" role="status" aria-live="polite"></p>
           <div class="toggleRow" style="padding:6px 0">
             <span class="tLabel">Memory<span class="tHint">What blud remembers about you.</span></span>
@@ -1483,9 +1585,9 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
 
         <p class="sectionLabel">Appearance</p>
         <div class="seg" id="themeSeg">
-          <button type="button" data-mode="system" aria-label="System theme" title="System theme"><svg class="ic"><use href="#i-auto"/></svg></button>
-          <button type="button" data-mode="light" aria-label="Light theme" title="Light theme"><svg class="ic"><use href="#i-sun"/></svg></button>
-          <button type="button" data-mode="dark" aria-label="Dark theme" title="Dark theme"><svg class="ic"><use href="#i-moon"/></svg></button>
+          <button type="button" data-mode="system" aria-label="System theme" title="System theme" aria-pressed="false"><svg class="ic"><use href="#i-auto"/></svg><span>System</span></button>
+          <button type="button" data-mode="light" aria-label="Light theme" title="Light theme" aria-pressed="false"><svg class="ic"><use href="#i-sun"/></svg><span>Light</span></button>
+          <button type="button" data-mode="dark" aria-label="Dark theme" title="Dark theme" aria-pressed="false"><svg class="ic"><use href="#i-moon"/></svg><span>Dark</span></button>
         </div>
 
         <p class="sectionLabel">Chat</p>
@@ -1496,7 +1598,7 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
         <p class="sectionLabel">About</p>
         <div class="box">
           <div class="rowkv"><span>Version</span><span id="sVersion">-</span></div>
-              <div class="rowkv"><span>Server</span><span id="sOrigin">-</span></div>
+              <div class="rowkv"><span>Site</span><span id="sOrigin">-</span></div>
             </div>
 
             <p class="sectionLabel">Connections</p>
@@ -1510,7 +1612,7 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
                 <p style="opacity:.7;font-size:13px;margin:8px 0">Or paste a fine-grained personal access token. Create one at <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a> for <strong>selected repositories only</strong>, with <strong>Contents</strong>, <strong>Issues</strong> and <strong>Pull requests</strong> read &amp; write and <strong>Metadata</strong> read — nothing else. A classic token works too but grants far more than blud needs.</p>
                 <label class="fieldLabel" for="ghToken">GitHub personal access token</label>
                 <input id="ghToken" type="password" placeholder="github_pat_…" autocomplete="off" autocapitalize="none">
-                <button id="ghTokenBtn" type="button" class="textBtn">Connect with token</button>
+                <button id="ghTokenBtn" type="button" class="btnOutline small">Connect with token</button>
                 <p id="ghTokenMsg" role="status" aria-live="polite"></p>
               </div>
               <div class="connRow" id="ghDevice" hidden>
@@ -1518,7 +1620,7 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
                 <button id="ghOpenBtn" class="iconbtn outlineBtn" type="button" aria-label="Open GitHub to authorize" title="Open GitHub to authorize"><svg class="ic"><use href="#i-login"/></svg></button>
               </div>
               <div class="connRow" id="ghDisconnect" hidden>
-                <span style="opacity:.7;font-size:13px">Blud can act on this GitHub account (repos, issues, pull requests).</span>
+                <span style="opacity:.7;font-size:13px">blud can act on this GitHub account (repos, issues, pull requests).</span>
                 <button id="ghDisconnectBtn" class="iconbtn outlineBtn" type="button" aria-label="Disconnect GitHub" title="Disconnect GitHub"><svg class="ic"><use href="#i-trash"/></svg></button>
               </div>
             </div>
@@ -1556,16 +1658,17 @@ input[type=email],input[type=password],input[type=text]{background:var(--surface
   <div class="panelCard searchCard">
     <div class="searchInputRow">
       <svg class="ic"><use href="#i-search"/></svg>
-      <input id="globalSearch" type="search" placeholder="Search all chats…" aria-label="Search all chats" aria-controls="searchResults" autocomplete="off">
+      <input id="globalSearch" type="search" placeholder="Search all chats…" aria-label="Search all chats" aria-controls="searchResults" role="combobox" aria-expanded="false" aria-autocomplete="list" autocomplete="off">
       <span class="kbd">esc</span>
     </div>
-    <div class="searchResults" id="searchResults"></div>
+    <div class="searchResults" id="searchResults" role="listbox" aria-label="Matching chats"></div>
+    <div class="dim" id="searchEmpty" hidden></div>
   </div>
 </div>
 
 <div id="voiceWrap" hidden role="dialog" aria-modal="true" aria-label="Voice mode">
   <button id="voiceClose" class="iconbtn outlineBtn" type="button" aria-label="End voice mode" title="End voice mode"><svg class="ic"><use href="#i-close"/></svg></button>
-  <button id="voiceOrb" class="voiceOrb" type="button" aria-label="Tap to talk or interrupt"></button>
+  <button id="voiceOrb" class="voiceOrb" type="button" aria-label="Tap to talk or interrupt" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-wave"/></svg></button>
   <p id="voiceStatus">Voice mode</p>
   <div id="voiceText" aria-live="polite"></div>
   <p id="voiceHint">Tap the orb to talk or interrupt · close to end</p>
@@ -1667,14 +1770,15 @@ let token = storeGet(TOKEN_STORE) || "";
    refresh even when localStorage is evicted); the stored token is a
    fallback. Persisting must not fail silently on a full store —
    evict transcript caches and retry, then verify by readback. */
-function persistToken() {
+function persistToken(retried) {
   if (!token) { storeRemove(TOKEN_STORE); return; }
   if (storeSet(TOKEN_STORE, token) && storeGet(TOKEN_STORE) === token) return;
+  if (retried) return; // store still refusing: cookie session carries us
   for (const key of storeKeys()) {
     if (key.startsWith(SESSION_PREFIX) || key.startsWith(SESSIONS_PREFIX) ||
         key.startsWith("blud.cache.index.")) storeRemove(key);
   }
-  persistToken();
+  persistToken(true);
 }
 
 /* ---------- local cache: what the runtime already sent ----------
@@ -1689,7 +1793,9 @@ function setActiveSession(id) {
 }
 function draftKey() { const scope = cacheScope(); return scope ? "blud.draft." + scope : ""; }
 function saveDraft() { const k = draftKey(); if (k) storeSet(k, $("q").value.slice(0, 20000)); }
-function clearDraft() { const k = draftKey(); if (k) storeRemove(k); storeRemove("blud.draft"); }
+let draftTimer = null;
+function scheduleSaveDraft() { clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 250); }
+function clearDraft() { clearTimeout(draftTimer); const k = draftKey(); if (k) storeRemove(k); storeRemove("blud.draft"); }
 function restoreDraft() {
   storeRemove("blud.draft"); // legacy unscoped draft: owner unknown, drop it
   const k = draftKey();
@@ -1815,7 +1921,7 @@ function applyTheme() {
   const m = themeMode();
   const dark = m === "dark" || (m === "system" && media.matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
-  document.querySelector('meta[name="theme-color"]').setAttribute("content", dark ? "#050F18" : "#F1F4F7");
+  document.querySelector('meta[name="theme-color"]').setAttribute("content", dark ? "#262624" : "#FAF9F7");
   for (const b of $("themeSeg").children) b.setAttribute("aria-pressed", String(b.dataset.mode === m));
 }
 media.addEventListener("change", applyTheme);
@@ -1850,16 +1956,22 @@ function setView(next) {
 
 /* ---------- auth ---------- */
 function setVMsg(text, ok) { $("vmsg").textContent = text; $("vmsg").className = ok ? "ok" : ""; }
+let resendCooldownUntil = 0;
+let lastSubmittedCode = "";
+let resendTimer = null;
 function showVerify(addr, note) {
   pendingEmail = addr;
+  resendCooldownUntil = Date.now() + 30000;
+  clearInterval(resendTimer);
+  resendTimer = setInterval(paintResendCooldown, 1000);
+  paintResendCooldown();
   $("vemail").textContent = addr;
   $("code").value = "";
+  lastSubmittedCode = "";
   setVMsg(note || "", true);
   show("verify");
   $("code").focus();
 }
-let resendCooldownUntil = 0;
-let resendTimer = null;
 function paintResendCooldown() {
   const left = Math.ceil((resendCooldownUntil - Date.now()) / 1000);
   const btn = $("resend");
@@ -1877,24 +1989,45 @@ async function resendCode() {
     const r = await fetchWithTimeout("/v1/auth/resend", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: pendingEmail }) }, 15000);
     const body = await r.json().catch(() => ({}));
     if (r.status === 429) { setVMsg("Too many codes requested — wait a moment, then try again.", false); return; }
-    setVMsg(r.ok ? "new code sent - check your email" : friendlyError(body.error, "could not send a new code", r.status), r.ok);
-  } catch { setVMsg("network error - try again", false); }
+    if (r.ok) lastSubmittedCode = ""; // a fresh code may be typed/pasted and auto-submitted again
+    setVMsg(r.ok ? "New code sent — check your email." : friendlyError(body.error, "Could not send a new code.", r.status), r.ok);
+  } catch { setVMsg("Network error — check your connection and try again.", false); }
 }
 $("resend").onclick = resendCode;
+$("code").addEventListener("input", (e) => {
+  $("code").value = $("code").value.replace(/\D/g, "").slice(0, 6);
+  const value = $("code").value;
+  if (value.length < 6) { lastSubmittedCode = ""; return; } // deleting re-arms auto-submit
+  if (value === lastSubmittedCode || $("vgo").disabled) return;
+  // After a submitted (wrong) code, single-keystroke edits that stay at
+  // 6 digits must not resubmit per keystroke: only a pasted/autofilled
+  // whole new code auto-submits; otherwise Verify submits explicitly.
+  const bulk = e.inputType === "insertFromPaste" || e.inputType === "insertReplacementText" ||
+    (e.data ? e.data.replace(/\D/g, "").length > 1 : false);
+  if (lastSubmittedCode && !bulk) return;
+  $("vf").requestSubmit();
+});
+$("rcode").addEventListener("input", () => {
+  $("rcode").value = $("rcode").value.replace(/\D/g, "").slice(0, 6);
+  if ($("rcode").value.length === 6) $("rpw").focus();
+});
 $("back").onclick = () => { setMode("register"); show("signin"); $("email").focus(); };
 $("vf").onsubmit = async (e) => {
   e.preventDefault();
   const code = $("code").value.trim();
-  if (!/^\d{6}$/.test(code)) { setVMsg("enter the 6-digit code from the email", false); return; }
+  if (!/^\d{6}$/.test(code)) { setVMsg("Enter the 6-digit code from the email.", false); return; }
+  if ($("vgo").disabled) return; // one attempt in flight
+  lastSubmittedCode = code;
   setVMsg("", true);
   $("vgo").disabled = true;
   try {
     const r = await fetchWithTimeout("/v1/auth/verify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: pendingEmail, code }) });
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) { setVMsg(friendlyError(body.error, "something went wrong", r.status), false); return; }
+    if (!r.ok) { setVMsg(friendlyError(body.error, "Something went wrong — please try again.", r.status), false); return; }
     token = body.token;
     persistToken();
     $("code").value = "";
+    lastSubmittedCode = "";
     if (body.passwordResetRequired) {
       // Pre-verification password was invalidated: set a real one via reset code.
       resetStage = "request";
@@ -1908,7 +2041,7 @@ $("vf").onsubmit = async (e) => {
       return;
     }
     enterApp(body.account && body.account.email);
-  } catch { setVMsg("network error - try again", false); }
+  } catch { setVMsg("Network error — check your connection and try again.", false); }
   finally { $("vgo").disabled = false; }
 };
 function setMode(next) {
@@ -1921,6 +2054,7 @@ function setMode(next) {
   $("modeHint").textContent = login ? "New to blud?" : "Already have an account?";
   $("mode").textContent = login ? "Create an account" : "Sign in";
   $("pw").autocomplete = login ? "current-password" : "new-password";
+  $("pw").placeholder = login ? "Password" : "Create a password (8+ characters)";
   $("mode").setAttribute("aria-label", login ? "Create an account" : "Sign in instead");
   $("msg").textContent = "";
 }
@@ -1963,7 +2097,7 @@ function setMode(next) {
       }
       if (!verifier) {
         setMode("login"); show("signin");
-        $("msg").textContent = "Sign-in expired - try Google again.";
+        $("msg").textContent = "Sign-in expired — try Google again.";
         return;
       }
       try {
@@ -2015,6 +2149,7 @@ function setMode(next) {
       $("msg").textContent = "";
       if (mode === "register" && password.length < 8) {
         $("msg").textContent = "Password must be at least 8 characters.";
+        $("pw").focus();
         return;
       }
   $("go").disabled = true;
@@ -2024,8 +2159,8 @@ function setMode(next) {
     // Register always answers 202 {ok, message} — the same whether the address is
     // new, already registered, or already verified — so go straight to the code
     // screen with generic copy. (body.pending accepted for older runtimes.)
-    if (r.status === 202 && (mode === "register" || body.pending)) { $("pw").value = ""; showVerify(addr, "if that address can be registered, a 6-digit code is on its way - enter it below; if you already have an account, sign in instead"); return; }
-    if (r.status === 403 && body.code === "email_unverified") { $("pw").value = ""; showVerify(addr, ""); resendCode(); return; }
+    if (r.status === 202 && (mode === "register" || body.pending)) { $("pw").value = ""; showVerify(addr, "If that address can be registered, a 6-digit code is on its way — enter it below. If you already have an account, sign in instead."); return; }
+    if (r.status === 403 && body.code === "email_unverified") { $("pw").value = ""; showVerify(addr, ""); resendCooldownUntil = 0; resendCode(); return; }
     if (r.status === 403 && body.code === "password_reset_required") {
       // Pre-fix account: password may not be the owner's, so sign-in
       // is refused until they set a new one via emailed reset code.
@@ -2040,12 +2175,12 @@ function setMode(next) {
       show("reset"); $("rgo").focus();
       return;
     }
-    if (!r.ok) { $("msg").textContent = friendlyError(body.error, "something went wrong", r.status); return; }
+    if (!r.ok) { $("msg").textContent = friendlyError(body.error, "Something went wrong — please try again.", r.status); return; }
     token = body.token;
     persistToken();
     $("pw").value = "";
     enterApp(body.account && body.account.email);
-  } catch { $("msg").textContent = "network error - try again"; }
+  } catch { $("msg").textContent = "Network error — check your connection and try again."; }
   finally { $("go").disabled = false; }
 };
     /* ---------- password reset ---------- */
@@ -2102,13 +2237,13 @@ function setMode(next) {
           body: JSON.stringify({ email: addr, code: $("rcode").value.trim(), password: $("rpw").value })
         });
         const body = await r.json().catch(() => ({}));
-        if (!r.ok) { $("rmsg").textContent = friendlyError(body.error, "something went wrong", r.status); return; }
+        if (!r.ok) { $("rmsg").textContent = friendlyError(body.error, "Something went wrong — please try again.", r.status); return; }
         $("rpw").value = "";
         $("rcode").value = "";
         setMode("login");
         show("signin");
         $("msg").textContent = "Password updated. Sign in with the new password.";
-      } catch { $("rmsg").textContent = "network error - try again"; }
+      } catch { $("rmsg").textContent = "Network error — check your connection and try again."; }
       finally { $("rgo").disabled = false; }
     };
 
@@ -2202,7 +2337,7 @@ function setMode(next) {
     }
     $("signOutBtn").onclick = async () => {
       if (window.bludHasDirty && window.bludHasDirty() &&
-          !(await confirmDialog("You have unsaved changes in Code. Sign out and discard them?", "Sign out"))) return;
+          !(await confirmDialog("You have unsaved changes in Code. Sign out and discard them?", "Sign out", true))) return;
       // Stop push for this account on this device before the token goes.
       try {
         const sub = await Promise.race([currentPushSub(),
@@ -2226,7 +2361,7 @@ async function api(path, opts = {}) {
     // A stale 401 (previous account / already signed out) must not
     // sign out whoever is signed in now.
     if (token === sentToken && epoch === accountEpoch) {
-      signedOut("Session expired - sign in again.", true);
+      signedOut("Session expired — sign in again.", true);
     }
     throw new Error("unauthorized");
   }
@@ -2246,9 +2381,22 @@ function relativeTime(iso) {
   return new Date(t).toLocaleDateString();
 }
 
+/* Return focus after an overlay closes, even when the opener now sits
+   inside the closed (inert) drawer — fall back to the menu button. */
+function restoreFocus(el) {
+  const drawer = $("drawer");
+  const usable = (n) => !!n && document.body.contains(n) && !n.disabled &&
+    !n.closest("[hidden],[aria-hidden=\"true\"]") &&
+    !(drawer && drawer.contains(n) && window.innerWidth < 900 && !drawer.classList.contains("open")) &&
+    getComputedStyle(n).display !== "none" && getComputedStyle(n).visibility !== "hidden";
+  const target = usable(el) ? el : $("menuBtn");
+  if (usable(target) && target.focus && !$("main").hidden) target.focus();
+}
+
 /* ---------- toast / confirm / clipboard / password toggles ---------- */
 function toast(text) {
   const box = $("toasts");
+  for (const old of [...box.children]) if (old.textContent === text) old.remove();
   while (box.children.length >= 3) box.firstChild.remove();
   const t = document.createElement("div"); t.className = "toast"; t.textContent = text;
   box.appendChild(t);
@@ -2266,13 +2414,16 @@ function surfaceError() {
 window.addEventListener("error", surfaceError);
 window.addEventListener("unhandledrejection", surfaceError);
 let confirmChain = Promise.resolve();
-function confirmDialog(text, yesLabel) {
+function confirmDialog(text, yesLabel, danger) {
   // Serialize: a second confirm while one is open used to overwrite the
   // handlers and leave the first promise unresolved forever.
   const run = () => new Promise((resolve) => {
     const returnFocus = document.activeElement;
     $("confirmText").textContent = text;
     $("confirmYes").textContent = yesLabel || "Confirm";
+    // Danger styling is the caller's explicit decision, never inferred
+    // from the copy (a reworded prompt must not lose/gain it silently).
+    $("confirmYes").classList.toggle("dangerBtn", danger === true);
     $("confirmWrap").hidden = false;
     $("confirmNo").focus();
     const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); done(false); } };
@@ -2280,7 +2431,7 @@ function confirmDialog(text, yesLabel) {
       $("confirmWrap").hidden = true;
       $("confirmYes").onclick = $("confirmNo").onclick = $("confirmWrap").onclick = null;
       document.removeEventListener("keydown", onKey, true);
-      if (returnFocus && returnFocus.focus && document.body.contains(returnFocus)) returnFocus.focus();
+      restoreFocus(returnFocus);
       resolve(v);
     };
     document.addEventListener("keydown", onKey, true);
@@ -2293,15 +2444,16 @@ function confirmDialog(text, yesLabel) {
   return result;
 }
 async function copyText(text, btn) {
-  try { await navigator.clipboard.writeText(text); }
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; }
   catch {
     const ta = document.createElement("textarea"); ta.value = text;
     ta.style.position = "fixed"; ta.style.opacity = "0";
     document.body.appendChild(ta);
-    ta.select(); try { document.execCommand("copy"); } catch {} ta.remove();
+    ta.select(); try { ok = document.execCommand("copy"); } catch {} ta.remove();
   }
-  toast("Copied");
-  if (btn) { const old = btn.innerHTML; btn.innerHTML = '<svg class="ic"><use href="#i-check"/></svg>'; setTimeout(() => { btn.innerHTML = old; }, 1400); }
+  toast(ok ? "Copied" : "Couldn't copy — select the text and copy it manually.");
+  if (ok && btn) { const old = btn.innerHTML; btn.innerHTML = '<svg class="ic"><use href="#i-check"/></svg>'; setTimeout(() => { btn.innerHTML = old; }, 1400); }
 }
 for (const btn of document.querySelectorAll(".pwToggle")) {
   btn.onclick = () => {
@@ -2310,6 +2462,7 @@ for (const btn of document.querySelectorAll(".pwToggle")) {
     input.type = showPw ? "text" : "password";
     btn.innerHTML = '<svg class="ic"><use href="#i-' + (showPw ? "eyeOff" : "eye") + '"/></svg>';
     btn.setAttribute("aria-label", showPw ? "Hide password" : "Show password");
+    btn.title = showPw ? "Hide password" : "Show password";
     input.focus();
   };
 }
@@ -2318,29 +2471,36 @@ function fmtTime(ts) { return ts ? new Date(ts).toLocaleTimeString([], { hour: "
 
 /* ---------- health / skills ---------- */
 let health = null;
+let healthInFlightEpoch = null;
+function setConnStatus(cls, label) {
+  const dot = $("statusDot");
+  dot.className = "statusDot" + (cls ? " " + cls : "");
+  dot.title = "Connection status: " + label;
+  dot.setAttribute("aria-label", dot.title);
+}
 async function loadHealth() {
   const epoch = accountEpoch;
+  if (healthInFlightEpoch === epoch) return; // interval/visibility/online must not stack fetches
+  healthInFlightEpoch = epoch;
   try {
     const r = await fetchWithTimeout("/healthz", {}, 8000);
     if (staleAccount(epoch)) return;
     if (!r.ok) {
       health = null;
-      $("statusDot").className = "statusDot off"; $("statusDot").title = "Server trouble";
-      $("statusDot").setAttribute("aria-label", "Connection status: server trouble");
+      setConnStatus("off", "server trouble");
       return;
     }
     health = await r.json();
     if (staleAccount(epoch)) return;
     const ok = !health || health.ok !== false;
-    $("statusDot").className = "statusDot " + (ok ? "on" : "off");
-    $("statusDot").title = ok ? "Connected" : "Server trouble";
-    $("statusDot").setAttribute("aria-label", "Connection status: " + (ok ? "connected" : "server trouble"));
+    setConnStatus(ok ? "on" : "off", ok ? "connected" : "server trouble");
     $("sVersion").textContent = health.version || "-";
     $("sOrigin").textContent = location.host;
   } catch {
     if (staleAccount(epoch)) return;
-    $("statusDot").className = "statusDot off"; $("statusDot").title = "Offline";
-    $("statusDot").setAttribute("aria-label", "Connection status: offline");
+    setConnStatus("off", "offline");
+  } finally {
+    if (healthInFlightEpoch === epoch) healthInFlightEpoch = null;
   }
 }
     const TOPICS = ["Tech", "Science", "History", "Health", "Money", "Travel"];
@@ -2400,7 +2560,7 @@ function closeDrawer() {
   if (hadFocus && window.innerWidth < 900 && !$("main").hidden) $("menuBtn").focus();
 }
 window.addEventListener("resize", syncDrawerA11y);
-    $("menuBtn").onclick = () => { openDrawer(); loadSessions(); };
+    $("menuBtn").onclick = () => { openDrawer(); loadSessions(true); }; // opening always refreshes; throttle is for background calls
 $("drawerClose").onclick = closeDrawer;
 $("scrim").onclick = closeDrawer;
 $("drawerNew").onclick = () => { newChat(); closeDrawer(); };
@@ -2410,7 +2570,9 @@ let sessionsOffline = false;
 let sessionsError = "";
 let sessionQuery = "";
 let sessionSearchTimer = null;
-async function loadSessions() {
+let lastSessionsLoad = 0;
+async function loadSessions(force) {
+  if (!force && sessions.length && Date.now() - lastSessionsLoad < 30000 && !sessionQuery && !archivedView) { renderSessions(); return; }
   const seq = ++sessionsLoadSeq;
   const epoch = accountEpoch;
   if (sessions.length === 0 && !sessionQuery && !archivedView) {
@@ -2438,6 +2600,7 @@ async function loadSessions() {
     if (archivedView) list = list.filter((s) => s.archived);
     else if (!sessionQuery) list = list.filter((s) => !s.archived);
     sessions = list;
+    lastSessionsLoad = Date.now();
     sessionsOffline = false;
     sessionsError = "";
     if (!sessionQuery && !archivedView) writeCachedSessions(sessions);
@@ -2481,6 +2644,8 @@ function sessionRow(s) {
     proj ? proj.name : ""
   ].filter(Boolean).join(" · ");
   open.append(t, m);
+  if (s.id === sessionId) open.setAttribute("aria-current", "true");
+  open.title = t.textContent;
   open.onclick = () => { openSession(s.id); closeDrawer(); };
   const menu = document.createElement("button");
   menu.type = "button";
@@ -2493,8 +2658,15 @@ function sessionRow(s) {
   row.append(open, menu);
   return row;
 }
+function syncDocTitle() {
+  const meta = sessions.find((x) => x.id === sessionId);
+  const name = meta && (meta.title || meta.preview);
+  document.title = name ? name.slice(0, 60) + " · blud" : "blud";
+}
 function renderSessions() {
+  syncDocTitle(); // also on error/empty/query early returns below
   const box = $("drawerList");
+  const scrollKeep = $("drawerBody") ? $("drawerBody").scrollTop : 0;
   box.replaceChildren();
   const head = $("drawerListLabel");
   if (head && !archivedView) head.textContent = sessionsOffline ? "Conversations · offline" : "Conversations";
@@ -2503,7 +2675,7 @@ function renderSessions() {
     err.setAttribute("role", "alert");
     const retry = el("button", "btnOutline small", "Retry");
     retry.type = "button";
-    retry.onclick = () => loadSessions();
+    retry.onclick = () => loadSessions(true);
     err.appendChild(document.createElement("br"));
     err.appendChild(retry);
     box.appendChild(err);
@@ -2516,6 +2688,7 @@ function renderSessions() {
       : sessionQuery ? "No chats match \u201c" + sessionQuery + "\u201d."
       : "No conversations yet.";
     box.appendChild(p);
+    if ($("drawerBody")) $("drawerBody").scrollTop = scrollKeep;
     return;
   }
   let visible = sessions;
@@ -2549,6 +2722,7 @@ function renderSessions() {
   for (const label of ["Today", "Yesterday", "Previous 7 days", "Older"]) {
     section(label, (archivedView ? visible : rest).filter((s) => bucketOf(s) === label));
   }
+  if ($("drawerBody")) $("drawerBody").scrollTop = scrollKeep;
 }
 
         /* ---------- drawer: connections & plugins ---------- */
@@ -2583,7 +2757,7 @@ function renderSessions() {
     const log = $("log");
     let turns = []; // {role:"user"|"assistant"|"err", text, note}
     let offlineNote = ""; // shown above a transcript that came from the local cache
-    
+
     function clearTurns() { stopSpeaking(); revokeTurnObjectUrls(); turns = []; offlineNote = ""; renderTurns(); }
 function setInput(text) { $("q").value = text; autoGrow(); $("q").focus(); }
 function autoGrow() {
@@ -2593,11 +2767,14 @@ function autoGrow() {
   const target = Math.max(40, Math.min(q.scrollHeight, 128)) + "px"; // 1 line .. 5 lines, then scroll
   q.style.height = prev; void q.offsetHeight; q.style.height = target;
   composer.classList.toggle("multi", parseInt(target, 10) > 41);
-  composer.classList.toggle("hasText", !!q.value.trim() || readyAttachments().length > 0);
+  composer.classList.toggle("hasText", !!q.value.trim() || attachments.length > 0);
   composer.classList.toggle("isBusy", !!busy);
-  $("send").disabled = !busy && (!q.value.trim() && !readyAttachments().length);
+  const uploading = attachments.some((a) => a.status === "uploading");
+  $("send").disabled = !busy && (uploading || (!q.value.trim() && !readyAttachments().length));
+  $("send").title = busy ? "Stop" : uploading ? "Waiting for upload…" : "Send";
+  updateScrollBtn();
 }
-$("q").addEventListener("input", () => { autoGrow(); saveDraft(); });
+$("q").addEventListener("input", () => { autoGrow(); scheduleSaveDraft(); });
 
 
 function actionBtn(icon, label, fn) {
@@ -2731,17 +2908,22 @@ function updateStream(text) {
     const c = document.createElement("span"); c.className = "cursor"; c.setAttribute("aria-hidden", "true");
     body.appendChild(c);
     if (stickBottom) log.scrollTop = log.scrollHeight;
+    updateScrollBtn();
   });
 }
 function updateScrollBtn() {
   const near = log.scrollHeight - log.scrollTop - log.clientHeight < 240;
   $("scrollBottom").hidden = near || log.hidden;
+  // Sit just above the composer whatever its current height (multiline
+  // text, attachment chips, mode chips) instead of a fixed offset.
+  const wrap = $("composerWrap");
+  if (wrap) $("scrollBottom").style.bottom = (wrap.offsetHeight + 10) + "px";
 }
 
 /* ---------- markdown (XSS-safe: DOM nodes only, never innerHTML from text) ---------- */
 function mdInline(parent, text, depth) {
   depth = depth || 0;
-  const re = /(`[^`\n]+`)|!\[([^\]]*)\]\((https:\/\/[^\s)"'<>]+)\)|\[([^\]]+)\]\((https:\/\/[^\s)"'<>]+)\)|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*([^*\n]+)\*|_([^_\n]+)_/g;
+  const re = /(`[^`\n]+`)|!\[([^\]]*)\]\((https:\/\/[^\s)"'<>]+)(?:\s+"[^"]*")?\)|\[([^\]]+)\]\((https:\/\/[^\s)"'<>]+)(?:\s+"[^"]*")?\)|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*([^*\n]+)\*|_([^_\n]+)_|(https:\/\/[^\s<>"']+)/g;
   let last = 0, m;
   const plain = (t) => { if (t) parent.appendChild(document.createTextNode(t)); };
   while ((m = re.exec(text)) !== null) {
@@ -2794,6 +2976,24 @@ function mdInline(parent, text, depth) {
     }
     else if (m[6] || m[7]) { const b = document.createElement("strong"); mdInline(b, m[6] || m[7], depth + 1); parent.appendChild(b); }
     else if (m[8]) { const d = document.createElement("del"); mdInline(d, m[8], depth + 1); parent.appendChild(d); }
+    else if (m[11]) {
+      // Bare URL: linkify, keeping trailing sentence punctuation and
+      // unbalanced closing brackets outside (balanced ones stay in).
+      let url = m[11], trail = "";
+      const opener = { ")": "(", "]": "[", "}": "{" };
+      while (url.length > "https://".length) {
+        const last = url[url.length - 1];
+        const unbalanced = opener[last] &&
+          url.split(last).length > url.split(opener[last]).length;
+        if (!".,;:!?".includes(last) && !unbalanced) break;
+        trail = last + trail;
+        url = url.slice(0, -1);
+      }
+      const a = document.createElement("a"); a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      a.textContent = url.replace(/^https:\/\//, "");
+      parent.appendChild(a);
+      plain(trail);
+    }
     else { const i = document.createElement("em"); mdInline(i, m[9] || m[10], depth + 1); parent.appendChild(i); }
     last = m.index + m[0].length;
   }
@@ -2807,10 +3007,10 @@ function renderRich(el, text) {
   const isTableSep = (l) => /^\s*\|?[\s:|-]+\|?\s*$/.test(l) && l.includes("-");
   while (i < lines.length) {
     const line = lines[i];
-    if (/^\s*```/.test(line)) {
-      const lang = line.replace(/^\s*```/, "").trim();
+    if (/^\s*(```|~~~)/.test(line)) {
+      const lang = line.replace(/^\s*(```|~~~)/, "").trim();
       const buf = []; i += 1;
-      while (i < lines.length && !/^\s*```/.test(lines[i])) { buf.push(lines[i]); i += 1; }
+      while (i < lines.length && !/^\s*(```|~~~)/.test(lines[i])) { buf.push(lines[i]); i += 1; }
       i += 1;
       const wrap = document.createElement("div"); wrap.className = "codeBlock";
       const head = document.createElement("div"); head.className = "codeHead";
@@ -2826,21 +3026,24 @@ function renderRich(el, text) {
       continue;
     }
     if (!line.trim()) { i += 1; continue; }
-    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
     if (h) { const elx = document.createElement("h" + Math.min(6, h[1].length + 2)); mdInline(elx, h[2]); el.appendChild(elx); i += 1; continue; }
     if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { el.appendChild(document.createElement("hr")); i += 1; continue; }
     if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
       const cells = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const aligns = cells(lines[i + 1]).map((c) =>
+        /^:-+:$/.test(c) ? "center" : /^-+:$/.test(c) ? "right" : "");
       const wrap = document.createElement("div"); wrap.className = "tableWrap";
+      wrap.tabIndex = 0; wrap.setAttribute("role", "region"); wrap.setAttribute("aria-label", "Table");
       const table = document.createElement("table");
       const thead = document.createElement("thead");
       const headRow = document.createElement("tr");
-      for (const c of cells(line)) { const th = document.createElement("th"); th.scope = "col"; mdInline(th, c); headRow.appendChild(th); }
+      cells(line).forEach((c, ci) => { const th = document.createElement("th"); th.scope = "col"; if (aligns[ci]) th.style.textAlign = aligns[ci]; mdInline(th, c); headRow.appendChild(th); });
       thead.appendChild(headRow); table.appendChild(thead); i += 2;
       const tbody = document.createElement("tbody");
       while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
         const tr = document.createElement("tr");
-        for (const c of cells(lines[i])) { const td = document.createElement("td"); mdInline(td, c); tr.appendChild(td); }
+        cells(lines[i]).forEach((c, ci) => { const td = document.createElement("td"); if (aligns[ci]) td.style.textAlign = aligns[ci]; mdInline(td, c); tr.appendChild(td); });
         tbody.appendChild(tr); i += 1;
       }
       table.appendChild(tbody);
@@ -2858,14 +3061,26 @@ function renderRich(el, text) {
       const list = document.createElement(ordered ? "ol" : "ul");
       while (i < lines.length && (ordered ? /^\s*\d+[.)]\s+/ : /^\s*[-*+]\s+/).test(lines[i])) {
         const li = document.createElement("li");
-        mdInline(li, lines[i].replace(/^\s*(?:[-*+]|\d+[.)])\s+/, ""));
+        const indent = (lines[i].match(/^\s*/) || [""])[0].replace(/\t/g, "  ").length;
+        if (indent >= 2) li.style.marginLeft = Math.min(3, Math.floor(indent / 2)) * 18 + "px";
+        let itemText = lines[i].replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "");
+        const task = itemText.match(/^\[([ xX])\]\s+(.*)$/);
+        if (task && !ordered) {
+          li.className = "task";
+          const box = document.createElement("input");
+          box.type = "checkbox"; box.disabled = true; box.checked = task[1].toLowerCase() === "x";
+          box.setAttribute("aria-label", box.checked ? "Done" : "Not done");
+          li.appendChild(box);
+          itemText = task[2];
+        }
+        mdInline(li, itemText);
         list.appendChild(li); i += 1;
       }
       el.appendChild(list);
       continue;
     }
     const buf = [line]; i += 1;
-    while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,4}\s|>\s?|[-*+]\s|\d+[.)]\s)/.test(lines[i]) && !(lines[i].includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1]))) { buf.push(lines[i]); i += 1; }
+    while (i < lines.length && lines[i].trim() && !/^\s*(```|~~~|#{1,6}\s|>\s?|[-*+]\s|\d+[.)]\s)/.test(lines[i]) && !(lines[i].includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1]))) { buf.push(lines[i]); i += 1; }
     const para = document.createElement("p");
     buf.forEach((l, idx) => { if (idx) para.appendChild(document.createElement("br")); mdInline(para, l); });
     el.appendChild(para);
@@ -2894,7 +3109,7 @@ function workingVerb() {
 function workingEl() {
   const wrap = document.createElement("div");
   wrap.className = "working"; wrap.setAttribute("role", "status");
-  wrap.setAttribute("aria-label", "Blud is working");
+  wrap.setAttribute("aria-label", "blud is working");
   const verb = document.createElement("span");
   verb.className = "wVerb"; verb.textContent = workingVerb() + "…";
   const elapsed = document.createElement("span");
@@ -3007,7 +3222,8 @@ function speakButton(text) {
   return btn;
 }
 
-function newChat() {
+function newChat(keepMode) {
+  if (!keepMode && document.body.classList.contains("codeMode") && window.bludSetMode) window.bludSetMode("chat");
   chatEpoch += 1;
   stopSpeaking();
   revokeTurnObjectUrls();
@@ -3030,7 +3246,9 @@ function newChat() {
   if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) $("q").focus();
 }
 
-async function openSession(id) {
+async function openSession(id, keepMode) {
+  if (!keepMode && document.body.classList.contains("codeMode") && window.bludSetMode) window.bludSetMode("chat");
+  stickBottom = true;
   chatEpoch += 1;
   const seq = ++sessionLoadSeq;
   const epoch = accountEpoch;
@@ -3133,7 +3351,7 @@ async function streamChat(url, payload, ctl, epoch, idempotencyKey) {
     result.status = r.status;
     if (r.status === 401) {
       if (sentToken && token === sentToken && acct === accountEpoch) {
-        signedOut("Session expired - sign in again.", true);
+        signedOut("Session expired — sign in again.", true);
       }
       result.errored = "unauthorized"; return result;
     }
@@ -3235,6 +3453,7 @@ async function send(text, opts) {
   }
   renderTurns("");
   setBusy(true);
+  $("streamStatus").textContent = "blud is thinking…";
   const ctl = new AbortController();
   abortCtl = ctl;
   streamOut = "";
@@ -3261,13 +3480,13 @@ async function send(text, opts) {
           body: JSON.stringify({ channel: "api" }),
           signal: ctl.signal
         });
-        if (cr.status === 401) { signedOut("Session expired - sign in again.", true); res = { ...res, errored: "unauthorized" }; }
+        if (cr.status === 401) { signedOut("Session expired — sign in again.", true); res = { ...res, errored: "unauthorized" }; }
         else if (!cr.ok) res = { ...res, errored: friendlyError("", "Could not start a conversation.", cr.status) };
         else {
           const cb = await cr.json().catch(() => ({}));
           if (epoch === chatEpoch) sessionId = (cb.session && cb.session.id) || null;
           if (sessionId && epoch === chatEpoch) setActiveSession(sessionId);
-          else res = { ...res, errored: "could not start a conversation" };
+          else res = { ...res, errored: "Could not start a conversation." };
         }
       }
       if (sessionId && res.errored !== "unauthorized") {
@@ -3283,7 +3502,7 @@ async function send(text, opts) {
 function scrubError(text) { return friendlyError(text, "Something went wrong — please try again."); }
 function finishTurn(res, userTurn, opts, epoch) {
   abortCtl = null;
-  if (epoch !== undefined && epoch !== chatEpoch) { setBusy(false); loadSessions(); return; }
+  if (epoch !== undefined && epoch !== chatEpoch) { setBusy(false); loadSessions(true); return; }
   let errored = res.errored === "unauthorized" ? "" : scrubError(res.errored);
   if (res.offline && !res.out) {
     // Never reached the server: queue for retry when back online.
@@ -3312,7 +3531,7 @@ function finishTurn(res, userTurn, opts, epoch) {
   }
   liveTools = [];
   $("streamStatus").textContent = errored ? errored
-    : res.out ? "Blud replied: " + res.out.replace(/[#>*_`~|\[\]()]/g, " ").replace(/\s+/g, " ").trim().slice(0, 140)
+    : res.out ? "blud replied: " + res.out.replace(/[#>*_`~|\[\]()]/g, " ").replace(/\s+/g, " ").trim().slice(0, 140)
     : "";
   if (errored) turns.push({ role: "err", text: errored });
   renderTurns();
@@ -3324,7 +3543,7 @@ function finishTurn(res, userTurn, opts, epoch) {
   } else if (opts && opts.voice && voiceActive) {
     voiceStatus(errored ? "Something went wrong" : "Tap the orb to talk", errored || "");
   }
-  loadSessions();
+  loadSessions(true);
   if (!res.offline && navigator.onLine && sendQueue.length) syncOnline();
 }
 
@@ -3374,7 +3593,7 @@ function editTurn(idx) {
   const save = el("button", "btnPrimary small", "Save & resend"); save.type = "button";
   save.onclick = async () => {
     const text = ta.value.trim();
-    if (!text) return;
+    if (!text) { toast("Message can't be empty."); ta.focus(); return; }
     const messageIndex = turns.slice(0, idx).filter((x) => x.role === "user" || x.role === "assistant").length;
     const epoch = chatEpoch;
     const snapshot = turns;
@@ -3405,6 +3624,10 @@ function editTurn(idx) {
     }
     finishTurn(res, t, {}, epoch);
   };
+  ta.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.stopPropagation(); renderTurns(); }
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save.click(); }
+  });
   btns.append(cancel, save);
   box.append(ta, btns);
   target.replaceChildren(box);
@@ -3463,8 +3686,7 @@ function editTurn(idx) {
         else interim += r[0].transcript;
       }
       q.value = base + finalText + interim;
-      lastWritten = q.value; autoGrow();
-      autoGrow(); saveDraft();
+      lastWritten = q.value; autoGrow(); scheduleSaveDraft();
     };
     rec.onerror = (e) => { lastError = (e && e.error) || "unknown"; };
     rec.onend = () => {
@@ -3514,7 +3736,8 @@ $("composer").onsubmit = (e) => {
   e.preventDefault();
   if (busy) { if (abortCtl) abortCtl.abort(); return; } // send button is the stop button while responding
   const text = $("q").value.trim();
-  const slash = SLASH.find((s) => s.cmd === text.toLowerCase());
+  const typed = text.toLowerCase();
+  const slash = SLASH.find((s) => s.cmd === (SLASH_ALIASES[typed] || typed));
   if (slash) { runSlash(slash); return; }
   const ready = readyAttachments();
   if ((!text && !ready.length) || busy) return;
@@ -3522,6 +3745,8 @@ $("composer").onsubmit = (e) => {
   $("q").value = "";
   clearDraft();
   $("slashMenu").hidden = true;
+  $("q").setAttribute("aria-expanded", "false");
+  $("q").removeAttribute("aria-activedescendant");
   const attachmentIds = ready.map((a) => a.id);
   const attachmentsMeta = ready.map((a) => ({ id: a.id, name: a.name, mime: a.mime, size: a.size, kind: a.kind, path: a.path, thumbUrl: a.thumbUrl }));
   attachments = attachments.filter((a) => a.status === "error");
@@ -3547,14 +3772,20 @@ $("q").addEventListener("keydown", (e) => {
     function closeSettings() {
       setView("chat");
       renderTurns(busy ? streamOut : undefined);
-      loadSessions();
-      if (settingsReturnFocus && settingsReturnFocus.focus) settingsReturnFocus.focus();
+      loadSessions(true);
+      restoreFocus(settingsReturnFocus);
     }
     $("settingsBtn").onclick = openSettings;
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
+        const overlayOpen = ["confirmWrap","panelWrap","searchWrap","voiceWrap","onboardWrap","diffWrap","ctxMenu","slashMenu"]
+          .some((id) => !$(id).hidden) || !$("artifactPanel").hidden;
+        if (overlayOpen) return; // the topmost layer handles its own Escape
         if (settingsOpen) closeSettings();
         else if ($("drawer").classList.contains("open")) closeDrawer();
+        else if (busy && abortCtl && (document.activeElement === $("q") || document.activeElement === document.body)) {
+          abortCtl.abort(); // Esc stops a reply from the composer
+        }
         return;
       }
       // Focus trap while Settings is open.
@@ -3590,7 +3821,7 @@ $("settingsBack").onclick = () => closeSettings();
 
     $("shareChats").onchange = async (e) => {
       const on = e.target.checked;
-      if (!on && !(await confirmDialog("Turn sharing off? Your previously shared web chats will be deleted from the training dataset.", "Turn off"))) {
+      if (!on && !(await confirmDialog("Turn sharing off? Your previously shared web chats will be deleted from the training dataset.", "Turn off", true))) {
         e.target.checked = true;
         return;
       }
@@ -3679,10 +3910,12 @@ $("settingsBack").onclick = () => closeSettings();
         $("newPw").value = "";
         acctMsg("Password changed. Other sessions were signed out.");
         loadAccountSettings();
-      } catch { acctMsg("Network error - try again."); }
+      } catch { acctMsg("Network error — check your connection and try again."); }
       finally { $("changePwBtn").disabled = false; }
     };
     $("revokeOthersBtn").onclick = async () => {
+      if (!(await confirmDialog("Sign out all other sessions? Other browsers and devices will need to sign in again.", "Sign out others", true))) return;
+      $("revokeOthersBtn").disabled = true;
       try {
         const r = await api("/v1/account/sessions/revoke-all", {
           method: "POST",
@@ -3691,19 +3924,22 @@ $("settingsBack").onclick = () => closeSettings();
         });
         acctMsg(r.ok ? "All other sessions were signed out." : "Could not sign out other sessions.");
         loadAccountSettings();
-      } catch { acctMsg("Network error - try again."); }
+      } catch { acctMsg("Network error — check your connection and try again."); }
+      finally { $("revokeOthersBtn").disabled = false; }
     };
     $("exportBtn").onclick = async () => {
+      $("exportBtn").disabled = true;
       try {
         const r = await api("/v1/account/export");
         if (!r.ok) { acctMsg("Export failed."); return; }
         const blob = new Blob([JSON.stringify(await r.json(), null, 2)], { type: "application/json" });
         triggerDownload(URL.createObjectURL(blob), "blud-data-export.json", true);
         acctMsg("Export downloaded.");
-      } catch { acctMsg("Network error - try again."); }
+      } catch { acctMsg("Network error — check your connection and try again."); }
+      finally { $("exportBtn").disabled = false; }
     };
     $("deleteAcctBtn").onclick = async () => {
-      if (!(await confirmDialog("Delete your account? Everything listed above is deleted permanently. This cannot be undone.", "Delete account"))) return;
+      if (!(await confirmDialog("Delete your account? Everything listed above is deleted permanently. This cannot be undone.", "Delete account", true))) return;
       acctMsg("");
       const hasPw = !!(accountDetails && accountDetails.hasPassword);
       if (!hasPw) {
@@ -3725,7 +3961,7 @@ $("settingsBack").onclick = () => closeSettings();
         setActiveSession(null);
         setView("chat");
         signedOut("Your account was deleted.");
-      } catch { acctMsg("Network error - try again."); }
+      } catch { acctMsg("Network error — check your connection and try again."); }
     };
 
         let ghPollTimer = null;
@@ -3832,7 +4068,7 @@ $("settingsBack").onclick = () => closeSettings();
         };
 
         $("ghDisconnectBtn").onclick = async () => {
-          if (!(await confirmDialog("Disconnect GitHub? blud will no longer be able to act on your GitHub account.", "Disconnect"))) return;
+          if (!(await confirmDialog("Disconnect GitHub? blud will no longer be able to act on your GitHub account.", "Disconnect", true))) return;
           try {
             const r = await api("/v1/connections/github", { method: "DELETE" });
             if (!r.ok) { toast("Couldn't disconnect GitHub."); return; }
@@ -3872,7 +4108,7 @@ $("settingsBack").onclick = () => closeSettings();
   syncDrawerA11y();
       loadHealth();
       loadTopics();
-      loadSessions();
+      loadSessions(true);
       loadProjects();
       renderComposerBar();
       restoreDraft();
@@ -3895,7 +4131,7 @@ $("settingsBack").onclick = () => closeSettings();
         const owner = storeGet(ACTIVE_OWNER_STORE);
         if (active && owner && owner !== cacheScope()) { setActiveSession(null); active = null; }
         if (active && !owner) setActiveSession(active);
-        if (active) restored = openSession(active);
+        if (active) restored = openSession(active, true);
         else { sessionId = null; renderTurns(); restored = Promise.resolve(); }
       }
       restored.then(() => {
@@ -3942,7 +4178,7 @@ $("settingsBack").onclick = () => closeSettings();
             token = "";
             storeRemove(TOKEN_STORE);
             show("signin");
-            if (storeGet(EMAIL_STORE)) $("msg").textContent = "Session expired - sign in again.";
+            if (storeGet(EMAIL_STORE)) $("msg").textContent = "Session expired — sign in again.";
             return;
           }
           if (!r.ok) { enterApp(""); return; }
@@ -4023,7 +4259,8 @@ function renderAttachChips() {
       chip.appendChild(f);
     }
     const meta = el("span", "aMeta");
-    meta.appendChild(el("span", "aName", a.name));
+    const nameEl = el("span", "aName", a.name); nameEl.title = a.name;
+    meta.appendChild(nameEl);
     meta.appendChild(el("span", "aSub",
       a.status === "uploading" ? "Uploading…" :
       a.status === "error" ? (a.error || "Upload failed") :
@@ -4032,7 +4269,7 @@ function renderAttachChips() {
     if (a.status === "error" && a._file) {
       const retry = el("button", "aRemove");
       retry.type = "button";
-      retry.style.right = "36px";
+      retry.classList.add("aRetry");
       retry.setAttribute("aria-label", "Retry uploading " + a.name);
       retry.title = "Retry upload";
       retry.appendChild(iconEl("refresh"));
@@ -4219,7 +4456,7 @@ function renderComposerBar() {
     research.title = "Deep research is on — tap to turn it off";
     const x = el("span", "chipX"); x.appendChild(iconEl("close"));
     research.append(iconEl("telescope"), el("span", "", "Research"), x);
-    research.onclick = () => { researchMode = false; renderComposerBar(); $("q").focus(); };
+    research.onclick = () => { researchMode = false; renderComposerBar(); $("q").focus(); toast("Research mode off"); };
     bar.appendChild(research);
   }
   const proj = projects.find((p) => p.id === activeProjectId);
@@ -4230,7 +4467,7 @@ function renderComposerBar() {
     chip.title = "Chatting in this project — tap to leave it";
     const x = el("span", "chipX"); x.appendChild(iconEl("close"));
     chip.append(iconEl("folder"), el("span", "", proj.name), x);
-    chip.onclick = () => { activeProjectId = null; renderComposerBar(); renderProjects(); };
+    chip.onclick = () => { activeProjectId = null; renderComposerBar(); renderProjects(); toast("Left project — new chats are ungrouped"); };
     bar.appendChild(chip);
   }
 }
@@ -4296,9 +4533,7 @@ function closeArtifactPanel() {
   $("artifactPanel").hidden = true;
   $("artifactPanel").classList.remove("fs");
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  if (artifactReturnFocus && artifactReturnFocus.focus && document.body.contains(artifactReturnFocus)) {
-    artifactReturnFocus.focus();
-  }
+  restoreFocus(artifactReturnFocus);
   artifactReturnFocus = null;
 }
 $("artClose").onclick = closeArtifactPanel;
@@ -4394,7 +4629,7 @@ async function openArtifact(item) {
   const kind = item.kind || kindOf(item.path || name, item.mime);
   currentArtifact = { path: item.path, name, kind, content: null, mime: item.mime || "", updatedAt: item.updatedAt || "" };
   $("artTitle").textContent = name;
-  $("artKind").textContent = kind;
+  $("artKind").textContent = kind === "app" ? "Interactive app" : kind.charAt(0).toUpperCase() + kind.slice(1);
   $("artBack").hidden = false;
   $("artCopy").hidden = true;
   $("artCode").hidden = true;
@@ -4528,7 +4763,7 @@ function closePanel() {
   panelSeq += 1;
   $("panelWrap").hidden = true;
   if (panelOnClose) { const f = panelOnClose; panelOnClose = null; f(); }
-  if (panelReturnFocus && panelReturnFocus.focus && document.body.contains(panelReturnFocus)) panelReturnFocus.focus();
+  restoreFocus(panelReturnFocus);
   panelReturnFocus = null;
 }
 $("panelClose").onclick = closePanel;
@@ -4558,6 +4793,7 @@ function renderProjects() {
     const open = el("button", "sopen");
     open.type = "button";
     open.title = "New chat in " + proj.name;
+    if (proj.id === activeProjectId) open.setAttribute("aria-current", "true");
     const t = el("span", "t", proj.name);
     const count = sessions.filter((s) => s.projectId === proj.id).length;
     const m = el("span", "m", count ? count + (count === 1 ? " chat" : " chats") : "No chats yet");
@@ -4586,11 +4822,11 @@ function projectMenu(proj, anchor) {
     { icon: "compose", label: "New chat in project", fn: () => { newChatInProject(proj.id); closeDrawer(); } },
     { icon: "pencil", label: "Edit project", fn: () => editProject(proj) },
     { icon: "trash", label: "Delete project", danger: true, fn: async () => {
-      if (!(await confirmDialog("Delete project “" + proj.name + "”? Its chats are kept, just ungrouped.", "Delete"))) return;
+      if (!(await confirmDialog("Delete project “" + proj.name + "”? Its chats are kept, just ungrouped.", "Delete", true))) return;
       const res = await apiJson("/v1/projects/" + encodeURIComponent(proj.id), { method: "DELETE" });
       if (res.ok || res.status === 404) {
         if (activeProjectId === proj.id) activeProjectId = null;
-        await loadProjects(); loadSessions();
+        await loadProjects(); loadSessions(true);
       } else toast("Couldn't delete the project");
     } }
   ]);
@@ -4610,7 +4846,8 @@ function editProject(proj) {
     inst.rows = 5; inst.placeholder = "e.g. Keep answers short. Budget is €800. Prefer trains over flights.";
     inst.value = proj ? (proj.instructions || "") : "";
     const msg = el("p", "dim", ""); msg.style.textAlign = "left";
-    const save = el("button", "btnPrimary", proj ? "Save project" : "Create project");
+    const save = el("button", "btnPrimary");
+    save.appendChild(el("span", "", proj ? "Save project" : "Create project"));
     save.type = "button";
     save.onclick = async () => {
       const payload = { name: name.value.trim(), instructions: inst.value.trim() };
@@ -4639,7 +4876,7 @@ function editProject(proj) {
       }
     };
     body.append(nameLabel, name, instLabel, inst, msg, save);
-    setTimeout(() => name.focus(), 60);
+    name.focus();
   });
 }
 $("newProjectBtn").onclick = () => editProject(null);
@@ -4691,6 +4928,7 @@ function memoryRow(item, body) {
       if (res.ok) { item.text = ta.value.trim(); row.replaceWith(memoryRow(item, body)); toast("Memory updated"); }
       else toast(res.status === 404 ? "Memory editing isn't available yet" : "Couldn't save");
     };
+    ta.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); cancel.click(); } });
     const btns = el("div", "editBtns"); btns.append(cancel, save);
     main.replaceChildren(ta, btns);
     edit.hidden = true; del.hidden = true;
@@ -4699,7 +4937,7 @@ function memoryRow(item, body) {
   const del = el("button", "iconbtn"); del.type = "button";
   del.setAttribute("aria-label", "Forget this"); del.appendChild(iconEl("trash"));
   del.onclick = async () => {
-    if (!(await confirmDialog("Forget this memory?", "Forget"))) return;
+    if (!(await confirmDialog("Forget this memory?", "Forget", true))) return;
     const res = await apiJson("/v1/memory/" + encodeURIComponent(item.id), { method: "DELETE" });
     if (res.ok || res.status === 404) { row.remove(); toast("Forgotten"); }
     else toast("Couldn't delete");
@@ -4736,7 +4974,7 @@ async function openPersonalPanel(kind) {
         const main = el("div", "lrMain");
         const title = item.title || item.name || item.text || item.label || "Untitled";
         main.appendChild(el("div", "lrTitle", (item.done || item.completed ? "✓ " : "") + title));
-        const sub = [item.status, item.dueAt ? "Due " + new Date(item.dueAt).toLocaleDateString() : "",
+        const sub = [item.status ? String(item.status).replace(/[_-]+/g, " ") : "", item.dueAt ? "Due " + new Date(item.dueAt).toLocaleDateString() : "",
           item.email, item.notes || item.description || item.detail, item.relationship]
           .filter(Boolean).join(" · ");
         if (sub) main.appendChild(el("div", "lrSub", sub));
@@ -4764,10 +5002,12 @@ async function loadPersonalSettings() {
   refreshPushStatus();
 }
 $("savePersonalBtn").onclick = async () => {
+  $("savePersonalBtn").disabled = true;
   const payload = { customInstructions: $("customInstructions").value.trim(), persona: $("persona").value.trim() };
   const res = await apiJson("/v1/account/settings", jsonOpts("PUT", payload));
   $("personalMsg").textContent = res.ok ? "Saved." :
     res.status === 404 ? "Personalization isn't available yet." : friendlyError(res.body.error, "Couldn't save.", res.status);
+  $("savePersonalBtn").disabled = false;
   if (res.ok) toast("Personalization saved");
 };
 async function loadUsage() {
@@ -4787,6 +5027,11 @@ async function loadUsage() {
     const row = el("div", "rowkv");
     row.append(el("span", "", u.label || "Usage"), el("span", "", used.toLocaleString() + " / " + limit.toLocaleString()));
     const bar = el("div", "usageBar");
+    bar.setAttribute("role", "progressbar");
+    bar.setAttribute("aria-label", u.label || "Usage");
+    bar.setAttribute("aria-valuemin", "0");
+    bar.setAttribute("aria-valuemax", String(limit));
+    bar.setAttribute("aria-valuenow", String(Math.min(used, limit)));
     const fill = document.createElement("i");
     fill.style.width = Math.min(100, Math.round((used / limit) * 100)) + "%";
     bar.appendChild(fill);
@@ -4925,7 +5170,11 @@ $("pushBtn").onclick = async () => {
 };
 
 /* ---------- context menu ---------- */
-function hideCtxMenu() { $("ctxMenu").hidden = true; $("ctxMenu").replaceChildren(); }
+function hideCtxMenu() {
+  const menu = $("ctxMenu");
+  if (menu._anchor) menu._anchor.setAttribute("aria-expanded", "false");
+  menu.hidden = true; menu.replaceChildren();
+}
 function showCtxMenu(anchor, items) {
   const menu = $("ctxMenu");
   menu.replaceChildren();
@@ -4939,6 +5188,8 @@ function showCtxMenu(anchor, items) {
     b.onclick = () => { hideCtxMenu(); item.fn(); };
     menu.appendChild(b);
   }
+  menu.setAttribute("aria-label", anchor.getAttribute("aria-label") || "Options");
+  anchor.setAttribute("aria-expanded", "true");
   menu.hidden = false;
   const r = anchor.getBoundingClientRect();
   const mw = menu.offsetWidth, mh = menu.offsetHeight;
@@ -4953,6 +5204,8 @@ $("ctxMenu").addEventListener("keydown", (e) => {
   const idx = items.indexOf(document.activeElement);
   if (e.key === "ArrowDown" && items.length) { e.preventDefault(); items[(idx + 1) % items.length].focus(); }
   else if (e.key === "ArrowUp" && items.length) { e.preventDefault(); items[(idx - 1 + items.length) % items.length].focus(); }
+  else if (e.key === "Home" && items.length) { e.preventDefault(); items[0].focus(); }
+  else if (e.key === "End" && items.length) { e.preventDefault(); items[items.length - 1].focus(); }
   else if (e.key === "Tab") { hideCtxMenu(); }
 });
 document.addEventListener("pointerdown", (e) => {
@@ -4976,7 +5229,7 @@ function sessionMenu(s, anchor, row) {
     { icon: "pencil", label: "Rename", fn: () => renameSession(s, row) },
     { icon: "pin", label: s.pinned ? "Unpin" : "Pin", fn: () => patchSession(s, { pinned: !s.pinned }) },
     { icon: "archive", label: s.archived ? "Unarchive" : "Archive", fn: async () => {
-      if (await patchSession(s, { archived: !s.archived })) loadSessions();
+      if (await patchSession(s, { archived: !s.archived })) loadSessions(true);
     } },
     { icon: "download", label: "Export as Markdown", fn: () => exportSession(s, "md") },
     { icon: "download", label: "Export as JSON", fn: () => exportSession(s, "json") }
@@ -4997,13 +5250,13 @@ function sessionMenu(s, anchor, row) {
     }
   }
   items.push({ sep: true }, { icon: "trash", label: "Delete", danger: true, fn: async () => {
-    if (!(await confirmDialog("Delete this conversation? This cannot be undone.", "Delete"))) return;
+    if (!(await confirmDialog("Delete this conversation? This cannot be undone.", "Delete", true))) return;
     const res = await apiJson("/v1/sessions/" + encodeURIComponent(s.id), { method: "DELETE" });
     if (res.ok || res.status === 404) {
       removeCachedSession(s.id);
       sessions = sessions.filter((x) => x.id !== s.id);
       if (s.id === sessionId) newChat();
-      renderSessions(); loadSessions();
+      renderSessions(); loadSessions(true);
       toast("Chat deleted");
     } else toast("Couldn't delete the chat");
   } });
@@ -5047,7 +5300,7 @@ $("archivedToggle").onclick = () => {
   $("archivedToggle").textContent = archivedView ? "← Chats" : "Archived";
   $("archivedToggle").setAttribute("aria-pressed", String(archivedView));
   $("drawerListLabel").textContent = archivedView ? "Archived" : "Conversations";
-  loadSessions();
+  loadSessions(true);
 };
 
 /* ---------- drawer library + topbar wiring ---------- */
@@ -5082,8 +5335,10 @@ const SLASH = [
   { cmd: "/remind", icon: "bell", hint: "Set a reminder", run: () => setInput("Remind me to ") },
   { cmd: "/weather", icon: "cloud", hint: "Weather today", run: () => send("What's the weather today? Ask me where I am if you need to.") },
   { cmd: "/news", icon: "globe", hint: "Top headlines", run: () => send("What are the latest top news headlines?") },
-  { cmd: "/clear", icon: "compose", hint: "Start a new chat", run: () => newChat() }
+  { cmd: "/new", icon: "compose", hint: "Start a new chat", run: () => newChat() }
 ];
+// Typed-only aliases (not listed in the menu, so no duplicate entries).
+const SLASH_ALIASES = { "/clear": "/new" };
 let slashSel = 0;
 function slashMatches() {
   const v = $("q").value;
@@ -5102,6 +5357,7 @@ function renderSlashMenu() {
     b.type = "button";
     b.id = "slashItem-" + i;
     b.setAttribute("role", "option");
+    b.tabIndex = -1; // combobox pattern: focus stays in the textarea
     b.setAttribute("aria-selected", String(i === slashSel));
     b.append(iconEl(s.icon), el("span", "sCmd", s.cmd), el("span", "sHint", s.hint));
     b.onpointerdown = (e) => { e.preventDefault(); runSlash(s); };
@@ -5114,6 +5370,8 @@ function runSlash(s) {
   $("q").value = "";
   clearDraft();
   $("slashMenu").hidden = true;
+  $("q").setAttribute("aria-expanded", "false");
+  $("q").removeAttribute("aria-activedescendant");
   autoGrow();
   s.run();
 }
@@ -5125,9 +5383,15 @@ $("q").addEventListener("keydown", (e) => {
   else if (e.key === "ArrowUp") { e.preventDefault(); slashSel = (slashSel - 1 + matches.length) % matches.length; renderSlashMenu(); }
   else if (e.key === "Enter" && $("q").value.trim() !== matches[slashSel].cmd) {
     e.preventDefault(); e.stopImmediatePropagation(); runSlash(matches[slashSel]);
-  } else if (e.key === "Escape") { $("slashMenu").hidden = true; $("q").setAttribute("aria-expanded", "false"); }
+  } else if (e.key === "Escape") {
+    // Close only the menu: never also abort a streaming reply via the
+    // document-level Escape handler.
+    e.preventDefault(); e.stopPropagation();
+    $("slashMenu").hidden = true; $("q").setAttribute("aria-expanded", "false");
+    $("q").removeAttribute("aria-activedescendant");
+  }
   // Tab is never hijacked: focus moves on and the menu closes.
-  else if (e.key === "Tab") { $("slashMenu").hidden = true; $("q").setAttribute("aria-expanded", "false"); }
+  else if (e.key === "Tab") { $("slashMenu").hidden = true; $("q").setAttribute("aria-expanded", "false"); $("q").removeAttribute("aria-activedescendant"); }
 }, true);
 
 /* ---------- global search (cmd+K) ---------- */
@@ -5136,7 +5400,7 @@ function openSearch() {
   if ($("main").hidden) return;
   searchReturnFocus = document.activeElement;
   $("searchWrap").hidden = false;
-  loadSessions();
+  loadSessions(true); // opening always refreshes; throttle is for background calls
   const input = $("globalSearch");
   input.value = "";
   searchItems = sessions.slice(0, 12);
@@ -5147,25 +5411,42 @@ function openSearch() {
 function closeSearch() {
   searchSeq += 1;
   $("searchWrap").hidden = true;
-  if (searchReturnFocus && searchReturnFocus.focus && document.body.contains(searchReturnFocus)) searchReturnFocus.focus();
+  $("globalSearch").setAttribute("aria-expanded", "false");
+  $("globalSearch").removeAttribute("aria-activedescendant");
+  restoreFocus(searchReturnFocus);
   searchReturnFocus = null;
 }
 $("searchWrap").addEventListener("click", (e) => { if (e.target === $("searchWrap")) closeSearch(); });
 function renderSearchResults(query) {
   const box = $("searchResults");
+  const input = $("globalSearch");
   box.replaceChildren();
+  input.setAttribute("aria-expanded", String(searchItems.length > 0));
+  box.hidden = searchItems.length === 0;
   if (!searchItems.length) {
-    box.appendChild(el("div", "dim", query ? "No chats match “" + query + "”." : "No conversations yet."));
+    // Empty state lives outside the listbox (not an invalid option child).
+    input.removeAttribute("aria-activedescendant");
+    $("searchEmpty").textContent = query ? "No chats match “" + query + "”." : "No conversations yet.";
+    $("searchEmpty").hidden = false;
     return;
   }
+  $("searchEmpty").hidden = true;
   searchItems.forEach((s, i) => {
     const row = el("button", "searchRow" + (i === searchSel ? " sel" : ""));
     row.type = "button";
+    row.id = "searchRow-" + i;
+    row.setAttribute("role", "option");
+    row.tabIndex = -1; // combobox pattern: focus stays in the search input
+    row.setAttribute("aria-selected", String(i === searchSel));
     row.append(el("span", "srT", (s.pinned ? "Pinned · " : "") + (s.title || s.preview || "Chat")),
       el("span", "srM", [s.preview && s.title ? s.preview : "", relativeTime(s.updatedAt)].filter(Boolean).join(" · ")));
     row.onclick = () => { closeSearch(); openSession(s.id); closeDrawer(); };
     box.appendChild(row);
   });
+  searchSel = Math.max(0, Math.min(searchSel, searchItems.length - 1));
+  input.setAttribute("aria-activedescendant", "searchRow-" + searchSel);
+  const sel = box.children[searchSel];
+  if (sel && sel.scrollIntoView) sel.scrollIntoView({ block: "nearest" });
 }
 async function runGlobalSearch(query) {
   const seq = ++searchSeq;
@@ -5205,7 +5486,9 @@ function openShortcuts() {
       ["Shift+Enter", "New line"],
       ["/", "Slash commands"],
       ["?", "This help"],
-      ["Esc", "Close panel or drawer"]
+      ["Esc", "Close panel or drawer · stop a reply"],
+      ["⌘S / Ctrl+S", "Save file (Code)"],
+      ["⌘F / Ctrl+F", "Find in file (Code)"]
     ];
     for (const [keys, label] of rows) {
       const row = el("div", "rowkv");
@@ -5223,7 +5506,10 @@ document.addEventListener("keydown", (e) => {
     if ($("searchWrap").hidden) openSearch(); else closeSearch();
     return;
   }
-  if (mod && e.shiftKey && e.key.toLowerCase() === "o") { e.preventDefault(); newChat(); closeDrawer(); return; }
+  if (mod && e.shiftKey && e.key.toLowerCase() === "o") {
+    if (!$("confirmWrap").hidden || !$("panelWrap").hidden || !$("voiceWrap").hidden) return;
+    e.preventDefault(); newChat(); closeDrawer(); return;
+  }
   if (e.key === "Escape") {
     if (!$("confirmWrap").hidden) return; // confirmDialog handles its own Escape
     if (!$("ctxMenu").hidden) {
@@ -5242,14 +5528,20 @@ document.addEventListener("keydown", (e) => {
   }
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement && document.activeElement.tagName || "") ||
     (document.activeElement && document.activeElement.isContentEditable);
-  if (e.key === "?" && !typing && !$("main").hidden) { e.preventDefault(); openShortcuts(); }
+  const modalOpen = ["confirmWrap","panelWrap","searchWrap","voiceWrap","onboardWrap","diffWrap"]
+    .some((id) => !$(id).hidden);
+  if (e.key === "?" && !typing && !modalOpen && !$("main").hidden) { e.preventDefault(); openShortcuts(); }
 });
 
 /* Focus trap for modal overlays (confirm/onboard/diff/voice/panel/search). */
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Tab") return;
-  const wrap = ["confirmWrap", "onboardWrap", "diffWrap", "voiceWrap", "panelWrap", "searchWrap"]
+  let wrap = ["confirmWrap", "onboardWrap", "diffWrap", "voiceWrap", "panelWrap", "searchWrap"]
     .map((id) => $(id)).find((n) => n && !n.hidden);
+  if (!wrap && !$("artifactPanel").hidden && (window.innerWidth < 900 || $("artifactPanel").classList.contains("fs"))) {
+    wrap = $("artifactPanel");
+  }
+  if (!wrap && window.innerWidth < 900 && $("drawer").classList.contains("open")) wrap = $("drawer");
   if (!wrap) return;
   const focusables = [...wrap.querySelectorAll("button, input, textarea, select, a[href], [tabindex]")]
     .filter((n) => !n.disabled && n.tabIndex !== -1 && n.offsetParent !== null);
@@ -5268,6 +5560,7 @@ function voiceStatus(status, text) {
   $("voiceStatus").textContent = status;
   if (text !== undefined) $("voiceText").textContent = text;
   $("voiceOrb").className = "voiceOrb" + (voiceSpeaking ? " speaking" : voiceRec ? " listening" : "");
+  $("voiceOrb").setAttribute("aria-pressed", String(!!voiceRec || voiceSpeaking));
 }
 function openVoice() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -5287,7 +5580,7 @@ function openVoice() {
   voiceActive = true;
   $("voiceOrb").disabled = false;
   // No auto-listen: the microphone only opens when the user taps the orb.
-  voiceStatus(busy ? "Blud is busy — tap the orb when it finishes" : "Tap the orb to talk", "");
+  voiceStatus(busy ? "blud is busy — tap the orb when it finishes" : "Tap the orb to talk", "");
 }
 function closeVoice() {
   voiceActive = false;
@@ -5295,7 +5588,7 @@ function closeVoice() {
   stopSpeaking();
   voiceSpeaking = false;
   $("voiceWrap").hidden = true;
-  if (voiceReturnFocus && voiceReturnFocus.focus && document.body.contains(voiceReturnFocus)) voiceReturnFocus.focus();
+  restoreFocus(voiceReturnFocus);
   voiceReturnFocus = null;
 }
 $("voiceClose").onclick = closeVoice;
@@ -5311,7 +5604,7 @@ $("voiceOrb").onclick = () => {
   } else if (!busy) {
     startVoiceListen();
   } else {
-    voiceStatus("Blud is busy — tap the orb when it finishes");
+    voiceStatus("blud is busy — tap the orb when it finishes");
   }
 };
 function stopVoiceListen() {
@@ -5393,9 +5686,9 @@ function speakReply(text) {
 
 /* ---------- onboarding ---------- */
 const ONBOARD_STEPS = [
-  { title: "Meet blud", text: "Your personal AI assistant. Chat naturally — blud can search the web, check weather and news, set reminders, write, code, and remember what matters to you." },
-  { title: "Attach, research, create", text: "Tap + to attach photos and files, tap + for Deep research or use slash commands like /image and /remind. Documents and apps blud makes wait in the artifacts panel until you open them." },
-  { title: "Make it yours", text: "Organize chats into projects with their own instructions, add custom instructions and a persona in Settings, and try voice mode with the waveform button. Press ? anytime for shortcuts." }
+  { title: "Meet blud", text: "blud is your personal AI assistant. Just ask — it can search the web, check the weather and news, set reminders, write, code, and remember what matters to you." },
+  { title: "Attach, research, create", text: "Tap + beside the message box to attach photos or files, start Deep research, or open voice mode. You can also type a slash command, like /image or /remind. Anything blud creates for you is kept in Artifacts until you open it." },
+  { title: "Make it yours", text: "Group chats into projects, each with its own instructions. In Settings you can add custom instructions and choose how blud responds. Press ? anytime to see keyboard shortcuts." }
 ];
 let onboardStep = 0;
 function onboardKey() { const scope = cacheScope(); return scope ? "blud.onboarded." + scope : "blud.onboarded"; }
@@ -5454,10 +5747,12 @@ function restoreQueue() {
 function syncOnline() {
   const online = navigator.onLine;
   $("offlineBanner").hidden = online;
+  const bannerText = $("offlineBanner").querySelector("span");
+  if (bannerText) bannerText.textContent = sendQueue.length
+    ? "You're offline — " + sendQueue.length + " message" + (sendQueue.length === 1 ? "" : "s") + " queued to send when you reconnect."
+    : "You're offline — messages will queue and send when you reconnect.";
   if (!online) {
-    $("statusDot").className = "statusDot off";
-    $("statusDot").title = "Offline";
-    $("statusDot").setAttribute("aria-label", "Connection status: offline");
+    setConnStatus("off", "offline");
   } else if (token) {
     // navigator.onLine only proves a network, not that blud answers.
     loadHealth();
@@ -5477,6 +5772,12 @@ function syncOnline() {
 }
 window.addEventListener("online", syncOnline);
 window.addEventListener("offline", syncOnline);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") saveDraft();
+  else if (!$("main").hidden && navigator.onLine) loadHealth();
+});
+window.addEventListener("beforeunload", saveDraft);
+setInterval(() => { if (!$("main").hidden && navigator.onLine && !document.hidden) loadHealth(); }, 60000);
 
     $("chatSearch").addEventListener("input", (e) => {
       sessionQuery = e.target.value.trim().toLowerCase();
@@ -5485,6 +5786,12 @@ window.addEventListener("offline", syncOnline);
       sessionSearchTimer = setTimeout(loadSessions, 280);
     });
     $("drawerNewChat").onclick = () => { newChat(); closeDrawer(); };
+    $("chatSearch").addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && e.target.value) {
+        e.stopPropagation();
+        e.target.value = ""; sessionQuery = ""; renderSessions(); loadSessions(true);
+      }
+    });
     let touchX = null;
     $("drawer").addEventListener("touchstart", (e) => { touchX = e.touches[0].clientX; }, { passive: true });
     $("drawer").addEventListener("touchend", (e) => {
@@ -5495,7 +5802,7 @@ window.addEventListener("offline", syncOnline);
       stickBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 160;
       updateScrollBtn();
     }, { passive: true });
-    $("scrollBottom").onclick = () => { stickBottom = true; log.scrollTo({ top: log.scrollHeight, behavior: "smooth" }); updateScrollBtn(); };
+    $("scrollBottom").onclick = () => { stickBottom = true; log.scrollTo({ top: log.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); updateScrollBtn(); };
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").then((reg) => {
         document.addEventListener("visibilitychange", () => {
@@ -5829,6 +6136,9 @@ window.addEventListener("offline", syncOnline);
   $("treeNewDir").onclick = () => showTreePrompt("dir");
   $("treeRename").onclick = () => { if (treeSelected) showTreePrompt("rename"); };
   $("treePromptCancel").onclick = hideTreePrompt;
+  $("treePromptInput").addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.stopPropagation(); hideTreePrompt(); }
+  });
   function treePathExists(path) {
     if (openFiles.has(path)) return true;
     for (const entries of treeCache.values()) {
@@ -5853,7 +6163,7 @@ window.addEventListener("offline", syncOnline);
         if (!validRelPath(to)) { toast("That name isn't valid."); return; }
         let overwrite = false;
         if (to !== treeSelected && treePathExists(to)) {
-          if (!(await confirmDialog("“" + to + "” already exists. Replace it?", "Replace"))) return;
+          if (!(await confirmDialog("“" + to + "” already exists. Replace it?", "Replace", true))) return;
           overwrite = true;
         }
         const res = await wsJson(WS + "/rename", jsonOpts("POST", { from: treeSelected, to, overwrite }));
@@ -5902,7 +6212,7 @@ window.addEventListener("offline", syncOnline);
     if (!treeSelected) return;
     const path = treeSelected;
     const what = treeSelectedIsDir ? "folder “" + path + "” and everything in it" : "“" + path + "”";
-    if (!(await confirmDialog("Delete " + what + "? This cannot be undone.", "Delete"))) return;
+    if (!(await confirmDialog("Delete " + what + "? This cannot be undone.", "Delete", true))) return;
     const res = await wsJson(WS + "/file?path=" + encodeURIComponent(path) + "&recursive=1",
       { method: "DELETE" });
     if (!res.ok) { toast(errText(res.raw, res.status)); return; }
@@ -6019,7 +6329,7 @@ window.addEventListener("offline", syncOnline);
   async function closeTab(path) {
     const f = openFiles.get(path);
     if (!f) return;
-    if (f.dirty && !(await confirmDialog("Close “" + path + "” without saving?", "Close without saving"))) return;
+    if (f.dirty && !(await confirmDialog("Close “" + path + "” without saving?", "Close without saving", true))) return;
     storeRemove(edDraftKey(path));
     openFiles.delete(path);
     if (activePath === path) {
@@ -6235,7 +6545,7 @@ window.addEventListener("offline", syncOnline);
         if (serverText !== null && serverText !== f.saved && serverText !== sent) {
           if (!(await confirmDialog(
             "“" + f.path + "” changed on the server since you opened it. Overwrite those changes?",
-            "Overwrite"))) {
+            "Overwrite", true))) {
             toast("Save cancelled — your draft is kept on this device.");
             persistEdDraft(f);
             return false;
@@ -6445,6 +6755,7 @@ window.addEventListener("offline", syncOnline);
   const TERM_MAX_BYTES = 262144;
   function termPrint(text, cls) {
     const out = $("termOut");
+    const follow = out.scrollHeight - out.scrollTop - out.clientHeight < 120;
     let clean = String(text).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07]*\x07/g, "");
     if (clean.length > 65536) clean = clean.slice(0, 65536) + "\n… output truncated\n";
     out.appendChild(el("span", cls || "", clean));
@@ -6454,7 +6765,7 @@ window.addEventListener("offline", syncOnline);
       total -= (out.firstChild.textContent || "").length;
       out.firstChild.remove();
     }
-    out.scrollTop = out.scrollHeight;
+    if (follow) out.scrollTop = out.scrollHeight;
   }
   function paintCwd() { $("termCwd").textContent = "~/" + (termCwd ? termCwd + "/" : ""); }
   function resolveCwd(base, target) {
@@ -6640,6 +6951,10 @@ window.addEventListener("offline", syncOnline);
       scripts: b.scripts || devState.scripts
     };
     $("devDot").className = "devDot" + (devState.running ? " on" : "");
+    $("devStart").disabled = devState.running;
+    $("devStop").disabled = !devState.running;
+    $("devRestart").disabled = !devState.running;
+    $("devStatus").disabled = false;
     $("devState").textContent = "Dev server: " + (devState.running
       ? "running" + (devState.port ? " on port " + devState.port : "")
       : "stopped");
@@ -6673,19 +6988,26 @@ window.addEventListener("offline", syncOnline);
       return;
     }
     devBusy = true;
+    for (const id of ["devStart","devStop","devRestart","devStatus"]) $(id).disabled = true;
     if (cmd) payload.command = cmd;
     if (port) payload.port = port;
-    const res = await wsJson(WS + "/devserver", jsonOpts("POST", payload));
-    devBusy = false;
-    if (!res.ok) {
-      if (!quiet) toast(errText(res.raw, res.status));
-      $("devState").textContent = "Dev server: unavailable";
-      return;
-    }
-    renderDev(res.body);
-    if (!quiet) toast("Dev server " + action + (devState.running ? " — running" : ""));
-    if ((action === "start" || action === "restart") && devState.running) {
-      setTimeout(() => loadPreview(true), 900);
+    try {
+      const res = await wsJson(WS + "/devserver", jsonOpts("POST", payload));
+      if (!res.ok) {
+        if (!quiet) toast(errText(res.raw, res.status));
+        // Re-render from the last known state so buttons reflect reality
+        // (e.g. Stop stays disabled while stopped), never blanket-enable.
+        renderDev({ running: devState.running, port: devState.port, command: devState.command });
+        $("devState").textContent = "Dev server: unavailable";
+        return;
+      }
+      renderDev(res.body);
+      if (!quiet) toast("Dev server " + action + (devState.running ? " — running" : ""));
+      if ((action === "start" || action === "restart") && devState.running) {
+        setTimeout(() => loadPreview(true), 900);
+      }
+    } finally {
+      devBusy = false;
     }
   }
   $("devStart").onclick = () => devAction("start");
@@ -6739,6 +7061,10 @@ window.addEventListener("offline", syncOnline);
   });
 
   /* ---------- git ---------- */
+  function shortToast(text, fallback) {
+    const first = String(text || "").split("\n").map((l) => l.trim()).filter(Boolean)[0] || "";
+    return first && first.length <= 90 ? first : fallback;
+  }
   async function gitCall(payload) {
     const body = { ...payload };
     if (body.action !== "clone" && body.path === undefined && termCwd) body.path = termCwd;
@@ -6841,20 +7167,24 @@ window.addEventListener("offline", syncOnline);
     $("gitCommit").disabled = false;
     if (!res.ok) { toast(errText(res.raw, res.status)); return; }
     $("gitMessage").value = "";
-    toast(pickText(res.body, ["output", "message"]) || "Committed");
+    toast(shortToast(pickText(res.body, ["output", "message"]), "Committed"));
     loadGitStatus();
   });
   $("gitPush").onclick = async () => {
     if (!(await confirmDialog("Push commits to the remote? This publishes your changes." + dirtyWarning(), "Push"))) return;
+    $("gitPush").disabled = true;
     const res = await gitCall({ action: "push", confirm: true });
+    $("gitPush").disabled = false;
     if (!res.ok) { toast(errText(res.raw, res.status)); return; }
-    toast(pickText(res.body, ["output", "message"]) || "Pushed");
+    toast(shortToast(pickText(res.body, ["output", "message"]), "Pushed"));
     loadGitStatus();
   };
   $("gitLogBtn").onclick = async () => {
+    $("gitLogBtn").disabled = true;
     const box = $("gitLog");
     box.replaceChildren(el("div", "codeHint", "Loading log…"));
     const res = await gitCall({ action: "log" });
+    $("gitLogBtn").disabled = false;
     if (!res.ok) { box.replaceChildren(el("div", "codeErr", errText(res.raw, res.status))); return; }
     const list = pickArray(res.body, ["commits", "log", "entries"]);
     box.replaceChildren();
@@ -6926,7 +7256,7 @@ window.addEventListener("offline", syncOnline);
       del.title = "Delete " + name;
       del.innerHTML = '<svg class="ic"><use href="#i-trash"/></svg>';
       del.onclick = async () => {
-        if (!(await confirmDialog("Delete environment variable " + name + "?", "Delete"))) return;
+        if (!(await confirmDialog("Delete environment variable " + name + "?", "Delete", true))) return;
         const r = await wsJson(WS + "/env?name=" + encodeURIComponent(name),
           jsonOpts("DELETE", { name }));
         if (!r.ok) { toast(errText(r.raw, r.status)); return; }
@@ -6944,8 +7274,11 @@ window.addEventListener("offline", syncOnline);
     const value = $("envValue").value;
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) { toast("Names use letters, digits and underscores."); return; }
     const exists = [...$("envList").querySelectorAll("code")].some((c) => c.textContent === name);
-    if (exists && !(await confirmDialog("Replace the existing value of " + name + "?", "Replace"))) return;
+    if (exists && !(await confirmDialog("Replace the existing value of " + name + "?", "Replace", true))) return;
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
     const res = await wsJson(WS + "/env", jsonOpts("PUT", { name, value }));
+    if (submitBtn) submitBtn.disabled = false;
     if (!res.ok) { toast(errText(res.raw, res.status)); return; }
     $("envName").value = "";
     $("envValue").value = "";
@@ -6981,6 +7314,7 @@ window.addEventListener("offline", syncOnline);
     return ops;
   }
   let diffState = null; // {path, before, after, onAccept, onReject, view}
+  let diffReturnFocus = null;
   function renderDiff() {
     const body = $("diffBody");
     body.replaceChildren();
@@ -7052,11 +7386,15 @@ window.addEventListener("offline", syncOnline);
     for (const b of document.querySelectorAll("[data-diffview]")) {
       b.setAttribute("aria-pressed", String(b.dataset.diffview === diffState.view));
     }
+    diffReturnFocus = document.activeElement;
     $("diffWrap").hidden = false;
     renderDiff();
-    $("diffAccept").focus();
+    $("diffClose").focus();
   }
-  function closeDiff() { $("diffWrap").hidden = true; diffState = null; }
+  function closeDiff() {
+    $("diffWrap").hidden = true; diffState = null;
+    restoreFocus(diffReturnFocus); diffReturnFocus = null;
+  }
   for (const b of document.querySelectorAll("[data-diffview]")) {
     b.onclick = () => {
       if (!diffState) return;
@@ -7083,7 +7421,7 @@ window.addEventListener("offline", syncOnline);
     if (!s) return;
     const open = openFiles.get(s.path);
     if (open && open.dirty && open.content !== s.before &&
-        !(await confirmDialog("“" + s.path + "” has unsaved editor changes that differ from this diff's base. Applying will overwrite them.", "Apply anyway"))) return;
+        !(await confirmDialog("“" + s.path + "” has unsaved editor changes that differ from this diff's base. Applying will overwrite them.", "Apply anyway", true))) return;
     closeDiff();
     if (s.onAccept) { s.onAccept(s.after); return; }
     const res = await wsJson(WS + "/file", jsonOpts("PUT", { path: s.path, content: s.after }));

@@ -312,28 +312,39 @@ describe("kernel provider sessions", () => {
     assert.ok(!JSON.stringify(status).includes(KEY));
     await mgr.closeAll();
 
-    // Kernel-only chain: the error names the HTTP status, not the body/key.
+    // Kernel-only chain: the tool-facing error is friendly and names
+    // no provider/status/body/key; the sanitized reason (with HTTP
+    // status) is kept for operator health only.
     const api2 = fakeKernelApi(() => ({ status: 401, payload: { error: "bad key " + KEY } }));
     const mgr2 = manager(kernelChain, api2.fetchFn);
     await assert.rejects(
       () => mgr2.open("operator", "https://example.com/"),
       (error: Error) => {
-        assert.match(error.message, /kernel: Kernel session creation failed \(HTTP 401\)/);
+        assert.match(error.message, /could not start a browser session right now/);
         assert.ok(!error.message.includes(KEY));
+        assert.ok(!/401|kernel/i.test(error.message));
         return true;
       }
     );
+    const status2 = mgr2.status();
+    assert.match(status2.providers[0]?.lastFailure ?? "", /Kernel session creation failed \(HTTP 401\)/);
+    // The failure carries a timestamp for operator health.
+    const failedAt = Date.parse(status2.providers[0]?.lastFailureAt ?? "");
+    assert.ok(Number.isFinite(failedAt) && Math.abs(Date.now() - failedAt) < 60_000);
+    assert.ok(!JSON.stringify(status2).includes(KEY));
     // Network throw with the key in its message is wrapped generically.
     const api3 = fakeKernelApi(() => "throw");
     const mgr3 = manager(kernelChain, api3.fetchFn);
     await assert.rejects(
       () => mgr3.open("operator", "https://example.com/"),
       (error: Error) => {
-        assert.match(error.message, /network error/);
+        assert.match(error.message, /could not start a browser session right now/);
         assert.ok(!error.message.includes(KEY));
         return true;
       }
     );
+    assert.match(mgr3.status().providers[0]?.lastFailure ?? "", /network error/);
+    assert.ok(!JSON.stringify(mgr3.status()).includes(KEY));
   });
 
   it("unusable CDP URL deletes the created session, then fails over", async () => {

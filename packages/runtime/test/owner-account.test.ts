@@ -205,7 +205,8 @@ test("owner account runs unjailed terminal/devserver/git/exec; non-owner refused
       assert.match(ownerTerminal.text, /terminal-ok/);
       const tenantTerminal = await terminal(h.base, tenantToken);
       assert.equal(tenantTerminal.status, 403, tenantTerminal.text);
-      assert.match(tenantTerminal.text, /owner account/);
+      assert.match(tenantTerminal.text, /only available to this blud's owner/);
+      assert.ok(!/BLUD_|bubblewrap/.test(tenantTerminal.text));
 
       // Dev server: owner starts (and stops), tenant is refused up front.
       const tenantDev = await fetch(h.base + "/v1/workspace/devserver", {
@@ -257,7 +258,8 @@ test("owner account runs unjailed terminal/devserver/git/exec; non-owner refused
       });
       assert.equal(tenantChat.status, 200);
       const tenantChatText = await tenantChat.text();
-      assert.match(tenantChatText, /refused \(403\)/);
+      assert.match(tenantChatText, /only available to this blud's owner/);
+      assert.ok(!/BLUD_|bubblewrap/.test(tenantChatText));
       assert.ok(!tenantChatText.includes("chat-exec-ok"));
 
       // Exec privilege only: operator data scope does not come with it.

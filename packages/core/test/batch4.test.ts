@@ -266,7 +266,7 @@ test("a failing store on the error path never throws out of run()", async () => 
     const session = await agent.createSession("api"); // put 1
     const events = await agent.run(session.id, "hi", () => undefined); // put 2 user, put 3 fails
     assert.ok(events.some((e) => e.type === "message" && e.message.content === "answer"));
-    assert.ok(events.some((e) => e.type === "error" && /disk full/.test(e.message)));
+    assert.ok(events.some((e) => e.type === "error" && /Something went wrong/.test(e.message) && !/disk full/.test(e.message)));
   } finally {
     await inner.close();
     await rm(dir, { recursive: true, force: true });
@@ -583,7 +583,7 @@ test("persistent 413 surfaces friendly error, not raw provider JSON", async () =
     assert.equal(requests.length, 3, "initial + half-budget + quarter-budget retries");
     const error = events.find((e) => e.type === "error");
     assert.ok(error && error.type === "error");
-    assert.match(error.message, /too large for the free tier/);
+    assert.match(error.message, /too large to process/);
     assert.doesNotMatch(error.message, /rate_limit_exceeded|\{"error"/);
   } finally {
     await h.cleanup();
@@ -766,7 +766,7 @@ test("finishReason length appends a truncation notice and rides turn_end", async
     const session = await h.agent.createSession("api");
     const events = await h.agent.run(session.id, "hi", () => undefined);
     const message = events.find((e) => e.type === "message" && e.message.role === "assistant");
-    assert.match(message?.type === "message" ? message.message.content : "", /truncated/);
+    assert.match(message?.type === "message" ? message.message.content : "", /length limit/);
     const end = events.find((e) => e.type === "turn_end");
     assert.equal(end?.type === "turn_end" ? end.finishReason : "", "length");
   } finally {
@@ -845,7 +845,7 @@ test("turn deadline aborts a hung provider with a clear error", async () => {
   try {
     const session = await h.agent.createSession("api");
     const events = await h.agent.run(session.id, "hi", () => undefined);
-    assert.ok(events.some((e) => e.type === "error" && /turn timed out/.test(e.message)));
+    assert.ok(events.some((e) => e.type === "error" && /took too long, so I stopped it/.test(e.message)));
   } finally {
     await h.cleanup();
   }

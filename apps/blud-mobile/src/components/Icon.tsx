@@ -11,9 +11,7 @@ import { useTheme } from "../theme/theme";
 export type IconName =
   | "back"
   | "close"
-  | "menu"
   | "settings"
-  | "compose"
   | "stop"
   | "send"
   | "check"
@@ -32,13 +30,9 @@ export type IconName =
   | "calendar"
   | "sparkle"
   | "pencil"
-  | "folder"
-  | "bookmark"
-  | "monitor"
-  | "book"
-  | "plug"
   | "plus"
-  | "mic";
+  | "mic"
+  | "search";
 
 export interface IconProps {
   name: IconName;
@@ -73,16 +67,14 @@ export function Icon({ name, size = 22, color }: IconProps) {
   const s = { stroke: c, strokeWidth: 2, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, fill: "none" };
 
   switch (name) {
-        case "plug":
-          return (
-            <Svg width={size} height={size} viewBox="0 0 24 24">
-              <Line x1={9} y1={2} x2={9} y2={6} {...s} />
-              <Line x1={15} y1={2} x2={15} y2={6} {...s} />
-              <Path d="M6 6h12v4a6 6 0 0 1-12 0V6z" {...s} />
-              <Line x1={12} y1={16} x2={12} y2={22} {...s} />
-            </Svg>
-          );
-        case "back":
+        case "search":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Circle cx={11} cy={11} r={7} {...s} />
+          <Line x1={21} y1={21} x2={16.5} y2={16.5} {...s} />
+        </Svg>
+      );
+    case "back":
           return (
         <Svg width={size} height={size} viewBox="0 0 24 24">
           <Line x1={19} y1={12} x2={5} y2={12} {...s} />
@@ -96,14 +88,6 @@ export function Icon({ name, size = 22, color }: IconProps) {
           <Line x1={6} y1={6} x2={18} y2={18} {...s} />
         </Svg>
       );
-    case "menu":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Line x1={4} y1={6} x2={20} y2={6} {...s} />
-          <Line x1={4} y1={12} x2={20} y2={12} {...s} />
-          <Line x1={4} y1={18} x2={20} y2={18} {...s} />
-        </Svg>
-      );
     case "settings":
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24">
@@ -113,13 +97,6 @@ export function Icon({ name, size = 22, color }: IconProps) {
           <Circle cx={15} cy={12} r={2.4} fill={c} />
           <Line x1={4} y1={17} x2={20} y2={17} {...s} />
           <Circle cx={9} cy={17} r={2.4} fill={c} />
-        </Svg>
-      );
-    case "compose":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M12 20h9" {...s} />
-          <Path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" {...s} />
         </Svg>
       );
     case "pencil":
@@ -264,33 +241,6 @@ export function Icon({ name, size = 22, color }: IconProps) {
         <Svg width={size} height={size} viewBox="0 0 24 24">
           <Path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" {...s} />
           <Path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" {...s} />
-        </Svg>
-      );
-    case "folder":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" {...s} />
-        </Svg>
-      );
-    case "bookmark":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z" {...s} />
-        </Svg>
-      );
-    case "monitor":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Rect x={3} y={4} width={18} height={12} rx={2} {...s} />
-          <Line x1={8} y1={20} x2={16} y2={20} {...s} />
-          <Line x1={12} y1={16} x2={12} y2={20} {...s} />
-        </Svg>
-      );
-    case "book":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" {...s} />
-          <Path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" {...s} />
         </Svg>
       );
   }

@@ -68,8 +68,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     [mode, scheme, setMode]
   );
 
-  // The native splash is #050F18 (app.json). Holding the same frame until the
-  // stored mode has been read is what keeps the first painted UI from showing
+  // The native splash ground is #0B0B0C (app.json). Holding that frame until
+  // the stored mode has been read keeps the first painted UI from showing
   // the wrong theme on a cold start.
   if (!ready) return <View style={styles.hold} />;
 
@@ -83,5 +83,5 @@ export function useTheme(): ThemeValue {
 }
 
 const styles = StyleSheet.create({
-  hold: { flex: 1, backgroundColor: palettes.dark.surface }
+  hold: { flex: 1, backgroundColor: "#0B0B0C" }
 });

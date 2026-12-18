@@ -277,13 +277,13 @@ export function devServerMemoryProblem(
   if (limitMb === 0) return null;
   const rssMb = rssBytes / (1024 * 1024);
   if (rssMb <= limitMb) return null;
+  // Tenant-facing copy: no RSS/limit internals or env-var names —
+  // those are operator detail (the limit lives in the comment above
+  // and BLUD_MEMORY_SOFT_LIMIT_MB), not something a tenant can act on.
   return (
-    "not starting a dev server: blud is already using " +
-    Math.round(rssMb) +
-    " MB of RAM (soft limit " +
-    limitMb +
-    " MB, BLUD_MEMORY_SOFT_LIMIT_MB) and a dev server would likely OOM-kill the whole service on this host. " +
-    "Stop other work, raise BLUD_MEMORY_SOFT_LIMIT_MB if this host has RAM to spare, or move to a bigger host (see deploy/oracle.md)."
+    "Not starting a dev server: the server is low on memory right now, " +
+    "and a dev server could run it out of memory. " +
+    "Stop other work and try again in a moment."
   );
 }
 
@@ -510,13 +510,10 @@ export class WorkspaceApi {
         json(res, 403, { error: error.message });
       } else if (error instanceof JailUnavailableError) {
         // Fail-closed jail refusal is an operator configuration state,
-        // not a 500: clean 503 the console can show verbatim.
-        json(res, 503, {
-          error:
-            "sandbox jail unavailable: terminal, dev server and git are refused rather than " +
-            "run unjailed. Install bubblewrap (and allow user namespaces), or set " +
-            "BLUD_ALLOW_UNJAILED=1 / NODE_ENV=development for local development."
-        });
+        // not a 500: clean 503 the console can show verbatim. The raw
+        // reason (bubblewrap probe detail) goes to the operator log.
+        this.deps.log("workspace jail unavailable: " + error.reason);
+        json(res, 503, { error: error.message });
       } else {
         this.deps.log(
           "workspace request failed: " + method + " " + path + ": " +
@@ -1061,11 +1058,14 @@ export class WorkspaceApi {
       try {
         Object.assign(env, await egressProxyEnv());
       } catch (error) {
+        this.deps.log(
+          "egress filtering proxy unavailable: " +
+            (error instanceof Error ? error.message : String(error))
+        );
         throw new HttpError(
           503,
-          "refusing to run: egress filtering proxy unavailable (" +
-            (error instanceof Error ? error.message : String(error)) +
-            "); not spawning with unfiltered network access."
+          "Can't run that right now: the network safety filter isn't available, " +
+            "so commands that need network access are paused. Try again in a moment."
         );
       }
     }

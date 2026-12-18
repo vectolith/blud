@@ -356,7 +356,7 @@ describe("browser manager", () => {
     await mgr.open("acct-2", "https://example.com/");
     assert.equal(FakeSocket.instances.length, 2);
     assert.equal(mgr.status().sessions, 2);
-    await assert.rejects(() => mgr.open("acct-3", "https://example.com/"), /session limit/);
+    await assert.rejects(() => mgr.open("acct-3", "https://example.com/"), /too many browser sessions/);
     // Closing one account leaves the other untouched.
     assert.equal(await mgr.closeSession("acct-1"), true);
     assert.equal(mgr.status().sessions, 1);
@@ -473,7 +473,7 @@ describe("browser manager", () => {
 
   it("refuses new sessions above the memory soft limit", async () => {
     const mgr = manager(oneProvider, { rssMb: () => 999 });
-    await assert.rejects(() => mgr.open("operator", "https://example.com/"), /memory is 999MB/);
+    await assert.rejects(() => mgr.open("operator", "https://example.com/"), /low on memory/);
     assert.equal(FakeSocket.instances.length, 0);
   });
 
@@ -510,19 +510,24 @@ describe("browser manager", () => {
     await mgr2.closeAll();
   });
 
-  it("reports not-configured honestly, naming the env vars", async () => {
+  it("reports not-configured plainly, with no env-var or provider jargon", async () => {
+    const noJargon = (error: Error) => {
+      assert.match(error.message, /browser isn't available on this server/);
+      assert.doesNotMatch(
+        error.message,
+        /BLUD_|KERNEL|BROWSER_CHAIN|CHROMIUM|wss?:\/\/|token|env|provider|configured/i
+      );
+      return true;
+    };
     const mgr = manager({ chain: [], chromiumPath: "" });
     assert.equal(mgr.status().configured, false);
-    await assert.rejects(
-      () => mgr.open("operator", "https://example.com/"),
-      /BLUD_BROWSER_CHAIN.*BLUD_CHROMIUM_PATH/s
-    );
+    await assert.rejects(() => mgr.open("operator", "https://example.com/"), noJargon);
     // A lane whose token env var is unresolved is unconfigured, skipped.
     const mgr2 = manager({
       chain: [{ name: "lane", endpoint: "wss://lane.example/cdp", tokenEnv: "MISSING", token: "" }]
     });
     assert.equal(mgr2.status().providers[0]?.configured, false);
-    await assert.rejects(() => mgr2.open("operator", "https://example.com/"), /not configured/);
+    await assert.rejects(() => mgr2.open("operator", "https://example.com/"), noJargon);
   });
 
   it("spawns local Chromium, parses the DevTools URL, gates --no-sandbox", async () => {

@@ -6,7 +6,7 @@
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
 import { fetch as expoFetch } from "expo/fetch";
-import { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -22,6 +22,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Icon } from "../components/Icon";
+import { withPressed } from "../components/pressable";
 import { getSupabaseGoogleToken, GoogleSignInCancelled } from "../lib/google";
 import { baseUrlProblem } from "../lib/client";
 import { formatError } from "../lib/errors";
@@ -60,6 +61,13 @@ export function AuthScreen() {
   const [code, setCode] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  // Which action is in flight, so its own button shows the spinner.
+  const [busyKind, setBusyKind] = useState<"submit" | "google" | "verify" | "reset" | null>(null);
+  const [focusedField, setFocusedField] = useState<string | null>(null);
+  const passwordRef = useRef<React.ElementRef<typeof TextInput>>(null);
+  // The server field is for self-hosters: folded away when a default
+  // server is baked in, open when the user must supply one.
+  const [showServer, setShowServer] = useState(defaultBaseUrl.length === 0);
   const [error, setError] = useState("");
   const [serverUrl, setServerUrl] = useState(config.baseUrl);
   const [allowHttp, setAllowHttp] = useState(allowInsecureHttp);
@@ -76,7 +84,7 @@ export function AuthScreen() {
   const baseUrl = config.baseUrl.trim().replace(/\/+$/, "");
 
   const serverProblem = useCallback((): string | null => {
-    if (baseUrl.length === 0) return "Set your server below first.";
+    if (baseUrl.length === 0) { setShowServer(true); return "Set your server first \u2014 the server field is open below."; }
     return baseUrlProblem(baseUrl, allowInsecureHttp);
   }, [baseUrl, allowInsecureHttp]);
 
@@ -108,14 +116,22 @@ export function AuthScreen() {
     if (resendCooldown > 0) return;
     setResendCooldown(30);
     try {
-      await expoFetch(baseUrl + "/v1/auth/resend", {
+      const response = await expoFetch(baseUrl + "/v1/auth/resend", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email: targetEmail }),
         signal: AbortSignal.timeout(15000)
       });
+      if (!response.ok) {
+        setResendCooldown(0);
+        setError("Couldn't send a new code \u2014 try again in a moment.");
+        return;
+      }
+      setError("");
+      setNotice("A new code is on its way.");
     } catch {
-      // The user can tap "Send a new code" again.
+      setResendCooldown(0);
+      setError("Couldn't send a new code — check your connection and try again.");
     }
   }, [baseUrl, resendCooldown]);
 
@@ -135,6 +151,7 @@ export function AuthScreen() {
     }
     setError("");
     setBusy(true);
+    setBusyKind("verify");
     try {
       const response = await expoFetch(baseUrl + "/v1/auth/verify", {
         method: "POST",
@@ -149,7 +166,7 @@ export function AuthScreen() {
       }
       const token = typeof body?.token === "string" ? body.token : "";
       if (token.length === 0) {
-        setError("The runtime did not return a session.");
+        setError("Sign-in didn't finish — please try again.");
         return;
       }
       if (body?.passwordResetRequired) {
@@ -163,7 +180,7 @@ export function AuthScreen() {
       }
       const accountEmail = typeof body?.account?.email === "string" ? body.account.email : trimmedEmail;
       if (accountEmail.trim().length === 0) {
-        setError("The runtime did not return an account email.");
+        setError("Sign-in didn't finish — please try again.");
         return;
       }
       await signIn({ token, email: accountEmail });
@@ -171,6 +188,7 @@ export function AuthScreen() {
       setError(formatError({ message: caught instanceof Error ? caught.message : String(caught) }));
     } finally {
       setBusy(false);
+      setBusyKind(null);
     }
   }, [baseUrl, code, email, serverProblem, signIn]);
 
@@ -188,6 +206,7 @@ export function AuthScreen() {
     if (problem) { setError(problem); return; }
     setError("");
     setBusy(true);
+    setBusyKind("submit");
     try {
       const path = mode === "register" ? "/v1/auth/register" : "/v1/auth/login";
       const response = await expoFetch(baseUrl + path, {
@@ -231,11 +250,11 @@ export function AuthScreen() {
       const token = typeof body?.token === "string" ? body.token : "";
       const accountEmail = typeof body?.account?.email === "string" ? body.account.email : trimmedEmail;
       if (token.length === 0) {
-        setError("The runtime did not return a session.");
+        setError("Sign-in didn't finish — please try again.");
         return;
       }
       if (accountEmail.trim().length === 0) {
-        setError("The runtime did not return an account email.");
+        setError("Sign-in didn't finish — please try again.");
         return;
       }
       await signIn({ token, email: accountEmail });
@@ -243,6 +262,7 @@ export function AuthScreen() {
       setError(formatError({ message: caught instanceof Error ? caught.message : String(caught) }));
     } finally {
       setBusy(false);
+      setBusyKind(null);
     }
   }, [baseUrl, email, mode, password, resend, serverProblem, signIn]);
 
@@ -251,6 +271,7 @@ export function AuthScreen() {
     if (problem) { setError(problem); return; }
     setError("");
     setBusy(true);
+    setBusyKind("google");
     try {
       const accessToken = await getSupabaseGoogleToken();
       const response = await expoFetch(baseUrl + "/v1/auth/google", {
@@ -266,12 +287,12 @@ export function AuthScreen() {
       }
       const token = typeof body?.token === "string" ? body.token : "";
       if (token.length === 0) {
-        setError("The runtime did not return a session.");
+        setError("Sign-in didn't finish — please try again.");
         return;
       }
       const accountEmail = typeof body?.account?.email === "string" ? body.account.email : "";
       if (accountEmail.trim().length === 0) {
-        setError("The runtime did not return an account email.");
+        setError("Sign-in didn't finish — please try again.");
         return;
       }
       await signIn({ token, email: accountEmail });
@@ -280,6 +301,7 @@ export function AuthScreen() {
       setError(formatError({ message: caught instanceof Error ? caught.message : String(caught) }));
     } finally {
       setBusy(false);
+      setBusyKind(null);
     }
   }, [baseUrl, serverProblem, signIn]);
 
@@ -297,6 +319,7 @@ export function AuthScreen() {
     }
     setError("");
     setBusy(true);
+    setBusyKind("reset");
     try {
       const response = await expoFetch(baseUrl + "/v1/auth/password-reset/request", {
         method: "POST",
@@ -322,6 +345,7 @@ export function AuthScreen() {
       setError(formatError({ message: caught instanceof Error ? caught.message : String(caught) }));
     } finally {
       setBusy(false);
+      setBusyKind(null);
     }
   }, [baseUrl, email, resendCooldown, serverProblem]);
 
@@ -337,6 +361,7 @@ export function AuthScreen() {
     }
     setError("");
     setBusy(true);
+    setBusyKind("reset");
     try {
       const response = await expoFetch(baseUrl + "/v1/auth/password-reset/confirm", {
         method: "POST",
@@ -358,8 +383,24 @@ export function AuthScreen() {
       setError(formatError({ message: caught instanceof Error ? caught.message : String(caught) }));
     } finally {
       setBusy(false);
+      setBusyKind(null);
     }
   }, [baseUrl, code, email, password]);
+
+  const inputStyle = (field: string) => [
+    typography.body,
+    styles.input,
+    {
+      color: palette.onSurface,
+      backgroundColor: palette.surfaceInset,
+      borderColor: focusedField === field ? palette.ring : palette.border
+    }
+  ];
+  const focusProps = (field: string) => ({
+    onFocus: () => setFocusedField(field),
+    onBlur: () => setFocusedField((current) => (current === field ? null : current)),
+    selectionColor: palette.accent
+  });
 
   const toggleMode = useCallback(() => {
     setError("");
@@ -371,7 +412,11 @@ export function AuthScreen() {
       style={[styles.root, { backgroundColor: palette.surface, paddingTop: insets.top }]}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingBottom: spacing.xxl + insets.bottom }]}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
+      >
         <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>Blud</Text>
         <Text style={[typography.body, styles.subtitle, { color: palette.onSurfaceMuted }]}>
           {stage === "verify" || stage === "reset-confirm"
@@ -400,7 +445,8 @@ export function AuthScreen() {
               autoCorrect={false}
               keyboardType="email-address"
               editable={!busy && stage === "reset-request"}
-              style={[typography.body, styles.input, { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+              style={inputStyle("Email")}
+              {...focusProps("Email")}
               accessibilityLabel="Email"
             />
             {stage === "reset-confirm" ? (
@@ -414,8 +460,10 @@ export function AuthScreen() {
                   keyboardType="number-pad"
                   maxLength={6}
                   textContentType="oneTimeCode"
+                  returnKeyType="go"
                   editable={!busy}
-                  style={[typography.body, styles.input, { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+                  style={inputStyle("Password reset code")}
+              {...focusProps("Password reset code")}
                   accessibilityLabel="Password reset code"
                 />
                 <Text style={[typography.caption, styles.fieldLabel, { color: palette.onSurfaceMuted }]}>New password</Text>
@@ -427,13 +475,14 @@ export function AuthScreen() {
                   secureTextEntry
                   textContentType="newPassword"
                   editable={!busy}
-                  style={[typography.body, styles.input, { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+                  style={inputStyle("New password")}
+              {...focusProps("New password")}
                   accessibilityLabel="New password"
                 />
               </>
             ) : null}
             {error.length > 0 ? (
-              <Text style={[typography.caption, styles.error, { color: palette.accent }]}>{error}</Text>
+              <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.error, { color: palette.danger }]}>{error}</Text>
             ) : null}
             <View style={styles.actions}>
               <Pressable
@@ -441,19 +490,19 @@ export function AuthScreen() {
                 disabled={busy}
                 accessibilityRole="button"
                 accessibilityLabel="Back to sign in"
-                style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+                style={withPressed([styles.secondaryButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }], busy)}
               >
                 <Icon name="back" />
-                <Text style={[styles.actionLabel, { color: palette.onSurfaceMuted }]}>Back</Text>
+                <Text style={[styles.actionLabel, { color: palette.onSurface }]}>Back</Text>
               </Pressable>
               <Pressable
                 onPress={() => void (stage === "reset-request" ? requestReset() : confirmReset())}
                 disabled={busy}
                 accessibilityRole="button"
                 accessibilityLabel={stage === "reset-request" ? "Send reset code" : "Set new password"}
-                style={[styles.primaryButton, { backgroundColor: palette.accent, opacity: busy ? 0.6 : 1 }]}
+                style={withPressed([styles.primaryButton, { backgroundColor: palette.accent }], busy)}
               >
-                {busy ? <ActivityIndicator color={palette.accentContrast} /> : <Icon name="check" color={palette.accentContrast} />}
+                {busyKind === "reset" ? <ActivityIndicator color={palette.accentContrast} /> : <Icon name="check" color={palette.accentContrast} />}
                 <Text style={[styles.actionLabel, { color: palette.accentContrast }]}>
                   {stage === "reset-request" ? "Send code" : "Set password"}
                 </Text>
@@ -474,16 +523,15 @@ export function AuthScreen() {
               keyboardType="number-pad"
               maxLength={6}
               textContentType="oneTimeCode"
+              returnKeyType="go"
+              onSubmitEditing={() => void verify()}
               editable={!busy}
-              style={[
-                typography.body,
-                styles.input,
-                { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }
-              ]}
+              style={inputStyle("Verification code")}
+              {...focusProps("Verification code")}
               accessibilityLabel="Verification code"
             />
             {error.length > 0 ? (
-              <Text style={[typography.caption, styles.error, { color: palette.accent }]}>{error}</Text>
+              <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.error, { color: palette.danger }]}>{error}</Text>
             ) : null}
             <View style={styles.actions}>
               <Pressable
@@ -494,21 +542,22 @@ export function AuthScreen() {
                 disabled={busy}
                 accessibilityRole="button"
                 accessibilityLabel="Use a different email"
-                style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+                style={withPressed([styles.secondaryButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }], busy)}
               >
                 <Icon name="back" />
-                <Text style={[styles.actionLabel, { color: palette.onSurfaceMuted }]}>Back</Text>
+                <Text style={[styles.actionLabel, { color: palette.onSurface }]}>Back</Text>
               </Pressable>
               <Pressable
                 onPress={() => void resend(email.trim().toLowerCase())}
                 disabled={busy || resendCooldown > 0}
                 accessibilityRole="button"
                 accessibilityLabel="Send a new code"
-                style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+                accessibilityState={{ disabled: busy || resendCooldown > 0 }}
+                style={withPressed([styles.secondaryButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }], busy || resendCooldown > 0)}
               >
                 <Icon name="refresh" />
-                <Text style={[styles.actionLabel, { color: palette.onSurfaceMuted }]}>
-                  {resendCooldown > 0 ? resendCooldown + "s" : "Resend"}
+                <Text style={[styles.actionLabel, { color: palette.onSurface }]}>
+                  {resendCooldown > 0 ? "Resend in " + resendCooldown + "s" : "Resend code"}
                 </Text>
               </Pressable>
               <Pressable
@@ -516,9 +565,9 @@ export function AuthScreen() {
                 disabled={busy}
                 accessibilityRole="button"
                 accessibilityLabel="Verify"
-                style={[styles.primaryButton, { backgroundColor: palette.accent, opacity: busy ? 0.6 : 1 }]}
+                style={withPressed([styles.primaryButton, { backgroundColor: palette.accent }], busy)}
               >
-                {busy ? (
+                {busyKind === "verify" ? (
                   <ActivityIndicator color={palette.accentContrast} />
                 ) : (
                   <Icon name="check" color={palette.accentContrast} />
@@ -539,16 +588,17 @@ export function AuthScreen() {
               autoCorrect={false}
               keyboardType="email-address"
               textContentType="emailAddress"
+              autoComplete="email"
+              returnKeyType="next"
+              onSubmitEditing={() => passwordRef.current?.focus()}
               editable={!busy}
-              style={[
-                typography.body,
-                styles.input,
-                { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }
-              ]}
+              style={inputStyle("Email")}
+              {...focusProps("Email")}
               accessibilityLabel="Email"
             />
             <Text style={[typography.caption, styles.fieldLabel, { color: palette.onSurfaceMuted }]}>Password</Text>
             <TextInput
+              ref={passwordRef}
               value={password}
               onChangeText={setPassword}
               placeholder="Password"
@@ -557,19 +607,19 @@ export function AuthScreen() {
               autoCorrect={false}
               secureTextEntry
               textContentType={mode === "register" ? "newPassword" : "password"}
+              autoComplete={mode === "register" ? "new-password" : "current-password"}
+              returnKeyType="go"
+              onSubmitEditing={() => void submit()}
               editable={!busy}
-              style={[
-                typography.body,
-                styles.input,
-                { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }
-              ]}
+              style={inputStyle("Password")}
+              {...focusProps("Password")}
               accessibilityLabel="Password"
             />
             {notice.length > 0 ? (
-              <Text style={[typography.caption, styles.error, { color: palette.onSurfaceMuted }]}>{notice}</Text>
+              <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.error, { color: palette.onSurfaceMuted }]}>{notice}</Text>
             ) : null}
             {error.length > 0 ? (
-              <Text style={[typography.caption, styles.error, { color: palette.accent }]}>{error}</Text>
+              <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.error, { color: palette.danger }]}>{error}</Text>
             ) : null}
             {mode === "login" ? (
               <Pressable
@@ -577,8 +627,9 @@ export function AuthScreen() {
                 disabled={busy}
                 accessibilityRole="button"
                 accessibilityLabel="Forgot password"
+                style={withPressed(styles.forgot, busy)}
               >
-                <Text style={[typography.caption, styles.error, { color: palette.accent, textAlign: "center" }]}>
+                <Text style={[typography.caption, { color: palette.accent, textAlign: "center" }]}>
                   Forgot password?
                 </Text>
               </Pressable>
@@ -589,11 +640,11 @@ export function AuthScreen() {
                 disabled={busy}
                 accessibilityRole="button"
                 accessibilityLabel={mode === "login" ? "Create an account" : "Sign in instead"}
-                style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+                style={withPressed([styles.secondaryButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }], busy)}
               >
                 <Icon name="swap" />
-                <Text style={[styles.actionLabel, { color: palette.onSurfaceMuted }]}>
-                  {mode === "login" ? "Create" : "Sign in"}
+                <Text style={[styles.actionLabel, { color: palette.onSurface }]}>
+                  {mode === "login" ? "Create account" : "Sign in instead"}
                 </Text>
               </Pressable>
               <Pressable
@@ -601,28 +652,45 @@ export function AuthScreen() {
                 disabled={busy}
                 accessibilityRole="button"
                 accessibilityLabel="Continue with Google"
-                style={[styles.iconButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+                style={withPressed([styles.secondaryButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }], busy)}
               >
-                <Icon name="google" />
-                <Text style={[styles.actionLabel, { color: palette.onSurfaceMuted }]}>Google</Text>
+                {busyKind === "google" ? (
+                  <ActivityIndicator color={palette.onSurfaceMuted} />
+                ) : (
+                  <Icon name="google" />
+                )}
+                <Text style={[styles.actionLabel, { color: palette.onSurface }]}>Continue with Google</Text>
               </Pressable>
               <Pressable
                 onPress={() => void submit()}
                 disabled={busy}
                 accessibilityRole="button"
                 accessibilityLabel={mode === "login" ? "Sign in" : "Create account"}
-                style={[styles.primaryButton, { backgroundColor: palette.accent, opacity: busy ? 0.6 : 1 }]}
+                style={withPressed([styles.primaryButton, { backgroundColor: palette.accent }], busy)}
               >
-                {busy ? (
+                {busyKind === "submit" ? (
                   <ActivityIndicator color={palette.accentContrast} />
                 ) : (
                   <Icon name={mode === "login" ? "login" : "userPlus"} color={palette.accentContrast} />
                 )}
                 <Text style={[styles.actionLabel, { color: palette.accentContrast }]}>
-                  {mode === "login" ? "Sign in" : "Create"}
+                  {mode === "login" ? "Sign in" : "Create account"}
                 </Text>
               </Pressable>
             </View>
+            <Pressable
+              onPress={() => setShowServer((current) => !current)}
+              accessibilityRole="button"
+              accessibilityLabel={showServer ? "Hide server settings" : "Show server settings"}
+              accessibilityState={{ expanded: showServer }}
+              style={withPressed(styles.serverToggle)}
+            >
+              <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                {showServer ? "Server settings ▾" : "Server settings ▸"}
+              </Text>
+            </Pressable>
+            {showServer ? (
+              <>
             <Text style={[typography.caption, styles.fieldLabel, { color: palette.onSurfaceMuted }]}>
               Server
             </Text>
@@ -635,7 +703,8 @@ export function AuthScreen() {
               autoCorrect={false}
               keyboardType="url"
               editable={!busy}
-              style={[typography.body, styles.input, { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
+              style={inputStyle("Server URL")}
+              {...focusProps("Server URL")}
               accessibilityLabel="Server URL"
             />
             <View style={styles.serverRow}>
@@ -646,7 +715,7 @@ export function AuthScreen() {
                 value={allowHttp}
                 onValueChange={setAllowHttp}
                 accessibilityLabel="Allow plain http server"
-                trackColor={{ true: palette.accent, false: palette.surfaceInset }}
+                trackColor={{ true: palette.accent, false: palette.border }}
                 thumbColor={palette.onSurface}
               />
             </View>
@@ -656,7 +725,7 @@ export function AuthScreen() {
                 disabled={busy}
                 accessibilityRole="button"
                 accessibilityLabel="Save server"
-                style={[styles.serverButton, { borderColor: palette.border }]}
+                style={withPressed([styles.serverButton, { borderColor: palette.border }], busy)}
               >
                 <Text style={[typography.caption, { color: palette.accent }]}>Save server</Text>
               </Pressable>
@@ -665,11 +734,13 @@ export function AuthScreen() {
                 disabled={busy}
                 accessibilityRole="button"
                 accessibilityLabel="Reset to default server"
-                style={[styles.serverButton, { borderColor: palette.border }]}
+                style={withPressed([styles.serverButton, { borderColor: palette.border }], busy)}
               >
                 <Text style={[typography.caption, { color: palette.accent }]}>Reset to default</Text>
               </Pressable>
             </View>
+              </>
+            ) : null}
           </>
         )}
       </ScrollView>
@@ -680,6 +751,9 @@ export function AuthScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   content: {
+    width: "100%",
+    maxWidth: 480,
+    alignSelf: "center",
     paddingHorizontal: layout.gutter,
     paddingTop: spacing.xxl,
     paddingBottom: spacing.xxl,
@@ -692,18 +766,33 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.md,
-    marginTop: spacing.md
+    marginTop: spacing.md,
+    minHeight: 52
+  },
+  forgot: {
+    minHeight: 44,
+    justifyContent: "center",
+    alignSelf: "flex-end",
+    paddingHorizontal: spacing.lg
+  },
+  serverToggle: {
+    minHeight: 44,
+    justifyContent: "center",
+    alignSelf: "center",
+    marginTop: spacing.lg,
+    paddingHorizontal: spacing.lg
   },
   error: { marginTop: spacing.sm },
   actions: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: spacing.md,
+    // Tree order is secondaries-then-primary; reversed, the primary
+    // action leads and the alternatives stack beneath it.
+    flexDirection: "column-reverse",
+    alignItems: "stretch",
+    gap: spacing.sm,
     marginTop: spacing.lg
   },
   fieldLabel: { marginTop: spacing.md, marginBottom: -spacing.sm },
-  actionLabel: { fontSize: 11, fontWeight: "600", marginTop: 2 },
+  actionLabel: { fontSize: 15, lineHeight: 20, fontWeight: "600" },
   serverRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -717,19 +806,21 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     paddingHorizontal: spacing.md
   },
-  iconButton: {
-    width: 64,
-    height: 64,
-    borderRadius: radii.md,
+  secondaryButton: {
+    minHeight: 52,
+    borderRadius: radii.pill,
     borderWidth: 1,
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
+    gap: spacing.sm
   },
   primaryButton: {
-    width: 76,
-    height: 64,
-    borderRadius: radii.md,
+    minHeight: 52,
+    borderRadius: radii.pill,
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center"
-  },
+    justifyContent: "center",
+    gap: spacing.sm
+  }
 });

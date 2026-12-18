@@ -1,16 +1,38 @@
 /**
  * Subtle typing indicator: three dots pulsing in sequence while a turn
  * is in flight and has not produced text yet. Clean interface, no mascot.
+ * With Reduce Motion on, the dots sit still at full opacity.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import { useEffect, useRef } from "react";
-import { Animated, StyleSheet, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Animated, StyleSheet, View } from "react-native";
 
-export function TypingDots({ color = "#8a8f98" }: { color?: string }) {
+import { useTheme } from "../theme/theme";
+
+
+export function TypingDots({ color }: { color?: string }) {
+  const { palette } = useTheme();
   const values = useRef([new Animated.Value(0.3), new Animated.Value(0.3), new Animated.Value(0.3)]).current;
+  const [reduceMotion, setReduceMotion] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
+    void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => {
+      if (!cancelled) setReduceMotion(enabled);
+    });
+    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduceMotion);
+    return () => {
+      cancelled = true;
+      subscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (reduceMotion) {
+      values.forEach((value) => value.setValue(0.7));
+      return;
+    }
     const animations = values.map((value, i) =>
       Animated.loop(
         Animated.sequence([
@@ -23,12 +45,19 @@ export function TypingDots({ color = "#8a8f98" }: { color?: string }) {
     );
     animations.forEach((a) => a.start());
     return () => animations.forEach((a) => a.stop());
-  }, [values]);
+  }, [reduceMotion, values]);
 
   return (
-    <View style={styles.row} accessibilityLabel="Blud is working">
+    <View
+      style={styles.row}
+      accessibilityRole="progressbar"
+      accessibilityLabel="Blud is working"
+    >
       {values.map((value, i) => (
-        <Animated.View key={i} style={[styles.dot, { backgroundColor: color, opacity: value }]} />
+        <Animated.View
+          key={i}
+          style={[styles.dot, { backgroundColor: color ?? palette.onSurfaceMuted, opacity: value }]}
+        />
       ))}
     </View>
   );

@@ -528,7 +528,7 @@ test("workspace git: jail refusal is a clean 503, not a 500", async () => {
       path: "repo"
     });
     assert.equal(result.status, 503, result.text);
-    assert.match(result.body.error, /sandbox jail unavailable/);
+    assert.match(result.body.error, /sandbox isn't available/);
   } finally {
     for (const [name, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[name];

@@ -239,7 +239,14 @@ test("jail fail-closed: production and multi-account refuse unjailed runs", asyn
           // Workspace "/" is never jailed, so it refuses too.
           assert.throws(
             () => jailedCommand("/bin/echo", ["hi"], { workspaceDir: "/", network: false }),
-            /workspace is \//
+            (error: unknown) => {
+              assert.ok(error instanceof JailUnavailableError);
+              // User-facing copy stays jargon-free; the raw reason is
+              // preserved on .reason for operator logs.
+              assert.match(error.message, /refusing to run unjailed/);
+              assert.match(error.reason, /workspace is \//);
+              return true;
+            }
           );
         }
       );

@@ -65,8 +65,8 @@ test("operator-only unjailed: accounts refused, operator runs (exec + run_code)"
   await unjailedOptIn(() =>
     withWorkspace(async (dir) => {
       // Refusal helper + spawn funnel agree.
-      assert.match(operatorOnlyUnjailedRefusal(false) ?? "", /refused \(403\)/);
-      assert.match(operatorOnlyUnjailedRefusal(undefined) ?? "", /operator/);
+      assert.match(operatorOnlyUnjailedRefusal(false) ?? "", /only available to this blud's owner/);
+      assert.match(operatorOnlyUnjailedRefusal(undefined) ?? "", /owner/);
       assert.equal(operatorOnlyUnjailedRefusal(true), undefined);
       assert.throws(
         () => jailedCommand("/bin/echo", ["hi"], { workspaceDir: dir, network: false }),
@@ -79,8 +79,8 @@ test("operator-only unjailed: accounts refused, operator runs (exec + run_code)"
       });
       assert.equal(refusedExec.code, null);
       assert.equal(refusedExec.stdout, "");
-      assert.match(refusedExec.stderr, /refused \(403\)/);
-      assert.match(refusedExec.stderr, /signed-in accounts cannot use it/);
+      assert.match(refusedExec.stderr, /only available to this blud's owner/);
+      assert.match(refusedExec.stderr, /other accounts/);
 
       const operatorExec = await execCommand("echo operator-ok", {
         cwd: dir, timeoutMs: 5000, maxBytes: 4096, operator: true
@@ -92,7 +92,7 @@ test("operator-only unjailed: accounts refused, operator runs (exec + run_code)"
         code: "return 1;", functions: {}, cwd: dir, timeoutMs: 5000
       });
       assert.equal(refusedSandbox.ok, false);
-      assert.match(refusedSandbox.error ?? "", /refused \(403\)/);
+      assert.match(refusedSandbox.error ?? "", /only available to this blud's owner/);
 
       const operatorSandbox = await runInSandbox({
         code: "return 6 * 7;", functions: {}, cwd: dir, timeoutMs: 5000, operator: true

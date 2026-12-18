@@ -112,6 +112,10 @@ export interface BrowserProviderStatus {
   sessions: number;
   uses: number;
   failures: number;
+  /** Sanitized last connect failure (operator health only). */
+  lastFailure?: string;
+  /** When that failure happened, ISO 8601 (operator health only). */
+  lastFailureAt?: string;
 }
 
 export interface BrowserStatus {
@@ -128,11 +132,14 @@ export interface BrowserStatus {
   jail: ReturnType<typeof jailHealth>;
 }
 
+/**
+ * Model-facing when no browser lane is configured. Deliberately
+ * carries no env-var or provider names: this text can be relayed to
+ * the user verbatim. Operator setup lives in docs/FREE-DEPLOY.md.
+ */
 export const BROWSER_NOT_CONFIGURED =
-  "browser is not configured: set KERNEL_API_KEY (Kernel lane, auto-appended), or " +
-  "BLUD_BROWSER_CHAIN=name|wss://endpoint|TOKEN_ENV[|tokenParam],kernel|api|KERNEL_API_KEY " +
-  "(free lanes: Browserless, Kernel, Cloudflare Browser Rendering, Hyperbrowser, Steel), " +
-  "or BLUD_CHROMIUM_PATH=/path/to/chromium for a local browser, then restart blud";
+  "the browser isn't available on this server right now — use web search and " +
+  "page reading instead, and tell the user the browser is unavailable";
 
 const DEFAULT_IDLE_MS = 300_000;
 const DEFAULT_MAX_SESSIONS = 4;
@@ -1179,6 +1186,7 @@ interface ProviderState {
   consecutiveFailures: number;
   cooldownUntil: number;
   lastFailureAt: number;
+  lastFailure?: string;
 }
 
 export interface BrowserManagerOptions {
@@ -1601,7 +1609,15 @@ export class BrowserManager {
         cooldownRemainingMs: Math.max(0, state.cooldownUntil - now),
         sessions,
         uses: state.uses,
-        failures: state.failures
+        failures: state.failures,
+        ...(state.lastFailure
+          ? {
+              lastFailure: state.lastFailure,
+              ...(state.lastFailureAt > 0
+                ? { lastFailureAt: new Date(state.lastFailureAt).toISOString() }
+                : {})
+            }
+          : {})
       };
     });
     return {
@@ -2039,17 +2055,14 @@ export class BrowserManager {
     const active = [...this.sessions.values()].filter((session) => !session.closed).length;
     if (active >= this.config.maxSessions) {
       throw new ToolError(
-        "browser session limit reached (" + this.config.maxSessions +
-          " concurrent); close a session with browser_close or wait for idle timeout"
+        "too many browser sessions are open right now; close one with browser_close or wait a bit and retry"
       );
     }
     if (this.config.memorySoftLimitMb > 0) {
       const rss = this.rssMb();
       if (rss > this.config.memorySoftLimitMb) {
         throw new ToolError(
-          "refusing a new browser session: process memory is " + Math.round(rss) +
-            "MB, above the " + this.config.memorySoftLimitMb +
-            "MB soft limit (512MB instance); try again shortly"
+          "the server is low on memory right now, so a new browser session was refused; try again shortly"
         );
       }
     }
@@ -2069,11 +2082,10 @@ export class BrowserManager {
         ...configured.map((provider) => this.stateFor(provider).cooldownUntil)
       );
       throw new ToolError(
-        "all browser providers are cooling down after failures; retry in about " +
+        "the browser is recovering from errors; retry in about " +
           Math.max(1, Math.ceil((soonest - now) / 1000)) + "s"
       );
     }
-    const reasons: string[] = [];
     for (const provider of available) {
       try {
         const session = await this.connectProvider(provider, scope);
@@ -2081,6 +2093,8 @@ export class BrowserManager {
         state.uses += 1;
         state.consecutiveFailures = 0;
         state.cooldownUntil = 0;
+        delete state.lastFailure;
+        state.lastFailureAt = 0;
         this.cursor = (configured.indexOf(provider) + 1) % configured.length;
         this.sessions.set(scope, session);
         return session;
@@ -2089,17 +2103,20 @@ export class BrowserManager {
         state.failures += 1;
         state.consecutiveFailures += 1;
         state.lastFailureAt = this.now();
+        // Sanitized reason for operator health (browserStatus);
+        // provider names/reasons stay out of the tool result, which
+        // can be relayed to the user verbatim.
+        state.lastFailure = this.sanitizeReason(error, provider);
         const cooldown = Math.min(
           COOLDOWN_MAX_MS,
           COOLDOWN_BASE_MS * 2 ** (state.consecutiveFailures - 1)
         );
         state.cooldownUntil = this.now() + cooldown;
-        reasons.push(provider.name + ": " + this.sanitizeReason(error, provider));
       }
     }
     throw new ToolError(
-      "could not start a browser session (" + reasons.join("; ") +
-        "); providers enter cooldown and the next attempt fails over"
+      "could not start a browser session right now; try again in a moment, " +
+        "or use web search and page reading instead"
     );
   }
 
