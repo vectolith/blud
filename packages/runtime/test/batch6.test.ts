@@ -133,7 +133,12 @@ test("deep health probes store and model; shallow stays dependency-free", async 
     assert.equal(shallow.status, 200);
     assert.equal(((await shallow.json()) as { checks?: unknown }).checks, undefined);
 
-    const deep = await fetch(ok.base + "/healthz?deep=1");
+    // Deep health is operator-gated: anonymous gets 403, no checks.
+    const anonDeep = await fetch(ok.base + "/healthz?deep=1");
+    assert.equal(anonDeep.status, 403);
+    assert.equal(((await anonDeep.json()) as { checks?: unknown }).checks, undefined);
+
+    const deep = await fetch(ok.base + "/healthz?deep=1", { headers: operator });
     assert.equal(deep.status, 200);
     const body = (await deep.json()) as {
       ok: boolean; model?: string;
@@ -143,15 +148,8 @@ test("deep health probes store and model; shallow stays dependency-free", async 
     assert.equal(body.checks.store.ok, true);
     assert.equal(body.checks.model.ok, true);
     assert.equal(body.checks.backup.ok, true);
-    // Public deep health: ok booleans only, no model/detail leak.
-    assert.equal(body.model, undefined);
-    assert.equal(body.checks.store.detail, undefined);
-    assert.equal(body.checks.model.detail, undefined);
-    const op = (await (await fetch(ok.base + "/healthz?deep=1", {
-      headers: { authorization: "Bearer operator-key" }
-    })).json()) as { model?: string; checks: { model: { detail?: string } } };
-    assert.equal(typeof op.model, "string");
-    assert.equal(typeof op.checks.model.detail, "string");
+    assert.equal(typeof body.model, "string");
+    assert.equal(typeof body.checks.model.detail, "string");
   } finally {
     await ok.close();
   }
@@ -164,7 +162,8 @@ test("deep health probes store and model; shallow stays dependency-free", async 
   });
   try {
     assert.equal((await fetch(down.base + "/healthz")).status, 200);
-    const deep = await fetch(down.base + "/healthz?deep=1");
+    assert.equal((await fetch(down.base + "/healthz?deep=1")).status, 403);
+    const deep = await fetch(down.base + "/healthz?deep=1", { headers: operator });
     assert.equal(deep.status, 503);
     const body = (await deep.json()) as { ok: boolean; checks: { model: { ok: boolean } } };
     assert.equal(body.ok, false);
@@ -177,7 +176,7 @@ test("deep health probes store and model; shallow stays dependency-free", async 
 test("BLUD_LOG_FORMAT=json emits structured request lines without bodies", async () => {
   const h = await harness({ BLUD_LOG_FORMAT: "json" });
   try {
-    const res = await fetch(h.base + "/healthz?deep=1", { headers: { "x-request-id": "json-1" } });
+    const res = await fetch(h.base + "/healthz?deep=1", { headers: { ...operator, "x-request-id": "json-1" } });
     assert.equal(res.status, 200);
     await res.text();
     // The finish handler logs after the response flushes; give it a tick.

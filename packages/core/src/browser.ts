@@ -12,8 +12,13 @@ import { ToolError } from "./tools.js";
 /**
  * Headless-browser sessions over the Chrome DevTools Protocol (CDP),
  * zero third-party dependencies: Node's global WebSocket speaks CDP
- * directly to a remote provider (Browserless/Kernel/Cloudflare/...)
- * or to a locally spawned Chromium.
+ * directly to a remote provider (Browserless/Cloudflare/...) or to a
+ * locally spawned Chromium. Kernel (onkernel.com) is the exception
+ * among the free lanes: it has no static CDP endpoint, so a Kernel
+ * lane creates a browser session via its API (KERNEL_API_KEY) at
+ * connect time, drives the returned CDP websocket, and deletes the
+ * session when the blud session closes (close, idle, shutdown, or a
+ * dropped CDP connection).
  *
  * Why remote-first: blud runs on Render's free 512MB instance, where a
  * local Chromium is heavy and may not even be installed. Providers are
@@ -45,15 +50,26 @@ import { ToolError } from "./tools.js";
 /** One BLUD_BROWSER_CHAIN entry, token resolved from its named env var. */
 export interface BrowserProviderConfig {
   name: string;
-  /** ws:// or wss:// CDP endpoint (browser-level or /devtools/page/...). */
+  /**
+   * ws:// or wss:// CDP endpoint (browser-level or /devtools/page/...),
+   * or the sentinel "api" for a Kernel lane (kind: "kernel"): no static
+   * endpoint exists, a session is created via the Kernel API instead.
+   */
   endpoint: string;
+  /** "kernel" = API-created session lane; absent = static CDP endpoint. */
+  kind?: "kernel";
+  /** Kernel API base override (tests/proxies). Default https://api.onkernel.com. */
+  apiBaseUrl?: string;
   /** Name of the env var the token came from (never logged with value). */
   tokenEnv?: string;
   /** Resolved token; appended as a query param at connect time only. */
   token?: string;
-  /** Query param name for the token. Default "token". */
+  /** Query param name for the token. Default "token" (static lanes). */
   tokenParam?: string;
 }
+
+/** Kernel API base; sessions are POST/DELETE {base}/browsers[/:id]. */
+export const KERNEL_API_BASE_URL = "https://api.onkernel.com";
 
 export interface BrowserConfig {
   chain?: BrowserProviderConfig[];
@@ -69,8 +85,10 @@ export interface BrowserConfig {
 
 interface NormalizedProvider {
   name: string;
-  kind: "remote" | "local";
+  kind: "remote" | "local" | "kernel";
   endpoint: string;
+  /** Kernel lanes only: API base for session create/delete. */
+  apiBaseUrl: string;
   tokenEnv: string;
   token: string;
   tokenParam: string;
@@ -88,7 +106,7 @@ export interface NormalizedBrowserConfig {
 
 export interface BrowserProviderStatus {
   name: string;
-  kind: "remote" | "local";
+  kind: "remote" | "local" | "kernel";
   configured: boolean;
   cooldownRemainingMs: number;
   sessions: number;
@@ -111,8 +129,9 @@ export interface BrowserStatus {
 }
 
 export const BROWSER_NOT_CONFIGURED =
-  "browser is not configured: set BLUD_BROWSER_CHAIN=name|wss://endpoint|TOKEN_ENV[|tokenParam],... " +
-  "(free lanes: Browserless, Kernel, Cloudflare Browser Rendering, Hyperbrowser, Steel) " +
+  "browser is not configured: set KERNEL_API_KEY (Kernel lane, auto-appended), or " +
+  "BLUD_BROWSER_CHAIN=name|wss://endpoint|TOKEN_ENV[|tokenParam],kernel|api|KERNEL_API_KEY " +
+  "(free lanes: Browserless, Kernel, Cloudflare Browser Rendering, Hyperbrowser, Steel), " +
   "or BLUD_CHROMIUM_PATH=/path/to/chromium for a local browser, then restart blud";
 
 const DEFAULT_IDLE_MS = 300_000;
@@ -149,67 +168,153 @@ function numField(record: Record<string, unknown>, key: string, fallback: number
 /**
  * BLUD_BROWSER_CHAIN: comma-separated entries of
  *   name|wss://endpoint|TOKEN_ENV[|tokenParam]
+ *   kernel|api|KERNEL_API_KEY
  * The token itself never sits in the chain string; TOKEN_ENV names the
  * env var holding it. Entries whose token env var is unset stay in the
  * list as unconfigured (visible in status, skipped at connect), which
  * is how optional free lanes are expressed. TOKEN_ENV may be empty for
  * a tokenless endpoint (e.g. a self-hosted browser on a private LAN
- * reached over wss, or a local ws:// endpoint).
+ * reached over wss, or a local ws:// endpoint). The "api" sentinel is
+ * the Kernel lane: no static endpoint, sessions are created/deleted
+ * via the Kernel API with the named key (default KERNEL_API_KEY).
+ * When KERNEL_API_KEY is set and the chain has no kernel entry (an
+ * "api" lane or a legacy kernel|wss://... lane), a kernel|api lane is
+ * auto-appended last, so the key alone enables the lane.
  */
 export function parseBrowserChain(
   raw: string | undefined,
   env: Record<string, string | undefined>
 ): BrowserProviderConfig[] {
-  if (raw === undefined || raw.trim() === "") return [];
   const entries: BrowserProviderConfig[] = [];
-  for (const part of raw.split(",")) {
-    const entry = part.trim();
-    if (!entry) continue;
-    const fields = entry.split("|").map((field) => field.trim());
-    if (fields.length < 2 || fields.length > 4 || !fields[0] || !fields[1]) {
-      throw new Error(
-        "BLUD_BROWSER_CHAIN entry must be name|wss://endpoint|TOKEN_ENV[|tokenParam], got: " +
-          JSON.stringify(entry)
-      );
+  let sawKernelEntry = false;
+  if (raw !== undefined && raw.trim() !== "") {
+    for (const part of raw.split(",")) {
+      const entry = part.trim();
+      if (!entry) continue;
+      const fields = entry.split("|").map((field) => field.trim());
+      if (fields.length < 2 || fields.length > 4 || !fields[0] || !fields[1]) {
+        throw new Error(
+          "BLUD_BROWSER_CHAIN entry must be name|wss://endpoint|TOKEN_ENV[|tokenParam] " +
+            "or kernel|api|KERNEL_API_KEY, got: " +
+            JSON.stringify(entry)
+        );
+      }
+      const [name, endpoint, tokenEnvRaw = "", tokenParam = ""] = fields as [
+        string,
+        string,
+        string?,
+        string?
+      ];
+      if (endpoint.toLowerCase() === "api") {
+        sawKernelEntry = true;
+        if (tokenParam !== "") {
+          throw new Error(
+            "BLUD_BROWSER_CHAIN kernel|api entry takes no tokenParam for provider " + name +
+              " (the key is sent to the Kernel API, not the CDP URL)"
+          );
+        }
+        const tokenEnv = tokenEnvRaw || "KERNEL_API_KEY";
+        entries.push({
+          name,
+          endpoint: "api",
+          kind: "kernel",
+          tokenEnv,
+          token: (env[tokenEnv] ?? "").trim(),
+          tokenParam: "token"
+        });
+        continue;
+      }
+      if (name.toLowerCase() === "kernel") sawKernelEntry = true;
+      let parsed: URL;
+      try {
+        parsed = new URL(endpoint);
+      } catch {
+        throw new Error("BLUD_BROWSER_CHAIN endpoint is not a valid URL for provider " + name);
+      }
+      if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
+        throw new Error("BLUD_BROWSER_CHAIN endpoint must be ws(s) for provider " + name);
+      }
+      if (parsed.username || parsed.password) {
+        throw new Error(
+          "BLUD_BROWSER_CHAIN endpoint must not carry credentials for provider " + name +
+            " (use TOKEN_ENV)"
+        );
+      }
+      entries.push({
+        name,
+        endpoint,
+        tokenEnv: tokenEnvRaw,
+        token: tokenEnvRaw ? (env[tokenEnvRaw] ?? "").trim() : "",
+        tokenParam: tokenParam || "token"
+      });
     }
-    const [name, endpoint, tokenEnv = "", tokenParam = ""] = fields as [
-      string,
-      string,
-      string?,
-      string?
-    ];
-    let parsed: URL;
-    try {
-      parsed = new URL(endpoint);
-    } catch {
-      throw new Error("BLUD_BROWSER_CHAIN endpoint is not a valid URL for provider " + name);
+  }
+  if (!sawKernelEntry) {
+    const kernelKey = (env.KERNEL_API_KEY ?? "").trim();
+    if (kernelKey !== "") {
+      entries.push({
+        name: "kernel",
+        endpoint: "api",
+        kind: "kernel",
+        tokenEnv: "KERNEL_API_KEY",
+        token: kernelKey,
+        tokenParam: "token"
+      });
     }
-    if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
-      throw new Error("BLUD_BROWSER_CHAIN endpoint must be ws(s) for provider " + name);
-    }
-    if (parsed.username || parsed.password) {
-      throw new Error(
-        "BLUD_BROWSER_CHAIN endpoint must not carry credentials for provider " + name +
-          " (use TOKEN_ENV)"
-      );
-    }
-    entries.push({
-      name,
-      endpoint,
-      tokenEnv,
-      token: tokenEnv ? (env[tokenEnv] ?? "").trim() : "",
-      tokenParam: tokenParam || "token"
-    });
   }
   return entries;
 }
 
-function normalizeProvider(raw: unknown, index: number): NormalizedProvider | undefined {
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  return host === "localhost" || host === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+
+/** Valid Kernel API base: https anywhere, http only on loopback (tests/proxies). */
+function normalizeKernelApiBase(raw: string): string | undefined {
+  const candidate = (raw || KERNEL_API_BASE_URL).replace(/\/+$/, "");
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.username || parsed.password || parsed.search) return undefined;
+    if (parsed.protocol === "https:") return candidate;
+    if (parsed.protocol === "http:" && isLoopbackHost(parsed.hostname)) return candidate;
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function normalizeProvider(
+  raw: unknown,
+  index: number,
+  env: Record<string, string | undefined>
+): NormalizedProvider | undefined {
   const record = asRecord(raw);
   if (!record) return undefined;
   const endpoint = strField(record, "endpoint");
-  const tokenEnv = strField(record, "tokenEnv");
-  const token = strField(record, "token");
+  const isKernel = strField(record, "kind") === "kernel" || endpoint.toLowerCase() === "api";
+  const tokenEnv = strField(record, "tokenEnv") || (isKernel ? "KERNEL_API_KEY" : "");
+  // Resolve from env when the entry names a var but carries no value
+  // (hand-built configs, kernel|api entries): config.ts normally
+  // resolves already, this keeps the fallback path equivalent.
+  const token = strField(record, "token") || (tokenEnv ? (env[tokenEnv] ?? "").trim() : "");
+  if (isKernel) {
+    const apiBaseUrl = normalizeKernelApiBase(strField(record, "apiBaseUrl"));
+    return {
+      name: strField(record, "name") || "kernel",
+      kind: "kernel",
+      endpoint: "api",
+      apiBaseUrl: apiBaseUrl ?? "",
+      tokenEnv,
+      token,
+      tokenParam: "token",
+      chromiumPath: "",
+      // No key (or a malformed API base) = lane not set up yet; never
+      // call the Kernel API unauthenticated and burn a cooldown.
+      configured: apiBaseUrl !== undefined && token !== "",
+      index
+    };
+  }
   let endpointOk = false;
   try {
     const parsed = new URL(endpoint);
@@ -221,6 +326,7 @@ function normalizeProvider(raw: unknown, index: number): NormalizedProvider | un
     name: strField(record, "name") || "provider-" + (index + 1),
     kind: "remote",
     endpoint,
+    apiBaseUrl: "",
     tokenEnv,
     token,
     tokenParam: strField(record, "tokenParam") || "token",
@@ -236,22 +342,25 @@ function normalizeProvider(raw: unknown, index: number): NormalizedProvider | un
  * Accept either a full blud Config (reads `.browser`, falling back to
  * parsing BLUD_BROWSER_CHAIN / BLUD_CHROMIUM_PATH from `.env`), a bare
  * BrowserConfig, or undefined. Never throws on shape surprises: worst
- * case is "not configured", which the tools report honestly.
+ * case is "not configured", which the tools report honestly. When
+ * KERNEL_API_KEY is present in the env and the chain has no kernel
+ * entry, the kernel lane is auto-appended (config.ts does the same at
+ * load; this covers bare/hand-built configs and the env fallback).
  */
 export function normalizeBrowserConfig(
   input: unknown,
   fallbackEnv?: Record<string, string | undefined>
 ): NormalizedBrowserConfig {
   const record = asRecord(input) ?? {};
+  const env =
+    (asRecord(record.env) as Record<string, string | undefined> | undefined) ??
+    fallbackEnv ??
+    process.env;
   let browser = asRecord(record.browser);
   if (!browser && (Array.isArray(record.chain) || typeof record.chromiumPath === "string")) {
     browser = record;
   }
   if (!browser) {
-    const env =
-      (asRecord(record.env) as Record<string, string | undefined> | undefined) ??
-      fallbackEnv ??
-      process.env;
     try {
       browser = {
         chain: parseBrowserChain(env.BLUD_BROWSER_CHAIN, env),
@@ -264,15 +373,34 @@ export function normalizeBrowserConfig(
   const providers: NormalizedProvider[] = [];
   const chain = Array.isArray(browser.chain) ? browser.chain : [];
   chain.forEach((entry, index) => {
-    const provider = normalizeProvider(entry, index);
+    const provider = normalizeProvider(entry, index, env);
     if (provider) providers.push(provider);
   });
+  const hasKernelEntry = providers.some(
+    (provider) => provider.kind === "kernel" || provider.name.toLowerCase() === "kernel"
+  );
+  const kernelKey = (env.KERNEL_API_KEY ?? "").trim();
+  if (!hasKernelEntry && kernelKey !== "") {
+    providers.push({
+      name: "kernel",
+      kind: "kernel",
+      endpoint: "api",
+      apiBaseUrl: KERNEL_API_BASE_URL,
+      tokenEnv: "KERNEL_API_KEY",
+      token: kernelKey,
+      tokenParam: "token",
+      chromiumPath: "",
+      configured: true,
+      index: providers.length
+    });
+  }
   const chromiumPath = strField(browser, "chromiumPath");
   if (chromiumPath !== "") {
     providers.push({
       name: "local-chromium",
       kind: "local",
       endpoint: "",
+      apiBaseUrl: "",
       tokenEnv: "",
       token: "",
       tokenParam: "token",
@@ -802,6 +930,77 @@ async function spawnLocalChromium(
 }
 
 /* ------------------------------------------------------------------ */
+/* Kernel API sessions (no static CDP endpoint)                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A Kernel browser session created via the API. `cdpUrl` is a
+ * provider-issued, self-authenticating websocket URL: it is used for
+ * the CDP connect only and never logged, put in status, or echoed in
+ * errors (same posture as provider tokens). `id` is what DELETE
+ * /browsers/:id needs; absent only if the API omitted it, in which
+ * case closing the CDP connection is the only cleanup available.
+ */
+interface KernelBrowserSession {
+  id?: string;
+  cdpUrl: string;
+}
+
+const KERNEL_CDP_URL_FIELDS = [
+  "cdp_ws_url",
+  "cdpWsUrl",
+  "cdpWsURL",
+  "websocket_url",
+  "websocketUrl",
+  "websocketURL",
+  "cdp_url",
+  "cdpUrl",
+  "ws_url",
+  "wsUrl",
+  "connect_url",
+  "connectUrl"
+];
+const KERNEL_ID_FIELDS = [
+  "id",
+  "session_id",
+  "sessionId",
+  "sessionID",
+  "browser_id",
+  "browserId",
+  "browserID"
+];
+
+/**
+ * Defensive response-shape parsing: the create response's exact field
+ * names are not pinned in this repo, so accept the plausible spellings
+ * at the top level or one wrapper deep (data/session/browser/result).
+ * Only the two fields we need are read; the rest of the body (live-view
+ * URLs and the like) is discarded unread into errors/logs.
+ */
+function kernelField(payload: unknown, fields: string[]): string | undefined {
+  const queue: Record<string, unknown>[] = [];
+  const root = asRecord(payload);
+  if (root) queue.push(root);
+  for (let depth = 0; depth < 2 && queue.length > 0; depth += 1) {
+    const level = queue.splice(0, queue.length);
+    for (const record of level) {
+      for (const field of fields) {
+        const value = record[field];
+        if (typeof value === "string" && value.trim() !== "") return value.trim();
+        if (typeof value === "number" && Number.isFinite(value)) return String(value);
+      }
+    }
+    for (const record of level) {
+      for (const wrapper of ["data", "session", "browser", "result"]) {
+        const nested = asRecord(record[wrapper]);
+        if (nested) queue.push(nested);
+      }
+    }
+  }
+  return undefined;
+}
+
+/* ------------------------------------------------------------------ */
 /* Page-side scripts (Runtime.evaluate payloads)                       */
 /* ------------------------------------------------------------------ */
 
@@ -986,6 +1185,8 @@ export interface BrowserManagerOptions {
   config?: unknown;
   webSocketFactory?: BrowserWebSocketFactory;
   spawnFn?: BrowserSpawnFn;
+  /** Kernel API calls (session create/delete); injectable for tests. */
+  fetchFn?: typeof fetch;
   now?: () => number;
   setTimeoutFn?: (callback: () => void, ms: number) => unknown;
   clearTimeoutFn?: (handle: unknown) => void;
@@ -1038,7 +1239,14 @@ class BrowserSession {
     readonly sessionId: string | undefined,
     readonly targetId: string | undefined,
     private readonly local: LocalBrowser | undefined,
-    private readonly manager: BrowserManager
+    private readonly manager: BrowserManager,
+    /**
+     * Provider-side session teardown (Kernel DELETE /browsers/:id).
+     * Run exactly once by close(), whichever path closes the session:
+     * browser_close, idle timer/sweep, shutdown closeAll, a dropped
+     * CDP connection, or a failed open that discards the session.
+     */
+    private readonly remoteCleanup?: () => Promise<void>
   ) {
     this.createdAt = manager.now();
     this.lastUsedAt = this.createdAt;
@@ -1250,8 +1458,32 @@ class BrowserSession {
     return truncateEvalResult(result.value);
   }
 
-  async close(): Promise<void> {
-    if (this.closed) return;
+  private closePromise: Promise<void> | undefined;
+  private cleanupPromise: Promise<void> | undefined;
+
+  /** Idempotent: concurrent/repeat closes share the one teardown. */
+  close(): Promise<void> {
+    if (!this.closePromise) this.closePromise = this.doClose();
+    return this.closePromise;
+  }
+
+  private runRemoteCleanup(): Promise<void> {
+    if (!this.cleanupPromise) {
+      // Best effort by contract: a failed DELETE must not wedge close
+      // (the provider session expires on its own); the callback itself
+      // already swallows and bounds its errors.
+      this.cleanupPromise = (this.remoteCleanup?.() ?? Promise.resolve()).catch(
+        () => undefined
+      );
+    }
+    return this.cleanupPromise;
+  }
+
+  private async doClose(): Promise<void> {
+    if (this.closed) {
+      await this.runRemoteCleanup();
+      return;
+    }
     this.closed = true;
     if (this.idleTimer !== undefined) {
       this.manager.clearIdleTimer(this);
@@ -1272,6 +1504,7 @@ class BrowserSession {
       }
       await rm(this.local.userDataDir, { recursive: true, force: true }).catch(() => undefined);
     }
+    await this.runRemoteCleanup();
   }
 }
 
@@ -1286,6 +1519,7 @@ export class BrowserManager {
   private cursor = 0;
   private readonly webSocketFactory: BrowserWebSocketFactory;
   private readonly spawnFn: BrowserSpawnFn;
+  private readonly fetchFn: typeof fetch;
   readonly now: () => number;
   private readonly setTimeoutFn: (callback: () => void, ms: number) => unknown;
   private readonly clearTimeoutFn: (handle: unknown) => void;
@@ -1301,6 +1535,7 @@ export class BrowserManager {
     this.config = normalizeBrowserConfig(options.config, options.env ?? process.env);
     this.webSocketFactory = options.webSocketFactory ?? defaultWebSocketFactory;
     this.spawnFn = options.spawnFn ?? defaultSpawn;
+    this.fetchFn = options.fetchFn ?? fetch;
     this.now = options.now ?? (() => Date.now());
     this.setTimeoutFn =
       options.setTimeoutFn ??
@@ -1328,7 +1563,12 @@ export class BrowserManager {
   }
 
   private stateFor(provider: NormalizedProvider): ProviderState {
-    const key = provider.name + "\n" + provider.endpoint + "\n" + provider.chromiumPath;
+    // tokenEnv/kind included: two kernel|api lanes under different
+    // keys (or a legacy kernel|wss lane) are distinct quotas and must
+    // not share one cooldown.
+    const key =
+      provider.name + "\n" + provider.kind + "\n" + provider.endpoint + "\n" +
+      provider.tokenEnv + "\n" + provider.chromiumPath;
     let state = this.providerState.get(key);
     if (!state) {
       state = { uses: 0, failures: 0, consecutiveFailures: 0, cooldownUntil: 0, lastFailureAt: 0 };
@@ -1343,7 +1583,16 @@ export class BrowserManager {
       const state = this.stateFor(provider);
       let sessions = 0;
       for (const session of this.sessions.values()) {
-        if (session.provider.name === provider.name && !session.closed) sessions += 1;
+        const owner = session.provider;
+        if (
+          owner.name === provider.name &&
+          owner.kind === provider.kind &&
+          owner.endpoint === provider.endpoint &&
+          owner.tokenEnv === provider.tokenEnv &&
+          !session.closed
+        ) {
+          sessions += 1;
+        }
       }
       return {
         name: provider.name,
@@ -1380,16 +1629,44 @@ export class BrowserManager {
     }
   }
 
+  /**
+   * Per-account (scope) FIFO mutex around every session operation.
+   * Parallel delegate turns for one account share that account's one
+   * browser session; without this their open/click/type/snapshot ops
+   * interleave on the same page (a click landing after another turn
+   * navigated away, refs resolved against the wrong page). Different
+   * scopes have independent queues and run in parallel. A failed op
+   * rejects its own caller only; the queue behind it still runs.
+   * Internal helpers (doOpen/doCloseSession) assume the lock is held
+   * and must never re-enter it.
+   */
+  private readonly scopeQueues = new Map<string, Promise<unknown>>();
+
+  private withScopeLock<T>(scope: string, run: () => Promise<T>): Promise<T> {
+    const previous = this.scopeQueues.get(scope) ?? Promise.resolve();
+    const result = previous.then(run, run);
+    const tail = result.catch(() => undefined);
+    this.scopeQueues.set(scope, tail);
+    void tail.then(() => {
+      if (this.scopeQueues.get(scope) === tail) this.scopeQueues.delete(scope);
+    });
+    return result;
+  }
+
   /** Close sessions idle past the limit (timer backstop; testable). */
   async sweepIdle(): Promise<number> {
     if (this.config.idleMs <= 0) return 0;
     const cutoff = this.now() - this.config.idleMs;
     let closed = 0;
     for (const session of [...this.sessions.values()]) {
-      if (session.lastUsedAt <= cutoff) {
-        await this.closeSession(session.scope, session);
-        closed += 1;
-      }
+      if (session.lastUsedAt > cutoff) continue;
+      // Queue behind any in-flight op for the scope, then re-check:
+      // an op that ran while this sweep waited counts as use.
+      await this.withScopeLock(session.scope, async () => {
+        if (session.lastUsedAt <= cutoff && (await this.doCloseSession(session.scope, session))) {
+          closed += 1;
+        }
+      });
     }
     return closed;
   }
@@ -1412,11 +1689,110 @@ export class BrowserManager {
     return session;
   }
 
+  /**
+   * Kernel lane connect step 1: POST /browsers with the API key as a
+   * Bearer token; the response carries the session id and the CDP
+   * websocket URL for that session. Errors are generic by design —
+   * status only, never the response body or the underlying fetch
+   * error, either of which could echo the key or a session URL. A
+   * created-but-unusable session (no/invalid CDP URL) is deleted
+   * before failing over, so a bad response cannot leak paid sessions.
+   */
+  private async createKernelSession(
+    provider: NormalizedProvider
+  ): Promise<KernelBrowserSession> {
+    let response: Response;
+    try {
+      response = await this.fetchFn(provider.apiBaseUrl + "/browsers", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + provider.token,
+          "content-type": "application/json",
+          accept: "application/json"
+        },
+        body: "{}",
+        signal: AbortSignal.timeout(Math.max(1_000, this.connectTimeoutMs))
+      });
+    } catch (error) {
+      const timedOut =
+        error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+      throw new BrowserConnectionError(
+        timedOut
+          ? "Kernel session creation timed out"
+          : "Kernel session creation failed (network error)"
+      );
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new BrowserConnectionError(
+        "Kernel session creation failed (HTTP " + response.status + ")"
+      );
+    }
+    let payload: unknown;
+    try {
+      payload = JSON.parse(await response.text()) as unknown;
+    } catch {
+      throw new BrowserConnectionError("Kernel session creation returned an invalid response");
+    }
+    const id = kernelField(payload, KERNEL_ID_FIELDS);
+    const cdpUrl = kernelField(payload, KERNEL_CDP_URL_FIELDS);
+    let cdpOk = false;
+    if (cdpUrl !== undefined) {
+      try {
+        const parsed = new URL(cdpUrl);
+        cdpOk =
+          !parsed.username &&
+          !parsed.password &&
+          (parsed.protocol === "wss:" ||
+            (parsed.protocol === "ws:" && isLoopbackHost(parsed.hostname)));
+      } catch {
+        cdpOk = false;
+      }
+    }
+    if (!cdpOk || cdpUrl === undefined) {
+      if (id !== undefined) await this.deleteKernelSession(provider, id);
+      throw new BrowserConnectionError(
+        "Kernel session creation did not return a usable CDP websocket URL"
+      );
+    }
+    return { ...(id !== undefined ? { id } : {}), cdpUrl };
+  }
+
+  /**
+   * Kernel lane teardown: DELETE /browsers/:id. Best effort and
+   * bounded — every failure (already gone, 5xx, network, timeout) is
+   * swallowed so close/idle/shutdown never wedge on the provider; an
+   * undeleted session expires provider-side. The key rides the
+   * Authorization header only.
+   */
+  private async deleteKernelSession(
+    provider: NormalizedProvider,
+    id: string
+  ): Promise<void> {
+    try {
+      const response = await this.fetchFn(
+        provider.apiBaseUrl + "/browsers/" + encodeURIComponent(id),
+        {
+          method: "DELETE",
+          headers: {
+            authorization: "Bearer " + provider.token,
+            accept: "application/json"
+          },
+          signal: AbortSignal.timeout(Math.max(1_000, Math.min(this.connectTimeoutMs, 10_000)))
+        }
+      );
+      await response.body?.cancel().catch(() => undefined);
+    } catch {
+      /* best effort: see above */
+    }
+  }
+
   private async connectProvider(
     provider: NormalizedProvider,
     scope: string
   ): Promise<BrowserSession> {
     let local: LocalBrowser | undefined;
+    let kernel: KernelBrowserSession | undefined;
     let endpoint = provider.endpoint;
     if (provider.kind === "local") {
       local = await spawnLocalChromium(
@@ -1426,12 +1802,22 @@ export class BrowserManager {
         this.connectTimeoutMs
       );
       endpoint = local.endpoint;
+    } else if (provider.kind === "kernel") {
+      // No static endpoint and no token on the CDP URL: create the
+      // session via the API and drive the websocket it returns. A
+      // creation failure throws here and the chain fails over with
+      // the usual cooldown; a created session is deleted on every
+      // exit path below (setup failure, close, idle, shutdown, drop).
+      kernel = await this.createKernelSession(provider);
+      endpoint = kernel.cdpUrl;
     } else if (provider.token !== "") {
       const url = new URL(endpoint);
       url.searchParams.set(provider.tokenParam, provider.token);
       endpoint = url.toString();
     }
+    const kernelId = kernel?.id;
     let client: CdpClient | undefined;
+    let session: BrowserSession | undefined;
     try {
       client = await CdpClient.connect(
         endpoint,
@@ -1459,8 +1845,20 @@ export class BrowserManager {
           .send("Browser.setDownloadBehavior", { behavior: "deny" }, undefined, 5_000)
           .catch(() => undefined);
       }
-      const session = new BrowserSession(scope, provider, client, sessionId, targetId, local, this);
-      this.wireSessionEvents(session);
+      session = new BrowserSession(
+        scope,
+        provider,
+        client,
+        sessionId,
+        targetId,
+        local,
+        this,
+        kernelId !== undefined
+          ? () => this.deleteKernelSession(provider, kernelId)
+          : undefined
+      );
+      const activeSession = session;
+      this.wireSessionEvents(activeSession);
       await client.send("Page.enable", {}, sessionId);
       await client.send("Runtime.enable", {}, sessionId);
       await client.send("Network.enable", {}, sessionId).catch(() => undefined);
@@ -1498,20 +1896,31 @@ export class BrowserManager {
         )
         .catch(() => undefined);
       client.onClose(() => {
-        if (this.sessions.get(scope) === session) this.sessions.delete(scope);
-        session.closed = true;
+        if (this.sessions.get(scope) === activeSession) this.sessions.delete(scope);
+        // A dropped CDP connection still owes provider-side teardown
+        // (Kernel DELETE); close() is idempotent, so the explicit
+        // close paths racing this share the one cleanup.
+        void activeSession.close().catch(() => undefined);
       });
-      session.touch();
-      return session;
+      activeSession.touch();
+      return activeSession;
     } catch (error) {
-      client?.close();
-      if (local) {
-        try {
-          local.child.kill("SIGTERM");
-        } catch {
-          /* already gone */
+      // Setup failed after some resource existed: tear all of it down
+      // (CDP client, local Chromium, Kernel session) before the chain
+      // fails over, so a half-open lane leaks nothing provider-side.
+      if (session) {
+        await session.close().catch(() => undefined);
+      } else {
+        client?.close();
+        if (kernelId !== undefined) await this.deleteKernelSession(provider, kernelId);
+        if (local) {
+          try {
+            local.child.kill("SIGTERM");
+          } catch {
+            /* already gone */
+          }
+          await rm(local.userDataDir, { recursive: true, force: true }).catch(() => undefined);
         }
-        await rm(local.userDataDir, { recursive: true, force: true }).catch(() => undefined);
       }
       throw error;
     }
@@ -1602,6 +2011,10 @@ export class BrowserManager {
   private sanitizeReason(error: unknown, provider: NormalizedProvider): string {
     let message = error instanceof Error ? error.message : String(error);
     if (provider.token !== "") message = message.split(provider.token).join("[redacted]");
+    // A Kernel CDP URL is itself a session credential (path or query),
+    // and a static lane's connect URL carries its token: no ws(s) URL
+    // ever survives into an error reason.
+    message = message.replace(/\bwss?:\/\/\S+/g, "[redacted-url]");
     // Strip any query string that might carry a token.
     message = message.replace(/([?&][^=\s&]+)=[^\s&]+/g, "$1=[redacted]");
     return message.slice(0, 200);
@@ -1690,7 +2103,23 @@ export class BrowserManager {
     );
   }
 
-  async open(scope: string, rawUrl: string): Promise<Record<string, unknown>> {
+  /**
+   * Every public operation runs under the scope's FIFO lock (see
+   * withScopeLock). `config`, when given, is applied inside the lock
+   * so a queued op cannot run under another caller's re-read config.
+   */
+  async open(
+    scope: string,
+    rawUrl: string,
+    config?: unknown
+  ): Promise<Record<string, unknown>> {
+    return this.withScopeLock(scope, async () => {
+      if (config !== undefined) this.configure(config);
+      return this.doOpen(scope, rawUrl);
+    });
+  }
+
+  private async doOpen(scope: string, rawUrl: string): Promise<Record<string, unknown>> {
     const url = await assertBrowserNavigationUrl(rawUrl, this.lookup);
     let session = this.existing(scope);
     if (session) {
@@ -1699,7 +2128,7 @@ export class BrowserManager {
         return { provider: session.provider.name, url: snapshot.url, title: snapshot.title, snapshot };
       } catch (error) {
         if (!(error instanceof BrowserConnectionError)) throw error;
-        await this.closeSession(scope, session);
+        await this.doCloseSession(scope, session);
         session = undefined;
       }
     }
@@ -1709,40 +2138,66 @@ export class BrowserManager {
       return { provider: session.provider.name, url: snapshot.url, title: snapshot.title, snapshot };
     } catch (error) {
       if (error instanceof BrowserConnectionError) {
-        await this.closeSession(scope, session);
+        await this.doCloseSession(scope, session);
       }
       throw error;
     }
   }
 
-  async snapshot(scope: string): Promise<BrowserSnapshot> {
-    return this.requireSession(scope).snapshot();
+  async snapshot(scope: string, config?: unknown): Promise<BrowserSnapshot> {
+    return this.withScopeLock(scope, async () => {
+      if (config !== undefined) this.configure(config);
+      return this.requireSession(scope).snapshot();
+    });
   }
 
-  async click(scope: string, ref: string): Promise<Record<string, unknown>> {
-    return this.requireSession(scope).click(ref);
+  async click(scope: string, ref: string, config?: unknown): Promise<Record<string, unknown>> {
+    return this.withScopeLock(scope, async () => {
+      if (config !== undefined) this.configure(config);
+      return this.requireSession(scope).click(ref);
+    });
   }
 
   async type(
     scope: string,
     ref: string,
     text: string,
-    submit: boolean
+    submit: boolean,
+    config?: unknown
   ): Promise<Record<string, unknown>> {
-    return this.requireSession(scope).type(ref, text, submit);
+    return this.withScopeLock(scope, async () => {
+      if (config !== undefined) this.configure(config);
+      return this.requireSession(scope).type(ref, text, submit);
+    });
   }
 
-  async screenshot(scope: string): Promise<{ data: Buffer; bytes: number; provider: string }> {
-    const session = this.requireSession(scope);
-    const shot = await session.screenshot();
-    return { ...shot, provider: session.provider.name };
+  async screenshot(
+    scope: string,
+    config?: unknown
+  ): Promise<{ data: Buffer; bytes: number; provider: string }> {
+    return this.withScopeLock(scope, async () => {
+      if (config !== undefined) this.configure(config);
+      const session = this.requireSession(scope);
+      const shot = await session.screenshot();
+      return { ...shot, provider: session.provider.name };
+    });
   }
 
-  async evaluate(scope: string, expression: string): Promise<unknown> {
-    return this.requireSession(scope).evaluate(expression);
+  async evaluate(scope: string, expression: string, config?: unknown): Promise<unknown> {
+    return this.withScopeLock(scope, async () => {
+      if (config !== undefined) this.configure(config);
+      return this.requireSession(scope).evaluate(expression);
+    });
   }
 
-  async closeSession(scope: string, only?: BrowserSession): Promise<boolean> {
+  async closeSession(scope: string, only?: BrowserSession, config?: unknown): Promise<boolean> {
+    return this.withScopeLock(scope, async () => {
+      if (config !== undefined) this.configure(config);
+      return this.doCloseSession(scope, only);
+    });
+  }
+
+  private async doCloseSession(scope: string, only?: BrowserSession): Promise<boolean> {
     const session = this.sessions.get(scope);
     if (!session || (only && session !== only)) return false;
     this.sessions.delete(scope);
@@ -1750,6 +2205,7 @@ export class BrowserManager {
     return true;
   }
 
+  /** Shutdown path: closes immediately, without queueing behind ops. */
   async closeAll(): Promise<void> {
     const sessions = [...this.sessions.values()];
     this.sessions.clear();

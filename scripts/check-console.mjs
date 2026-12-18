@@ -70,6 +70,22 @@ const layoutChecks = [
   [/function persistToken\(\)/, "token persistence with quota retry"],
   [/id="boot"/, "boot splash present"],
   [/\$\("boot"\); if \(boot\) boot\.hidden = true/, "boot splash hides on first show"],
+  // iOS PWA voice/push: installed-app push messaging, silent
+  // re-subscribe when permission is granted, TTS voice/lang + unlock,
+  // dictation error surfacing (no silent mic failure).
+  [/apple-touch-icon" sizes="180x180"/, "apple-touch-icon 180"],
+  [/Add to Home Screen/, "iOS push install guidance"],
+  [/iOS 16\.4 or later/, "iOS push version guidance"],
+  [/async function subscribePush\(\)/, "push subscribe helper (stale-key retry)"],
+  [/function unlockSpeech\(\)/, "TTS gesture unlock"],
+  [/function queueSpeech\(plain, onDone\)/, "TTS chunked queue with voice/lang"],
+  [/Microphone is blocked/, "dictation permission error surfaced"],
+  [/blud:open-url/, "notification click routes without reload"],
+  // Compact pill UI + send morphs to stop in the same spot.
+  [/\.starter\{min-height:42px;[^}]*border-radius:999px\}/, "pill-shaped compact starters"],
+  [/id="send"[^>]*><svg class="ic sendIcon"/, "send button carries send icon"],
+  [/class="ic stopIcon" hidden/, "send button carries stop icon (morph)"],
+  [/sendBtn\.classList\.toggle\("isStop", next\)/, "send morphs to stop when busy"],
 ];
 for (const [pattern, label] of layoutChecks) {
   if (!pattern.test(html)) {
@@ -88,11 +104,19 @@ for (const [pattern, label] of [
   [/error: http/, "raw http status errors must not reach the user"],
   [/mascot-blob|mascot-blink|bAvatar|wMascot/, "no mascot imagery in app UI (clean interface)"],
   [/if \(!token\) \{ show\("signin"\); return; \}/, "bootstrap must ask server (cookie session) before showing login"],
+  [/id="stop"/, "no separate stop button: send morphs into stop in place"],
+  [/id="stop"/, "no separate stop button beside send (send morphs instead)"],
 ]) {
   if (pattern.test(html)) {
     console.error(`console invariant broken: ${label}`);
     process.exit(1);
   }
+}
+for (const [pattern, label] of [
+  [/isStop/, "send button morphs into stop while responding"],
+  [/\.starter\{border-radius:999px/, "starter boxes are pill-shaped"],
+]) {
+  if (!pattern.test(html)) { console.error(`console layout invariant missing: ${label}`); process.exit(1); }
 }
 // Drawer lists chats before projects.
 if (html.indexOf('id="drawerList"') > html.indexOf('id="dProjects"')) {

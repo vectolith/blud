@@ -193,7 +193,8 @@ In-memory, per-process, env-tunable; a restart resets counters.
 | `BLUD_EXEC_MAX_TIMEOUT_MS` | 120000 | hard ceiling on exec timeouts, model-chosen or configured |
 | `BLUD_EXEC_NETWORK` | off | `1` lets exec use the network inside the jail (default: no network; http_fetch is the network path) |
 | `BLUD_JAIL` | on | `0` disables the bubblewrap jail (exec unjailed, run_code permission-model only) |
-| `BLUD_ALLOW_UNJAILED` | off | `1` explicitly allows unjailed exec when bwrap is unavailable (local dev; `NODE_ENV=development` also allows it — production refuses) |
+| `BLUD_ALLOW_UNJAILED` | off | `1` explicitly allows unjailed exec when bwrap is unavailable (local dev; `NODE_ENV=development` also allows it — production refuses); unjailed subprocesses are then operator/owner-only |
+| `BLUD_OWNER_EMAIL` | earliest verified account | email of the owner account (exec-gate privilege only under `BLUD_ALLOW_UNJAILED=1`; no operator data scope) |
 | `BLUD_CONNECTIONS_KEY` | — | base64 32-byte AES-256-GCM key for stored connection tokens; falls back to workspace-env/backup keys, then a key derived from `BLUD_API_KEY` |
 
 Client IP is the socket address unless `BLUD_TRUST_PROXY=1`, in which case
@@ -348,7 +349,30 @@ rather than run unjailed. Unjailed fallback happens only where explicitly
 allowed — `NODE_ENV=development`/`test`, or `BLUD_ALLOW_UNJAILED=1` — and
 `BLUD_JAIL=0` disables the jail by operator choice; then exec runs unjailed
 (scrubbed env and workspace cwd, but host filesystem and network reachable)
-and run_code relies on the permission model alone. The mode in force is
+and run_code relies on the permission model alone. Under the explicit
+`BLUD_ALLOW_UNJAILED=1` opt-in (the deployed-host case, e.g. a PaaS blocking
+user namespaces) unjailed subprocesses are **operator/owner-only**: the
+operator principal (`BLUD_API_KEY` / operator scope) and the owner account
+may run them; other signed-in accounts get an honest 403 refusal — one
+tenant must never hold a host-wide shell. The owner is `BLUD_OWNER_EMAIL`
+when set, else the earliest-created verified account; it is an exec-gate
+privilege only (own workspace/memories/sessions, no operator routes or
+data scope). With a working
+jail nothing changes for accounts. Network-capable children (exec with
+network on, terminal, dev server, unjailed run_code) also get
+`HTTP_PROXY`/`HTTPS_PROXY` (plus lowercase/`all_proxy`, `NO_PROXY` emptied)
+pointing at an in-process filtering proxy on an ephemeral loopback port: it
+resolves each destination, blocks private/loopback/link-local/metadata
+addresses, and dials only a validated address, so curl/npm/git/Node fetch to
+public hosts work while SSRF to internal addresses is refused. Residual:
+the proxy filters cooperative tools only — a child opening raw sockets or
+resolving DNS itself bypasses it; only the jail's network namespace (exec
+network off) or host firewalling closes that. Git clone/push do not use the
+proxy; they dial only validated, pinned public https addresses with proxy
+config disabled. Child environments are allowlists in every path (exec,
+terminal, dev server, run_code, git): runtime secrets (model/backup/SMTP/
+operator keys) are never inherited, and caller/project-supplied proxy or
+secret-named vars are stripped or reserved. The mode in force is
 logged once at first use, exposed as sandboxMode()/execMode()/jailHealth()
 from @blud/computer, and reported in operator `/healthz` as `jail`. The Docker image installs
 bubblewrap; plain Docker may still block user namespaces (try

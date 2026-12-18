@@ -384,21 +384,7 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
           <Icon name="back" size={22} color={palette.onSurface} />
         </Pressable>
         <Text style={[typography.title, { color: palette.onSurface }]}>Conversation</Text>
-        {busy || localPhase.phase === "downloading" || localPhase.phase === "loading" || localPhase.phase === "verifying" ? (
-            <Pressable
-              onPress={() => {
-                cancelLocalReply();
-                cancelStream(currentStreamGeneration());
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Stop"
-              style={styles.headerButton}
-            >
-              <Icon name="stop" size={20} color={palette.accent} />
-            </Pressable>
-          ) : (
-            <View style={styles.headerButton} />
-          )}
+        <View style={styles.headerButton} />
       </View>
 
       {phaseNote ? (

@@ -1,6 +1,6 @@
 import { runInSandbox } from "@blud/computer/sandbox.js";
 import type { SkillCallContext, SkillRegistry } from "@blud/skills";
-import { numberArg, stringArg, ToolError, type ToolContext, type ToolRegistry } from "../tools.js";
+import { hasExecPrivilege, numberArg, stringArg, ToolError, type ToolContext, type ToolRegistry } from "../tools.js";
 
 const STATE = "session_state";
 
@@ -148,7 +148,13 @@ export function registerSkillTools(registry: ToolRegistry, skills: SkillRegistry
         timeoutMs: Math.min(Math.max(numberArg(args, "timeout_ms", ctx.config.exec.timeoutMs), 1), 120000),
         maxBytes: ctx.config.exec.maxBytes,
         signal: ctx.signal,
-        maskAccounts: !ctx.accountId
+        // Operator scope masks tenant workspaces; the owner account
+        // runs in its own workspace with nothing to mask, but shares
+        // the operator's unjailed-exec privilege (lane A wiring:
+        // without `operator` here run_code refused even the operator
+        // under BLUD_ALLOW_UNJAILED=1).
+        maskAccounts: !ctx.accountId,
+        operator: hasExecPrivilege(ctx)
       });
       return {
         ok: result.ok,

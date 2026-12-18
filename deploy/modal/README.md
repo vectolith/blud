@@ -15,8 +15,9 @@ The volume is committed every 10 seconds, on SIGTERM/SIGINT, and at exit, so
 scale-to-zero loses at most ~10 seconds of writes and normally none. If the
 runtime or llama-server dies, the container exits so Modal restarts it instead
 of serving broken behind a green URL. Readiness is `GET /healthz?deep=1`
-(store + model probe, 503 when either is down); shallow `/healthz` is liveness
-only. Operator metrics: `GET /v1/metrics` with the operator key.
+(store + model probe, 503 when either is down), operator-only: send
+`-H "x-blud-key: $BLUD_API_KEY"` or it answers 403; shallow `/healthz`
+is liveness only. Operator metrics: `GET /v1/metrics` with the operator key.
 
 Concurrency is 4 inputs against 2 llama slots (2-core / 12 GiB container);
 extra turns queue in the runtime's turn gate rather than piling onto the model.
@@ -69,7 +70,7 @@ commit — never from memory.
 
 ## Smoke test
 
-    BLUD_SMOKE_BASE=<your Modal URL> bash deploy/modal/smoke.sh
+    BLUD_SMOKE_BASE=<your Modal URL> BLUD_API_KEY=<operator key> bash deploy/modal/smoke.sh
 
 Asserting, and creates no account by default: deep health, console, and
 unauthenticated-refusal checks. With a pre-verified throwaway account it also

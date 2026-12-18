@@ -1,7 +1,8 @@
 import { fetchLimited } from "@blud/computer/http.js";
 import { listDir, readTextFile, writeTextFile } from "@blud/computer/fs.js";
 import { execCommand } from "@blud/computer/exec.js";
-import { numberArg, stringArg, ToolError, type ToolRegistry } from "../tools.js";
+import { operatorOnlyUnjailedRefusal } from "@blud/computer/jail.js";
+import { hasExecPrivilege, numberArg, stringArg, ToolError, type ToolRegistry } from "../tools.js";
 import { mkdir } from "node:fs/promises";
 
 /** Computer tools: shell, files and HTTP, all confined to the agent workspace. */
@@ -27,6 +28,13 @@ export function registerComputerTools(registry: ToolRegistry): void {
         Math.max(numberArg(args, "timeout_ms", ctx.config.exec.timeoutMs), 1),
         ctx.config.exec.maxTimeoutMs
       );
+      // Unjailed under BLUD_ALLOW_UNJAILED=1 is operator/owner-only;
+      // any other signed-in account gets an honest 403-style tool
+      // error instead of a host-wide shell (see @blud/computer jail.ts).
+      // maskAccounts stays operator-scope-only: the owner account's
+      // workspace is its own accounts/<id> dir, with nothing to mask.
+      const refusal = operatorOnlyUnjailedRefusal(hasExecPrivilege(ctx));
+      if (refusal) throw new ToolError(refusal);
       await mkdir(ctx.workspaceDir, { recursive: true });
       const result = await execCommand(command, {
         cwd: ctx.workspaceDir,
@@ -35,7 +43,8 @@ export function registerComputerTools(registry: ToolRegistry): void {
         // Default off (BLUD_EXEC_NETWORK=1 opts in); see ExecConfig.
         network: ctx.config.exec.network,
         signal: ctx.signal,
-        maskAccounts: !ctx.accountId
+        maskAccounts: !ctx.accountId,
+        operator: hasExecPrivilege(ctx)
       });
       return {
         code: result.code,

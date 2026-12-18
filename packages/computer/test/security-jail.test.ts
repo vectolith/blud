@@ -52,8 +52,15 @@ test("production without bubblewrap: exec and run_code refuse, explicit allowanc
     assert.match(sandbox.error ?? "", /refusing to run unjailed/);
 
     process.env.BLUD_ALLOW_UNJAILED = "1";
-    const allowed = await execCommand("echo explicit", {
+    // Explicit allowance is operator-only: a non-operator caller is
+    // refused even with BLUD_ALLOW_UNJAILED=1.
+    const refused = await execCommand("echo explicit", {
       cwd: dir, timeoutMs: 5000, maxBytes: 4096
+    });
+    assert.equal(refused.code, null);
+    assert.match(refused.stderr, /refused \(403\)/);
+    const allowed = await execCommand("echo explicit", {
+      cwd: dir, timeoutMs: 5000, maxBytes: 4096, operator: true
     });
     assert.equal(allowed.code, 0);
     assert.match(allowed.stdout, /explicit/);

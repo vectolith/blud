@@ -1,15 +1,19 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { lookup as dnsLookup } from "node:dns/promises";
 import { createReadStream, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { gzipSync } from "node:zlib";
-import { mkdir, open, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { request as httpsRequest, type RequestOptions as HttpsRequestOptions } from "node:https";
+import { isIP } from "node:net";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { PathGuardError, resolveWithinReal } from "@blud/computer/fs.js";
+import { isBlockedAddress } from "@blud/computer/http.js";
 import type { Agent, AgentEvent, AgentRunOptions, SessionRecord } from "@blud/core/agent.js";
 import type { Attachment } from "@blud/core/model.js";
 import type { Config } from "@blud/core/config.js";
 import type { Entity, Store } from "@blud/core/store.js";
-import type { ToolRegistry } from "@blud/core/tools.js";
+import { ToolError, type ToolContext, type ToolRegistry } from "@blud/core/tools.js";
 import type { SkillRegistry } from "@blud/skills";
 import { parseCron, type Scheduler } from "@blud/core/scheduler.js";
 import type { ChannelAdapter, InboundMessage } from "@blud/transport";
@@ -185,6 +189,8 @@ export interface ServerDeps {
     pollDeviceFlow(clientId: string, deviceCode: string): Promise<DevicePollResult>;
     verifyToken(token: string): Promise<GitHubUser | null>;
   };
+  /** External-image proxy fetch seam, injectable for tests. */
+  imageProxyFetch?: (url: string) => Promise<ProxiedImage>;
 }
 
 export interface CronJobDeps {
@@ -197,6 +203,8 @@ export interface CronJobDeps {
   connectionTokenForAccount?: (
     accountId: string
   ) => (provider: string) => Promise<string | undefined>;
+  /** Owner-account check (exec-gate privilege) for a job's account. */
+  isOwnerAccount?: (accountId: string) => boolean;
   /**
    * Deliver a finished job's result to its owner (e.g. by email).
    * Optional; failures are logged by runCronJob and never fail the job.
@@ -262,7 +270,14 @@ export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void
           }
           if (event.type === "error") turnError = event.message;
         },
-        connectionToken ? { connectionToken } : {}
+        {
+          ...(connectionToken ? { connectionToken } : {}),
+          // Owner account's cron turns keep its unjailed-exec
+          // privilege; data scope stays the job account's own.
+          ...(job.accountId && deps.isOwnerAccount?.(job.accountId)
+            ? { owner: true }
+            : {})
+        }
       );
       if (turnError) throw new Error(turnError);
     } catch (error) {
@@ -311,11 +326,14 @@ export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void
 /**
  * Who is calling: the operator (BLUD_API_KEY, when set and presented
  * correctly), a signed-in account, or nobody. An empty API key authorizes
- * no one, and an account token never acts as the operator.
+ * no one, and an account token never acts as the operator. `owner`
+ * marks the owner account (Accounts.isOwner): exec-gate privilege
+ * only — scopeOf/sessionVisible/operator-only routes deliberately
+ * ignore it, so the owner sees exactly its own account data.
  */
 type Principal =
   | { kind: "operator" }
-  | { kind: "account"; account: Account }
+  | { kind: "account"; account: Account; owner: boolean }
   | { kind: "anonymous" };
 
 function keyMatches(supplied: string, expected: string): boolean {
@@ -363,6 +381,132 @@ function tooMany(res: ServerResponse, retryAfterMs: number, error: string): void
   json(res, 429, { error }, { "retry-after": String(Math.max(1, Math.ceil(retryAfterMs / 1000))) });
 }
 
+/* ---- workspace disk quota, enforced on every write path ----
+ * workspace.ts putFile was the only gated writer; uploads, terminal/
+ * git/dev-server, and every write-capable agent tool (exec, fs_write,
+ * app builder, artifacts/documents/media, screenshots) could grow a
+ * workspace without bound. The gate lives here because server.ts /
+ * main.ts are where those paths are wired: routes pre-flight below,
+ * and main.ts wraps the tool registry with
+ * wrapToolsWithWorkspaceQuota. Same env knob, default and counting
+ * rules as workspace.ts (bounded walk; node_modules/.git/.next/dist/
+ * .tmp not counted) so every path agrees on "used". The operator
+ * scope root also holds accounts/<id> tenant workspaces; those are
+ * excluded from the operator's own usage (each tenant is gated on
+ * its own root). Checks are pre-flight: a single exec/clone can
+ * still overshoot mid-run, but no new write starts once the quota
+ * is reached, and the error says so honestly. */
+const WORKSPACE_QUOTA_SKIP_DIRS = new Set(["node_modules", ".git", ".next", "dist", ".tmp"]);
+
+export function workspaceQuotaBytes(env: Record<string, string | undefined>): number {
+  const value = Number((env.BLUD_WORKSPACE_QUOTA_BYTES ?? "").trim());
+  return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 500 * 1024 * 1024;
+}
+
+export async function workspaceUsageBytes(
+  root: string,
+  options: { excludeAccountsDir?: boolean } = {}
+): Promise<number> {
+  let total = 0;
+  let seen = 0;
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (depth > 12 || seen > 20000) return;
+    const children = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const child of children) {
+      if (child.isSymbolicLink()) continue;
+      if (depth === 0 && options.excludeAccountsDir && child.name === "accounts") continue;
+      seen += 1;
+      const full = join(dir, child.name);
+      if (child.isDirectory()) {
+        if (!WORKSPACE_QUOTA_SKIP_DIRS.has(child.name)) await walk(full, depth + 1);
+      } else if (child.isFile()) {
+        const info = await lstat(full).catch(() => undefined);
+        total += info?.size ?? 0;
+      }
+    }
+  };
+  await walk(root, 0);
+  return total;
+}
+
+/**
+ * Null when a write of `additionalBytes` (0 = "any write at all")
+ * fits under the quota, else the honest refusal message.
+ */
+export async function workspaceQuotaProblem(
+  env: Record<string, string | undefined>,
+  root: string,
+  additionalBytes: number,
+  options: { excludeAccountsDir?: boolean } = {}
+): Promise<string | null> {
+  const quota = workspaceQuotaBytes(env);
+  const used = await workspaceUsageBytes(root, options);
+  if (used + additionalBytes <= quota && used < quota) return null;
+  if (additionalBytes === 0 && used < quota) return null;
+  return (
+    "workspace disk quota reached (" + used + " of " + quota +
+    " bytes used, BLUD_WORKSPACE_QUOTA_BYTES) — delete some workspace files first"
+  );
+}
+
+/** Tools that can write into ctx.workspaceDir (directly or by running code). */
+const WORKSPACE_WRITE_TOOLS = new Set([
+  "exec",
+  "run_code",
+  "test_run",
+  "fs_write",
+  "file_edit",
+  "app_create",
+  "document_create",
+  "spreadsheet_create",
+  "chart_create",
+  "image_generate",
+  "qr_code",
+  "data_analyze",
+  "browser_screenshot",
+  "call_skill_function",
+  "git_commit"
+]);
+
+/**
+ * Wrap a tool registry so write-capable tools refuse (ToolError,
+ * shown to the model/user verbatim) once the caller's workspace is
+ * at quota, or when the call's own payload alone would cross it
+ * (args JSON length is a lower-bound estimate for content-carrying
+ * tools like fs_write/app_create; exec-style tools are best-effort
+ * pre-flight). Read-only tools are never gated, so the agent can
+ * still inspect and the user can delete files to get back under.
+ * Idempotent per registry.
+ */
+export function wrapToolsWithWorkspaceQuota(
+  tools: ToolRegistry,
+  env: Record<string, string | undefined>
+): void {
+  const marker = tools as ToolRegistry & { __bludQuotaWrapped?: boolean };
+  if (marker.__bludQuotaWrapped) return;
+  marker.__bludQuotaWrapped = true;
+  const original = tools.call.bind(tools);
+  tools.call = async (
+    name: string,
+    args: Record<string, unknown>,
+    ctx: ToolContext
+  ): Promise<unknown> => {
+    if (WORKSPACE_WRITE_TOOLS.has(name) && ctx.workspaceDir) {
+      let estimate = 0;
+      try {
+        estimate = JSON.stringify(args)?.length ?? 0;
+      } catch {
+        estimate = 0;
+      }
+      const problem = await workspaceQuotaProblem(env, ctx.workspaceDir, estimate, {
+        excludeAccountsDir: !ctx.accountId
+      });
+      if (problem) throw new ToolError(problem);
+    }
+    return original(name, args, ctx);
+  };
+}
+
 /**
  * Parse a JSON request body as an object. Malformed JSON throws
  * SyntaxError (mapped to 400 by the top-level handler); a literal
@@ -408,6 +552,204 @@ async function readBody(req: IncomingMessage, maxBytes: number = MAX_BODY_BYTES)
     size += buffer.length;
   }
   return body.subarray(0, size).toString("utf8");
+}
+
+/* ---- external markdown image proxy ----
+ * Console CSP img-src is 'self' data: blob:, so a tap-to-load
+ * external https image in chat markdown could never actually load.
+ * Widening img-src to https: would let any rendered markdown (or
+ * artifact frame inheriting the CSP) auto-load tracking pixels.
+ * Instead the console points the tapped image at
+ * GET /v1/image-proxy?url=... (same-origin, session cookie rides
+ * along, CSP unchanged) and the server fetches it with the same
+ * SSRF discipline as push delivery / @blud/computer/http: https
+ * only, port 443 only, no embedded credentials, resolve once and
+ * refuse if ANY address is non-public, dial only a validated
+ * address (SNI/cert identity still the hostname), re-validate
+ * every redirect hop, cap size/time, and serve only allowlisted
+ * image content types. Nothing is fetched until the user taps. */
+export interface ProxiedImage {
+  contentType: string;
+  body: Buffer;
+}
+
+export class ImageProxyError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const IMAGE_PROXY_MAX_BYTES = 10 * 1024 * 1024;
+const IMAGE_PROXY_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "image/bmp",
+  "image/x-icon",
+  "image/vnd.microsoft.icon",
+  "image/svg+xml"
+]);
+
+function imageProxyTarget(raw: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new ImageProxyError(400, "image url is not a valid URL");
+  }
+  if (parsed.protocol !== "https:") {
+    throw new ImageProxyError(400, "only https images can be loaded");
+  }
+  if (parsed.username || parsed.password) {
+    throw new ImageProxyError(400, "image url must not contain credentials");
+  }
+  if (parsed.port && parsed.port !== "443") {
+    throw new ImageProxyError(400, "only standard https port images can be loaded");
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  if (
+    host.length === 0 ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    (isIP(host) !== 0 && isBlockedAddress(host))
+  ) {
+    throw new ImageProxyError(400, "image host must be public");
+  }
+  return parsed;
+}
+
+async function fetchImageHop(
+  parsed: URL,
+  signal: AbortSignal
+): Promise<{ status: number; location?: string; contentType: string; body: Buffer }> {
+  const host = parsed.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  const addresses = isIP(host)
+    ? [{ address: host, family: isIP(host) }]
+    : await dnsLookup(host, { all: true, verbatim: true }).catch(() => {
+        throw new ImageProxyError(502, "image host could not be resolved");
+      });
+  if (addresses.length === 0 || addresses.some(({ address }) => isBlockedAddress(address))) {
+    throw new ImageProxyError(400, "image host must be public");
+  }
+  let lastError: Error | undefined;
+  for (const pinned of addresses) {
+    try {
+      return await new Promise((resolvePromise, reject) => {
+        const req = httpsRequest(
+          {
+            protocol: "https:",
+            hostname: host,
+            port: 443,
+            path: parsed.pathname + parsed.search,
+            method: "GET",
+            headers: {
+              accept: "image/png,image/jpeg,image/gif,image/webp,image/avif,image/svg+xml,image/*;q=0.8",
+              "user-agent": "blud-image-proxy"
+            },
+            signal,
+            agent: false,
+            lookup: ((_host: string, options: unknown, callback?: unknown) => {
+              const cb = (typeof options === "function" ? options : callback) as (
+                err: Error | null,
+                address?: string | { address: string; family: number }[],
+                family?: number
+              ) => void;
+              const opts = (typeof options === "object" && options !== null ? options : {}) as {
+                all?: boolean;
+              };
+              if (opts.all) cb(null, [pinned]);
+              else cb(null, pinned.address, pinned.family);
+            }) as never,
+            autoSelectFamily: false,
+            ...(isIP(host) ? {} : { servername: host }),
+            rejectUnauthorized: true
+          } as unknown as HttpsRequestOptions,
+          (res) => {
+            const status = res.statusCode ?? 0;
+            const location = res.headers.location;
+            const contentType = String(res.headers["content-type"] ?? "")
+              .split(";")[0]
+              ?.trim()
+              .toLowerCase() ?? "";
+            if (status >= 300 && status < 400 && location) {
+              res.destroy();
+              resolvePromise({ status, location, contentType, body: Buffer.alloc(0) });
+              return;
+            }
+            const declared = Number(res.headers["content-length"]);
+            if (Number.isFinite(declared) && declared > IMAGE_PROXY_MAX_BYTES) {
+              res.destroy();
+              reject(new ImageProxyError(502, "image is larger than the 10MB proxy limit"));
+              return;
+            }
+            const chunks: Buffer[] = [];
+            let total = 0;
+            res.on("data", (chunk: Buffer) => {
+              total += chunk.length;
+              if (total > IMAGE_PROXY_MAX_BYTES) {
+                res.destroy();
+                reject(new ImageProxyError(502, "image is larger than the 10MB proxy limit"));
+                return;
+              }
+              chunks.push(chunk);
+            });
+            res.on("end", () =>
+              resolvePromise({ status, contentType, body: Buffer.concat(chunks) })
+            );
+            res.on("error", reject);
+          }
+        );
+        req.on("error", reject);
+        req.end();
+      });
+    } catch (error) {
+      if (error instanceof ImageProxyError) throw error;
+      if (signal.aborted) throw new ImageProxyError(502, "image fetch timed out");
+      lastError = error instanceof Error ? error : new Error(String(error));
+      // TLS/certificate failures are final, like @blud/computer/http.
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (!["ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT", "EPIPE"].includes(code)) {
+        break;
+      }
+    }
+  }
+  throw new ImageProxyError(
+    502,
+    "image could not be fetched" + (lastError ? ": " + lastError.message : "")
+  );
+}
+
+export async function fetchProxiedImage(rawUrl: string): Promise<ProxiedImage> {
+  let current = imageProxyTarget(rawUrl);
+  const signal = AbortSignal.timeout(10_000);
+  for (let hop = 0; ; hop += 1) {
+    const result = await fetchImageHop(current, signal);
+    if (result.status >= 300 && result.status < 400 && result.location) {
+      if (hop >= 3) throw new ImageProxyError(502, "image redirected too many times");
+      let next: string;
+      try {
+        next = new URL(result.location, current).toString();
+      } catch {
+        throw new ImageProxyError(502, "image redirect was invalid");
+      }
+      current = imageProxyTarget(next);
+      continue;
+    }
+    if (result.status !== 200) {
+      throw new ImageProxyError(502, "image host answered " + result.status);
+    }
+    if (!IMAGE_PROXY_TYPES.has(result.contentType)) {
+      throw new ImageProxyError(502, "that URL is not an image (" + (result.contentType || "no content type") + ")");
+    }
+    if (result.body.length === 0) throw new ImageProxyError(502, "image was empty");
+    return { contentType: result.contentType, body: result.body };
+  }
 }
 
 function bearer(req: IncomingMessage): string {
@@ -487,6 +829,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     log: deps.log,
     counters,
     connectionTokenForAccount: (accountId) => async (provider) => connections.token(accountId, provider),
+    isOwnerAccount: (accountId) => accounts.details(accountId, config.env)?.isOwner ?? false,
     // Jobs created through this API deliver like main.ts-scheduled ones:
     // web push to the owner's subscriptions plus email when SMTP is
     // configured. Each channel is independent; one failing never
@@ -553,7 +896,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     resendIpPerDay: envLimit(config.env, "BLUD_RATE_RESEND_IP_PER_DAY", 20),
     googlePer15Minutes: envLimit(config.env, "BLUD_RATE_GOOGLE_PER_15_MINUTES", 20),
     resetPerDay: envLimit(config.env, "BLUD_RATE_RESET_PER_DAY", 5),
-    resetIpPerDay: envLimit(config.env, "BLUD_RATE_RESET_IP_PER_DAY", 20)
+    resetIpPerDay: envLimit(config.env, "BLUD_RATE_RESET_IP_PER_DAY", 20),
+    imageProxyPerHour: envLimit(config.env, "BLUD_RATE_IMAGE_PROXY_PER_HOUR", 300)
   };
   const turnGate =
     deps.turnGate ??
@@ -799,7 +1143,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           if (keyMatches(bearer(req), config.apiKey)) return { kind: "operator" };
         }
         const account = accounts.authenticate(authToken(req));
-        return account ? { kind: "account", account } : { kind: "anonymous" };
+        return account
+          ? { kind: "account", account, owner: accounts.isOwner(account, config.env) }
+          : { kind: "anonymous" };
       };
 
       // A signed-in account that has OPTED IN to sharing gets its prompt/answer
@@ -818,16 +1164,24 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
       };
 
-  // Per-request token resolver handed to the agent: a turn may only use the
+  // Per-request options handed to the agent: a turn may only use the
   // connections of the account that owns the session, and only when that
   // same account is the caller. Operator/channel turns get no token.
+  // The owner flag rides the same session-ownership check, so an
+  // owner caller running someone else's session gains nothing.
   const runOptionsFor = (
     req: IncomingMessage,
     session: SessionRecord
-  ): { connectionToken?: (provider: string) => Promise<string | undefined> } => {
+  ): {
+    connectionToken?: (provider: string) => Promise<string | undefined>;
+    owner?: boolean;
+  } => {
     const account = accounts.authenticate(authToken(req));
     if (!account || !session.accountId || session.accountId !== account.id) return {};
-    return { connectionToken: async (provider: string) => connections.token(account.id, provider) };
+    return {
+      connectionToken: async (provider: string) => connections.token(account.id, provider),
+      ...(accounts.isOwner(account, config.env) ? { owner: true } : {})
+    };
   };
 
   /* ---- console user-data helpers (uploads/projects/settings/...) ---- */
@@ -1147,7 +1501,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   // The console is one inline-script HTML file, so script/style need
   // 'unsafe-inline'; everything else is locked to self. img/media
   // allow data:/blob: for attachment thumbnails and generated
-  // artifact images. connect-src adds the Supabase auth origin the
+  // artifact images; external markdown images load same-origin
+  // through /v1/image-proxy on explicit tap, so img-src never needs
+  // https: (which would allow tracking-pixel auto-load).
+  // connect-src adds the Supabase auth origin the
   // console fetches directly (SUPABASE_URL in console/index.html —
   // keep the two in sync). frame-src blob:/data: covers sandboxed
   // srcdoc artifact frames and the same-origin app preview.
@@ -1280,10 +1637,11 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         return;
       }
       if (path === "/healthz") {
-        // Public liveness/readiness only: ok, version, uptime (plus deep
-        // ok booleans below). Model/chain/usage/backup/socket details are
-        // operator-only, behind the same BLUD_API_KEY gate as /v1/metrics
-        // — the console and mobile app need none of them.
+        // Public liveness only: ok, version, uptime (plus store kind).
+        // Model/chain/usage/backup/socket details and the ?deep=1
+        // dependency checks are operator-only, behind the same
+        // BLUD_API_KEY gate as /v1/metrics — the console and mobile
+        // app need none of them.
         const operator = principal(req).kind === "operator";
         let extra: Record<string, unknown> = {};
         if (operator) {
@@ -1295,24 +1653,31 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
         const base = operator
           ? {
-              version: "0.0.0",
+              version: "1.0.0",
               store: config.store.kind,
               model: config.model.model,
               uptimeSeconds: Math.round(process.uptime()),
               ...extra
             }
           : {
-              version: "0.0.0",
+              version: "1.0.0",
               // Store kind is harmless (and the CI smoke greps it);
               // model/chain/backup/socket detail stays operator-only.
               store: config.store.kind,
               uptimeSeconds: Math.round(process.uptime())
             };
         // ?deep=1 additionally probes the store and the model endpoint
-        // (2s timeout, 5s cache) and answers 503 when either is down,
+        // (2s timeout, 30s cache) and answers 503 when either is down,
         // for readiness checks that must not route to a broken box.
-        // The shallow form stays dependency-free for liveness.
+        // Operator-gated like /v1/metrics: even the per-check ok
+        // booleans tell an anonymous caller which dependency is down,
+        // and each probe is work an unauthenticated loop can trigger.
+        // The shallow form stays public and dependency-free.
         if (url.searchParams.get("deep") === "1") {
+          if (!operator) {
+            json(res, 403, { error: "operator api key required" });
+            return;
+          }
           let storeOk = true;
           let storeDetail = "ok";
           try {
@@ -1332,17 +1697,11 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           json(res, ok ? 200 : 503, {
             ok,
             ...base,
-            checks: operator
-              ? {
-                  store: { ok: storeOk, detail: storeDetail },
-                  model,
-                  backup
-                }
-              : {
-                  store: { ok: storeOk },
-                  model: { ok: model.ok },
-                  backup: { ok: backup.ok }
-                }
+            checks: {
+              store: { ok: storeOk, detail: storeDetail },
+              model,
+              backup
+            }
           });
           return;
         }
@@ -1624,6 +1983,19 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             }
             const result = await accounts.login(email, password);
             if (!result.ok) {
+              if (result.reason === "reset-required") {
+                // Correct password, but it predates the
+                // pre-registered-password fix and may not be the
+                // owner's: no session until they reset via the
+                // emailed-code flow (console routes there on this
+                // code). Not an enumeration oracle — the password
+                // already matched.
+                json(res, 403, {
+                  error: "for your security, set a new password — we will email you a reset code",
+                  code: "password_reset_required"
+                });
+                return;
+              }
               if (result.reason === "unverified") {
                 // Only reached with the correct password (accounts.ts
                 // checks it first), so this is not an enumeration
@@ -1694,7 +2066,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             // localStorage session gains the httpOnly cookie here, so
             // the next refresh survives even if storage is evicted.
             accounts.touchSession(presented);
-            const details = accounts.details(account.id);
+            const details = accounts.details(account.id, config.env);
             json(res, 200, { account: details ?? account },
               { "set-cookie": sessionCookieHeader(req, presented) });
             return;
@@ -2164,7 +2536,14 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             (path === "/v1/workspace/preview" || path.startsWith("/v1/workspace/preview/"))
           ) {
             const previewWho = workspaceApi.principalForPreviewCookie(req.headers.cookie);
-            if (previewWho) who = previewWho;
+            // Preview cookies authorize the proxy only, never exec:
+            // owner is always false on this path.
+            if (previewWho) {
+              who =
+                previewWho.kind === "operator"
+                  ? previewWho
+                  : { kind: "account", account: previewWho.account, owner: false };
+            }
           }
           const channelMatch = /^\/v1\/channels\/([a-z0-9-]+)$/.exec(path);
           const webhookMatch = /^\/v1\/webhooks\/([a-z0-9-]+)$/.exec(path);
@@ -2193,7 +2572,76 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       // Behind the principal gate above (anonymous already 401'd);
       // workspace.ts scopes every route to the caller's workspace.
       if ((path === "/v1/workspace" || path.startsWith("/v1/workspace/")) && who.kind !== "anonymous") {
+        // Disk-quota pre-flight for the routes that run code or fetch
+        // trees (terminal, dev server, git incl. clone): putFile
+        // already gates itself in workspace.ts, and file DELETE /
+        // tree / read stay open so an over-quota user can clean up.
+        // Best-effort: a command already running can overshoot, but
+        // no new one starts at/over quota.
+        if (
+          method === "POST" &&
+          (path === "/v1/workspace/terminal" ||
+            path === "/v1/workspace/devserver" ||
+            path === "/v1/workspace/git")
+        ) {
+          const problem = await workspaceQuotaProblem(
+            config.env,
+            agent.workspaceDirFor(scopeOf(who)),
+            0,
+            { excludeAccountsDir: who.kind !== "account" }
+          );
+          if (problem) {
+            json(res, 413, { error: problem });
+            return;
+          }
+        }
         await workspaceApi.handle(req, res, url, path, who);
+        return;
+      }
+
+      /* ---- external markdown images: tap-to-load via proxy ----
+       * Behind the principal gate (anonymous already 401'd); the
+       * console <img> carries the session cookie same-origin, so
+       * CSP img-src stays 'self' and nothing loads until tapped. */
+      if (path === "/v1/image-proxy" && method === "GET") {
+        const target = url.searchParams.get("url") ?? "";
+        if (!target || target.length > 4096) {
+          json(res, 400, { error: "image url is required" });
+          return;
+        }
+        const proxyLimit = limiter.hit(
+          "image-proxy|" + (who.kind === "account" ? who.account.id : "operator"),
+          limits.imageProxyPerHour,
+          60 * 60 * 1000
+        );
+        if (!proxyLimit.allowed) {
+          tooMany(res, proxyLimit.retryAfterMs, "too many image loads, try again later");
+          return;
+        }
+        try {
+          const image = await (deps.imageProxyFetch ?? fetchProxiedImage)(target);
+          res.writeHead(200, {
+            "content-type": image.contentType,
+            "content-length": image.body.length,
+            "cache-control": "private, max-age=3600",
+            "x-content-type-options": "nosniff",
+            // A proxied SVG navigated to directly must not run script
+            // in this origin; as an <img> it never could.
+            "content-security-policy": "default-src 'none'; sandbox",
+            "cross-origin-resource-policy": "same-origin",
+            "referrer-policy": "no-referrer"
+          });
+          res.end(image.body);
+        } catch (error) {
+          if (error instanceof ImageProxyError) {
+            json(res, error.status, { error: error.message });
+          } else {
+            deps.log(
+              "image proxy failed: " + (error instanceof Error ? error.message : String(error))
+            );
+            json(res, 502, { error: "image could not be fetched" });
+          }
+        }
         return;
       }
 
@@ -2844,6 +3292,18 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         const totalBytes = existing.reduce((sum, row) => sum + row.size, 0);
         if (existing.length >= UPLOAD_LIMITS.maxFiles || totalBytes + bytes.length > UPLOAD_LIMITS.maxTotalBytes) {
           json(res, 413, { error: "upload storage limit reached — delete some uploads first" });
+          return;
+        }
+        // Uploads land in the workspace, so the workspace disk quota
+        // applies on top of the upload-specific caps.
+        const quotaProblem = await workspaceQuotaProblem(
+          config.env,
+          agent.workspaceDirFor(scopeOf(who)),
+          bytes.length,
+          { excludeAccountsDir: who.kind !== "account" }
+        );
+        if (quotaProblem) {
+          json(res, 413, { error: quotaProblem });
           return;
         }
         const id = newId("up");

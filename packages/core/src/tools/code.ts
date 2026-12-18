@@ -1,8 +1,9 @@
 import { execCommand } from "@blud/computer/exec.js";
+import { operatorOnlyUnjailedRefusal } from "@blud/computer/jail.js";
 import { PathGuardError, resolveWithinReal } from "@blud/computer/fs.js";
 import { lstat, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
-import { numberArg, stringArg, ToolError, type ToolContext, type ToolRegistry } from "../tools.js";
+import { hasExecPrivilege, numberArg, stringArg, ToolError, type ToolContext, type ToolRegistry } from "../tools.js";
 
 /**
  * Code tools (lazy "code" group): the agent as a full-stack developer.
@@ -224,6 +225,14 @@ interface RunOptions {
 
 /** Jailed subprocess in `cwd` (inside the workspace), timeout clamped to operator ceiling. */
 async function runJailed(ctx: ToolContext, cwd: string, command: string, options: RunOptions = {}) {
+  // Unjailed under BLUD_ALLOW_UNJAILED=1 is operator/owner-only
+  // (host-wide subprocess); other signed-in accounts get a 403-style
+  // tool error. This covers diagnostics/test_run/git_* — any
+  // unjailed subprocess is the same host access as exec. The owner
+  // keeps its account workspace; maskDirs below stays operator-only.
+  // See @blud/computer jail.ts.
+  const refusal = operatorOnlyUnjailedRefusal(hasExecPrivilege(ctx));
+  if (refusal) throw new ToolError(refusal);
   const timeoutMs = clampInt(
     options.timeoutMs ?? ctx.config.exec.timeoutMs, 1000, ctx.config.exec.maxTimeoutMs
   );
@@ -234,6 +243,7 @@ async function runJailed(ctx: ToolContext, cwd: string, command: string, options
     maxBytes: ctx.config.exec.maxBytes,
     network: options.network ?? ctx.config.exec.network,
     signal: ctx.signal,
+    operator: hasExecPrivilege(ctx),
     // Operator scope: mask tenant workspaces. The jail only masks
     // dirs inside the bound cwd, so this bites exactly when cwd is
     // the workspace root; a subdirectory project cannot see accounts/

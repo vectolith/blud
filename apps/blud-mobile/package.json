@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "export:android": "expo export --platform android --output-dir dist/android",
     "export:ios": "expo export --platform ios --output-dir dist/ios",
-    "export": "npm run export:android && npm run export:ios"
+    "export": "npm run export:android && npm run export:ios",
+    "build:android:apk": "npx eas-cli build --platform android --profile preview"
   },
   "dependencies": {
     "@blud/sdk": "file:../../packages/sdk",

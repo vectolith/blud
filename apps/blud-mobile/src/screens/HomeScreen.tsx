@@ -186,7 +186,7 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
                   accessibilityLabel={starter.label}
                   style={[styles.starter, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}
                 >
-                  <Icon name={starter.icon} size={17} color={palette.onSurface} />
+                  <Icon name={starter.icon} size={15} color={palette.onSurface} />
                   <Text numberOfLines={1} style={[styles.starterLabel, { color: palette.onSurface }]}>
                     {starter.label}
                   </Text>
@@ -313,20 +313,21 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing.sm,
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radii.lg,
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.md
+    borderRadius: radii.pill,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    minHeight: 42
   },
-  starterLabel: { flex: 1, fontSize: 14, lineHeight: 18, fontWeight: "600" },
+  starterLabel: { flex: 1, fontSize: 13, lineHeight: 16, fontWeight: "600" },
   section: { letterSpacing: 0.8, marginTop: spacing.lg, marginBottom: spacing.sm },
   topics: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   pill: {
     borderRadius: radii.pill,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingVertical: 8,
-    paddingHorizontal: 14
+    paddingVertical: 6,
+    paddingHorizontal: 12
   },
-  pillText: { fontSize: 13, lineHeight: 18, fontWeight: "500" },
+  pillText: { fontSize: 12.5, lineHeight: 18, fontWeight: "500" },
   card: { borderWidth: 1, borderRadius: radii.md },
   row: {
     flexDirection: "row",

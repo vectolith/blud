@@ -84,16 +84,16 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "flex-end",
     borderWidth: 1,
-    borderRadius: radii.lg,
-    paddingLeft: spacing.lg,
+    borderRadius: 28,
+    paddingLeft: 14,
     paddingRight: spacing.sm,
-    paddingVertical: spacing.sm,
+    paddingVertical: 4,
     gap: spacing.sm
   },
   input: { flex: 1, maxHeight: 120, paddingTop: spacing.sm, paddingBottom: spacing.sm },
   send: {
-    width: 44,
-    height: 44,
+    width: 40,
+    height: 40,
     borderRadius: radii.pill,
     alignItems: "center",
     justifyContent: "center"

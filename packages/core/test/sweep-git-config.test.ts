@@ -2,7 +2,9 @@
  * Sweep coverage: config browser-chain/bounds and the git code tools
  * in a real repository.
  *
- * The git tests run with BLUD_JAIL=0 + BLUD_ALLOW_UNJAILED=1 for this
+ * The git tests run with BLUD_JAIL=0 + NODE_ENV=development (the
+ * ungated dev fallback; BLUD_ALLOW_UNJAILED=1 would make unjailed
+ * subprocesses operator-only and refuse the tenant fixture) for this
  * test process only. That is deliberate: some dev hosts wrap `git` in
  * a shim that cannot run inside the bubblewrap jail (no /proc, /dev/fd
  * unavailable), so the jailed git suite skips there and the whole
@@ -39,8 +41,10 @@ const execFileAsync = promisify(execFile);
 async function withUnjailed<T>(run: () => Promise<T>): Promise<T> {
   const previousJail = process.env.BLUD_JAIL;
   const previousAllow = process.env.BLUD_ALLOW_UNJAILED;
+  const previousNodeEnv = process.env.NODE_ENV;
   process.env.BLUD_JAIL = "0";
-  process.env.BLUD_ALLOW_UNJAILED = "1";
+  delete process.env.BLUD_ALLOW_UNJAILED;
+  process.env.NODE_ENV = "development";
   resetJailProbeForTests();
   try {
     return await run();
@@ -49,6 +53,8 @@ async function withUnjailed<T>(run: () => Promise<T>): Promise<T> {
     else process.env.BLUD_JAIL = previousJail;
     if (previousAllow === undefined) delete process.env.BLUD_ALLOW_UNJAILED;
     else process.env.BLUD_ALLOW_UNJAILED = previousAllow;
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
     resetJailProbeForTests();
   }
 }

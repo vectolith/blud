@@ -122,7 +122,11 @@ export interface SessionSummary {
 export interface AccountDetails {
   id: string;
   email: string;
+  /** Owner account (exec-gate privilege only; absent on older runtimes). */
+  isOwner?: boolean;
   hasPassword: boolean;
+  /** Password login refused until reset via emailed code (older runtimes omit). */
+  mustResetPassword?: boolean;
   googleLinked: boolean;
   sharing: boolean;
   sharingNoticeRequired: boolean;

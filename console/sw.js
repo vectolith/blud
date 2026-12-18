@@ -6,7 +6,7 @@
    when online, cached shell offline); allowlisted static assets are
    stale-while-revalidate. API traffic (/v1/, /healthz) and anything
    outside the allowlist is never cached. */
-const SHELL_VERSION = "blud-shell-62cc609ed3c5";
+const SHELL_VERSION = "blud-shell-9edad009211d";
 const SHELL = [
   "/",
   "/index.html",
@@ -119,7 +119,9 @@ self.addEventListener("notificationclick", (event) => {
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
         if (new URL(client.url).origin === self.location.origin && "focus" in client) {
-          client.navigate(url).catch(() => undefined);
+          // Hand the target to the open app instead of navigate(), which
+          // reloads the shell (and is unreliable in iOS PWAs) on every tap.
+          client.postMessage({ type: "blud:open-url", url });
           return client.focus();
         }
       }

@@ -31,6 +31,8 @@ interface SentCommand {
 class FakeSocket implements BrowserWebSocket {
   static instances: FakeSocket[] = [];
   static snapshotOverride: unknown;
+  /** When set, Runtime.evaluate replies wait for this gate. */
+  static evaluateGate: Promise<void> | null = null;
   readonly sent: SentCommand[] = [];
   private readonly listeners = new Map<string, Set<(event: BrowserWebSocketEvent) => void>>();
   closed = false;
@@ -95,9 +97,15 @@ class FakeSocket implements BrowserWebSocket {
       case "Page.captureScreenshot":
         reply({ data: Buffer.from("fake-png-bytes").toString("base64") });
         break;
-      case "Runtime.evaluate":
-        reply({ result: { type: "object", value: this.evaluate(String(command.params.expression)) } });
+      case "Runtime.evaluate": {
+        const respond = () =>
+          reply({
+            result: { type: "object", value: this.evaluate(String(command.params.expression)) }
+          });
+        if (FakeSocket.evaluateGate) void FakeSocket.evaluateGate.then(respond);
+        else respond();
         break;
+      }
       default:
         reply({});
     }
@@ -155,6 +163,7 @@ const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
 function manager(config: BrowserConfig, extra: object = {}): BrowserManager {
   FakeSocket.instances = [];
   FakeSocket.snapshotOverride = undefined;
+  FakeSocket.evaluateGate = null;
   return new BrowserManager({
     config,
     webSocketFactory: fakeFactory,
@@ -365,6 +374,100 @@ describe("browser manager", () => {
     assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
     assert.equal(results.filter((result) => result.status === "rejected").length, 1);
     assert.equal(FakeSocket.instances.length, 1);
+    await mgr.closeAll();
+  });
+
+  it("serializes same-account ops FIFO so parallel delegates cannot interleave", async () => {
+    const mgr = manager(oneProvider);
+    await mgr.open("acct-1", "https://example.com/");
+    const socket = FakeSocket.instances[0] as FakeSocket;
+    const evaluateCount = () =>
+      socket.sent.filter((command) => command.method === "Runtime.evaluate").length;
+    const before = evaluateCount();
+    let release!: () => void;
+    FakeSocket.evaluateGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // Three delegate turns hit the same session at once.
+    const click = mgr.click("acct-1", "e1");
+    const snapshot = mgr.snapshot("acct-1");
+    const evaluate = mgr.evaluate("acct-1", "document.title");
+    await tick();
+    // Only the first op has reached the page; the rest are queued.
+    assert.equal(evaluateCount(), before + 1);
+    assert.ok(
+      String(socket.sent.at(-1)?.params.expression).includes("__bludClick"),
+      "first queued op is the click"
+    );
+    FakeSocket.evaluateGate = null;
+    release();
+    const [clicked, snapped, title] = await Promise.all([click, snapshot, evaluate]);
+    assert.equal(clicked.clicked, true);
+    assert.equal(snapped.title, "Example");
+    assert.equal(title, "Example");
+    // Page-side order is call order: click, its post-action snapshot,
+    // the queued snapshot, then the queued evaluate.
+    const expressions = socket.sent
+      .filter((command) => command.method === "Runtime.evaluate")
+      .slice(before)
+      .map((command) => String(command.params.expression));
+    assert.ok(expressions[0]?.includes("__bludClick"));
+    assert.ok(expressions[1]?.includes("__bludSnapshot"));
+    assert.ok(expressions[2]?.includes("__bludSnapshot"));
+    assert.ok(expressions[3]?.includes("document.title"));
+    await mgr.closeAll();
+  });
+
+  it("runs different accounts in parallel, not behind each other's queue", async () => {
+    const mgr = manager(oneProvider);
+    await mgr.open("acct-1", "https://example.com/");
+    await mgr.open("acct-2", "https://example.com/");
+    const [first, second] = FakeSocket.instances as [FakeSocket, FakeSocket];
+    const counts = () =>
+      [first, second].map(
+        (socket) =>
+          socket.sent.filter((command) => command.method === "Runtime.evaluate").length
+      );
+    const before = counts();
+    let release!: () => void;
+    FakeSocket.evaluateGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const a = mgr.snapshot("acct-1");
+    const b = mgr.snapshot("acct-2");
+    await tick();
+    // Both accounts' ops reached their own page despite the gate.
+    assert.deepEqual(counts(), [(before[0] ?? 0) + 1, (before[1] ?? 0) + 1]);
+    FakeSocket.evaluateGate = null;
+    release();
+    assert.equal((await a).title, "Example");
+    assert.equal((await b).title, "Example");
+    await mgr.closeAll();
+  });
+
+  it("a failed op does not wedge the queue; close queues behind in-flight ops", async () => {
+    const mgr = manager(oneProvider);
+    await mgr.open("acct-1", "https://example.com/");
+    const bad = mgr.evaluate("acct-1", "document.cookie");
+    const good = mgr.snapshot("acct-1");
+    await assert.rejects(bad, /browser_eval/);
+    assert.equal((await good).title, "Example");
+
+    let release!: () => void;
+    FakeSocket.evaluateGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const inFlight = mgr.snapshot("acct-1");
+    const closing = mgr.closeSession("acct-1");
+    await tick();
+    // Close waits for the in-flight snapshot instead of yanking the page.
+    assert.equal(mgr.status().sessions, 1);
+    FakeSocket.evaluateGate = null;
+    release();
+    assert.equal((await inFlight).title, "Example");
+    assert.equal(await closing, true);
+    assert.equal(mgr.status().sessions, 0);
+    await assert.rejects(() => mgr.snapshot("acct-1"), /call browser_open/);
     await mgr.closeAll();
   });
 

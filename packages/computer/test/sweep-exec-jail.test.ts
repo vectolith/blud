@@ -49,8 +49,11 @@ async function withEnv<T>(
   }
 }
 
+// Dev-context fallback (ungated): these tests exercise unjailed
+// mechanics. The BLUD_ALLOW_UNJAILED=1 operator-only gate has its
+// own coverage in egress-operator.test.ts.
 const unjailed = <T>(run: () => Promise<T>): Promise<T> =>
-  withEnv({ BLUD_JAIL: "0", BLUD_ALLOW_UNJAILED: "1" }, run);
+  withEnv({ BLUD_JAIL: "0", BLUD_ALLOW_UNJAILED: undefined, NODE_ENV: "development" }, run);
 
 async function withWorkspace(run: (dir: string) => Promise<void>): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "blud-sweep-exec-"));
@@ -247,7 +250,7 @@ test("jail fail-closed: production and multi-account refuse unjailed runs", asyn
     assert.equal(unjailedAllowed({ BLUD_ALLOW_UNJAILED: "0", NODE_ENV: "production" }), false);
     assert.equal(unjailedAllowed({ BLUD_ALLOW_UNJAILED: "1", NODE_ENV: "production" }), true);
 
-    // With the explicit allowance, "/" runs unjailed by operator choice.
+    // In the dev fallback, "/" runs unjailed by operator choice.
     await unjailed(async () => {
       const wrapped = jailedCommand("/bin/echo", ["hi"], {
         workspaceDir: "/",

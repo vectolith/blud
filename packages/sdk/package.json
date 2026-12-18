@@ -1,6 +1,6 @@
 {
   "name": "@blud/sdk",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": false,
   "description": "Typed HTTP and SSE client for the Blud runtime.",
   "license": "MIT",
@@ -42,6 +42,6 @@
     "./package.json": "./package.json"
   },
   "dependencies": {
-    "@blud/transport": "0.0.0"
+    "@blud/transport": "1.0.0"
   }
 }

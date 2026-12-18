@@ -71,6 +71,12 @@ export type AgentMode = "chat" | "research";
 export interface AgentRunOptions {
   signal?: AbortSignal;
   connectionToken?: (provider: string) => Promise<string | undefined>;
+  /**
+   * Session-owning account is the owner account (exec-gate privilege
+   * only; see ToolContext.owner). The caller must have verified the
+   * session belongs to that account, exactly as for connectionToken.
+   */
+  owner?: boolean;
   /** Tools withheld from this turn entirely (e.g. schedule_create on channel turns). */
   excludeTools?: string[];
   /** Files attached to the user message (images go to vision models). */
@@ -1399,6 +1405,7 @@ export class Agent {
         config: this.deps.config,
         sessionId,
         ...(session.accountId ? { accountId: session.accountId } : {}),
+        ...(options.owner && session.accountId ? { owner: true } : {}),
         signal,
         ...(options.connectionToken ? { connectionToken: options.connectionToken } : {})
       };

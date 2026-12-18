@@ -1,9 +1,10 @@
 # Releasing blud
 
-blud is pre-release: every package and the mobile app are version
-`0.0.0`, there are no tags, and deployments pin exact commits. This
-document is the process for changing that deliberately, plus the
-deploy procedures that already exist.
+blud 1.0.0 was released on 2026-12-18: every package, the runtime's
+`/healthz` version string and the mobile app carry that one version.
+Deployments still pin exact commits. This document is the process for
+cutting the next release deliberately, plus the deploy procedures
+that already exist.
 
 ## Versioning
 
@@ -43,11 +44,13 @@ separate decision (names, provenance, support surface) — do not
 - **Modal (hosted):** bump `REPO_SHA` in `deploy/modal/app.py` to the
   release commit in a follow-up commit (the pin cannot point at the
   commit that changes it), `modal deploy deploy/modal/app.py`, then
-  `BLUD_SMOKE_BASE=<your Modal URL> bash deploy/modal/smoke.sh`.
+  `BLUD_SMOKE_BASE=<your Modal URL> BLUD_API_KEY=<operator key> bash deploy/modal/smoke.sh`
+  (deep health is operator-only).
   (No CI job checks the pin's freshness yet — check it by eye.)
 - **Docker:** build from the tagged commit; the image pins Node by
   tag + digest. Compose binds loopback by default — proxy TLS in
-  front. Verify `/healthz?deep=1` and the console after rollout.
+  front. Verify `/healthz?deep=1` (with `-H "x-blud-key: $BLUD_API_KEY"`)
+  and the console after rollout.
 - **systemd:** build on the host from the tagged commit, install
   `deploy/blud.service` (runs as `blud:blud`), restart, verify deep
   health. See docs/GO-LIVE.md for provisioning.

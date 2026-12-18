@@ -63,8 +63,11 @@ in front of it. Your URL looks like `https://blud-xxxx.onrender.com`.
 ## 3. Verify
 
 ```sh
-curl -fsS https://<your-service>.onrender.com/healthz          # liveness
-curl -fsS "https://<your-service>.onrender.com/healthz?deep=1" # store + model probe
+curl -fsS https://<your-service>.onrender.com/healthz          # liveness (public)
+# Deep health is operator-only (403 without the key): pass BLUD_API_KEY
+# from the service's Environment tab, via your shell env, never committed.
+curl -fsS -H "x-blud-key: $BLUD_API_KEY" \
+  "https://<your-service>.onrender.com/healthz?deep=1" # store + model probe
 ```
 
 Deep health returning 200 means the store is up and the model endpoint
@@ -207,7 +210,8 @@ Activate it:
    carries a backup check:
 
    ```sh
-   curl -fsS "https://<your-service>.onrender.com/healthz?deep=1"
+   curl -fsS -H "x-blud-key: $BLUD_API_KEY" \
+     "https://<your-service>.onrender.com/healthz?deep=1"
    # checks.backup.ok == true, detail names the last snapshot time
    ```
 
@@ -322,7 +326,7 @@ drive a **remote** headless Chromium over CDP. Configure a
 failover chain, mirroring the model chain:
 
 ```
-BLUD_BROWSER_CHAIN=browserless|wss://production-sfo.browserless.io|BROWSERLESS_TOKEN,kernel|wss://<kernel-cdp-endpoint>|KERNEL_TOKEN,cloudflare|wss://api.cloudflare.com/client/v4/accounts/<account-id>/browser-rendering/devtools/browser|CLOUDFLARE_API_TOKEN,hyperbrowser|wss://<hyperbrowser-cdp-endpoint>|HYPERBROWSER_API_KEY,steel|wss://connect.steel.dev|STEEL_API_KEY|apiKey
+BLUD_BROWSER_CHAIN=browserless|wss://production-sfo.browserless.io|BROWSERLESS_TOKEN,kernel|api|KERNEL_API_KEY,cloudflare|wss://api.cloudflare.com/client/v4/accounts/<account-id>/browser-rendering/devtools/browser|CLOUDFLARE_API_TOKEN,hyperbrowser|wss://<hyperbrowser-cdp-endpoint>|HYPERBROWSER_API_KEY,steel|wss://connect.steel.dev|STEEL_API_KEY|apiKey
 ```
 
 Format: `name|wss://endpoint|TOKEN_ENV[|tokenParam]`,
@@ -405,7 +409,8 @@ Render's blueprint is the maintained path; Railway is a fallback.
 - [ ] (Existing service) `BLUD_MODEL_CHAIN` + 5500/1000 budgets set in
       the dashboard; operator `/healthz` shows `modelChain` with 3+ entries
 - [ ] Blueprint applied, service `blud` on the free plan
-- [ ] `/healthz` and `/healthz?deep=1` both 200
+- [ ] `/healthz` 200, and `/healthz?deep=1` 200 with the operator key
+      (`-H "x-blud-key: $BLUD_API_KEY"`; 403 without it is expected)
 - [ ] Console loads, register/sign-in works, a chat reply streams
 - [ ] `BLUD_API_KEY` copied from Render's Environment tab to a safe place
 - [ ] Mobile `extra.bludBaseUrl` (or Settings URL) points at Render

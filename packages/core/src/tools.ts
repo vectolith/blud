@@ -13,6 +13,14 @@ export interface ToolContext {
    * (workspace root, unscoped memories).
    */
   accountId?: string;
+  /**
+   * The owner account (runtime Accounts.isOwner): exec-gate privilege
+   * only — may run unjailed subprocesses under BLUD_ALLOW_UNJAILED=1
+   * like the operator principal. Data scope stays the account's own
+   * (accountId above); this never widens workspace/memory tenancy.
+   * Undefined/false for every other account and channel scope.
+   */
+  owner?: boolean;
   signal?: AbortSignal;
   /**
    * Token for a platform the account running this turn has connected
@@ -21,6 +29,16 @@ export interface ToolContext {
   connectionToken?(provider: string): Promise<string | undefined>;
   /** Lazy tool groups: activate named tools for the rest of this turn. */
   activateTools?(names: string[]): string[];
+}
+
+/**
+ * May this turn run unjailed subprocesses under BLUD_ALLOW_UNJAILED=1?
+ * The operator principal (no accountId) and the owner account
+ * (ctx.owner) may; every other signed-in account and channel scope
+ * may not. Exec-gate only — data-scope checks keep using accountId.
+ */
+export function hasExecPrivilege(ctx: ToolContext): boolean {
+  return !ctx.accountId || ctx.owner === true;
 }
 
 export interface Tool {

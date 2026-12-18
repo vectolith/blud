@@ -173,7 +173,9 @@ for dev-server/browser starts).
 ```sh
 docker compose -f deploy/oracle/docker-compose.yml up -d --build
 curl -s localhost:8080/healthz
-curl -s "localhost:8080/healthz?deep=1"
+# Deep health is operator-only: pass BLUD_API_KEY from your .env
+# (export it in this shell first; 403 without the header is expected).
+curl -s -H "x-blud-key: $BLUD_API_KEY" "localhost:8080/healthz?deep=1"
 docker compose -f deploy/oracle/docker-compose.yml logs -f blud
 ```
 

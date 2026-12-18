@@ -13,7 +13,7 @@ import { numberArg, stringArg, ToolError, type ToolContext, type ToolRegistry } 
  */
 export type FetchFn = typeof fetchLimited;
 
-const USER_AGENT = "blud/0.0.0 (personal agent; https://github.com/vectolith/blud)";
+const USER_AGENT = "blud/1.0.0 (personal agent; https://github.com/vectolith/blud)";
 
 function clampLimit(args: Record<string, unknown>, fallback: number, max: number): number {
   const raw = Math.floor(numberArg(args, "limit", fallback));

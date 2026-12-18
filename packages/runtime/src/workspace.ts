@@ -20,6 +20,14 @@
  * request); the dev server and git clone/push share the host network
  * namespace because the preview proxy must reach the dev port on
  * localhost and clone/push are network operations by definition.
+ * Network-capable children get egress-proxy env vars (private/
+ * loopback/metadata destinations blocked for cooperative tools;
+ * git clone/push additionally pin validated public addresses and
+ * disable proxy config, see runGit). Without a jail under
+ * BLUD_ALLOW_UNJAILED=1 these subprocesses are operator/owner-only:
+ * the owner account (exec-gate privilege only, still its own
+ * workspace scope) may run them; other signed-in accounts get 403,
+ * never a host-wide shell.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
@@ -33,7 +41,16 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { PathGuardError, resolveWithinReal } from "@blud/computer/fs.js";
 import { isBlockedAddress } from "@blud/computer/http.js";
-import { JailUnavailableError, jailedCommand, logJailModeOnce, scrubbedPath } from "@blud/computer/jail.js";
+import { egressProxyEnv } from "@blud/computer/egress.js";
+import {
+  JailUnavailableError,
+  jailedCommand,
+  logJailModeOnce,
+  operatorOnlyUnjailedRefusal,
+  scrubbedPath,
+  unjailedAllowed,
+  UnjailedOperatorOnlyError
+} from "@blud/computer/jail.js";
 import type { Store } from "@blud/core/store.js";
 
 export const WORKSPACE_ENV_TABLE = "workspace_env";
@@ -41,7 +58,12 @@ export const WORKSPACE_ENV_TABLE = "workspace_env";
 /** Who is calling, narrowed from server.ts's Principal. */
 export type WorkspacePrincipal =
   | { kind: "operator" }
-  | { kind: "account"; account: { id: string; email: string } };
+  | {
+      kind: "account";
+      account: { id: string; email: string };
+      /** Owner account: unjailed-exec privilege only, own workspace scope. */
+      owner?: boolean;
+    };
 
 export interface WorkspaceDeps {
   store: Store;
@@ -203,7 +225,10 @@ interface Scope {
   accountId?: string;
   email?: string;
   root: string;
+  /** Operator DATA scope (workspace root, accounts/ masked). Owner != operator here. */
   operator: boolean;
+  /** May run unjailed subprocesses: operator principal or owner account. */
+  execPrivileged: boolean;
 }
 
 interface EnvRecord {
@@ -404,10 +429,11 @@ export class WorkspaceApi {
         accountId: who.account.id,
         email: who.account.email,
         root: this.deps.workspaceDirFor(who.account.id),
-        operator: false
+        operator: false,
+        execPrivileged: who.owner === true
       };
     }
-    return { key: "operator", root: this.deps.workspaceDirFor(undefined), operator: true };
+    return { key: "operator", root: this.deps.workspaceDirFor(undefined), operator: true, execPrivileged: true };
   }
 
   /**
@@ -479,7 +505,10 @@ export class WorkspaceApi {
         return true;
       }
       if (error instanceof HttpError) json(res, error.status, { error: error.message });
-      else if (error instanceof JailUnavailableError) {
+      else if (error instanceof UnjailedOperatorOnlyError) {
+        // Honest 403: unjailed subprocesses are operator/owner-only.
+        json(res, 403, { error: error.message });
+      } else if (error instanceof JailUnavailableError) {
         // Fail-closed jail refusal is an operator configuration state,
         // not a 500: clean 503 the console can show verbatim.
         json(res, 503, {
@@ -884,9 +913,16 @@ export class WorkspaceApi {
     const reserved = new Set([
       "PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SHELL", "USER", "LOGNAME",
       "LD_PRELOAD", "LD_LIBRARY_PATH", "NODE_OPTIONS", "GIT_SSH_COMMAND",
-      "GIT_ASKPASS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"
+      "GIT_ASKPASS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM",
+      // Egress filtering owns proxy vars; a planted HTTP_PROXY/
+      // NO_PROXY would route around the private-destination block.
+      "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY",
+      "BASH_ENV", "ENV", "ZDOTDIR"
     ]);
-    if (reserved.has(name) || name.startsWith("BLUD_") || name.startsWith("DYLD_")) {
+    // Case-insensitive: lowercase http_proxy is the spelling git
+    // and curl actually read.
+    const upperName = name.toUpperCase();
+    if (reserved.has(upperName) || upperName.startsWith("BLUD_") || upperName.startsWith("DYLD_")) {
       throw new HttpError(400, name + " is reserved and cannot be set");
     }
     if (value === undefined || value.length > 8192 || value.includes("\0")) {
@@ -932,37 +968,77 @@ export class WorkspaceApi {
   /* ---- jailed processes ---- */
 
   /**
+   * Early, side-effect-free refusal for subprocess routes when the
+   * jail is unavailable under BLUD_ALLOW_UNJAILED=1 and the caller
+   * is neither operator nor owner account (jail.ts). spawnJailed
+   * enforces the same gate at spawn time.
+   */
+  private assertExecAllowed(scope: Scope): void {
+    const refusal = operatorOnlyUnjailedRefusal(scope.execPrivileged);
+    if (refusal) throw new HttpError(403, refusal);
+  }
+
+  /**
    * Spawn a command jailed to the scope workspace (bubblewrap when
    * available, exactly like the exec tool), with a scrubbed
    * allowlist env plus deliberate extras. `cwdRel` must already be
    * validated inside the workspace; shell commands are cd'ed there
    * inside the jail (the jail binds/chdirs to the workspace root).
    */
-  private spawnJailed(
+  private async spawnJailed(
     scope: Scope,
     cwdRel: string,
     file: string,
     args: string[],
     options: { network: boolean; extraEnv?: Record<string, string> }
-  ): { child: ChildProcess; jailed: boolean; root: string } {
+  ): Promise<{ child: ChildProcess; jailed: boolean; root: string }> {
+    if (process.platform === "win32") {
+      if (!unjailedAllowed()) throw new JailUnavailableError("bubblewrap jail is Linux-only");
+      if (process.env.BLUD_ALLOW_UNJAILED === "1" && !scope.execPrivileged) {
+        throw new UnjailedOperatorOnlyError();
+      }
+    }
     const wrapped =
       process.platform === "win32"
         ? { file, args, jailed: false, workspaceDir: scope.root }
         : jailedCommand(file, args, {
           workspaceDir: scope.root,
           network: options.network,
+          operator: scope.execPrivileged,
           // Operator terminal/devserver/git must not reach tenant
           // workspaces under the root (file routes already refuse).
+          // The owner account's root is its own accounts/<id> dir:
+          // no accounts/ subtree of tenants to mask there.
           ...(scope.operator ? { maskDirs: [join(scope.root, "accounts")] } : {})
         });
     if (process.platform !== "win32") logJailModeOnce();
     const root = wrapped.workspaceDir;
+    // Deliberate extras first (project env vars, PORT/HOST, the
+    // git-push token), then the pinned allowlist: extras must not
+    // override PATH/HOME/TMPDIR, and the runtime's own env (model
+    // keys, SMTP, backup/operator secrets) is never inherited —
+    // only LANG/LC_ALL/TZ cross over.
+    const extras: Record<string, string> = {};
+    for (const [name, value] of Object.entries(options.extraEnv ?? {})) {
+      // Project env vars are the account's own (their dev app's API
+      // keys belong there), but proxy/loader/shell-init names never
+      // ride in — a pre-existing stored record must not bypass the
+      // reserved-name check or route around egress filtering.
+      // Runtime secrets are not in extras to begin with: the parent
+      // env is never inherited (allowlist below).
+      if (
+        /^(HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|NODE_USE_ENV_PROXY|NODE_OPTIONS|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_INSERT_LIBRARIES|DYLD_LIBRARY_PATH|BASH_ENV|ENV|ZDOTDIR)$/i.test(name)
+      ) {
+        continue;
+      }
+      extras[name] = value;
+    }
     const env: Record<string, string> = {
+      TERM: "xterm-256color",
+      ...extras,
       PATH: scrubbedPath(),
       HOME: root,
-      TMPDIR: join(root, ".tmp"),
-      TERM: "xterm-256color",
-      ...(options.extraEnv ?? {})
+      TMPDIR: join(root, ".tmp")
     };
     for (const name of ["LANG", "LC_ALL", "TZ"]) {
       const value = process.env[name];
@@ -972,6 +1048,25 @@ export class WorkspaceApi {
       for (const name of ["SystemRoot", "windir", "ComSpec", "PATHEXT"]) {
         const value = process.env[name];
         if (value) env[name] = value;
+      }
+    }
+    // Egress filtering whenever the child can reach the network
+    // (share-net jail, or unjailed where it cannot be withheld):
+    // proxy vars win over project env so a planted HTTP_PROXY/
+    // NO_PROXY cannot route around the filter. Git children also
+    // carry these but runGit pins `-c http.proxy=` empty — clone/
+    // push instead dial only validated, pinned public addresses.
+    // Fail closed if the proxy cannot start.
+    if (options.network || !wrapped.jailed) {
+      try {
+        Object.assign(env, await egressProxyEnv());
+      } catch (error) {
+        throw new HttpError(
+          503,
+          "refusing to run: egress filtering proxy unavailable (" +
+            (error instanceof Error ? error.message : String(error)) +
+            "); not spawning with unfiltered network access."
+        );
       }
     }
     try {
@@ -994,7 +1089,9 @@ export class WorkspaceApi {
     // the rest of the command runs in the same shell, so `cd sub`
     // inside it behaves normally for that one invocation.
     const prefix = cwdRel === "" ? "" : "cd -- " + shellQuote(cwdRel) + " && ";
-    return ["-lc", prefix + command];
+    // NOT a login shell: profile scripts run first and can
+    // overwrite the scrubbed env / egress proxy vars (see exec.ts).
+    return ["-c", prefix + command];
   }
 
   private async resolveCwd(scope: Scope, raw: string | undefined): Promise<string> {
@@ -1017,6 +1114,7 @@ export class WorkspaceApi {
    * event echoes it). Aborting the request kills the process group.
    */
   private async terminal(req: IncomingMessage, res: ServerResponse, scope: Scope): Promise<void> {
+    this.assertExecAllowed(scope);
     const body = await readJson(req, 64 * 1024);
     const command = stringField(body, "command") ?? "";
     if (command.trim().length === 0 || command.length > 8000) {
@@ -1062,9 +1160,9 @@ export class WorkspaceApi {
     const shell = process.platform === "win32" ? (process.env.ComSpec ?? "cmd.exe") : "/bin/bash";
     const args =
       process.platform === "win32" ? ["/d", "/s", "/c", command] : this.shellArgs(cwd, command);
-    let spawned: ReturnType<WorkspaceApi["spawnJailed"]>;
+    let spawned: Awaited<ReturnType<WorkspaceApi["spawnJailed"]>>;
     try {
-      spawned = this.spawnJailed(scope, cwd, shell, args, {
+      spawned = await this.spawnJailed(scope, cwd, shell, args, {
         network,
         extraEnv: projectEnv
       });
@@ -1206,6 +1304,9 @@ export class WorkspaceApi {
     if (action !== "start" && action !== "restart") {
       throw new HttpError(400, "action must be start, stop, restart or status");
     }
+    // Refuse before any side effect (killing a running server,
+    // reserving the slot) when unjailed is operator/owner-only.
+    this.assertExecAllowed(scope);
     if (this.devServerReservations.has(scope.key)) {
       throw new HttpError(409, "dev server start already in progress");
     }
@@ -1294,7 +1395,7 @@ export class WorkspaceApi {
     // port on localhost; the filesystem jail still applies. PORT and
     // HOST are injected after project env so the preview target is
     // the port we report (commands may also use $PORT explicitly).
-    const { child } = this.spawnJailed(scope, cwd, shell, args, {
+    const { child } = await this.spawnJailed(scope, cwd, shell, args, {
       network: true,
       extraEnv: { ...projectEnv, PORT: String(port), HOST: "127.0.0.1" }
     });
@@ -1461,7 +1562,11 @@ export class WorkspaceApi {
     const cap = options.capBytes ?? 1024 * 1024;
     const timeoutMs = options.timeoutMs ?? 30_000;
     const cwdAbs = cwdRel === "" ? scope.root : join(scope.root, cwdRel);
-    const { child } = this.spawnJailed(
+    // http(s).proxy pinned empty: git must not use the egress proxy
+    // env (or a planted proxy config) — clone/push dial only the
+    // validated, pinned public addresses from gitHttpsPinArgs, and
+    // local git ops have no network to filter.
+    const { child } = await this.spawnJailed(
       scope,
       cwdRel,
       this.gitBinary(),
@@ -1543,6 +1648,9 @@ export class WorkspaceApi {
   }
 
   private async git(req: IncomingMessage, res: ServerResponse, scope: Scope): Promise<void> {
+    // Every git action spawns a subprocess (push/clone also network);
+    // unjailed that is host-wide, so operator/owner-only like terminal.
+    this.assertExecAllowed(scope);
     const body = await readJson(req, 64 * 1024);
     const action = stringField(body, "action") ?? "";
     const path = normalizeRel(stringField(body, "path"));

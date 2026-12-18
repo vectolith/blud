@@ -1,7 +1,16 @@
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { JailUnavailableError, jailedCommand, logJailModeOnce, scrubbedPath, unjailedAllowed } from "./jail.js";
+import { egressProxyEnv } from "./egress.js";
+import {
+  isForbiddenChildEnvName,
+  JailUnavailableError,
+  jailedCommand,
+  logJailModeOnce,
+  scrubbedPath,
+  unjailedAllowed,
+  UnjailedOperatorOnlyError
+} from "./jail.js";
 
 export interface ExecOptions {
   cwd: string;
@@ -28,6 +37,13 @@ export interface ExecOptions {
   maskAccounts?: boolean;
   /** Extra dirs inside cwd to mask (operator accounts/ under the workspace root). */
   maskDirs?: string[];
+  /**
+   * Caller is exec-privileged (operator principal or owner
+   * account). Required for unjailed spawns when
+   * BLUD_ALLOW_UNJAILED=1 and no jail is available; other signed-in
+   * accounts are refused there (see jail.ts). Omitted = not privileged.
+   */
+  operator?: boolean;
 }
 
 /**
@@ -57,6 +73,10 @@ function scrubbedEnv(cwd: string, extra?: Record<string, string | undefined>): R
     env.TMP = env.TMPDIR;
   }
   for (const [name, value] of Object.entries(extra ?? {})) {
+    // Caller extras are deliberate, but never a route for runtime
+    // secrets, planted proxy vars (egress filtering owns those), or
+    // loader injection knobs to reach the child.
+    if (isForbiddenChildEnvName(name)) continue;
     if (value === undefined) delete env[name];
     else env[name] = value;
   }
@@ -142,56 +162,87 @@ function appendCapped(state: { text: string; bytes: number; truncated: boolean }
  * jail.ts). HOME/TMPDIR then point at the workspace's real path, the
  * only spelling that resolves inside the jail.
  */
-export function execCommand(command: string, options: ExecOptions): Promise<ExecResult> {
+export async function execCommand(command: string, options: ExecOptions): Promise<ExecResult> {
   options = {
     ...options,
     timeoutMs: Math.min(Math.max(options.timeoutMs || 30000, 100), 600_000),
     maxBytes: Math.min(Math.max(options.maxBytes || 65536, 1), 4 * 1024 * 1024)
   };
-  return new Promise((resolve) => {
-    const startedAt = Date.now();
-    const shell = process.platform === "win32"
-      ? (process.env.ComSpec ?? "cmd.exe")
-      : "/bin/bash";
-    const args = process.platform === "win32"
-      ? ["/d", "/s", "/c", `"${command}"`]
-      : ["-lc", command];
-    const network = options.network ?? process.env.BLUD_EXEC_NETWORK === "1";
-    let wrapped: { file: string; args: string[]; jailed: boolean; workspaceDir: string };
-    try {
-      if (process.platform === "win32" && !unjailedAllowed()) {
+  const startedAt = Date.now();
+  const refusal = (message: string): ExecResult => ({
+    code: null,
+    signal: null,
+    stdout: "",
+    stderr: message,
+    durationMs: Date.now() - startedAt,
+    timedOut: false,
+    aborted: false,
+    truncated: false
+  });
+  const shell = process.platform === "win32"
+    ? (process.env.ComSpec ?? "cmd.exe")
+    : "/bin/bash";
+  const args = process.platform === "win32"
+    ? ["/d", "/s", "/c", `"${command}"`]
+    // NOT a login shell: /etc/profile(.d) and ~/.bash_profile run
+    // before the command and can overwrite the scrubbed env —
+    // including the egress proxy vars (hosts commonly export
+    // HTTP_PROXY/NO_PROXY from profile.d, which would route around
+    // filtering) or inject anything else. PATH is constructed
+    // (scrubbedPath), so no profile is needed to find tools.
+    : ["-c", command];
+  const network = options.network ?? process.env.BLUD_EXEC_NETWORK === "1";
+  let wrapped: { file: string; args: string[]; jailed: boolean; workspaceDir: string };
+  try {
+    if (process.platform === "win32") {
+      if (!unjailedAllowed()) {
         throw new JailUnavailableError("bubblewrap jail is Linux-only");
       }
-      wrapped =
-        process.platform === "win32"
-          ? { file: shell, args, jailed: false, workspaceDir: options.cwd }
-          : jailedCommand(shell, args, {
-              workspaceDir: options.cwd,
-              network,
-              maskDirs: [
-                ...(options.maskAccounts ? [join(options.cwd, "accounts")] : []),
-                ...(options.maskDirs ?? [])
-              ]
-            });
-    } catch (error) {
-      if (error instanceof JailUnavailableError) {
-        if (process.platform !== "win32") logJailModeOnce();
-        resolve({
-          code: null,
-          signal: null,
-          stdout: "",
-          stderr: error.message,
-          durationMs: Date.now() - startedAt,
-          timedOut: false,
-          aborted: false,
-          truncated: false
-        });
-        return;
+      if (process.env.BLUD_ALLOW_UNJAILED === "1" && options.operator !== true) {
+        throw new UnjailedOperatorOnlyError();
       }
-      throw error;
     }
-    if (process.platform !== "win32") logJailModeOnce();
-    const env = scrubbedEnv(wrapped.workspaceDir, options.env);
+    wrapped =
+      process.platform === "win32"
+        ? { file: shell, args, jailed: false, workspaceDir: options.cwd }
+        : jailedCommand(shell, args, {
+            workspaceDir: options.cwd,
+            network,
+            operator: options.operator,
+            maskDirs: [
+              ...(options.maskAccounts ? [join(options.cwd, "accounts")] : []),
+              ...(options.maskDirs ?? [])
+            ]
+          });
+  } catch (error) {
+    if (error instanceof JailUnavailableError || error instanceof UnjailedOperatorOnlyError) {
+      if (process.platform !== "win32") logJailModeOnce();
+      return refusal(error.message);
+    }
+    throw error;
+  }
+  if (process.platform !== "win32") logJailModeOnce();
+  const env = scrubbedEnv(wrapped.workspaceDir, options.env);
+  // Egress filtering: whenever the child can reach the network —
+  // network granted inside the jail (--share-net), or unjailed where
+  // the network cannot be withheld — cooperative tools (curl, npm,
+  // git, Node fetch) go through the filtering proxy, which blocks
+  // private/loopback/link-local/metadata destinations. Jailed with
+  // network off there is no route to the proxy (separate netns), so
+  // no proxy vars are set. Proxy vars override caller extras. If the
+  // proxy cannot start, fail closed rather than spawn unfiltered.
+  if (network || !wrapped.jailed) {
+    try {
+      Object.assign(env, await egressProxyEnv());
+    } catch (error) {
+      return refusal(
+        "refusing to run: egress filtering proxy unavailable (" +
+          (error instanceof Error ? error.message : String(error)) +
+          "); not spawning with unfiltered network access."
+      );
+    }
+  }
+  return new Promise((resolve) => {
     try {
       mkdirSync(env.TMPDIR as string, { recursive: true });
     } catch {

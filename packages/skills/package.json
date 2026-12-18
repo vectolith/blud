@@ -1,6 +1,6 @@
 {
   "name": "@blud/skills",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": false,
   "description": "Lazy markdown skill registry for the Blud runtime.",
   "license": "MIT",

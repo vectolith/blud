@@ -104,7 +104,7 @@ services:
       # See .env.example for the free lanes and their quotas.
       BLUD_BROWSER_CHAIN: ${BLUD_BROWSER_CHAIN:-}
       BROWSERLESS_TOKEN: ${BROWSERLESS_TOKEN:-}
-      KERNEL_TOKEN: ${KERNEL_TOKEN:-}
+      KERNEL_API_KEY: ${KERNEL_API_KEY:-}
       CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
       HYPERBROWSER_API_KEY: ${HYPERBROWSER_API_KEY:-}
       STEEL_API_KEY: ${STEEL_API_KEY:-}

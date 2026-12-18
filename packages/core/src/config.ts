@@ -106,12 +106,19 @@ export interface FetchConfig {
 export interface BrowserChainConfigEntry {
   /** Provider label for health/logs (browserless, kernel, ...). */
   name: string;
-  /** CDP websocket endpoint (wss://...), without any token. */
+  /**
+   * CDP websocket endpoint (wss://...), without any token — or the
+   * sentinel "api" for a Kernel lane (kind: "kernel"), which has no
+   * static endpoint: a session is created via the Kernel API at
+   * connect time and deleted when the browser session closes.
+   */
   endpoint: string;
+  /** "kernel" = API-created session lane; absent = static CDP endpoint. */
+  kind?: "kernel";
   /** Name of the env var the token came from (never the token in logs). */
   tokenEnv: string;
   token: string;
-  /** Query parameter the token is sent as at connect time. */
+  /** Query parameter the token is sent as at connect time (static lanes). */
   tokenParam: string;
 }
 
@@ -122,6 +129,9 @@ export interface BrowserConfig {
    * alongside blud, so the browser lives with a provider and blud
    * drives it over CDP; free lanes rotate like the model chain.
    * Entries whose token env var is unset are skipped at load.
+   * A Kernel lane (kernel|api|KERNEL_API_KEY) is auto-appended when
+   * KERNEL_API_KEY is set and the chain has no kernel entry, so the
+   * key alone is enough to enable that lane.
    */
   chain: BrowserChainConfigEntry[];
   /**
@@ -448,69 +458,126 @@ export function parseModelChain(
 /**
  * BLUD_BROWSER_CHAIN: comma-separated entries of
  *   name|wss://endpoint|TOKEN_ENV[|tokenParam]
+ *   kernel|api|KERNEL_API_KEY
  * e.g. browserless|wss://production-sfo.browserless.io|BROWSERLESS_TOKEN
- *      kernel|wss://...|KERNEL_TOKEN
- * The endpoint is a generic CDP websocket (browser-level or page-level);
- * the token rides as a query parameter (default "token") added only at
- * connect time, so it never sits in the chain string, logs, or health.
+ *      kernel|api|KERNEL_API_KEY
+ * A static entry's endpoint is a generic CDP websocket (browser-level
+ * or page-level); the token rides as a query parameter (default
+ * "token") added only at connect time, so it never sits in the chain
+ * string, logs, or health. Kernel (onkernel.com) has no static CDP
+ * endpoint, so its entry uses the sentinel endpoint "api": the token
+ * env var (default KERNEL_API_KEY when omitted) holds the API key, a
+ * browser session is created via the Kernel API per blud session, and
+ * it is deleted when that session closes. Any lane name may use the
+ * "api" form (e.g. a second Kernel account under another key).
  * Entries whose token env var is unset are skipped, which is how
  * optional free lanes are expressed; a chain where every entry is
  * skipped fails at boot instead of silently having no browser.
+ * When KERNEL_API_KEY is set and the chain has no kernel entry (an
+ * "api" lane or a legacy kernel|wss://... lane), a kernel|api lane is
+ * auto-appended last — setting the key alone enables the lane, and an
+ * explicit chain still controls ordering when it names kernel itself.
  */
 export function parseBrowserChain(
   raw: string | undefined,
   env: Record<string, string | undefined>
 ): BrowserChainConfigEntry[] {
-  if (raw === undefined || raw.trim() === "") return [];
   const entries: BrowserChainConfigEntry[] = [];
-  for (const part of raw.split(",")) {
-    const entry = part.trim();
-    if (!entry) continue;
-    const fields = entry.split("|").map((field) => field.trim());
-    if (fields.length < 3 || fields.length > 4 || !fields[0] || !fields[1] || !fields[2]) {
-      throw new Error(
-        "BLUD_BROWSER_CHAIN entry must be name|wss://endpoint|TOKEN_ENV[|tokenParam], got: " +
-          JSON.stringify(entry)
-      );
+  let sawKernelEntry = false;
+  if (raw !== undefined && raw.trim() !== "") {
+    for (const part of raw.split(",")) {
+      const entry = part.trim();
+      if (!entry) continue;
+      const fields = entry.split("|").map((field) => field.trim());
+      const isKernelApi = (fields[1] ?? "").toLowerCase() === "api";
+      if (
+        fields.length < 2 ||
+        fields.length > 4 ||
+        !fields[0] ||
+        !fields[1] ||
+        (!isKernelApi && !fields[2])
+      ) {
+        throw new Error(
+          "BLUD_BROWSER_CHAIN entry must be name|wss://endpoint|TOKEN_ENV[|tokenParam] " +
+            "or kernel|api|KERNEL_API_KEY, got: " +
+            JSON.stringify(entry)
+        );
+      }
+      const [name, endpointRaw, tokenEnvRaw, tokenParamRaw] = fields as [
+        string,
+        string,
+        string?,
+        string?
+      ];
+      if (isKernelApi || name.toLowerCase() === "kernel") sawKernelEntry = true;
+      if (isKernelApi) {
+        if (tokenParamRaw !== undefined && tokenParamRaw !== "") {
+          throw new Error(
+            "BLUD_BROWSER_CHAIN kernel|api entry takes no tokenParam " +
+              "(the key is sent to the Kernel API, not the CDP URL), got: " +
+              JSON.stringify(entry)
+          );
+        }
+        const tokenEnv = tokenEnvRaw !== undefined && tokenEnvRaw !== "" ? tokenEnvRaw : "KERNEL_API_KEY";
+        const token = str(env, tokenEnv) ?? "";
+        if (token.length === 0) continue; // optional lane, key absent
+        if (
+          entries.some(
+            (e) => e.kind === "kernel" && e.name === name && e.tokenEnv === tokenEnv
+          )
+        ) {
+          continue;
+        }
+        entries.push({ name, endpoint: "api", kind: "kernel", tokenEnv, token, tokenParam: "token" });
+        continue;
+      }
+      const tokenEnv = tokenEnvRaw as string;
+      let parsed: URL;
+      try {
+        parsed = new URL(endpointRaw);
+      } catch {
+        throw new Error(
+          "BLUD_BROWSER_CHAIN endpoint is not a valid URL: " + JSON.stringify(endpointRaw)
+        );
+      }
+      if (parsed.protocol !== "wss:" && parsed.protocol !== "ws:") {
+        throw new Error("BLUD_BROWSER_CHAIN endpoint must be ws(s)://, got: " + JSON.stringify(endpointRaw));
+      }
+      if (parsed.protocol === "ws:" && !isLoopbackBaseUrl("http://" + parsed.host)) {
+        throw new Error(
+          "BLUD_BROWSER_CHAIN endpoint must be wss:// unless loopback: " + JSON.stringify(endpointRaw)
+        );
+      }
+      if (parsed.username || parsed.password) {
+        throw new Error("BLUD_BROWSER_CHAIN endpoint must not carry credentials; name a token env var");
+      }
+      const tokenParam = tokenParamRaw !== undefined && tokenParamRaw !== "" ? tokenParamRaw : "token";
+      if (!/^[A-Za-z0-9_-]+$/.test(tokenParam)) {
+        throw new Error("BLUD_BROWSER_CHAIN tokenParam is invalid: " + JSON.stringify(tokenParam));
+      }
+      const token = str(env, tokenEnv) ?? "";
+      if (token.length === 0 && !isLoopbackBaseUrl("http://" + parsed.host)) continue;
+      const endpoint = endpointRaw.replace(/\/+$/, "");
+      if (entries.some((e) => e.name === name && e.endpoint === endpoint && e.tokenEnv === tokenEnv)) {
+        continue;
+      }
+      entries.push({ name, endpoint, tokenEnv, token, tokenParam });
     }
-    const [name, endpointRaw, tokenEnv, tokenParamRaw] = fields as [
-      string,
-      string,
-      string,
-      string?
-    ];
-    let parsed: URL;
-    try {
-      parsed = new URL(endpointRaw);
-    } catch {
-      throw new Error(
-        "BLUD_BROWSER_CHAIN endpoint is not a valid URL: " + JSON.stringify(endpointRaw)
-      );
-    }
-    if (parsed.protocol !== "wss:" && parsed.protocol !== "ws:") {
-      throw new Error("BLUD_BROWSER_CHAIN endpoint must be ws(s)://, got: " + JSON.stringify(endpointRaw));
-    }
-    if (parsed.protocol === "ws:" && !isLoopbackBaseUrl("http://" + parsed.host)) {
-      throw new Error(
-        "BLUD_BROWSER_CHAIN endpoint must be wss:// unless loopback: " + JSON.stringify(endpointRaw)
-      );
-    }
-    if (parsed.username || parsed.password) {
-      throw new Error("BLUD_BROWSER_CHAIN endpoint must not carry credentials; name a token env var");
-    }
-    const tokenParam = tokenParamRaw !== undefined && tokenParamRaw !== "" ? tokenParamRaw : "token";
-    if (!/^[A-Za-z0-9_-]+$/.test(tokenParam)) {
-      throw new Error("BLUD_BROWSER_CHAIN tokenParam is invalid: " + JSON.stringify(tokenParam));
-    }
-    const token = str(env, tokenEnv) ?? "";
-    if (token.length === 0 && !isLoopbackBaseUrl("http://" + parsed.host)) continue;
-    const endpoint = endpointRaw.replace(/\/+$/, "");
-    if (entries.some((e) => e.name === name && e.endpoint === endpoint && e.tokenEnv === tokenEnv)) {
-      continue;
-    }
-    entries.push({ name, endpoint, tokenEnv, token, tokenParam });
   }
-  if (entries.length === 0) {
+  if (!sawKernelEntry) {
+    const kernelKey = str(env, "KERNEL_API_KEY") ?? "";
+    if (kernelKey.length > 0) {
+      entries.push({
+        name: "kernel",
+        endpoint: "api",
+        kind: "kernel",
+        tokenEnv: "KERNEL_API_KEY",
+        token: kernelKey,
+        tokenParam: "token"
+      });
+    }
+  }
+  if (entries.length === 0 && raw !== undefined && raw.trim() !== "") {
     throw new Error(
       "BLUD_BROWSER_CHAIN is set but every entry was skipped (missing token env vars). " +
         "Set the named token variables or unset BLUD_BROWSER_CHAIN."

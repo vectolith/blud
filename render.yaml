@@ -111,12 +111,17 @@ services:
         sync: false
       # Optional: remote headless-Chromium CDP failover chain
       # (format and setup: docs/FREE-DEPLOY.md "Browser tools").
-      # Entries whose token variable is unset are skipped.
+      # Entries whose token variable is unset are skipped. Kernel
+      # has no static CDP endpoint: set KERNEL_API_KEY alone and the
+      # kernel|api lane is auto-appended (sessions are created via
+      # the Kernel API and deleted on close), or name it explicitly
+      # as kernel|api|KERNEL_API_KEY in BLUD_BROWSER_CHAIN to control
+      # its position in the chain.
       - key: BLUD_BROWSER_CHAIN
         sync: false
       - key: BROWSERLESS_TOKEN
         sync: false
-      - key: KERNEL_TOKEN
+      - key: KERNEL_API_KEY
         sync: false
       - key: CLOUDFLARE_API_TOKEN
         sync: false

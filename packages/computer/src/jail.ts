@@ -39,6 +39,21 @@ import { delimiter, dirname, join } from "node:path";
  * secrets in files) and use the network, so "bwrap broke" must mean
  * "exec is down", not "exec is host-wide". The dev/test fallback is
  * logged once, loudly, on first use.
+ *
+ * OPERATOR/OWNER-ONLY UNJAILED: when the fallback in force is the
+ * explicit BLUD_ALLOW_UNJAILED=1 opt-in (the deployed-host case,
+ * e.g. a PaaS where user namespaces are blocked), unjailed
+ * subprocesses are restricted to exec-privileged callers: the
+ * operator principal (BLUD_API_KEY / operator scope) and the owner
+ * account (runtime Accounts.isOwner — BLUD_OWNER_EMAIL if set, else
+ * the earliest-created verified account; exec-gate privilege only,
+ * never operator data scope). Callers pass that as `operator: true`
+ * below. Every other signed-in account gets an honest 403-style
+ * refusal: an unjailed shell is host-wide, so one tenant must never
+ * hold it while others' workspaces and the data dir sit on the same
+ * filesystem. With a working jail nothing changes for anyone. The
+ * dev/test fallback (no BLUD_ALLOW_UNJAILED) is a single-developer
+ * local context and is not gated.
  */
 
 export interface JailProbe {
@@ -192,6 +207,82 @@ export function unjailedAllowed(env: Record<string, string | undefined> = proces
   return false;
 }
 
+/**
+ * Refused when the jail is unavailable, BLUD_ALLOW_UNJAILED=1 is the
+ * fallback in force, and the caller is not exec-privileged
+ * (operator principal or owner account).
+ * statusCode lets HTTP layers answer an honest 403.
+ */
+export class UnjailedOperatorOnlyError extends Error {
+  readonly statusCode = 403;
+  constructor() {
+    super(
+      "refused (403): the bubblewrap sandbox jail is unavailable on this host and " +
+        "BLUD_ALLOW_UNJAILED=1 is set, so shell/terminal/dev-server/git/run_code would " +
+        "run unjailed with host-wide filesystem and network access. Unjailed execution " +
+        "is restricted to the operator and the owner account; other signed-in accounts cannot use it. Restore a " +
+        "working bubblewrap jail to re-enable these for accounts."
+    );
+    this.name = "UnjailedOperatorOnlyError";
+  }
+}
+
+/**
+ * The refusal message when it applies to this caller, else
+ * undefined. Applies exactly when: no working jail AND the explicit
+ * BLUD_ALLOW_UNJAILED=1 opt-in is set AND the caller is not
+ * exec-privileged (`operator` = operator or owner account).
+ * Callers that can refuse cleanly up front (tool
+ * layer, HTTP routes) use this; jailedCommand enforces it again at
+ * spawn time so no path can forget.
+ */
+export function operatorOnlyUnjailedRefusal(
+  operator: boolean | undefined,
+  env: Record<string, string | undefined> = process.env
+): string | undefined {
+  if (operator === true) return undefined;
+  if (env.BLUD_ALLOW_UNJAILED !== "1") return undefined;
+  if (detectJail().available) return undefined;
+  return new UnjailedOperatorOnlyError().message;
+}
+
+/**
+ * True for environment variable names that carry runtime secrets
+ * (model/backup/SMTP/operator keys and tokens). Child-process env
+ * builders drop caller-supplied extras with these names so a secret
+ * can never ride into a model-run shell through an options.env
+ * passthrough; the parent environment is never inherited at all
+ * (allowlist builders in exec.ts / workspace.ts / sandbox.ts).
+ * Deliberate, single-purpose injections (the git-push token in
+ * workspace.ts) do not go through this filter and are named in
+ * their own comments.
+ */
+export function isSecretEnvName(name: string): boolean {
+  // Secret-shaped names only: a blanket BLUD_* strip would also
+  // block deliberate non-secret extras (BLUD_EXPLICIT in tests).
+  // Every runtime secret name (BLUD_API_KEY, BLUD_BACKUP_KEY,
+  // BLUD_MODEL_API_KEY, BLUD_WORKSPACE_ENV_KEY, BLUD_CONNECTIONS_KEY,
+  // BLUD_BACKUP_GITHUB_TOKEN, SMTP_PASSWORD, ...) matches the
+  // suffix shapes below.
+  return /(_API_KEY|_ACCESS_KEY|_SECRET|_TOKEN|_PASSWORD|_PASSWD|_PRIVATE_KEY|_CREDENTIALS?|_AUTH|_KEY)$/i.test(
+    name
+  );
+}
+
+/**
+ * Names a caller-supplied extra env must never set on a child:
+ * secrets (above), proxy vars (only the egress proxy sets those —
+ * a planted HTTP_PROXY/NO_PROXY would route around filtering), and
+ * loader/runtime injection knobs.
+ */
+export function isForbiddenChildEnvName(name: string): boolean {
+  return (
+    isSecretEnvName(name) ||
+    /^(HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|NODE_USE_ENV_PROXY)$/i.test(name) ||
+    /^(NODE_OPTIONS|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_INSERT_LIBRARIES|DYLD_LIBRARY_PATH|BASH_ENV|ENV|ZDOTDIR)$/i.test(name)
+  );
+}
+
 /** Thrown/refused when the jail is unavailable and unjailed runs are not allowed. */
 export class JailUnavailableError extends Error {
   constructor(reason: string) {
@@ -284,9 +375,14 @@ export function logJailModeOnce(): void {
     console.error(
       "jail: WARNING bubblewrap unavailable (" +
         (probe.reason ?? "unknown") +
-        ") — exec runs UNJAILED (host filesystem and network reachable, env still scrubbed) " +
+        ") — exec runs UNJAILED (host filesystem and network reachable, env still scrubbed, " +
+        "egress proxy-filtered for cooperative tools) " +
         "and run_code relies on the Node permission model only. This fallback is allowed " +
-        "only because BLUD_ALLOW_UNJAILED=1 or a dev/test context is in force."
+        "only because BLUD_ALLOW_UNJAILED=1 or a dev/test context is in force." +
+        (process.env.BLUD_ALLOW_UNJAILED === "1"
+          ? " With BLUD_ALLOW_UNJAILED=1, unjailed subprocesses are OPERATOR/OWNER-ONLY; " +
+            "other signed-in accounts are refused (403)."
+          : "")
     );
   }
 }
@@ -308,6 +404,16 @@ export interface JailArgsOptions {
    * Only existing dirs are masked.
    */
   maskDirs?: string[];
+  /**
+   * Caller is exec-privileged: the operator principal
+   * (BLUD_API_KEY / operator scope) or the owner account. Only
+   * consulted when the jail is unavailable and
+   * BLUD_ALLOW_UNJAILED=1: then unjailed spawns are
+   * operator/owner-only and everyone else is refused
+   * (UnjailedOperatorOnlyError). Callers must pass this
+   * explicitly; omitted means not privileged.
+   */
+  operator?: boolean;
 }
 
 /**
@@ -411,6 +517,13 @@ export function jailedCommand(
       throw new JailUnavailableError(
         workspace === "/" ? "workspace is / (never jailed)" : (probe.reason ?? "unknown")
       );
+    }
+    // Explicit BLUD_ALLOW_UNJAILED=1 on a host without a jail is the
+    // deployed multi-account risk case: unjailed = host-wide, so
+    // only operator/owner may spawn. (Dev/test fallback without the
+    // opt-in is a local single-developer context, ungated.)
+    if (process.env.BLUD_ALLOW_UNJAILED === "1" && options.operator !== true) {
+      throw new UnjailedOperatorOnlyError();
     }
     return { file: command, args: commandArgs, jailed: false, workspaceDir: workspace };
   }

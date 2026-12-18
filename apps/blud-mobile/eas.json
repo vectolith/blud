@@ -7,18 +7,24 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
+      "node": "26.0.0",
       "android": {
         "buildType": "apk"
       }
     },
     "preview": {
       "distribution": "internal",
+      "node": "26.0.0",
+      "env": {
+        "EXPO_NO_TELEMETRY": "1"
+      },
       "android": {
         "buildType": "apk"
       }
     },
     "production": {
       "autoIncrement": true,
+      "node": "26.0.0",
       "android": {
         "buildType": "app-bundle"
       },

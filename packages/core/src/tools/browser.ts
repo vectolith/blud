@@ -11,8 +11,11 @@ import { stringArg, ToolError, type ToolContext, type ToolRegistry } from "../to
  * elements as refs, click/type by ref, screenshot to artifacts/.
  *
  * One session per account scope (accountId, else "operator"), so
- * accounts never share a page or its cookies. Password and card
- * fields are refused by the manager; see skills/browser.md for the
+ * accounts never share a page or its cookies. Operations on one
+ * account's session are serialized FIFO by the manager, so parallel
+ * delegate turns cannot interleave on the page; different accounts
+ * run in parallel. Password and card fields are refused by the
+ * manager; see skills/browser.md for the
  * workflow and the credential-pause rule.
  */
 
@@ -39,12 +42,10 @@ export function registerBrowserTools(
   registry: ToolRegistry,
   manager: BrowserManager = browserManager
 ): void {
-  const prepare = (ctx: ToolContext): string => {
-    // Config is re-read per call so env/config changes (and tests)
-    // take effect without losing live sessions or provider cooldowns.
-    manager.configure(ctx.config);
-    return scopeOf(ctx);
-  };
+  // Config is re-read per call (passed into the manager, which
+  // applies it inside the per-account lock) so env/config changes
+  // take effect without losing live sessions or provider cooldowns,
+  // and a queued delegate turn never runs under another turn's config.
 
   registry.register({
     name: "browser_open",
@@ -63,7 +64,7 @@ export function registerBrowserTools(
       let url = stringArg(args, "url").trim();
       if (url === "") throw new ToolError("argument url must not be empty");
       if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = "https://" + url;
-      return manager.open(prepare(ctx), url);
+      return manager.open(scopeOf(ctx), url, ctx.config);
     }
   });
 
@@ -75,7 +76,7 @@ export function registerBrowserTools(
     keywords: BROWSER_KEYWORDS,
     parameters: { type: "object", properties: {} },
     async run(_args, ctx) {
-      return manager.snapshot(prepare(ctx));
+      return manager.snapshot(scopeOf(ctx), ctx.config);
     }
   });
 
@@ -93,7 +94,7 @@ export function registerBrowserTools(
       required: ["ref"]
     },
     async run(args, ctx) {
-      return manager.click(prepare(ctx), refArg(args));
+      return manager.click(scopeOf(ctx), refArg(args), ctx.config);
     }
   });
 
@@ -115,7 +116,7 @@ export function registerBrowserTools(
     async run(args, ctx) {
       const text = stringArg(args, "text");
       if (text.length > 5000) throw new ToolError("argument text must be 5000 characters or fewer");
-      return manager.type(prepare(ctx), refArg(args), text, args.submit === true);
+      return manager.type(scopeOf(ctx), refArg(args), text, args.submit === true, ctx.config);
     }
   });
 
@@ -127,7 +128,7 @@ export function registerBrowserTools(
     keywords: BROWSER_KEYWORDS,
     parameters: { type: "object", properties: {} },
     async run(_args, ctx) {
-      const shot = await manager.screenshot(prepare(ctx));
+      const shot = await manager.screenshot(scopeOf(ctx), ctx.config);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const path = "artifacts/browser-" + stamp + "-" + randomUUID().slice(0, 8) + ".png";
       await mkdir(join(ctx.workspaceDir, "artifacts"), { recursive: true });
@@ -159,7 +160,7 @@ export function registerBrowserTools(
       required: ["expression"]
     },
     async run(args, ctx) {
-      const result = await manager.evaluate(prepare(ctx), stringArg(args, "expression"));
+      const result = await manager.evaluate(scopeOf(ctx), stringArg(args, "expression"), ctx.config);
       return { result };
     }
   });
@@ -172,7 +173,7 @@ export function registerBrowserTools(
     keywords: BROWSER_KEYWORDS,
     parameters: { type: "object", properties: {} },
     async run(_args, ctx) {
-      const closed = await manager.closeSession(prepare(ctx));
+      const closed = await manager.closeSession(scopeOf(ctx), undefined, ctx.config);
       return { closed, note: closed ? "Browser session closed." : "No browser session was open." };
     }
   });

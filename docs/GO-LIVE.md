@@ -96,10 +96,16 @@ Node is 26+ (`node --version`); the unit calls `/usr/bin/node`.
   is available (workspace-only filesystem, namespaces unshared; exec
   network off unless `BLUD_EXEC_NETWORK=1`, `run_code` never networked).
   Where bubblewrap is unavailable or blocked by container policy, exec
-  falls back to unjailed (host filesystem and network reachable) and
-  `run_code` to Node's permission model alone — the runtime logs the
-  mode in force. Verify the jail engaged on your host, and use a
-  separate host or stronger isolation for untrusted workloads.
+  is refused in production unless `BLUD_ALLOW_UNJAILED=1` explicitly
+  opts in; then it runs unjailed (host filesystem and network
+  reachable) and `run_code` relies on Node's permission model alone —
+  and unjailed subprocesses (exec, terminal, dev server, git,
+  `run_code`) are operator-only: signed-in accounts get 403. The
+  runtime logs the mode in force. Network-capable children are
+  egress-proxy-filtered (private/loopback/metadata destinations
+  blocked for cooperative tools; raw-socket/DNS bypass remains — see
+  docs/DEVELOPMENT.md). Verify the jail engaged on your host, and use
+  a separate host or stronger isolation for untrusted workloads.
 - Verify the runtime user owns only its data/workspace paths and cannot write
   source, unit files, or secret directories.
 
@@ -144,7 +150,9 @@ scripts/restore-verify.sh /var/backups/blud/blud-backup-<stamp>.tar.gz /srv/blud
 The verifier checks the manifest and runs SQLite `integrity_check`; it
 never writes into a live data dir. To restore: stop the runtime, move the
 staged `data/` and `workspace/` into place (or point the env at them),
-start, then check `/healthz?deep=1` and a known session/memory.
+start, then check deep health with the operator key
+(`curl -fsS -H "x-blud-key: $BLUD_API_KEY" http://127.0.0.1:8080/healthz?deep=1`;
+403 without the key is expected) and a known session/memory.
 
 Manual fallback (stop-the-world): back up both directories and keep the
 export beside the backup:
@@ -192,8 +200,12 @@ not a hosted service and does not supply legal terms.
 ## Observability and failure drills
 
 At minimum, monitor `/healthz?deep=1` (readiness: store + model; shallow
-`/healthz` is liveness only), process restarts, disk/inode usage, data and
-workspace growth, model latency/errors, failed tool calls, delivery retries,
+`/healthz` is liveness only) — deep health is operator-only, so the
+monitor must send the operator key header
+(`-H "x-blud-key: $BLUD_API_KEY"`, key from your secret store, never
+committed) or it will only ever see 403s. Also monitor process
+restarts, disk/inode usage, data and workspace growth, model
+latency/errors, failed tool calls, delivery retries,
 rate limits, and backup age. `GET /v1/metrics` with the operator key gives
 counts (accounts/sessions/jobs, request counters, and turn/tool counters
 that cover HTTP, webhook, cron and Slack-socket turns alike, model usage,
@@ -203,6 +215,7 @@ Alert on deep-health 503s, 5xx rate, tool-error rate, and backup age —
 there is no built-in alerting, so wire these to your own monitor. Useful checks are:
 
 ```sh
+curl -fsS -H "x-blud-key: $BLUD_API_KEY" http://127.0.0.1:8080/healthz?deep=1
 systemctl status blud.service
 journalctl -u blud.service -n 100 --no-pager
 df -h /opt/blud

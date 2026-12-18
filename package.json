@@ -1,6 +1,6 @@
 {
   "name": "blud",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Blud agent runtime and SDK: packaged as @blud/transport, @blud/transports, @blud/computer, @blud/skills, @blud/core, @blud/runtime and @blud/sdk.",

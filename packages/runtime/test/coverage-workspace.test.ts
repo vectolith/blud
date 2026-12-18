@@ -2693,17 +2693,17 @@ test("server health: deep checks with backup status failure modes", async () => 
     const shallow = (await (await fetch(okHarness.base + "/healthz")).json()) as Json;
     assert.equal(shallow.ok, true);
     assert.equal(shallow.checks, undefined);
-    const deep = await fetch(okHarness.base + "/healthz?deep=1");
+    // Deep health is operator-gated.
+    assert.equal((await fetch(okHarness.base + "/healthz?deep=1")).status, 403);
+    const deep = await fetch(okHarness.base + "/healthz?deep=1", {
+      headers: bearer("operator-key")
+    });
     assert.equal(deep.status, 200);
     const deepBody = (await deep.json()) as Json;
     assert.equal(deepBody.checks.store.ok, true);
     assert.equal(deepBody.checks.model.ok, true);
     assert.equal(deepBody.checks.backup.ok, true);
-    assert.equal(deepBody.checks.backup.detail, undefined, "detail is operator-only");
-    const deepOperator = (await (
-      await fetch(okHarness.base + "/healthz?deep=1", { headers: bearer("operator-key") })
-    ).json()) as Json;
-    assert.equal(deepOperator.checks.backup.detail, "fine");
+    assert.equal(deepBody.checks.backup.detail, "fine");
   } finally {
     await okHarness.close();
   }
@@ -2717,7 +2717,10 @@ test("server health: deep checks with backup status failure modes", async () => 
     }
   );
   try {
-    const deep = await fetch(badHarness.base + "/healthz?deep=1");
+    assert.equal((await fetch(badHarness.base + "/healthz?deep=1")).status, 403);
+    const deep = await fetch(badHarness.base + "/healthz?deep=1", {
+      headers: bearer("operator-key")
+    });
     assert.equal(deep.status, 503);
     const body = (await deep.json()) as Json;
     assert.equal(body.ok, false);

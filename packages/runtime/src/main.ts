@@ -44,7 +44,7 @@ import {
   parseChannelAllowlist,
   senderAllowed
 } from "./channel-trust.js";
-import { createRuntimeServer, cronFiresPerDay, runCronJob, JOBS, type CronJobDeps, type JobRecord } from "./server.js";
+import { createRuntimeServer, cronFiresPerDay, runCronJob, workspaceQuotaBytes, wrapToolsWithWorkspaceQuota, JOBS, type CronJobDeps, type JobRecord } from "./server.js";
 import { notifyAccount, pushSubject } from "./push.js";
 import { heartbeatMinutes, runHeartbeat } from "./heartbeat.js";
 import { DedupeStore } from "./dedupe.js";
@@ -246,6 +246,21 @@ async function main(): Promise<void> {
     config.store.kind === "sqlite"
       ? parseBackupConfig(process.env)
       : { ...parseBackupConfig({}), disabledReason: "BLUD_STORE=file (backup covers SQLite only)" };
+  // Snapshot restore is a workspace write path too: never restore
+  // more workspace bytes than the disk quota allows a workspace to
+  // hold. filesMaxBytes caps total restored workspace bytes in
+  // backup.ts (0 = workspace files disabled, left as-is); clamping
+  // it to the quota is conservative across scopes, and the same
+  // clamp bounds what future snapshots pack.
+  const quotaBytes = workspaceQuotaBytes(config.env);
+  if (backupConfig.filesMaxBytes > quotaBytes) {
+    log(
+      "backup: workspace-file cap clamped to workspace disk quota (" +
+        quotaBytes + " bytes, BLUD_WORKSPACE_QUOTA_BYTES)"
+    );
+    backupConfig.filesMaxBytes = quotaBytes;
+  }
+  if (backupConfig.fileMaxBytes > quotaBytes) backupConfig.fileMaxBytes = quotaBytes;
   const backup = new GithubBackup({
     config: backupConfig,
     files: [
@@ -430,6 +445,8 @@ async function main(): Promise<void> {
     log,
     counters,
     connectionTokenForAccount: (accountId) => async (provider) => connections.token(accountId, provider),
+    isOwnerAccount: (accountId) =>
+      jobOwnerAccounts.details(accountId, config.env)?.isOwner ?? false,
     // Proactive delivery: cron/reminder results go to the job owner by
     // web push (their subscribed devices) and email via the configured
     // SMTP (Brevo free tier in production), so scheduled work reaches
@@ -557,6 +574,9 @@ async function main(): Promise<void> {
         {
           excludeTools: [...DELEGATE_EXCLUDED_TOOLS],
           ...(ctx.signal ? { signal: ctx.signal } : {}),
+          // Child session is the same account's: owner exec privilege
+          // carries over, data scope unchanged.
+          ...(ctx.owner && ctx.accountId ? { owner: true } : {}),
           ...(connectionToken ? { connectionToken } : {})
         }
       );
@@ -839,6 +859,12 @@ async function main(): Promise<void> {
       );
     }
   }
+
+  // Workspace disk quota on agent write paths (exec, fs_write, app
+  // builder, artifacts/documents/media, screenshots, skill code):
+  // wrap after ALL registrations so late tools are covered too.
+  // HTTP write paths gate in server.ts; putFile gates in workspace.ts.
+  wrapToolsWithWorkspaceQuota(tools, config.env);
 
   const channels = new ChannelRegistry(store);
   const adapters = buildAdapters(process.env);

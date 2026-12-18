@@ -7,16 +7,20 @@
 # neither complete nor be cleaned up). It checks deep health, the
 # console, and that unauthenticated API access is refused.
 #
+# Deep health is operator-only, so the operator key is required:
+#   BLUD_SMOKE_BASE=https://... BLUD_API_KEY=... bash deploy/modal/smoke.sh
+# (BLUD_API_KEY = the deployment's operator key; never commit a real one.)
+#
 # Optional, with a pre-verified throwaway account:
 #   BLUD_SMOKE_EMAIL=... BLUD_SMOKE_PASSWORD=... bash deploy/modal/smoke.sh
 # adds login + me + one chat turn + logout. Add BLUD_SMOKE_DELETE=1 to
 # also delete that account afterwards (destructive; throwaway only).
-#
-#   BLUD_SMOKE_BASE=https://... bash deploy/modal/smoke.sh   # required: your deployment
 set -euo pipefail
 
 BASE="${BLUD_SMOKE_BASE:?set BLUD_SMOKE_BASE to your deployment URL, e.g. https://<workspace>--blud-ash-prime-serve.modal.run}"
 BASE="${BASE%/}"
+: "${BLUD_API_KEY:?set BLUD_API_KEY to the deployment operator key (deep health is operator-only; without it /healthz?deep=1 answers 403)}"
+
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
@@ -29,8 +33,8 @@ request() {
   curl -sS -m 120 -o "$BODY_FILE" -w '%{http_code}' -X "$method" "$BASE$path" "$@"
 }
 
-echo "== deep health (store + model)"
-code="$(request GET '/healthz?deep=1')"
+echo "== deep health (store + model, operator key required)"
+code="$(request GET '/healthz?deep=1' -H "x-blud-key: $BLUD_API_KEY")"
 [ "$code" = "200" ] || fail "GET /healthz?deep=1 -> $code: $(cat "$BODY_FILE")"
 grep -q '"ok":true' "$BODY_FILE" || fail "deep health not ok: $(cat "$BODY_FILE")"
 pass "deep health"

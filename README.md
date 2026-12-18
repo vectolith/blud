@@ -27,13 +27,17 @@ no settings to learn. You open it, you sign in, and you chat.
 
 ## Get blud
 
+Current release: **1.0.0** (2026-12-18) — see
+[CHANGELOG.md](./CHANGELOG.md).
+
 - **On the web:** <https://blud-yzae.onrender.com> — open it, sign
   in, chat. Add it to your Home Screen and it opens like a normal
   app (it's an installable PWA). It runs on a free tier, so it can
   be slow to wake after idle and heavy use may hit shared limits.
 - **On your phone:** the phone app in
   [apps/blud-mobile](./apps/blud-mobile) is built from source — it
-  is not in an app store yet. It chats with a model that runs on
+  is not in an app store yet. On Android, the free EAS `preview`
+  profile builds a sideloadable APK (see the app's README). It chats with a model that runs on
   the device (downloaded once, with your permission), so replies
   work offline and transcripts stay on the phone; the server is
   used for your account. It does not have the web version's tools
@@ -106,7 +110,7 @@ for a production checklist. Developer notes are in
 
 ## Support
 
-blud is pre-release and still changing quickly. Questions and bug
+blud 1.0.0 is out and still changing quickly. Questions and bug
 reports go through the
 [GitHub repository](https://github.com/vectolith/blud); see
 [CHANGELOG.md](./CHANGELOG.md) for what has changed.

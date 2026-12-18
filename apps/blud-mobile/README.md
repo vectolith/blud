@@ -133,7 +133,17 @@ one to make now, because it cannot be tested offline.
 
 `expo export` produces JavaScript bundles, not apps. Binaries need one of:
 
-- **EAS Build** — `npx eas build --platform android` and
+- **EAS Build, free Android APK (no store)** — the `preview` profile in
+  `eas.json` builds an internally distributed, sideloadable APK:
+  `npm run build:android:apk` (equivalently
+  `npx eas-cli build --platform android --profile preview`). It needs a
+  free Expo account (no card, no Play Console, no store submission —
+  there is deliberately no `submit` config); the first run links the
+  project (`eas init` writes `extra.eas.projectId` into `app.json`) and
+  EAS generates and stores the Android keystore. Install the resulting
+  APK directly on the phone. The profile pins Node 26, matching the
+  repo's `engines`.
+- **EAS Build, other profiles** — `npx eas build --platform android` and
   `npx eas build --platform ios`. EAS builds iOS in the cloud, so no Mac is
   needed for this path. It needs an Expo account and, for iOS, an Apple
   developer account.

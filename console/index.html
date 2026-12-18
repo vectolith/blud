@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="blud">
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/favicon.ico" sizes="any">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 <meta property="og:title" content="blud">
 <meta property="og:image" content="/icon-512.png">
 <meta property="og:image:type" content="image/png">
@@ -864,6 +864,72 @@ body{bottom:0}
 #empty:not(:has(#topicsWrap:not([hidden])))>.starters{margin-bottom:auto}
 #composerHint{margin:3px 0 0}
 #topbar .modeToggle{margin:0 auto}
+/* compact pill home + send/stop morph */
+#send{transition:background .15s ease,transform .15s ease}
+#send.isStop{background:var(--on);color:var(--bg)}
+#send .stopIcon{width:16px;height:16px}
+#empty{padding:10px 14px 6px}
+#empty h2{font-size:22px;margin:2px 0 3px}
+#empty .lede{font-size:13px;line-height:1.4;margin:0 0 14px;max-width:520px}
+.starters{gap:8px;max-width:560px}
+.starter{border-radius:999px;min-height:44px;padding:6px 14px 6px 8px;gap:9px}
+.starter .icwrap{width:30px;height:30px;border-radius:999px;flex:none}
+.starter .icwrap .ic{width:15px;height:15px}
+.slabel{font-size:13px;line-height:1.2}
+.shint{font-size:11px;line-height:1.2}
+#topicsWrap{margin-top:12px}
+.topics{gap:6px}
+.topic{border-radius:999px;padding:5px 12px;font-size:12.5px;min-height:36px}
+#topbar{padding-top:4px;padding-bottom:4px}
+#composer{border-radius:24px;padding:4px 4px 4px 6px}
+#composer .iconbtn{width:40px;height:40px}
+#q{font-size:15px;padding:9px 4px}
+@media(max-width:660px){
+ #empty h2{font-size:20px}
+ #empty .lede{margin-bottom:11px}
+ .starters{gap:7px}
+ .starter{min-height:42px;padding:5px 12px 5px 6px}
+ .starter .icwrap{width:28px;height:28px}
+ #topicsWrap{margin-top:10px}
+ .topic{min-height:34px;padding:4px 11px}
+}
+
+/* ===== compact pill optimization: smaller everywhere, no screen-eating ===== */
+:root{--content:min(720px,100%)}
+#topbar{padding-top:2px;padding-bottom:2px;min-height:48px}
+#empty{padding:8px 14px 6px}
+#empty h2{font-size:22px;margin:2px 0 3px}
+#empty .lede{font-size:13px;line-height:1.4;margin:0 0 12px;max-width:520px}
+.starters{gap:7px;max-width:560px}
+.starter{min-height:42px;padding:6px 12px 6px 8px;gap:8px;border-radius:999px}
+.starter .icwrap{width:26px;height:26px;border-radius:999px;flex:none}
+.starter .icwrap .ic{width:14px;height:14px}
+.slabel{font-size:13px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shint{display:none}
+.stxt{min-width:0}
+#topicsWrap{margin-top:10px;max-width:560px}
+#topicsWrap .sectionLabel{margin:0 0 6px;font-size:10.5px}
+.topics{gap:6px}
+.topic{min-height:34px;padding:5px 12px;font-size:12.5px;border-radius:999px}
+#composer{border-radius:28px;padding:4px 4px 4px 6px}
+.composerRow{gap:1px}
+#composer .iconbtn{width:40px;height:40px}
+#composer #send{width:40px;height:40px;border-radius:999px;flex:none;transition:background .15s ease,transform .12s ease}
+#composer #send.isStop{background:var(--on);color:var(--surface)}
+#composer #send:active{transform:scale(.94)}
+#q{font-size:15px;padding:9px 4px}
+#composerHint{font-size:10.5px;margin:3px 0 0}
+.modeChip{min-height:34px;padding:4px 10px;border-radius:999px;font-size:12.5px}
+.followUp{border-radius:999px;min-height:36px;padding:6px 12px}
+@media(max-width:660px){
+ #empty h2{font-size:20px}
+ #empty .lede{margin-bottom:10px}
+ .starters{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ .starter{min-height:40px;padding:5px 10px 5px 6px}
+ .slabel{font-size:12.5px}
+ #topbar{min-height:46px}
+}
+@media(max-height:700px){#empty .lede{display:none}}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -1045,8 +1111,7 @@ body{bottom:0}
         <textarea id="q" rows="1" placeholder="Ask anything" autocomplete="off" autocapitalize="sentences" role="combobox" aria-expanded="false" aria-controls="slashMenu" aria-autocomplete="list"></textarea>
         <button id="voiceBtn" class="iconbtn outlineBtn" type="button" aria-label="Voice mode" title="Voice mode"><svg class="ic"><use href="#i-wave"/></svg></button>
         <button id="mic" class="iconbtn outlineBtn" type="button" hidden aria-label="Dictate" title="Dictate" aria-pressed="false"><svg class="ic"><use href="#i-mic"/></svg></button>
-        <button id="stop" class="iconbtn outlineBtn" type="button" hidden aria-label="Stop" title="Stop"><svg class="ic"><use href="#i-stop"/></svg></button>
-        <button id="send" class="iconbtn primary" type="submit" aria-label="Send" title="Send" disabled><svg class="ic"><use href="#i-send"/></svg></button>
+        <button id="send" class="iconbtn primary" type="submit" aria-label="Send" title="Send" disabled><svg class="ic sendIcon"><use href="#i-send"/></svg><svg class="ic stopIcon" hidden><use href="#i-stop"/></svg></button>
         </div>
       </form>
       <p id="composerHint">blud can make mistakes — check important info.</p>
@@ -1816,6 +1881,20 @@ function setMode(next) {
     // screen with generic copy. (body.pending accepted for older runtimes.)
     if (r.status === 202 && (mode === "register" || body.pending)) { $("pw").value = ""; showVerify(addr, "if that address can be registered, a 6-digit code is on its way - enter it below; if you already have an account, sign in instead"); return; }
     if (r.status === 403 && body.code === "email_unverified") { $("pw").value = ""; showVerify(addr, ""); resendCode(); return; }
+    if (r.status === 403 && body.code === "password_reset_required") {
+      // Pre-fix account: password may not be the owner's, so sign-in
+      // is refused until they set a new one via emailed reset code.
+      $("pw").value = "";
+      resetStage = "request";
+      $("remail").value = addr; $("remail").disabled = false;
+      $("rcode").value = ""; $("rpw").value = "";
+      $("resetSecond").hidden = true;
+      $("resetNote").textContent = "For your security, set a new password before signing in — we will send a 6-digit code to " + addr + ".";
+      $("rmsg").textContent = "";
+      $("rgo").setAttribute("aria-label", "Send code"); $("rgoLabel").textContent = "Send code";
+      show("reset"); $("rgo").focus();
+      return;
+    }
     if (!r.ok) { $("msg").textContent = friendlyError(body.error, "something went wrong", r.status); return; }
     token = body.token;
     persistToken();
@@ -2030,6 +2109,17 @@ function toast(text) {
   box.appendChild(t);
   setTimeout(() => { t.style.opacity = "0"; t.style.transition = "opacity .3s"; setTimeout(() => t.remove(), 320); }, 2600);
 }
+/* Uncaught errors used to fail silently (a tap that does nothing).
+   Surface one generic toast, throttled so an error loop cannot spam. */
+let lastErrorToast = 0;
+function surfaceError() {
+  const now = Date.now();
+  if (now - lastErrorToast < 8000) return;
+  lastErrorToast = now;
+  toast("Something went wrong — please try again.");
+}
+window.addEventListener("error", surfaceError);
+window.addEventListener("unhandledrejection", surfaceError);
 let confirmChain = Promise.resolve();
 function confirmDialog(text, yesLabel) {
   // Serialize: a second confirm while one is open used to overwrite the
@@ -2341,7 +2431,7 @@ function renderSessions() {
 function setInput(text) { $("q").value = text; autoGrow(); $("q").focus(); }
 function autoGrow() {
   const q = $("q"); q.style.height = "auto"; q.style.height = Math.min(q.scrollHeight, 140) + "px";
-  $("send").disabled = busy || (!q.value.trim() && !readyAttachments().length);
+  $("send").disabled = !busy && (!q.value.trim() && !readyAttachments().length);
 }
 $("q").addEventListener("input", () => { autoGrow(); saveDraft(); });
 
@@ -2496,11 +2586,18 @@ function mdInline(parent, text, depth) {
     else if (m[3]) {
       // Never auto-load arbitrary origins: same-origin images load,
       // anything else is a tap-to-load placeholder naming the host.
+      // On tap the image loads same-origin through /v1/image-proxy
+      // (SSRF-guarded server fetch; session cookie rides along), so
+      // CSP img-src stays 'self' and no tracking pixel auto-loads.
       let host = "";
       try { host = new URL(m[3]).host; } catch {}
       const makeImg = () => {
         const img = document.createElement("img");
-        img.className = "mdimg"; img.src = m[3]; img.alt = m[2] || "Generated image";
+        img.className = "mdimg";
+        img.src = host && host === location.host
+          ? m[3]
+          : "/v1/image-proxy?url=" + encodeURIComponent(m[3]);
+        img.alt = m[2] || "Generated image";
         img.loading = "lazy"; img.decoding = "async"; img.referrerPolicy = "no-referrer";
         img.onerror = () => {
           const note = document.createElement("span");
@@ -2660,10 +2757,65 @@ let stickBottom = true;
    message's button) stops. Chunked because iOS cuts off long utterances. */
 let speakingBtn = null;
 let speakGen = 0;
+let speechKeepalive = null;
 function stopSpeaking() {
   speakGen += 1;
+  if (speechKeepalive) { clearInterval(speechKeepalive); speechKeepalive = null; }
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   if (speakingBtn) { speakingBtn.setAttribute("aria-pressed", "false"); speakingBtn = null; }
+}
+/* iOS picks a wrong-language (or silent) voice when the utterance has
+   no lang/voice, loads the voice list asynchronously, pauses long
+   speech after ~15s/backgrounding, and only allows the first speak()
+   from a user gesture. Handle all four in one place. */
+function pickSpeechVoice() {
+  try {
+    const lang = (navigator.language || "en-US").toLowerCase();
+    const voices = speechSynthesis.getVoices();
+    return voices.find((v) => v.lang && v.lang.toLowerCase() === lang)
+      || voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(lang.split("-")[0]))
+      || null;
+  } catch { return null; }
+}
+let speechUnlocked = false;
+function unlockSpeech() {
+  if (speechUnlocked || !("speechSynthesis" in window)) return;
+  speechUnlocked = true;
+  try {
+    speechSynthesis.getVoices(); // warm the async voice list
+    if ("onvoiceschanged" in speechSynthesis) speechSynthesis.onvoiceschanged = () => {};
+    const u = new SpeechSynthesisUtterance(" ");
+    u.volume = 0;
+    speechSynthesis.speak(u);
+  } catch { /* TTS stays best-effort */ }
+}
+function speechChunks(plain) {
+  return (plain.match(/[^.!?]+[.!?]+\s*|[^.!?]+$/g) || [plain])
+    .flatMap((c) => c.match(/.{1,280}(\s|$)/g) || [c])
+    .map((c) => c.trim()).filter(Boolean);
+}
+function queueSpeech(plain, onDone) {
+  if (!("speechSynthesis" in window)) { if (onDone) onDone(); return; }
+  speechUnlocked = true;
+  const chunks = speechChunks(plain);
+  if (!chunks.length) { if (onDone) onDone(); return; }
+  if (speechKeepalive) clearInterval(speechKeepalive);
+  speechKeepalive = setInterval(() => {
+    try { if (speechSynthesis.paused) speechSynthesis.resume(); } catch { /* noop */ }
+  }, 5000);
+  const voice = pickSpeechVoice();
+  chunks.forEach((chunk, i) => {
+    const u = new SpeechSynthesisUtterance(chunk);
+    u.lang = (voice && voice.lang) || navigator.language || "en-US";
+    if (voice) u.voice = voice;
+    if (i === chunks.length - 1) {
+      u.onend = u.onerror = () => {
+        if (speechKeepalive) { clearInterval(speechKeepalive); speechKeepalive = null; }
+        if (onDone) onDone();
+      };
+    }
+    speechSynthesis.speak(u);
+  });
 }
 function speakButton(text) {
   const btn = document.createElement("button");
@@ -2686,12 +2838,7 @@ function speakButton(text) {
     speakingBtn = btn;
     btn.setAttribute("aria-pressed", "true");
     const gen = speakGen;
-    const chunks = plain.match(/[^.!?]+[.!?]+\s*|[^.!?]+$/g) || [plain];
-    chunks.forEach((chunk, i) => {
-      const u = new SpeechSynthesisUtterance(chunk.trim());
-      if (i === chunks.length - 1) u.onend = u.onerror = () => { if (gen === speakGen && speakingBtn === btn) stopSpeaking(); };
-      speechSynthesis.speak(u);
-    });
+    queueSpeech(plain, () => { if (gen === speakGen && speakingBtn === btn) stopSpeaking(); });
   };
   return btn;
 }
@@ -2769,7 +2916,12 @@ async function openSession(id) {
 
 function setBusy(next) {
   busy = next;
-  $("stop").hidden = !next;
+  const sendBtn = $("send");
+  sendBtn.classList.toggle("isStop", next);
+  sendBtn.setAttribute("aria-label", next ? "Stop" : "Send");
+  sendBtn.title = next ? "Stop" : "Send";
+  sendBtn.querySelector(".sendIcon").hidden = next;
+  sendBtn.querySelector(".stopIcon").hidden = !next;
   autoGrow();
 }
 
@@ -3096,33 +3248,45 @@ function editTurn(idx) {
   ta.setSelectionRange(ta.value.length, ta.value.length);
 }
 
-$("stop").onclick = () => { if (abortCtl) abortCtl.abort(); };
 
 /* Dictation via the Web Speech API where the browser offers it
    (webkitSpeechRecognition on Safari/Chrome); the button stays hidden
    everywhere else. Interim results stream into the composer. */
 (function initMic() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) return;
+  if (!SR) return; // no server transcription exists; button stays hidden
   const mic = $("mic"), q = $("q");
   mic.hidden = false;
+  /* iOS Safari ends recognition after the first phrase (continuous is
+     unreliable there) and Chrome times out too, so a session is a chain
+     of recognizers restarted until the user stops it. Fatal errors
+     (permission/service) stop with a message instead of silence. */
+  const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   let rec = null, base = "", finalText = "", lastWritten = "";
+  let wantListening = false, emptyEnds = 0, lastError = "", suppressFocus = false;
   function setListening(on) {
     mic.setAttribute("aria-pressed", String(on));
     mic.setAttribute("aria-label", on ? "Stop dictation" : "Dictate");
     mic.title = on ? "Stop dictation" : "Dictate";
   }
-  function stopMic() { if (rec) { try { rec.stop(); } catch { /* already stopped */ } } }
-  mic.onclick = () => {
-    if (rec) { stopMic(); return; }
-    base = q.value ? q.value.replace(/\s+$/, "") + " " : "";
-    finalText = "";
-    lastWritten = q.value;
+  function finish(message) {
+    wantListening = false;
+    rec = null;
+    setListening(false);
+    saveDraft();
+    if (message) toast(message);
+    else if (!suppressFocus) q.focus(); // no keyboard pop over an error toast
+    suppressFocus = false;
+  }
+  function startRec() {
     rec = new SR();
     rec.lang = navigator.language || "en-US";
     rec.interimResults = true;
-    rec.continuous = true;
+    rec.continuous = !isIos;
+    lastError = "";
     rec.onresult = (e) => {
+      emptyEnds = 0;
       // If the user typed over the dictation, their text is the new base.
       if (q.value !== lastWritten) {
         base = q.value ? q.value.replace(/\s+$/, "") + " " : "";
@@ -3138,14 +3302,53 @@ $("stop").onclick = () => { if (abortCtl) abortCtl.abort(); };
       lastWritten = q.value;
       autoGrow(); saveDraft();
     };
-    rec.onend = () => { rec = null; setListening(false); saveDraft(); q.focus(); };
-    rec.onerror = () => { rec = null; setListening(false); };
-    try { rec.start(); setListening(true); } catch { rec = null; setListening(false); }
+    rec.onerror = (e) => { lastError = (e && e.error) || "unknown"; };
+    rec.onend = () => {
+      if (!wantListening) { finish(""); return; }
+      if (lastError === "not-allowed" || lastError === "service-not-allowed") {
+        finish(isIos
+          ? "Microphone is blocked — allow it in Settings for Safari/blud, then tap the mic again."
+          : "Microphone is blocked — allow microphone access for this site, then tap the mic again.");
+        return;
+      }
+      if (lastError === "audio-capture") { finish("No microphone was found."); return; }
+      if (lastError === "language-not-supported") { finish("Dictation isn't available for your language here."); return; }
+      if (lastError === "network") { finish("Dictation needs a connection — check your network and try again."); return; }
+      // no-speech / aborted / plain early end: fold finals into the base
+      // and restart, but give up after repeated empty ends.
+      base = q.value ? q.value.replace(/\s+$/, "") + " " : "";
+      finalText = "";
+      lastWritten = q.value;
+      emptyEnds += 1;
+      if (emptyEnds > 6) { finish("Didn't catch that — tap the mic to try again."); return; }
+      try { startRec(); } catch { finish("Dictation stopped — tap the mic to try again."); }
+    };
+    rec.start();
+  }
+  mic.onclick = () => {
+    if (wantListening) {
+      wantListening = false;
+      if (rec) { try { rec.stop(); } catch { finish(""); } }
+      return;
+    }
+    base = q.value ? q.value.replace(/\s+$/, "") + " " : "";
+    finalText = "";
+    lastWritten = q.value;
+    emptyEnds = 0;
+    wantListening = true;
+    try { startRec(); setListening(true); }
+    catch { finish("Dictation couldn't start here."); }
   };
-  $("composer").addEventListener("submit", stopMic);
+  $("composer").addEventListener("submit", () => {
+    if (!wantListening) return;
+    wantListening = false;
+    suppressFocus = true;
+    if (rec) { try { rec.stop(); } catch { finish(""); } }
+  });
 })();
 $("composer").onsubmit = (e) => {
   e.preventDefault();
+  if (busy) { if (abortCtl) abortCtl.abort(); return; } // send button is the stop button while responding
   const text = $("q").value.trim();
   const slash = SLASH.find((s) => s.cmd === text.toLowerCase());
   if (slash) { runSlash(slash); return; }
@@ -4448,30 +4651,74 @@ async function currentPushSub() {
     return await reg.pushManager.getSubscription();
   } catch { return null; }
 }
+function isIosDevice() {
+  return /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+}
+function isStandaloneApp() {
+  return window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+}
+/* Subscribe + register with the server. A subscription minted against
+   an old VAPID key makes subscribe() throw InvalidStateError forever;
+   drop it and retry once. Rolls back if the server refuses. */
+async function subscribePush() {
+  const keyRes = await apiJson("/v1/push/key");
+  const publicKey = keyRes.body.publicKey || keyRes.body.key;
+  if (!keyRes.ok || !publicKey) return false;
+  const reg = await navigator.serviceWorker.ready;
+  const options = { userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) };
+  let sub;
+  try {
+    sub = await reg.pushManager.subscribe(options);
+  } catch (error) {
+    const existing = await reg.pushManager.getSubscription().catch(() => null);
+    if (!existing) throw error;
+    await existing.unsubscribe().catch(() => {});
+    sub = await reg.pushManager.subscribe(options);
+  }
+  const payload = { ...sub.toJSON(), subscription: sub.toJSON() };
+  const res = await apiJson("/v1/push/subscribe", jsonOpts("POST", payload));
+  if (!res.ok) { await sub.unsubscribe().catch(() => {}); return false; }
+  return true;
+}
+let pushSyncInFlight = false;
 async function syncPushSubscription() {
+  if (pushSyncInFlight) return;
+  pushSyncInFlight = true;
   const epoch = accountEpoch;
   try {
     if (!token || !("Notification" in window) || Notification.permission !== "granted") return;
     const sub = await currentPushSub();
     if (staleAccount(epoch)) return;
-    if (sub) await apiJson("/v1/push/subscribe", jsonOpts("POST",
-      { ...sub.toJSON(), subscription: sub.toJSON() }));
-  } catch { /* best-effort */ }
+    if (sub) {
+      await apiJson("/v1/push/subscribe", jsonOpts("POST",
+        { ...sub.toJSON(), subscription: sub.toJSON() }));
+    } else if ("serviceWorker" in navigator && "PushManager" in window) {
+      // Permission already granted but the subscription is gone (iOS
+      // eviction / rotation with no open client): re-subscribe silently,
+      // no prompt is needed once permission is granted.
+      await subscribePush();
+    }
+  } catch { /* best-effort */ } finally { pushSyncInFlight = false; }
 }
 async function refreshPushStatus() {
   const status = $("pushStatus"), btn = $("pushBtn");
   if (!("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
-    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
-    const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
-    status.textContent = ios && !standalone
-      ? "Add blud to your Home Screen first — notifications need the installed app on iOS."
-      : "Notifications aren't supported in this browser.";
+    // iOS web push needs the installed PWA (16.4+): in a Safari tab the
+    // PushManager/Notification APIs simply don't exist.
+    status.textContent = isIosDevice() && !isStandaloneApp()
+      ? "On iPhone/iPad, notifications need the installed app: tap Share, then \u201cAdd to Home Screen\u201d, open blud from there, and turn notifications on in Settings."
+      : isIosDevice()
+        ? "Notifications need iOS 16.4 or later. Update iOS, then reopen blud from your Home Screen."
+        : "Notifications aren't supported in this browser.";
     btn.hidden = true;
     return;
   }
   btn.hidden = false;
   if (Notification.permission === "denied") {
-    status.textContent = "Notifications are blocked in your browser settings.";
+    status.textContent = isIosDevice()
+      ? "Notifications are blocked. Allow them in Settings \u2192 Notifications \u2192 blud, then reopen the app."
+      : "Notifications are blocked in your browser settings.";
     btn.textContent = "Notifications blocked";
     btn.disabled = true;
     return;
@@ -4496,20 +4743,14 @@ $("pushBtn").onclick = async () => {
       toast("Notifications off");
       return;
     }
+    // Permission is only ever requested here, from the tap.
     const perm = await Notification.requestPermission();
-    if (perm !== "granted") { toast("Notifications not allowed"); return; }
-    const keyRes = await apiJson("/v1/push/key");
-    const publicKey = keyRes.body.publicKey || keyRes.body.key;
-    if (!keyRes.ok || !publicKey) { unavailable("Notifications"); return; }
-    const reg = await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(publicKey)
-    });
-    const payload = { ...sub.toJSON(), subscription: sub.toJSON() };
-    const res = await apiJson("/v1/push/subscribe", jsonOpts("POST", payload));
-    if (res.ok) toast("Notifications on");
-    else { await sub.unsubscribe().catch(() => {}); toast("Couldn't turn on notifications"); }
+    if (perm !== "granted") {
+      toast(perm === "denied" ? "Notifications blocked — allow them in Settings" : "Notifications not allowed");
+      return;
+    }
+    if (await subscribePush()) toast("Notifications on");
+    else toast("Couldn't turn on notifications");
   } catch {
     toast("Couldn't change notifications");
   } finally {
@@ -4865,6 +5106,7 @@ function voiceStatus(status, text) {
 }
 function openVoice() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  unlockSpeech(); // inside the tap gesture: iOS requires it before async TTS
   voiceReturnFocus = document.activeElement;
   $("voiceWrap").hidden = false;
   $("voiceClose").focus();
@@ -4872,7 +5114,9 @@ function openVoice() {
     voiceActive = false;
     $("voiceOrb").disabled = true;
     voiceStatus("Voice isn't supported here",
-      "This browser doesn't offer speech recognition. Try Safari or Chrome, or use the microphone in the composer to dictate.");
+      $("mic").hidden
+        ? "This browser doesn't offer speech recognition, and blud has no server transcription to fall back on. Try Safari or Chrome, or type instead."
+        : "This browser doesn't offer speech recognition for voice mode. Use the microphone in the composer to dictate.");
     return;
   }
   voiceActive = true;
@@ -4917,20 +5161,29 @@ function startVoiceListen() {
   rec.lang = navigator.language || "en-US";
   rec.interimResults = true;
   rec.continuous = false;
-  let finalText = "";
+  let finalText = "", interimText = "";
   rec.onresult = (e) => {
     let interim = "";
     for (let i = e.resultIndex; i < e.results.length; i += 1) {
       if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
       else interim += e.results[i][0].transcript;
     }
+    interimText = interim;
     voiceStatus("Listening…", (finalText + interim).trim());
   };
   rec.onerror = (e) => {
     voiceRec = null;
     if (!voiceActive) return;
     if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-      voiceStatus("Microphone blocked", "Allow microphone access in your browser settings, then tap the orb.");
+      const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
+        || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+      voiceStatus("Microphone blocked", ios
+        ? "Allow microphone access in Settings for Safari/blud, then tap the orb. If it stays blocked in the installed app, open blud in Safari for voice."
+        : "Allow microphone access in your browser settings, then tap the orb.");
+    } else if (e.error === "network") {
+      voiceStatus("Voice needs a connection", "Check your network, then tap the orb.");
+    } else if (e.error === "audio-capture") {
+      voiceStatus("No microphone found", "Connect a microphone, then tap the orb.");
     } else if (e.error !== "aborted") {
       voiceStatus("Didn't catch that", "Tap the orb to try again.");
     }
@@ -4938,7 +5191,8 @@ function startVoiceListen() {
   rec.onend = () => {
     const wasRec = voiceRec === rec;
     if (wasRec) voiceRec = null;
-    const text = finalText.trim();
+    // iOS often ends with only interim results; don't discard them.
+    const text = (finalText.trim() || interimText.trim());
     if (voiceActive && text) {
       voiceStatus("Thinking…", text);
       send(text, { voice: true });
@@ -4965,18 +5219,10 @@ function speakReply(text) {
   const gen = ++speakGen;
   voiceSpeaking = true;
   voiceStatus("Speaking… tap to interrupt", plain.slice(0, 600));
-  const chunks = (plain.match(/[^.!?]+[.!?]+\s*|[^.!?]+$/g) || [plain])
-      .flatMap((c) => c.match(/.{1,280}(\s|$)/g) || [c]);
-  chunks.forEach((chunk, i) => {
-    const u = new SpeechSynthesisUtterance(chunk.trim());
-    if (i === chunks.length - 1) {
-      u.onend = u.onerror = () => {
-        if (gen !== speakGen || !voiceSpeaking) return;
-        voiceSpeaking = false;
-        if (voiceActive) voiceStatus("Tap the orb to talk");
-      };
-    }
-    speechSynthesis.speak(u);
+  queueSpeech(plain, () => {
+    if (gen !== speakGen || !voiceSpeaking) return;
+    voiceSpeaking = false;
+    if (voiceActive) voiceStatus("Tap the orb to talk");
   });
 }
 
@@ -5092,7 +5338,16 @@ window.addEventListener("offline", syncOnline);
         });
       }).catch(() => {});
       navigator.serviceWorker.addEventListener("message", (e) => {
-        if (e.data && e.data.type === "blud:push-subscription-changed") syncPushSubscription();
+        if (!e.data) return;
+        if (e.data.type === "blud:push-subscription-changed") syncPushSubscription();
+        if (e.data.type === "blud:open-url" && typeof e.data.url === "string") {
+          try {
+            const target = new URL(e.data.url, location.origin);
+            if (target.origin !== location.origin) return;
+            if (target.searchParams.has("new")) newChat();
+            else if (target.searchParams.has("search")) openSearch();
+          } catch { /* focus alone is fine */ }
+        }
       });
     }
     renderDrawerConnections();

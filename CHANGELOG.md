@@ -1,13 +1,33 @@
 # Changelog
 
 All notable changes to blud. Format follows Keep a Changelog; versions
-follow SemVer once the first release is tagged (see docs/RELEASING.md).
-Until then everything is pre-release: version `0.0.0`, deploy exact
-commits, and expect breaking changes between any two of them.
+follow SemVer (see docs/RELEASING.md). One version covers the whole
+repo: the packages, the web console, the runtime's `/healthz` report
+and the mobile app.
 
 ## Unreleased
 
+## 1.0.0 — 2026-12-18
+
+First release. blud is a personal AI assistant you open, sign in to,
+and chat with — on the web (installable PWA, email/Google sign-in) or
+in the phone app (on-device model, transcripts stay on the phone) —
+that also acts: web research, a real headless browser, memory and
+personal tracking, scheduling, documents and data, a full developer
+workspace, an isolated per-account computer workspace, and optional
+GitHub and chat-channel connections. It runs on a genuinely free,
+no-card route (free hosting, free model lanes with instant failover,
+encrypted snapshot backups), shows no model name or tool calls in the
+interface, and isolates every account's chats, memory and files.
+
 ### Added
+- Per-account browser serialization: concurrent turns (including
+  parallel delegates) queue FIFO on their account's browser session
+  instead of interleaving operations on the same page; different
+  accounts still run in parallel.
+- Free Android APK route for the phone app: the EAS `preview` profile
+  builds an internally distributed, sideloadable APK — no app store,
+  no store submission.
 - Headless Chromium browser tools: open/snapshot/click/type/
   screenshot/eval/close over a remote CDP failover chain on small
   hosts, or a local Chromium on bigger ones; fresh profile, with a

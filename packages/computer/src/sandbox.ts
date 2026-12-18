@@ -1,7 +1,14 @@
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { JailUnavailableError, jailedCommand, logJailModeOnce } from "./jail.js";
+import { egressProxyEnv } from "./egress.js";
+import {
+  isForbiddenChildEnvName,
+  JailUnavailableError,
+  jailedCommand,
+  logJailModeOnce,
+  UnjailedOperatorOnlyError
+} from "./jail.js";
 
 /**
  * Run model-written code in a child process with a named set of functions
@@ -47,6 +54,13 @@ export interface SandboxOptions {
   maskAccounts?: boolean;
   /** Extra dirs inside cwd to mask. */
   maskDirs?: string[];
+  /**
+   * Caller is exec-privileged (operator principal or owner
+   * account). Required for unjailed runs when BLUD_ALLOW_UNJAILED=1
+   * and no jail is available; other signed-in accounts are refused
+   * there (see jail.ts). Omitted = not privileged.
+   */
+  operator?: boolean;
 }
 
 export interface SandboxResult {
@@ -99,6 +113,7 @@ export async function runInSandbox(options: SandboxOptions): Promise<SandboxResu
       {
         workspaceDir: options.cwd,
         network: false,
+        operator: options.operator,
         extraRoBinds: [RUNNER_PATH],
         maskDirs: [
           ...(options.maskAccounts ? [options.cwd + "/accounts"] : []),
@@ -107,7 +122,7 @@ export async function runInSandbox(options: SandboxOptions): Promise<SandboxResu
       }
     );
   } catch (error) {
-    if (error instanceof JailUnavailableError) {
+    if (error instanceof JailUnavailableError || error instanceof UnjailedOperatorOnlyError) {
       logJailModeOnce();
       return {
         ok: false,
@@ -121,16 +136,42 @@ export async function runInSandbox(options: SandboxOptions): Promise<SandboxResu
   }
   logJailModeOnce();
 
+  // Empty environment: no inherited secrets, no PATH. HOME/TMPDIR
+  // point at the workspace/tmpfs so anything that insists on them
+  // stays inside the jail, and are pinned after caller extras.
+  // Extras with secret/proxy/loader names are dropped (jail.ts).
+  // Unjailed, the network cannot be withheld, so the egress proxy
+  // vars are set for cooperative code; jailed there is no route to
+  // the proxy and none are set.
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(options.env ?? {})) {
+    if (!isForbiddenChildEnvName(name)) env[name] = value;
+  }
+  if (!wrapped.jailed) {
+    try {
+      Object.assign(env, await egressProxyEnv());
+    } catch (error) {
+      return {
+        ok: false,
+        logs,
+        error:
+          "refusing to run: egress filtering proxy unavailable (" +
+          (error instanceof Error ? error.message : String(error)) +
+          "); not spawning with unfiltered network access.",
+        durationMs: Date.now() - startedAt,
+        timedOut: false
+      };
+    }
+  }
+  env.HOME = wrapped.workspaceDir;
+  env.TMPDIR = "/tmp";
+
   return new Promise<SandboxResult>((resolve) => {
     const child = spawn(wrapped.file, wrapped.args, {
       cwd: wrapped.workspaceDir,
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],
-      // Empty environment: no inherited secrets, no PATH. HOME/TMPDIR
-      // point at the workspace/tmpfs so anything that insists on them
-      // stays inside the jail. Callers may add explicit values via
-      // options.env; nothing in-tree does.
-      env: { HOME: wrapped.workspaceDir, TMPDIR: "/tmp", ...options.env }
+      env
     });
 
     let settled = false;

@@ -22,7 +22,7 @@ export interface AuthSession {
 
 export type LoginResult =
   | { ok: true; session: AuthSession }
-  | { ok: false; reason: "invalid" | "unverified" };
+  | { ok: false; reason: "invalid" | "unverified" | "reset-required" };
 
 export type VerifyResult =
   | { ok: true; session: AuthSession }
@@ -33,7 +33,16 @@ export type StartVerificationResult =
   | { ok: false; reason: "unknown" | "verified" | "cooldown" };
 
 export interface AccountDetails extends Account {
+  /**
+   * The owner account (see Accounts.isOwner): exec-gate privilege
+   * only — unjailed subprocesses under BLUD_ALLOW_UNJAILED=1 — never
+   * operator data scope.
+   */
+  isOwner: boolean;
   hasPassword: boolean;
+  /** Password login is refused until the owner resets via emailed code
+      (pre-fix pre-registered-password accounts; see PRE_FIX_CUTOFF). */
+  mustResetPassword: boolean;
   googleLinked: boolean;
   sharing: boolean;
   /** True when sharing is on from the old default-on era and the user has not seen the notice. */
@@ -82,6 +91,24 @@ const CODE_RESEND_COOLDOWN_MS = 60 * 1000;
 const CODE_MAX_ATTEMPTS = 10;
 /** Sentinel password_hash for "no usable password" (never matches). */
 const NO_PASSWORD = "!none";
+/**
+ * Commit 4dff9db (2026-12-17T16:55:45-05:00) made verifyCode /
+ * signInWithGoogle invalidate a password chosen before mailbox
+ * ownership was proved. A verified account created before that
+ * instant that still has a password may be holding a password an
+ * attacker pre-registered for the owner's email, so its first
+ * migration under this code flags it must_reset_password: password
+ * login is refused until the owner resets through the emailed-code
+ * flow. There is no verified_at / password_changed_at column, so
+ * created_at is the cutoff key — accounts created before it but
+ * verified after it already had their password wiped by the fix
+ * (password_hash = NO_PASSWORD) and are not flagged, and an account
+ * that already reset after the fix but before this migration is
+ * flagged once more (a needless reset, never a lockout: the emailed
+ * code always works). Google-only accounts have no password and are
+ * never flagged.
+ */
+export const PRE_FIX_PASSWORD_CUTOFF = "2026-12-17T21:55:45.000Z";
 
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -205,7 +232,8 @@ export class Accounts {
         "verify_expires_at TEXT, verify_sent_at TEXT, " +
         "sharing INTEGER NOT NULL DEFAULT 0, sharing_notice_seen INTEGER NOT NULL DEFAULT 1, google_sub TEXT, " +
         "reset_code_hash TEXT, reset_expires_at TEXT, reset_sent_at TEXT, " +
-        "verify_attempts INTEGER NOT NULL DEFAULT 0, reset_attempts INTEGER NOT NULL DEFAULT 0);" +
+        "verify_attempts INTEGER NOT NULL DEFAULT 0, reset_attempts INTEGER NOT NULL DEFAULT 0, " +
+        "must_reset_password INTEGER NOT NULL DEFAULT 0);" +
         "CREATE TABLE IF NOT EXISTS sessions (" +
         "token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL, " +
         "created_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT)"
@@ -230,6 +258,7 @@ export class Accounts {
     if (!columns.has("google_sub")) added.push("google_sub TEXT");
     if (!columns.has("verify_attempts")) added.push("verify_attempts INTEGER NOT NULL DEFAULT 0");
     if (!columns.has("reset_attempts")) added.push("reset_attempts INTEGER NOT NULL DEFAULT 0");
+    if (!columns.has("must_reset_password")) added.push("must_reset_password INTEGER NOT NULL DEFAULT 0");
     for (const definition of added) {
         this.db.exec("ALTER TABLE accounts ADD COLUMN " + definition);
       }
@@ -252,6 +281,28 @@ export class Accounts {
       // Accounts that existed before email verification was introduced are trusted.
       if (added.some((definition) => definition.startsWith("email_verified"))) {
         this.db.exec("UPDATE accounts SET email_verified = 1");
+      }
+      // One-time forced-reset backfill, only when the column is new
+      // (a restored pre-migration snapshot re-runs it correctly; a
+      // migrated database keeps the flag exactly as reset flows left
+      // it). Verified + password set + created before the
+      // pre-registered-password fix = the password may not be the
+      // owner's. Existing sessions are revoked too: a session minted
+      // with that password must not outlive the flag. Runs after the
+      // email_verified backfill above so pre-verification-era rows
+      // count as verified here.
+      if (added.some((definition) => definition.startsWith("must_reset_password"))) {
+        this.db
+          .prepare(
+            "UPDATE accounts SET must_reset_password = 1 WHERE email_verified = 1 " +
+              "AND password_hash LIKE '%:%' AND created_at < ?"
+          )
+          .run(PRE_FIX_PASSWORD_CUTOFF);
+        this.db.exec(
+          "UPDATE sessions SET revoked_at = '" + new Date().toISOString() + "' " +
+            "WHERE revoked_at IS NULL AND account_id IN " +
+            "(SELECT id FROM accounts WHERE must_reset_password = 1)"
+        );
       }
   }
 
@@ -397,7 +448,7 @@ export class Accounts {
     const session = this.tx(() => {
       this.db
         .prepare(
-          "UPDATE accounts SET email_verified = 1, password_hash = ?, verify_code_hash = NULL, " +
+          "UPDATE accounts SET email_verified = 1, password_hash = ?, must_reset_password = 0, verify_code_hash = NULL, " +
             "verify_expires_at = NULL, verify_sent_at = NULL, verify_attempts = 0 WHERE id = ?"
         )
         .run(NO_PASSWORD, row.id);
@@ -472,7 +523,7 @@ export class Accounts {
           // bound-but-unverified row must not bless its password.
           this.db
             .prepare(
-              "UPDATE accounts SET email_verified = 1, password_hash = ?, " +
+              "UPDATE accounts SET email_verified = 1, password_hash = ?, must_reset_password = 0, " +
                 "verify_code_hash = NULL, verify_expires_at = NULL, verify_sent_at = NULL WHERE id = ?"
             )
             .run(NO_PASSWORD, bySub.id);
@@ -491,7 +542,7 @@ export class Accounts {
       if (!row.email_verified) {
         this.db
           .prepare(
-            "UPDATE accounts SET email_verified = 1, password_hash = '" + NO_PASSWORD + "', " +
+            "UPDATE accounts SET email_verified = 1, password_hash = '" + NO_PASSWORD + "', must_reset_password = 0, " +
               "verify_code_hash = NULL, verify_expires_at = NULL, verify_sent_at = NULL, " +
               "google_sub = COALESCE(google_sub, ?) WHERE id = ?"
           )
@@ -515,8 +566,8 @@ export class Accounts {
 
   async login(email: string, password: string): Promise<LoginResult> {
     const row = this.db
-      .prepare("SELECT id, email, password_hash, email_verified FROM accounts WHERE email = ?")
-      .get(email) as unknown as AccountRow | undefined;
+      .prepare("SELECT id, email, password_hash, email_verified, must_reset_password FROM accounts WHERE email = ?")
+      .get(email) as unknown as (AccountRow & { must_reset_password: number }) | undefined;
     // Always pay the scrypt cost — against a dummy hash for unknown
     // emails and Google-only accounts — so timing cannot enumerate
     // which emails have password accounts.
@@ -524,6 +575,11 @@ export class Accounts {
     const passwordOk = (await verifyPassword(password, stored)) && Boolean(row?.password_hash.includes(":"));
     if (!row || !passwordOk) return { ok: false, reason: "invalid" };
     if (!row.email_verified) return { ok: false, reason: "unverified" };
+    // Only reached with the correct password, so this is not an
+    // enumeration oracle. No session: the password may be one an
+    // attacker pre-registered, so the owner must prove mailbox
+    // ownership and set a new one via the emailed-code reset flow.
+    if (row.must_reset_password) return { ok: false, reason: "reset-required" };
     return { ok: true, session: this.createSession({ id: row.id, email: row.email }) };
   }
 
@@ -592,19 +648,62 @@ export class Accounts {
     this.db.prepare("UPDATE accounts SET sharing_notice_seen = 1 WHERE id = ?").run(accountId);
   }
 
-  details(accountId: string): AccountDetails | null {
+  /**
+   * The owner account: the one signed-in account allowed unjailed
+   * subprocesses (exec/terminal/dev-server/git/run_code) under the
+   * BLUD_ALLOW_UNJAILED=1 opt-in, alongside the operator principal.
+   * This is an exec-gate privilege ONLY — the owner keeps its own
+   * account data scope (workspace, memories, sessions) and gains no
+   * operator routes or other tenants' data.
+   *
+   * BLUD_OWNER_EMAIL, when set, names the owner exactly
+   * (case-insensitive) and replaces the default outright: if it
+   * matches no account, nobody is owner. Unset, the earliest-created
+   * verified account is the owner — verified, so a dormant
+   * pre-registered row (mailbox never proved) cannot claim or block
+   * ownership, and rowid breaks same-millisecond ties in creation
+   * order. The account must still exist in the table; a forged
+   * {id, email} pair is never owner.
+   */
+  isOwner(
+    account: Account,
+    env: Record<string, string | undefined> = process.env
+  ): boolean {
+    const configured = (env.BLUD_OWNER_EMAIL ?? "").trim().toLowerCase();
+    if (configured) {
+      if (account.email.trim().toLowerCase() !== configured) return false;
+      const row = this.db
+        .prepare("SELECT id FROM accounts WHERE id = ? AND email = ? COLLATE NOCASE")
+        .get(account.id, account.email) as { id: string } | undefined;
+      return row !== undefined;
+    }
+    const earliest = this.db
+      .prepare(
+        "SELECT id FROM accounts WHERE email_verified = 1 " +
+          "ORDER BY created_at ASC, rowid ASC LIMIT 1"
+      )
+      .get() as { id: string } | undefined;
+    return earliest !== undefined && earliest.id === account.id;
+  }
+
+  details(
+    accountId: string,
+    env: Record<string, string | undefined> = process.env
+  ): AccountDetails | null {
     const row = this.db
       .prepare(
-        "SELECT id, email, password_hash, google_sub, sharing, sharing_notice_seen FROM accounts WHERE id = ?"
+        "SELECT id, email, password_hash, google_sub, sharing, sharing_notice_seen, must_reset_password FROM accounts WHERE id = ?"
       )
       .get(accountId) as
-      | { id: string; email: string; password_hash: string; google_sub: string | null; sharing: number; sharing_notice_seen: number }
+      | { id: string; email: string; password_hash: string; google_sub: string | null; sharing: number; sharing_notice_seen: number; must_reset_password: number }
       | undefined;
     if (!row) return null;
     return {
       id: row.id,
       email: row.email,
+      isOwner: this.isOwner({ id: row.id, email: row.email }, env),
       hasPassword: row.password_hash.includes(":"),
+      mustResetPassword: row.must_reset_password === 1,
       googleLinked: row.google_sub !== null,
       sharing: row.sharing === 1,
       sharingNoticeRequired: row.sharing === 1 && row.sharing_notice_seen === 0
@@ -689,7 +788,7 @@ export class Accounts {
     this.tx(() => {
       this.db
         .prepare(
-          "UPDATE accounts SET password_hash = ?, email_verified = 1, reset_code_hash = NULL, " +
+          "UPDATE accounts SET password_hash = ?, email_verified = 1, must_reset_password = 0, reset_code_hash = NULL, " +
             "reset_expires_at = NULL, reset_sent_at = NULL, reset_attempts = 0, verify_code_hash = NULL, " +
             "verify_expires_at = NULL, verify_sent_at = NULL WHERE id = ?"
         )
@@ -704,7 +803,7 @@ export class Accounts {
     if (!(await this.checkPassword(accountId, currentPassword))) return false;
     const passwordHash = await hashPassword(newPassword);
     this.tx(() => {
-      this.db.prepare("UPDATE accounts SET password_hash = ? WHERE id = ?").run(passwordHash, accountId);
+      this.db.prepare("UPDATE accounts SET password_hash = ?, must_reset_password = 0 WHERE id = ?").run(passwordHash, accountId);
       this.revokeAllSessions(accountId, keepToken);
     });
     return true;
