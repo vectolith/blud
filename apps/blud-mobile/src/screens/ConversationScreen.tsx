@@ -26,7 +26,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Composer } from "../components/Composer";
 import { Icon } from "../components/Icon";
-import { MascotBlink } from "../components/MascotBlink";
+import { TypingDots } from "../components/TypingDots";
 import { API_CHANNEL, cancelStream, currentStreamGeneration } from "../lib/client";
 import { describeError, formatError, isAbort, type DescribedError } from "../lib/errors";
 import {
@@ -482,7 +482,7 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
                     </View>
                   ) : (
                     <View style={styles.waiting}>
-                      <MascotBlink size={56} />
+                      <TypingDots color={palette.onSurfaceMuted} />
                     </View>
                   )
                 ) : undefined

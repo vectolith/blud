@@ -54,13 +54,13 @@ const layoutChecks = [
   [/body\{position:fixed;left:0;right:0;top:0;/, "body anchored top:0"],
   [/--vv-height:100dvh;--vv-top:0px/, "visual-viewport vars for overlays"],
   [/\.overlayWrap,#view-settings,#confirmWrap,#voiceWrap,#diffWrap\{top:var\(--vv-top\);height:var\(--vv-height\)/, "overlays anchored to visual viewport"],
-  // Compact empty state fits a phone viewport: small mascot, 2-col starters.
-  [/#empty \.mascot\{width:44px;height:44px/, "compact empty-state mascot"],
+  // Compact empty state fits a phone viewport: 2-col starters, no mascot.
+  [/\.starters\{/, "compact starters"],
   [/\.starters\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\);gap:7px\}/, "compact 2-column starters"],
   [/--tap: 44px/, "44px tap targets"],
   [/forced-colors:active/, "forced-colors support"],
   [/\[hidden\]\{display:none!important\}/, "[hidden] beats display:flex (empty/log void)"],
-  [/#empty>\.mascot\{margin-top:auto\}/, "empty-state margin-auto centering"],
+  [/#empty>#greeting\{margin-top:auto\}/, "empty-state margin-auto centering"],
   [/removeProperty\("--app-height"\)/, "shell height unpinned when no keyboard (flush bottom)"],
 ];
 for (const [pattern, label] of layoutChecks) {
@@ -78,6 +78,7 @@ for (const [pattern, label] of [
   [/showTools|Show tool activity|toolChip/, "tool activity must never be shown"],
   [/maybeAutoOpenArtifacts/, "artifacts must never auto-open"],
   [/error: http/, "raw http status errors must not reach the user"],
+  [/mascot-blob|mascot-blink|bAvatar|wMascot/, "no mascot imagery in app UI (clean interface)"],
 ]) {
   if (pattern.test(html)) {
     console.error(`console invariant broken: ${label}`);

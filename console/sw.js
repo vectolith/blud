@@ -6,25 +6,16 @@
    when online, cached shell offline); allowlisted static assets are
    stale-while-revalidate. API traffic (/v1/, /healthz) and anything
    outside the allowlist is never cached. */
-const SHELL_VERSION = "blud-shell-cace58b40c97";
+const SHELL_VERSION = "blud-shell-75ad92354400";
 const SHELL = [
   "/",
   "/index.html",
   "/privacy.html",
   "/manifest.json",
-  "/mascot-blob.png",
   "/icon-192.png",
   "/icon-512.png",
   "/apple-touch-icon.png",
   "/favicon.ico",
-  "/mascot-blink/frame-0.png",
-  "/mascot-blink/frame-1.png",
-  "/mascot-blink/frame-2.png",
-  "/mascot-blink/frame-3.png",
-  "/mascot-blink/frame-4.png",
-  "/mascot-blink/frame-5.png",
-  "/mascot-blink/frame-6.png",
-  "/mascot-blink/frame-7.png"
 ];
 
 self.addEventListener("install", (event) => {

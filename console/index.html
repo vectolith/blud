@@ -17,7 +17,7 @@
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="512">
 <meta property="og:image:height" content="512">
-<meta property="og:image:alt" content="blud mascot peeking from the app icon">
+<meta property="og:image:alt" content="blud app icon">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="/icon-512.png">
 <script>
@@ -98,7 +98,6 @@ button { font: inherit; cursor: pointer; color: inherit; -webkit-tap-highlight-c
 /* auth */
 #signin, #verify, #reset { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 10px; padding: calc(16px + env(safe-area-inset-top)) 20px calc(16px + env(safe-area-inset-bottom)); max-width: 400px; margin: 0 auto; width: 100%; }
 #signin h1, #verify h1, #reset h1 { margin: 0 0 2px; font-size: 26px; font-weight: 700; letter-spacing: -.03em; text-align: center; }
-.mascot { width: 72px; height: 72px; display: block; margin: 0 auto 2px; }
 #signin p, #verify p, #reset p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.45; text-align: center; }
 #signin form, #verify form, #reset form { display: flex; flex-direction: column; gap: 10px; border: 0; padding: 0; }
 .authActions { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 4px; }
@@ -119,7 +118,6 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 #main { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
 #topbar { display: flex; align-items: center; gap: 2px; padding: calc(3px + env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) 3px max(6px, env(safe-area-inset-left)); border-bottom: 1px solid var(--hairline); }
 #brand { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 16px; letter-spacing: -.02em; flex: 1; min-width: 0; }
-#brand img { width: 26px; height: 26px; border-radius: 8px; }
 .ic { width: 19px; height: 19px; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .ic.g { stroke: none; }
 .iconbtn { background: none; border: 0; color: var(--on); width: var(--tap); height: var(--tap); padding: 0; border-radius: var(--r-full); display: inline-flex; align-items: center; justify-content: center; flex: none; transition: background .12s ease, color .12s ease, transform .12s ease; }
@@ -180,11 +178,9 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .m .note { display: block; margin-top: 4px; font-size: 11px; color: var(--muted); }
 .cursor { color: var(--accent); }
 .typing { align-self: flex-start; display: flex; padding: 2px 4px; background: none; border: 0; }
-.typingMascot { width: 40px; height: 40px; display: block; }
 
 /* landing (new chat) */
 #empty { flex: 1; overflow-y: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px 16px 16px; gap: 0; width: 100%; max-width: var(--content); margin: 0 auto; }
-#empty .mascot { width: 64px; height: 64px; margin-bottom: 2px; }
 #empty h2 { margin: 10px 0 4px; font-size: 26px; font-weight: 700; letter-spacing: -.03em; line-height: 1.15; }
 #empty .lede { margin: 0 0 20px; color: var(--muted); font-size: 14px; line-height: 1.45; }
 .starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: 100%; max-width: 600px; }
@@ -244,7 +240,6 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
   .u { max-width: 88%; }
   #composer { width: calc(100% - 16px); margin-bottom: max(8px, env(safe-area-inset-bottom)); }
   #empty { justify-content: flex-start; padding: 20px 14px 14px; }
-  #empty .mascot { width: 56px; height: 56px; }
   #empty h2 { font-size: 24px; }
   #empty .lede { margin-bottom: 16px; }
 }
@@ -279,7 +274,6 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
 /* auth card */
 #signin,#verify,#reset{justify-content:center}
 #signin form,#verify form,#reset form{background:color-mix(in srgb,var(--raised) 88%,transparent);border:1px solid var(--hairline);border-radius:24px;padding:18px;box-shadow:var(--shadow);backdrop-filter:blur(10px)}
-#signin .mascot{filter:drop-shadow(0 10px 24px rgba(37,153,248,.35))}
 .btnPrimary,.btnOutline{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:48px;border-radius:14px;font-weight:600;font-size:15px;border:0;transition:filter .15s,transform .12s,opacity .15s}
 .btnPrimary{background:var(--grad);color:#fff}
 .btnPrimary:active,.btnOutline:active{transform:scale(.985)}
@@ -313,8 +307,7 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
 .m{animation:rise .25s var(--ease)}
 @keyframes rise{from{opacity:0;transform:translateY(6px)}}
 .u{background:var(--grad);color:#fff;border:0;border-radius:20px 20px 6px 20px;box-shadow:0 6px 18px rgba(37,153,248,.25)}
-.bRow{display:flex;gap:10px;align-self:stretch;max-width:100%}
-.bAvatar{width:28px;height:28px;border-radius:9px;flex:none;margin-top:2px}
+.bRow{display:flex;align-self:stretch;max-width:100%}
 .bMain{flex:1;min-width:0}
 .msgMeta{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted);margin-top:5px}
 .msgActions{display:flex;gap:2px;margin:2px 0 0 -8px}
@@ -355,12 +348,12 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
 @keyframes blink{50%{opacity:0}}
 /* working indicator (tool activity hidden by default) */
 .working{display:inline-flex;align-items:center;gap:9px;color:var(--muted);font-size:13.5px;padding:4px 2px}
-.working .wMascot{width:26px;height:26px;animation:wpulse 1.6s ease-in-out infinite}
+.wDots{display:inline-flex;gap:4px}.wDots i{width:6px;height:6px;border-radius:99px;background:var(--muted);animation:wdot 1.2s ease-in-out infinite}.wDots i:nth-child(2){animation-delay:.15s}.wDots i:nth-child(3){animation-delay:.3s}@keyframes wdot{0%,100%{opacity:.3;transform:translateY(0)}50%{opacity:1;transform:translateY(-2px)}}
 @keyframes wpulse{0%,100%{transform:scale(1);opacity:.75}50%{transform:scale(1.12);opacity:1}}
 .working .wVerb{background:linear-gradient(90deg,var(--muted) 40%,var(--on) 50%,var(--muted) 60%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:wshimmer 1.8s linear infinite;font-weight:500}
 @keyframes wshimmer{to{background-position:-200% 0}}
 .working .wElapsed{font-variant-numeric:tabular-nums;opacity:.75;font-size:12.5px}
-@media(prefers-reduced-motion:reduce){.working .wMascot,.working .wVerb{animation:none}.working .wVerb{color:var(--muted)}}
+@media(prefers-reduced-motion:reduce){.wDots i,.working .wVerb{animation:none}.working .wVerb{color:var(--muted)}}
 .toggleRow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px}
 .toggleRow .tLabel{font-weight:500}
 .toggleRow .tHint{display:block;font-size:12.5px;color:var(--muted);font-weight:400;margin-top:2px}
@@ -369,7 +362,6 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
 .switch[aria-checked="true"]{background:var(--accent)}
 .switch[aria-checked="true"]::after{left:22px}
 /* empty / starters */
-#empty .mascot{filter:drop-shadow(0 12px 28px rgba(37,153,248,.35))}
 .starter{border-radius:18px}
 .icwrap{color:#fff;background:var(--grad)}
 .starter:nth-child(2) .icwrap{background:linear-gradient(135deg,#0ea5a4,#2599F8)}
@@ -399,7 +391,6 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
  #settingsScroll{max-width:none;max-height:92dvh;border-radius:24px 24px 0 0;padding-bottom:calc(18px + env(safe-area-inset-bottom));animation:sheet .3s var(--ease)}
  @keyframes sheet{from{transform:translateY(40px);opacity:.6}}
  #log{padding:14px 14px 6px}
- .bAvatar{width:24px;height:24px;border-radius:8px}
  #scrollBottom{bottom:112px}
 }
 @media(min-width:900px){#drawer{background:color-mix(in srgb,var(--inset) 72%,transparent)}}
@@ -495,7 +486,6 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
 .listRow .iconbtn{width:36px;height:36px;color:var(--muted);flex:none}
 .listRow .iconbtn .ic{width:16px;height:16px}
 .emptyState{text-align:center;color:var(--muted);padding:26px 16px;font-size:14px;line-height:1.5}
-.emptyState .mascot{width:52px;height:52px;margin:0 auto 8px;opacity:.9}
 .emptyState .btnOutline{width:auto;margin:12px auto 0;padding:0 18px}
 /* artifacts panel */
 #artifactPanel{position:fixed;z-index:70;background:var(--surface);display:flex;flex-direction:column;box-shadow:var(--shadow);animation:rise .25s var(--ease)}
@@ -532,7 +522,6 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
 #voiceWrap{position:fixed;inset:0;z-index:110;background:radial-gradient(700px 500px at 50% 20%,rgba(37,153,248,.22),transparent 65%),var(--surface);display:flex;flex-direction:column;align-items:center;padding:calc(16px + env(safe-area-inset-top)) 22px calc(22px + env(safe-area-inset-bottom));text-align:center}
 #voiceClose{align-self:flex-end}
 .voiceOrb{width:148px;height:148px;border-radius:99px;border:0;background:var(--grad);display:flex;align-items:center;justify-content:center;margin-top:8dvh;box-shadow:0 18px 50px rgba(37,153,248,.4);transition:transform .25s var(--ease)}
-.voiceOrb img{width:104px;height:104px;pointer-events:none}
 .voiceOrb.listening{animation:orbPulse 1.6s ease-in-out infinite}
 .voiceOrb.speaking{animation:orbSpeak .7s ease-in-out infinite}
 @keyframes orbPulse{50%{transform:scale(1.07)}}
@@ -542,7 +531,6 @@ body{background:radial-gradient(900px 480px at 85% -10%,rgba(37,153,248,.14),tra
 #voiceHint{margin-top:auto;color:var(--muted);font-size:13px}
 /* onboarding */
 .onboardCard{max-width:420px;text-align:center;padding:8px 6px 4px}
-.onboardCard .mascot{width:76px;height:76px;margin:10px auto 4px}
 .onboardCard h2{margin:8px 0 6px;font-size:21px;letter-spacing:-.02em}
 .onboardCard p{color:var(--muted);font-size:14.5px;line-height:1.55;margin:0 8px 14px}
 .onboardDots{display:flex;gap:7px;justify-content:center;margin:6px 0 16px}
@@ -737,7 +725,6 @@ body.codeMode #scrim{display:none!important}
  body.codeMode #searchBtn,body.codeMode #artifactsBtn,body.codeMode #newChatTop{display:none}
 }
 @media(max-width:560px){
- #brand .brandName{display:none}
  #artifactsBtn{display:none}
 }
 
@@ -821,7 +808,6 @@ body{position:fixed;left:0;right:0;top:0;height:100vh;height:100dvh;height:var(-
 @media(max-width:660px){
  #composerWrap{padding-left:max(8px,env(safe-area-inset-left));padding-right:max(8px,env(safe-area-inset-right))}
  #empty{padding:6px 14px 4px}
- #empty .mascot{width:44px;height:44px;margin-bottom:0}
  #empty h2{margin:4px 0 2px;font-size:21px}
  #empty .lede{margin:0 0 10px;font-size:13px;line-height:1.4}
  .starters{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
@@ -838,14 +824,12 @@ body{position:fixed;left:0;right:0;top:0;height:100vh;height:100dvh;height:var(-
  .modeChip{min-height:44px}
 }
 @media(max-height:700px){
- #empty .mascot{width:36px;height:36px}
  #empty .lede{display:none}
  .shint{display:none}
  #topicsWrap{margin-top:8px}
 }
 @media(max-height:500px) and (orientation:landscape){
  #empty{padding:2px 14px}
- #empty .mascot{display:none}
  #empty h2{font-size:18px;margin:2px 0 6px}
  .starters{grid-template-columns:repeat(3,minmax(0,1fr));max-width:760px}
  #topicsWrap{display:none}
@@ -868,7 +852,7 @@ body{position:fixed;left:0;right:0;top:0;height:100vh;height:100dvh;height:var(-
 [hidden]{display:none!important}
 body{bottom:0}
 #empty{justify-content:flex-start}
-#empty>.mascot{margin-top:auto}
+#empty>#greeting{margin-top:auto}
 #empty>#topicsWrap{margin-bottom:auto}
 #empty:not(:has(#topicsWrap:not([hidden])))>.starters{margin-bottom:auto}
 #composerHint{margin:3px 0 0}
@@ -937,7 +921,6 @@ body{bottom:0}
 </defs></svg>
 
 <section id="signin" hidden>
-  <img class="mascot" src="/mascot-blob.png" alt="" width="96" height="96">
   <h1>blud</h1>
   <p id="authLede">Your personal AI assistant — sign in to continue.</p>
   <form id="sf">
@@ -988,7 +971,7 @@ body{bottom:0}
   <header id="topbar">
     <button id="menuBtn" class="iconbtn" type="button" aria-label="Conversations" title="Conversations"><svg class="ic"><use href="#i-menu"/></svg></button>
     <button id="settingsBack" class="iconbtn" type="button" hidden aria-label="Back" title="Back"><svg class="ic"><use href="#i-back"/></svg></button>
-    <div id="brand"><img src="/mascot-blob.png" alt=""><span class="brandName">blud</span><span id="statusDot" class="statusDot" role="img" title="Checking connection" aria-label="Connection status: checking"></span></div>
+    <div id="brand"><span class="brandName">blud</span><span id="statusDot" class="statusDot" role="img" title="Checking connection" aria-label="Connection status: checking"></span></div>
     <div class="modeToggle" role="group" aria-label="Mode"><button type="button" data-mode-btn="chat" aria-pressed="true">Chat</button><button type="button" data-mode-btn="code" aria-pressed="false"><svg class="ic"><use href="#i-code"/></svg>Code</button></div>
     <button id="searchBtn" class="iconbtn" type="button" aria-label="Search chats" title="Search chats (⌘K)"><svg class="ic"><use href="#i-search"/></svg></button>
     <button id="artifactsBtn" class="iconbtn" type="button" aria-label="Artifacts" title="Artifacts"><svg class="ic"><use href="#i-layers"/></svg><span id="artBadge" class="artBadge" hidden></span></button>
@@ -1032,7 +1015,6 @@ body{bottom:0}
     <div id="view">
           <div id="offlineBanner" hidden role="status"><svg class="ic"><use href="#i-alert"/></svg><span>You're offline — messages will queue and send when you reconnect.</span></div>
           <div id="empty">
-            <img class="mascot" src="/mascot-blob.png" alt="" width="84" height="84">
             <h2 id="greeting">How can I help you?</h2>
             <p class="lede">I can search the web, check weather &amp; news, set reminders, write and code, connect GitHub, and remember what matters.</p>
             <div class="starters" id="starters"></div>
@@ -1365,7 +1347,7 @@ body{bottom:0}
 
 <div id="voiceWrap" hidden role="dialog" aria-modal="true" aria-label="Voice mode">
   <button id="voiceClose" class="iconbtn outlineBtn" type="button" aria-label="End voice mode" title="End voice mode"><svg class="ic"><use href="#i-close"/></svg></button>
-  <button id="voiceOrb" class="voiceOrb" type="button" aria-label="Tap to talk or interrupt"><img src="/mascot-blob.png" alt=""></button>
+  <button id="voiceOrb" class="voiceOrb" type="button" aria-label="Tap to talk or interrupt"></button>
   <p id="voiceStatus">Voice mode</p>
   <div id="voiceText" aria-live="polite"></div>
   <p id="voiceHint">Tap the orb to talk or interrupt · close to end</p>
@@ -1373,7 +1355,6 @@ body{bottom:0}
 
 <div id="onboardWrap" class="overlayWrap" hidden role="dialog" aria-modal="true" aria-labelledby="onboardTitle">
   <div class="panelCard onboardCard">
-    <img class="mascot" src="/mascot-blob.png" alt="">
     <h2 id="onboardTitle"></h2>
     <p id="onboardText"></p>
     <div class="onboardDots" id="onboardDots" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -2342,20 +2323,6 @@ function autoGrow() {
 }
 $("q").addEventListener("input", () => { autoGrow(); saveDraft(); });
 
-    let blinkTimer = null;
-    function stopBlink() { if (blinkTimer) { clearTimeout(blinkTimer); blinkTimer = null; } }
-    function startBlink(img) {
-      stopBlink();
-      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      let f = 0;
-      const delays = [1200, 50, 50, 50, 90, 50, 50, 50];
-      const step = () => {
-        f = (f + 1) % delays.length;
-        img.src = "/mascot-blink/frame-" + f + ".png";
-        blinkTimer = setTimeout(step, delays[f]);
-      };
-      blinkTimer = setTimeout(step, delays[0]);
-    }
 
 function actionBtn(icon, label, fn) {
   const b = document.createElement("button");
@@ -2378,8 +2345,6 @@ function renderTurns(streamText) {
   if (showEmpty) {
     const hr = new Date().getHours();
     $("greeting").textContent = hr < 5 ? "Up late?" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
-    const landingMascot = document.querySelector("#empty .mascot");
-    if (landingMascot) startBlink(landingMascot);
   }
   if (offlineNote) {
     const n = document.createElement("div"); n.className = "dim"; n.textContent = offlineNote; log.appendChild(n);
@@ -2423,7 +2388,6 @@ function renderTurns(streamText) {
       return;
     }
     const row = document.createElement("div"); row.className = "bRow m";
-    const av = document.createElement("img"); av.className = "bAvatar"; av.src = "/mascot-blob.png"; av.alt = "";
     const main = document.createElement("div"); main.className = "bMain";
     const d = document.createElement("div"); d.className = "m b"; renderRich(d, t.text); main.appendChild(d);
     const arts = detectArtifacts(t.text);
@@ -2457,16 +2421,14 @@ function renderTurns(streamText) {
       }
       main.appendChild(chips);
     }
-    row.append(av, main); remember(row);
+    row.append(main); remember(row);
   });
   if (streamText !== undefined && streamText !== null) {
     const row = document.createElement("div"); row.className = "bRow"; row.id = "streamRow";
-    const av = document.createElement("img"); av.className = "bAvatar"; av.src = "/mascot-blob.png"; av.alt = "";
     const main = document.createElement("div"); main.className = "bMain";
     if (streamText.length === 0) {
       main.appendChild(workingEl());
     } else {
-      stopBlink();
       const body = document.createElement("div"); body.id = "streamText"; body.className = "m b";
       if (streamText) renderRich(body, streamText);
       const c = document.createElement("span"); c.className = "cursor"; c.setAttribute("aria-hidden", "true");
@@ -2474,8 +2436,8 @@ function renderTurns(streamText) {
       main.appendChild(body);
       if (liveTools.some((t) => t.ok === undefined)) main.appendChild(workingEl());
     }
-    row.append(av, main); log.appendChild(row);
-  } else stopBlink();
+    row.append(main); log.appendChild(row);
+  }
   if (stickBottom) log.scrollTop = log.scrollHeight;
   updateScrollBtn();
 }
@@ -2650,8 +2612,6 @@ function workingEl() {
   const wrap = document.createElement("div");
   wrap.className = "working"; wrap.setAttribute("role", "status");
   wrap.setAttribute("aria-label", "Blud is working");
-  const im = document.createElement("img");
-  im.className = "wMascot"; im.alt = ""; im.src = "/mascot-blob.png";
   const verb = document.createElement("span");
   verb.className = "wVerb"; verb.textContent = workingVerb() + "…";
   const elapsed = document.createElement("span");
@@ -2667,7 +2627,9 @@ function workingEl() {
     if (!document.body.contains(elapsed)) { clearInterval(workTimer); workTimer = null; return; }
     tick();
   }, 1000);
-  wrap.append(im, verb, elapsed);
+  const dots = document.createElement("span"); dots.className = "wDots"; dots.setAttribute("aria-hidden", "true");
+  dots.innerHTML = "<i></i><i></i><i></i>";
+  wrap.append(dots, verb, elapsed);
   return wrap;
 }
 let stickBottom = true;
@@ -4013,9 +3975,7 @@ async function showArtifactList() {
 }
 function emptyState(text, actionLabel, actionFn) {
   const wrap = el("div", "emptyState");
-  const img = document.createElement("img");
-  img.className = "mascot"; img.src = "/mascot-blob.png"; img.alt = "";
-  wrap.append(img, el("div", "", text));
+wrap.append(el("div", "", text));
   if (actionLabel && actionFn) {
     const b = el("button", "btnOutline small", actionLabel);
     b.type = "button"; b.onclick = actionFn;

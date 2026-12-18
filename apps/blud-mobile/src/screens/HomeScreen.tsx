@@ -1,5 +1,5 @@
 /**
- * Home: the blinking mascot, the starters, the popular topics as pills, the
+ * Home: clean greeting, the starters, the popular topics as pills, the
  * recent sessions, and the composer that starts a new one.
  *
  * Nothing here is sample data except the starter prompts and topic pills,
@@ -24,7 +24,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Composer } from "../components/Composer";
 import { Icon, type IconName } from "../components/Icon";
-import { MascotBlink } from "../components/MascotBlink";
 import { readCachedSessions, removeCachedSession, writeCachedSessions } from "../lib/cache";
 import { describeError, formatError, isOffline, type DescribedError } from "../lib/errors";
 import { deleteLocalSession, loadLocalIndex } from "../lib/localSessions";
@@ -171,7 +170,6 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
           <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.onSurfaceMuted} />
         }
       >
-        <MascotBlink size={84} />
         <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>How can I help you?</Text>
         <Text style={[typography.body, styles.model, { color: palette.onSurfaceMuted }]}>
           Ask anything — blud on-device is here to help.

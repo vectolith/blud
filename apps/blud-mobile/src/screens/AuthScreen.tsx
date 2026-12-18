@@ -22,7 +22,6 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Icon } from "../components/Icon";
-import { MascotBlink } from "../components/MascotBlink";
 import { getSupabaseGoogleToken, GoogleSignInCancelled } from "../lib/google";
 import { baseUrlProblem } from "../lib/client";
 import { formatError } from "../lib/errors";
@@ -373,7 +372,6 @@ export function AuthScreen() {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <MascotBlink size={96} />
         <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>Blud</Text>
         <Text style={[typography.body, styles.subtitle, { color: palette.onSurfaceMuted }]}>
           {stage === "verify" || stage === "reset-confirm"
@@ -687,7 +685,6 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xxl,
     alignItems: "stretch"
   },
-  mascot: { width: 96, height: 96, alignSelf: "center" },
   title: { marginTop: spacing.lg, textAlign: "center" },
   subtitle: { marginTop: spacing.sm, textAlign: "center" },
   input: {
