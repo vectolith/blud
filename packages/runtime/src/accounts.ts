@@ -543,6 +543,22 @@ export class Accounts {
     return { id: row.account_id, email: row.email };
   }
 
+  /** Sliding renewal: extend a live session back to SESSION_DAYS when
+      less than half its life remains. Returns true if extended. */
+  touchSession(token: string): boolean {
+    if (token.length === 0) return false;
+    const row = this.db
+      .prepare("SELECT expires_at, revoked_at FROM sessions WHERE token_hash = ?")
+      .get(sha256(token)) as unknown as { expires_at: string; revoked_at: string | null } | undefined;
+    if (!row || row.revoked_at !== null) return false;
+    const now = Date.now();
+    const remaining = Date.parse(row.expires_at) - now;
+    if (remaining <= 0 || remaining > (SESSION_DAYS * 24 * 60 * 60 * 1000) / 2) return false;
+    this.db.prepare("UPDATE sessions SET expires_at = ? WHERE token_hash = ?")
+      .run(new Date(now + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString(), sha256(token));
+    return true;
+  }
+
   logout(token: string): void {
     if (token.length === 0) return;
     this.db

@@ -159,6 +159,10 @@ export interface ServerDeps {
    * health so an operator monitor notices before the disk wipes.
    */
   backupStatus?: () => { ok: boolean; detail: string };
+  /** Called after a session is issued (login/verify/Google) so main can
+      snapshot immediately — a deploy/restart restoring an older snapshot
+      must not roll back a just-issued session into a forced re-login. */
+  onSessionIssued?: () => void;
   /**
    * Webhook dedupe store. main.ts shares one instance between the HTTP
    * webhooks and the Slack socket pump so an event delivered both ways
@@ -409,6 +413,46 @@ async function readBody(req: IncomingMessage, maxBytes: number = MAX_BODY_BYTES)
 function bearer(req: IncomingMessage): string {
   const header = req.headers.authorization ?? "";
   return header.replace(/^Bearer\s+/i, "").trim();
+}
+
+/* Console session cookie: the browser's primary credential. localStorage
+   tokens are lost to quota eviction / Safari ITP / private-mode quirks,
+   which bounced users to the login page on refresh; an httpOnly cookie
+   survives refresh and is not readable by page script. Bearer tokens
+   still work unchanged for mobile/API clients. */
+export const SESSION_COOKIE = "blud_session";
+const SESSION_COOKIE_MAX_AGE = 30 * 24 * 60 * 60;
+function cookieToken(req: IncomingMessage): string {
+  const header = req.headers.cookie ?? "";
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq > 0 && part.slice(0, eq).trim() === SESSION_COOKIE) {
+      try { return decodeURIComponent(part.slice(eq + 1).trim()); } catch { return ""; }
+    }
+  }
+  return "";
+}
+/** Account session token from Authorization header or session cookie. */
+function authToken(req: IncomingMessage): string {
+  return bearer(req) || cookieToken(req);
+}
+function sessionCookieHeader(req: IncomingMessage, token: string): string {
+  const proto = String(req.headers["x-forwarded-proto"] ?? "").split(",")[0]?.trim();
+  const secure = proto === "https" ? "; Secure" : "";
+  const value = token ? encodeURIComponent(token) : "";
+  const maxAge = token ? SESSION_COOKIE_MAX_AGE : 0;
+  return SESSION_COOKIE + "=" + value + "; HttpOnly; Path=/; SameSite=Lax; Max-Age=" + maxAge + secure;
+}
+/** Cookie-authenticated mutations need a same-origin Origin (CSRF):
+    SameSite=Lax already blocks cross-site POST cookies; this is the
+    second lock for same-site subdomain tricks. Bearer calls exempt. */
+function cookieCsrfBlocked(req: IncomingMessage): boolean {
+  const method = req.method ?? "GET";
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
+  if (bearer(req) || !cookieToken(req)) return false;
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  try { return new URL(origin).host !== (req.headers.host ?? ""); } catch { return true; }
 }
 
 /** The runtime server, plus drain/ready hooks for tests and shutdown. */
@@ -754,7 +798,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           if (typeof header === "string" && keyMatches(header, config.apiKey)) return { kind: "operator" };
           if (keyMatches(bearer(req), config.apiKey)) return { kind: "operator" };
         }
-        const account = accounts.authenticate(bearer(req));
+        const account = accounts.authenticate(authToken(req));
         return account ? { kind: "account", account } : { kind: "anonymous" };
       };
 
@@ -765,7 +809,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       const shareTurn = (req: IncomingMessage, prompt: string, reply: string): void => {
         const text = reply.trim();
         if (text.length === 0) return;
-        const account = accounts.authenticate(bearer(req));
+        const account = accounts.authenticate(authToken(req));
         if (!account || !accounts.sharingEnabled(account.id)) return;
         try {
           appendShare(config.dataDir, { id: newId("share"), createdAt: nowIso(), accountId: account.id, prompt, reply: text });
@@ -781,7 +825,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     req: IncomingMessage,
     session: SessionRecord
   ): { connectionToken?: (provider: string) => Promise<string | undefined> } => {
-    const account = accounts.authenticate(bearer(req));
+    const account = accounts.authenticate(authToken(req));
     if (!account || !session.accountId || session.accountId !== account.id) return {};
     return { connectionToken: async (provider: string) => connections.token(account.id, provider) };
   };
@@ -1231,6 +1275,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       // idempotency state. The load is a local store read and
       // stateReady never rejects, so this only bites at startup.
       await stateReady;
+      if (path.startsWith("/v1/") && cookieCsrfBlocked(req)) {
+        json(res, 403, { error: "cross-origin request blocked" });
+        return;
+      }
       if (path === "/healthz") {
         // Public liveness/readiness only: ok, version, uptime (plus deep
         // ok booleans below). Model/chain/usage/backup/socket details are
@@ -1424,7 +1472,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             // (pre-registration guard in accounts.ts): the owner sets
             // a real one via password reset. Flag it so clients can
             // route straight there instead of a dead login form.
-            json(res, 200, { ...result.session, passwordResetRequired: true });
+            deps.onSessionIssued?.();
+            json(res, 200, { ...result.session, passwordResetRequired: true }, { "set-cookie": sessionCookieHeader(req, result.session.token) });
             return;
           }
 
@@ -1590,7 +1639,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               return;
             }
             limiter.clear(key);
-            json(res, 200, result.session);
+            deps.onSessionIssued?.();
+            json(res, 200, result.session, { "set-cookie": sessionCookieHeader(req, result.session.token) });
             return;
           }
 
@@ -1627,23 +1677,31 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               json(res, 409, { error: "that email is linked to a different Google account" });
               return;
             }
-            json(res, 200, session);
+            deps.onSessionIssued?.();
+            json(res, 200, session, { "set-cookie": sessionCookieHeader(req, session.token) });
             return;
           }
 
           if (path === "/v1/auth/me" && method === "GET") {
-            const account = accounts.authenticate(bearer(req));
+            const presented = authToken(req);
+            const account = accounts.authenticate(presented);
             if (!account) {
-              json(res, 401, { error: "sign in first" });
+              json(res, 401, { error: "sign in first" },
+                cookieToken(req) ? { "set-cookie": sessionCookieHeader(req, "") } : {});
               return;
             }
+            // Sliding renewal + cookie migration: a still-valid
+            // localStorage session gains the httpOnly cookie here, so
+            // the next refresh survives even if storage is evicted.
+            accounts.touchSession(presented);
             const details = accounts.details(account.id);
-            json(res, 200, { account: details ?? account });
+            json(res, 200, { account: details ?? account },
+              { "set-cookie": sessionCookieHeader(req, presented) });
             return;
           }
 
           if (path === "/v1/account/sharing" && method === "GET") {
-            const account = accounts.authenticate(bearer(req));
+            const account = accounts.authenticate(authToken(req));
             if (!account) {
               json(res, 401, { error: "sign in first" });
               return;
@@ -1656,7 +1714,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           }
 
           if (path === "/v1/account/sharing/notice" && method === "POST") {
-            const account = accounts.authenticate(bearer(req));
+            const account = accounts.authenticate(authToken(req));
             if (!account) {
               json(res, 401, { error: "sign in first" });
               return;
@@ -1667,7 +1725,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           }
 
           if (path === "/v1/account/sharing" && method === "PUT") {
-            const account = accounts.authenticate(bearer(req));
+            const account = accounts.authenticate(authToken(req));
             if (!account) {
               json(res, 401, { error: "sign in first" });
               return;
@@ -1694,7 +1752,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           /* ---- account lifecycle: password, sessions, export, deletion ---- */
 
           if (path === "/v1/account/password" && method === "POST") {
-            const account = accounts.authenticate(bearer(req));
+            const account = accounts.authenticate(authToken(req));
             if (!account) {
               json(res, 401, { error: "sign in first" });
               return;
@@ -1735,7 +1793,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           }
 
           if (path === "/v1/account/sessions" && method === "GET") {
-            const account = accounts.authenticate(bearer(req));
+            const account = accounts.authenticate(authToken(req));
             if (!account) {
               json(res, 401, { error: "sign in first" });
               return;
@@ -1745,7 +1803,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           }
 
           if (path === "/v1/account/sessions/revoke-all" && method === "POST") {
-            const account = accounts.authenticate(bearer(req));
+            const account = accounts.authenticate(authToken(req));
             if (!account) {
               json(res, 401, { error: "sign in first" });
               return;
@@ -1766,7 +1824,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
 
           const accountSessionMatch = /^\/v1\/account\/sessions\/([A-Za-z0-9_-]+)$/.exec(path);
           if (accountSessionMatch && method === "DELETE") {
-            const account = accounts.authenticate(bearer(req));
+            const account = accounts.authenticate(authToken(req));
             if (!account) {
               json(res, 401, { error: "sign in first" });
               return;
@@ -1777,7 +1835,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           }
 
           if (path === "/v1/account/export" && method === "GET") {
-            const account = accounts.authenticate(bearer(req));
+            const account = accounts.authenticate(authToken(req));
             if (!account) {
               json(res, 401, { error: "sign in first" });
               return;
@@ -1826,7 +1884,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           }
 
           if (path === "/v1/account" && method === "DELETE") {
-            const account = accounts.authenticate(bearer(req));
+            const account = accounts.authenticate(authToken(req));
             if (!account) {
               json(res, 401, { error: "sign in first" });
               return;
@@ -1958,7 +2016,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           /* ---- platform connections: GitHub and friends */
 
           if (path === "/v1/connections" && method === "GET") {
-            const account = accounts.authenticate(bearer(req));
+            const account = accounts.authenticate(authToken(req));
             if (!account) {
               json(res, 401, { error: "sign in first" });
               return;
@@ -1968,7 +2026,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           }
 
           if (path === "/v1/connections/github/token" && method === "POST") {
-            const account = accounts.authenticate(bearer(req));
+            const account = accounts.authenticate(authToken(req));
             if (!account) {
               json(res, 401, { error: "sign in first" });
               return;
@@ -1996,7 +2054,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           }
 
           if (path === "/v1/connections/github/device/start" && method === "POST") {
-            const account = accounts.authenticate(bearer(req));
+            const account = accounts.authenticate(authToken(req));
             if (!account) {
               json(res, 401, { error: "sign in first" });
               return;
@@ -2024,7 +2082,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           }
 
           if (path === "/v1/connections/github/device/poll" && method === "POST") {
-            const account = accounts.authenticate(bearer(req));
+            const account = accounts.authenticate(authToken(req));
             if (!account) {
               json(res, 401, { error: "sign in first" });
               return;
@@ -2075,7 +2133,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           }
 
           if (path === "/v1/connections/github" && method === "DELETE") {
-            const account = accounts.authenticate(bearer(req));
+            const account = accounts.authenticate(authToken(req));
             if (!account) {
               json(res, 401, { error: "sign in first" });
               return;
@@ -2085,10 +2143,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           }
 
           if (path === "/v1/auth/logout" && method === "POST") {
-            const loggingOut = accounts.authenticate(bearer(req));
-            accounts.logout(bearer(req));
+            const loggingOut = accounts.authenticate(authToken(req));
+            accounts.logout(authToken(req));
             if (loggingOut) workspaceApi.invalidateScope(loggingOut.id);
-            res.writeHead(204);
+            res.writeHead(204, { "set-cookie": sessionCookieHeader(req, "") });
             res.end();
             return;
           }

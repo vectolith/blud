@@ -62,6 +62,14 @@ const layoutChecks = [
   [/\[hidden\]\{display:none!important\}/, "[hidden] beats display:flex (empty/log void)"],
   [/#empty>#greeting\{margin-top:auto\}/, "empty-state margin-auto centering"],
   [/removeProperty\("--app-height"\)/, "shell height unpinned when no keyboard (flush bottom)"],
+  // Session persistence: bootstrap always asks the server (httpOnly
+  // cookie may hold the session when localStorage was evicted), token
+  // persistence evicts caches on quota failure, boot splash hides on
+  // first show() so refresh never flashes the login page.
+  [/credentials: "same-origin"/, "fetch sends session cookie"],
+  [/function persistToken\(\)/, "token persistence with quota retry"],
+  [/id="boot"/, "boot splash present"],
+  [/\$\("boot"\); if \(boot\) boot\.hidden = true/, "boot splash hides on first show"],
 ];
 for (const [pattern, label] of layoutChecks) {
   if (!pattern.test(html)) {
@@ -79,6 +87,7 @@ for (const [pattern, label] of [
   [/maybeAutoOpenArtifacts/, "artifacts must never auto-open"],
   [/error: http/, "raw http status errors must not reach the user"],
   [/mascot-blob|mascot-blink|bAvatar|wMascot/, "no mascot imagery in app UI (clean interface)"],
+  [/if \(!token\) \{ show\("signin"\); return; \}/, "bootstrap must ask server (cookie session) before showing login"],
 ]) {
   if (pattern.test(html)) {
     console.error(`console invariant broken: ${label}`);

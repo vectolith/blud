@@ -942,7 +942,22 @@ async function main(): Promise<void> {
     backupStatus: () => {
       const status = backup.status();
       return { ok: status.ok, detail: status.detail };
-    }
+    },
+    // A just-issued session must reach the snapshot promptly: on an
+    // ephemeral-disk host a deploy/restart restores the last snapshot,
+    // and a session created after it would vanish -> forced re-login
+    // on refresh. Debounced so sign-in bursts snapshot once.
+    onSessionIssued: (() => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      return () => {
+        if (timer) return;
+        timer = setTimeout(() => {
+          timer = undefined;
+          void backup.snapshotNow().catch(() => undefined);
+        }, 2000);
+        timer.unref?.();
+      };
+    })()
   });
 
   // Any sender may talk on a channel with no allowlist (in their own

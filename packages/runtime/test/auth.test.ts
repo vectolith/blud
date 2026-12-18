@@ -224,12 +224,48 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
     const anonymous = await fetch(base + "/v1/sessions");
     assert.equal(anonymous.status, 401);
 
+    // Session cookie: login sets an httpOnly cookie, and it alone
+    // (no Authorization header, e.g. localStorage evicted on refresh)
+    // restores the session on /me and normal routes.
+    const setCookie = login.headers.get("set-cookie") ?? "";
+    assert.match(setCookie, /^blud_session=/);
+    assert.match(setCookie, /HttpOnly/);
+    assert.match(setCookie, /SameSite=Lax/);
+    assert.match(setCookie, /Max-Age=2592000/);
+    const cookie = setCookie.split(";")[0] ?? "";
+    const meByCookie = await fetch(base + "/v1/auth/me", { headers: { cookie } });
+    assert.equal(meByCookie.status, 200);
+    assert.equal(
+      ((await meByCookie.json()) as { account: { email: string } }).account.email,
+      "user@example.com"
+    );
+    // /me re-issues the cookie (migration + sliding renewal).
+    assert.match(meByCookie.headers.get("set-cookie") ?? "", /^blud_session=/);
+    const sessionsByCookie = await fetch(base + "/v1/sessions", { headers: { cookie } });
+    assert.equal(sessionsByCookie.status, 200);
+    // Cookie-authenticated cross-origin mutation is CSRF-blocked;
+    // same-origin and bearer calls are not.
+    const csrf = await fetch(base + "/v1/auth/logout", {
+      method: "POST",
+      headers: { cookie, origin: "https://evil.example" }
+    });
+    assert.equal(csrf.status, 403);
+    const stillIn = await fetch(base + "/v1/auth/me", { headers: { cookie } });
+    assert.equal(stillIn.status, 200);
+    // A bogus cookie is a definite 401 and gets cleared.
+    const bogus = await fetch(base + "/v1/auth/me", {
+      headers: { cookie: "blud_session=not-a-real-token" }
+    });
+    assert.equal(bogus.status, 401);
+    assert.match(bogus.headers.get("set-cookie") ?? "", /Max-Age=0/);
+
     // Logout revokes the token; the same token then gets 401 everywhere.
     const logout = await fetch(base + "/v1/auth/logout", {
       method: "POST",
       headers: { authorization: "Bearer " + loggedIn.token }
     });
     assert.equal(logout.status, 204);
+    assert.match(logout.headers.get("set-cookie") ?? "", /blud_session=;.*Max-Age=0/);
     const meAfter = await fetch(base + "/v1/auth/me", {
       headers: { authorization: "Bearer " + loggedIn.token }
     });

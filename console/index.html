@@ -95,6 +95,13 @@ body { margin: 0; background: var(--surface); color: var(--on); font-family: -ap
 button { font: inherit; cursor: pointer; color: inherit; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
 
+/* boot splash: shown until session bootstrap resolves — never a login flash */
+#boot{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--bg,#fff);z-index:60}
+#boot[hidden]{display:none!important}
+.bootDots{display:flex;gap:6px}
+.bootDots i{width:8px;height:8px;border-radius:50%;background:var(--muted,#888);animation:bootPulse 1s ease-in-out infinite}
+.bootDots i:nth-child(2){animation-delay:.15s}.bootDots i:nth-child(3){animation-delay:.3s}
+@keyframes bootPulse{0%,100%{opacity:.25;transform:translateY(0)}50%{opacity:1;transform:translateY(-3px)}}
 /* auth */
 #signin, #verify, #reset { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 10px; padding: calc(16px + env(safe-area-inset-top)) 20px calc(16px + env(safe-area-inset-bottom)); max-width: 400px; margin: 0 auto; width: 100%; }
 #signin h1, #verify h1, #reset h1 { margin: 0 0 2px; font-size: 26px; font-weight: 700; letter-spacing: -.03em; text-align: center; }
@@ -920,6 +927,7 @@ body{bottom:0}
 <symbol id="i-code" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></symbol>
 </defs></svg>
 
+<div id="boot" role="status" aria-label="Loading blud"><span class="bootDots"><i></i><i></i><i></i></span></div>
 <section id="signin" hidden>
   <h1>blud</h1>
   <p id="authLede">Your personal AI assistant — sign in to continue.</p>
@@ -1428,7 +1436,7 @@ function fetchWithTimeout(url, opts, ms) {
     if (outer.aborted) ctl.abort(outer.reason);
     else outer.addEventListener("abort", () => ctl.abort(outer.reason), { once: true });
   }
-  return fetch(url, Object.assign({}, opts, { signal: ctl.signal }))
+  return fetch(url, Object.assign({ credentials: "same-origin" }, opts, { signal: ctl.signal }))
     .finally(() => clearTimeout(timer));
 }
 /* Bumped on every account switch/sign-out: async work captures it and
@@ -1445,6 +1453,19 @@ const PKCE_STORE = "blud.pkce";
 const SUPABASE_URL = "https://ayckgdgzmpdxeyygirzc.supabase.co";
 const SUPABASE_KEY = "sb_publishable_2qgsJin2gVk40_7u8RJBzA_JmF8OmG1";
 let token = storeGet(TOKEN_STORE) || "";
+/* The httpOnly session cookie is the primary credential (survives
+   refresh even when localStorage is evicted); the stored token is a
+   fallback. Persisting must not fail silently on a full store —
+   evict transcript caches and retry, then verify by readback. */
+function persistToken() {
+  if (!token) { storeRemove(TOKEN_STORE); return; }
+  if (storeSet(TOKEN_STORE, token) && storeGet(TOKEN_STORE) === token) return;
+  for (const key of storeKeys()) {
+    if (key.startsWith(SESSION_PREFIX) || key.startsWith(SESSIONS_PREFIX) ||
+        key.startsWith("blud.cache.index.")) storeRemove(key);
+  }
+  persistToken();
+}
 
 /* ---------- local cache: what the runtime already sent ----------
    Account-scoped keys (blud.cache.*.<email>…) so one account never sees
@@ -1601,6 +1622,7 @@ applyTheme();
 
 /* ---------- screens ---------- */
 function show(screen) {
+  const boot = $("boot"); if (boot) boot.hidden = true;
   $("signin").hidden = screen !== "signin";
   $("verify").hidden = screen !== "verify";
   $("reset").hidden = screen !== "reset";
@@ -1661,7 +1683,7 @@ $("vf").onsubmit = async (e) => {
     const body = await r.json().catch(() => ({}));
     if (!r.ok) { setVMsg(friendlyError(body.error, "something went wrong", r.status), false); return; }
     token = body.token;
-    storeSet(TOKEN_STORE, token);
+    persistToken();
     $("code").value = "";
     if (body.passwordResetRequired) {
       // Pre-verification password was invalidated: set a real one via reset code.
@@ -1768,7 +1790,7 @@ function setMode(next) {
         const body = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(friendlyError(body.error, "Google sign-in failed", r.status));
         token = body.token;
-        storeSet(TOKEN_STORE, token);
+        persistToken();
         enterApp(body.account && body.account.email);
       } catch (caught) {
         setMode("login"); show("signin");
@@ -1796,7 +1818,7 @@ function setMode(next) {
     if (r.status === 403 && body.code === "email_unverified") { $("pw").value = ""; showVerify(addr, ""); resendCode(); return; }
     if (!r.ok) { $("msg").textContent = friendlyError(body.error, "something went wrong", r.status); return; }
     token = body.token;
-    storeSet(TOKEN_STORE, token);
+    persistToken();
     $("pw").value = "";
     enterApp(body.account && body.account.email);
   } catch { $("msg").textContent = "network error - try again"; }
@@ -1979,7 +2001,7 @@ async function api(path, opts = {}) {
   if (r.status === 401) {
     // A stale 401 (previous account / already signed out) must not
     // sign out whoever is signed in now.
-    if (sentToken && token === sentToken && epoch === accountEpoch) {
+    if (token === sentToken && epoch === accountEpoch) {
       signedOut("Session expired - sign in again.", true);
     }
     throw new Error("unauthorized");
@@ -3534,25 +3556,39 @@ $("settingsBack").onclick = () => closeSettings();
         await finishGoogle(code, description);
         return;
       }
-      if (!token) { show("signin"); return; }
-  try {
-    const r = await fetchWithTimeout("/v1/auth/me", { headers: { authorization: "Bearer " + token } }, 15000);
-    if (r.status === 401) {
-      // Only a definite 401 ends the session. A network failure or a 5xx
-      // keeps the token and opens the app offline on the local cache.
-      token = "";
-      storeRemove(TOKEN_STORE);
-      show("signin");
-      $("msg").textContent = "Session expired - sign in again.";
-      return;
+      // Always ask the server: the httpOnly session cookie may hold a
+      // valid session even when localStorage was evicted (the old
+      // `if (!token) show signin` bounced refreshes to login). A 401
+      // gets one retry — a cold start / snapshot restore can answer
+      // before the accounts DB is the final word — then, and only
+      // then, is it truly signed out. Network/5xx keeps the session
+      // and opens the app offline on the local cache.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const r = await fetchWithTimeout("/v1/auth/me",
+            token ? { headers: { authorization: "Bearer " + token } } : {}, 15000);
+          if (r.status === 401) {
+            if (attempt === 0 && (token || storeGet(EMAIL_STORE))) {
+              await new Promise((resolve) => setTimeout(resolve, 1500));
+              continue;
+            }
+            token = "";
+            storeRemove(TOKEN_STORE);
+            show("signin");
+            if (storeGet(EMAIL_STORE)) $("msg").textContent = "Session expired - sign in again.";
+            return;
+          }
+          if (!r.ok) { enterApp(""); return; }
+          const body = await r.json();
+          persistToken();
+          enterApp(body.account && body.account.email);
+          return;
+        } catch {
+          enterApp("");
+          return;
+        }
+      }
     }
-    if (!r.ok) { enterApp(""); return; }
-    const body = await r.json();
-    enterApp(body.account && body.account.email);
-  } catch {
-    enterApp("");
-  }
-}
 
 
 /* =====================================================================
