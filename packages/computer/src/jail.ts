@@ -118,12 +118,14 @@ function findOnPath(name: string): string | undefined {
  * /bin, /lib, /lib64, /sbin: recreate the host layout — symlink where
  * the host symlinks into /usr (Debian/Ubuntu), read-only bind where
  * they are real directories. Without /lib64 the dynamic loader is
- * missing and every exec fails with ENOENT.
+ * missing and every exec fails with ENOENT. `root` exists so tests
+ * can exercise the real-directory/absent layouts hosts here do not
+ * have; production always uses the host root.
  */
-function systemLayoutArgs(): string[] {
+export function systemLayoutArgs(root = "/"): string[] {
   const args: string[] = [];
   for (const name of ["bin", "lib", "lib64", "sbin"]) {
-    const hostPath = "/" + name;
+    const hostPath = root === "/" ? "/" + name : join(root, name);
     try {
       const stat = lstatSync(hostPath);
       if (stat.isSymbolicLink()) {

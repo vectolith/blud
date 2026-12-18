@@ -31,7 +31,8 @@
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import { ChildProcess, spawn } from "node:child_process";
+import { PassThrough } from "node:stream";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
@@ -74,6 +75,22 @@ export interface WorkspaceDeps {
   /** Operator API key, only as env-var encryption key material fallback. */
   apiKey?: string;
   log: (message: string) => void;
+  /**
+   * Resolver seam for git remote validation, injectable for tests:
+   * clone/push only ever dial validated public https hosts, which no
+   * hermetic test can stand up, so tests inject the resolution (the
+   * public-address validation and curl pinning still run for real,
+   * against a scripted git binary via BLUD_GIT_PATH). Defaults to
+   * real DNS.
+   */
+  dnsLookup?: (
+    hostname: string,
+    options: { all: true; verbatim: true }
+  ) => Promise<{ address: string; family: number }[]>;
+  /** Ephemeral-port allocator seam for tests (dev-server port collisions). */
+  freePort?: () => Promise<number>;
+  /** Real-git-binary path checked by gitBinary(); overridable for tests on hosts that have it. */
+  gitRealPath?: string;
 }
 
 class HttpError extends Error {
@@ -1075,12 +1092,30 @@ export class WorkspaceApi {
       // A missing TMPDIR only breaks tools that need it.
     }
     void cwdRel; // shell commands cd into it; git uses -C. Spawn cwd stays the root.
-    const child = spawn(wrapped.file, wrapped.args, {
-      cwd: root,
-      detached: process.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-      env
-    });
+    let child: ChildProcess;
+    try {
+      child = spawn(wrapped.file, wrapped.args, {
+        cwd: root,
+        detached: process.platform !== "win32",
+        stdio: ["ignore", "pipe", "pipe"],
+        env
+      });
+    } catch (error) {
+      // spawn() throws synchronously for some failures (a workspace
+      // root replaced by a file is ENOTDIR, a NUL in a stored env
+      // value is ERR_INVALID_ARG_VALUE) and reports others through
+      // the child's error event (missing binary). Callers all handle
+      // the error-event shape; normalize the sync throw into it so a
+      // corrupt workspace answers "spawn error", not a bare 500.
+      const failure = error instanceof Error ? error : new Error(String(error));
+      child = new ChildProcess();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      setImmediate(() => {
+        child.emit("error", failure);
+        child.emit("close", null, null);
+      });
+    }
     return { child, jailed: wrapped.jailed, root };
   }
 
@@ -1370,12 +1405,13 @@ export class WorkspaceApi {
       throw new HttpError(400, "port must be between 1024 and 65535");
     }
     if (port === 0) {
-      port = await freePort();
+      const allocatePort = this.deps.freePort ?? freePort;
+      port = await allocatePort();
       // Never hand out a port another scope's dev server claims:
       // the preview proxy dials 127.0.0.1:<port>, so a shared port
       // would proxy one account into another's app.
       while ([...this.devServers.values()].some((state) => state.port === port && state.status === "running")) {
-        port = await freePort();
+        port = await allocatePort();
       }
     } else {
       const claimed = [...this.devServers.entries()].some(
@@ -1560,7 +1596,10 @@ export class WorkspaceApi {
     options: { network?: boolean; timeoutMs?: number; extraEnv?: Record<string, string>; capBytes?: number; configArgs?: string[] } = {}
   ): Promise<{ code: number | null; stdout: string; stderr: string; truncated: boolean; timedOut: boolean }> {
     const cap = options.capBytes ?? 1024 * 1024;
-    const timeoutMs = options.timeoutMs ?? 30_000;
+    // Local git ops get the operator-tunable budget (clone/push pass
+    // their own longer explicit timeouts above).
+    const timeoutMs =
+      options.timeoutMs ?? envInt(this.env, "BLUD_WORKSPACE_GIT_TIMEOUT_MS", 30_000);
     const cwdAbs = cwdRel === "" ? scope.root : join(scope.root, cwdRel);
     // http(s).proxy pinned empty: git must not use the egress proxy
     // env (or a planted proxy config) — clone/push dial only the
@@ -1636,7 +1675,8 @@ export class WorkspaceApi {
   private gitBinary(): string {
     const configured = (this.env.BLUD_GIT_PATH ?? "").trim();
     if (configured) return configured;
-    if (existsSync("/usr/lib/git-core/git.real")) return "/usr/lib/git-core/git.real";
+    const realPath = this.deps.gitRealPath ?? "/usr/lib/git-core/git.real";
+    if (existsSync(realPath)) return realPath;
     return "git";
   }
 
@@ -1927,9 +1967,11 @@ export class WorkspaceApi {
     ) {
       throw new HttpError(400, "remote URL host must be public");
     }
+    const resolveHost: NonNullable<WorkspaceDeps["dnsLookup"]> =
+      this.deps.dnsLookup ?? ((hostname, options) => dnsLookup(hostname, options));
     const addresses = isIP(host)
       ? [{ address: host, family: isIP(host) }]
-      : await dnsLookup(host, { all: true, verbatim: true }).catch(() => {
+      : await resolveHost(host, { all: true, verbatim: true }).catch(() => {
           throw new HttpError(400, "could not resolve remote host");
         });
     if (addresses.length === 0 || addresses.some(({ address }) => isBlockedAddress(address))) {
@@ -1992,8 +2034,8 @@ function shellQuote(value: string): string {
   return "'" + value.replace(/'/g, "'\\''") + "'";
 }
 
-/** Kill a detached child's whole process group (POSIX), like exec.ts. */
-function killTree(child: ChildProcess): void {
+/** Kill a detached child's whole process group (POSIX), like exec.ts. Exported for tests. */
+export function killTree(child: ChildProcess): void {
   if (!child.pid) {
     child.kill("SIGKILL");
     return;

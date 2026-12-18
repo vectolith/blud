@@ -8156,7 +8156,7 @@ export function registerConnectorTools(
       if (reply.status === 401) {
         throw new ConnectorProblem("box_reconnect",
           "Box rejected the stored credentials — reconnect Box with a valid Client ID, secret and Enterprise ID.",
-          { authFailure: true });
+          { retryable: false, authFailure: true });
       }
       if (reply.status < 200 || reply.status >= 300) {
         throw new ConnectorProblem("box_error",
@@ -8196,7 +8196,7 @@ export function registerConnectorTools(
       }
       if (reply.status === 401) {
         throw new ConnectorProblem("box_reconnect",
-          "Box rejected the stored credentials — reconnect Box.", { authFailure: true });
+          "Box rejected the stored credentials — reconnect Box.", { retryable: false, authFailure: true });
       }
       if (reply.status < 200 || reply.status >= 300) {
         throw new ConnectorProblem("box_error",

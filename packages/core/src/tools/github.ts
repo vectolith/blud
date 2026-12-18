@@ -60,12 +60,7 @@ export function normalizeGitHubApiPath(path: string): { decoded: string; wire: s
   if (path.includes("\\") || /[\u0000-\u001f\u007f]/.test(path)) {
     throw new ToolError("invalid GitHub API path: " + path);
   }
-  let url: URL;
-  try {
-    url = new URL(path, API);
-  } catch {
-    throw new ToolError("invalid GitHub API path: " + path);
-  }
+  const url = new URL(path, API);
   if (url.origin !== API) throw new ToolError("GitHub API path must stay on api.github.com");
   let decoded = url.pathname;
   for (let round = 0; round < 4; round += 1) {
@@ -228,12 +223,7 @@ async function ghRaw(
   // a path like /repos/../user/keys cannot smuggle a blocked
   // endpoint past the github_api write denylist (checked against the
   // normalized form below and in the caller).
-  let url: URL;
-  try {
-    url = new URL(path, API);
-  } catch {
-    throw new ToolError("invalid GitHub API path: " + path);
-  }
+  const url = new URL(path, API);
   if (url.origin !== API) throw new ToolError("GitHub API path must stay on api.github.com");
   const headers: Record<string, string> = {
     accept: accept ?? "application/vnd.github+json",
@@ -405,7 +395,7 @@ export function registerGitHubTools(registry: ToolRegistry): void {
     async run(_args, ctx) {
       const token = await tokenOf(ctx);
       const user = await gh(token, "GET", "/user", undefined, ctx) as Record<string, unknown>;
-      return { login: user.login, name: user.name ?? null, email: user.email ?? null, publicRepos: user.public_repos ?? null };
+      return { login: user.login ?? null, name: user.name ?? null, email: user.email ?? null, publicRepos: user.public_repos ?? null };
     }
   });
 

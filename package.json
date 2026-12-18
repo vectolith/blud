@@ -32,7 +32,7 @@
     "start:check": "node packages/runtime/dist/src/main.js --check",
     "stack": "bash scripts/stack.sh",
     "test:coverage": "npm run build && node --experimental-test-coverage --test-coverage-exclude='packages/*/dist/test/**' --test --test-timeout=180000 --test-concurrency=4 'packages/*/dist/test/*.test.js'",
-    "check:coverage": "npm run build && node --experimental-test-coverage --test-coverage-lines=94 --test-coverage-exclude='packages/*/dist/test/**' --test --test-timeout=180000 --test-concurrency=4 'packages/*/dist/test/*.test.js'",
+    "check:coverage": "npm run build && node --experimental-test-coverage --test-coverage-lines=100 --test-coverage-exclude='packages/*/dist/test/**' --test --test-timeout=180000 --test-concurrency=4 'packages/*/dist/test/*.test.js'",
     "check:scripts": "bash -n scripts/*.sh deploy/modal/smoke.sh tools/native/*.sh && for f in scripts/*.mjs packages/computer/src/runner.mjs console/sw.js; do node --check \"$f\" || exit 1; done && if command -v shellcheck >/dev/null 2>&1; then shellcheck -S error scripts/*.sh deploy/modal/smoke.sh tools/native/*.sh; else echo 'shellcheck not installed; bash -n only'; fi && node scripts/check-console.mjs",
     "audit": "npm audit --audit-level=high"
   },

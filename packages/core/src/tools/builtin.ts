@@ -6,7 +6,10 @@ import { hasExecPrivilege, numberArg, stringArg, ToolError, type ToolRegistry } 
 import { mkdir } from "node:fs/promises";
 
 /** Computer tools: shell, files and HTTP, all confined to the agent workspace. */
-export function registerComputerTools(registry: ToolRegistry): void {
+export function registerComputerTools(
+  registry: ToolRegistry,
+  fetchFn: typeof fetchLimited = fetchLimited
+): void {
   registry.register({
     name: "exec",
     description: "Run a shell command in the agent workspace (real shell: git clone, curl, npm install, builds, lint, tests) and return stdout, stderr and the exit code.",
@@ -156,7 +159,7 @@ export function registerComputerTools(registry: ToolRegistry): void {
       // Deliberately no lookup/allowPrivate passthrough: those are
       // test-only seams in @blud/computer and must never be reachable
       // from model-supplied arguments.
-      const result = await fetchLimited(stringArg(args, "url"), {
+      const result = await fetchFn(stringArg(args, "url"), {
         timeoutMs: ctx.config.fetch.timeoutMs,
         maxBytes: ctx.config.fetch.maxBytes,
         method: method as (typeof methods)[number],

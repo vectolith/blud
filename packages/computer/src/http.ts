@@ -172,11 +172,12 @@ async function resolveValidated(
     }
     return [{ address: hostname, family: isIP(hostname) }];
   }
+  const lookup =
+    options.lookup ??
+    ((host: string) => dnsLookup(host, { all: true, verbatim: true }));
   let addresses: ResolvedAddress[];
   try {
-    addresses = options.lookup
-      ? await options.lookup(hostname)
-      : await dnsLookup(hostname, { all: true, verbatim: true });
+    addresses = await lookup(hostname);
   } catch {
     throw new Error("could not resolve host: " + hostname);
   }

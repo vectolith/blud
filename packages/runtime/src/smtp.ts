@@ -5,7 +5,7 @@
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
 import { randomBytes } from "node:crypto";
-import { connect, type Socket } from "node:net";
+import { connect, isIP, type Socket } from "node:net";
 import { connect as tlsConnect, type TLSSocket } from "node:tls";
 
 export interface SmtpConfig {
@@ -71,9 +71,10 @@ class SmtpSession {
 
   private listen(socket: MailSocket): void {
     socket.setEncoding("utf8");
-    socket.setTimeout(this.timeoutMs, () => {
-      socket.destroy(this.timeoutError());
-    });
+    // No socket inactivity timer: read() enforces the total deadline
+    // (which is always sooner than any inactivity window armed here,
+    // since the deadline starts before connect), and startTls bounds
+    // the handshake the same way.
     socket.on("data", (chunk: Buffer | string) => {
       this.buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
       if (this.buffer.length > MAX_REPLY_BYTES) {
@@ -94,7 +95,6 @@ class SmtpSession {
 
   /** Drop listeners on a plain socket that is about to be wrapped in TLS. */
   private detach(socket: MailSocket): void {
-    socket.setTimeout(0);
     socket.removeAllListeners("data");
     socket.removeAllListeners("error");
     socket.removeAllListeners("close");
@@ -140,7 +140,7 @@ class SmtpSession {
   async startTls(host: string): Promise<void> {
     const plain = this.socket as Socket;
     this.detach(plain);
-    const secure = tlsConnect({ socket: plain, servername: host });
+    const secure = tlsConnect({ socket: plain, ...(isIP(host) ? {} : { servername: host }) });
     this.socket = secure;
     this.buffer = "";
     this.lines = [];
@@ -170,7 +170,7 @@ function openSocket(
   return new Promise((resolve, reject) => {
     const socket: MailSocket =
       port === 465
-        ? tlsConnect({ host, port, servername: host })
+        ? tlsConnect({ host, port, ...(isIP(host) ? {} : { servername: host }) })
         : connect({ host, port });
     const ready = port === 465 ? "secureConnect" : "connect";
     const onError = (error: Error) => reject(error);
@@ -180,7 +180,7 @@ function openSocket(
     });
     socket.once(ready, () => {
       socket.removeListener("error", onError);
-      // The session re-arms its own inactivity timeout; leaving the
+      // The session enforces the total deadline from here; leaving the
       // connect timer armed would fire it mid-conversation.
       socket.setTimeout(0);
       resolve(socket);

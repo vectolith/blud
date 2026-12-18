@@ -1,4 +1,4 @@
-import { execCommand } from "@blud/computer/exec.js";
+import { execCommand, type ExecResult } from "@blud/computer/exec.js";
 import { operatorOnlyUnjailedRefusal } from "@blud/computer/jail.js";
 import { PathGuardError, resolveWithinReal } from "@blud/computer/fs.js";
 import { lstat, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
@@ -223,8 +223,14 @@ interface RunOptions {
   env?: Record<string, string>;
 }
 
+/** Subprocess seam (tests script git/checker outcomes; production is the jailed execCommand). */
+export type CodeExecFn = typeof execCommand;
+
 /** Jailed subprocess in `cwd` (inside the workspace), timeout clamped to operator ceiling. */
-async function runJailed(ctx: ToolContext, cwd: string, command: string, options: RunOptions = {}) {
+async function runJailed(
+  ctx: ToolContext, cwd: string, command: string, options: RunOptions = {},
+  execFn: CodeExecFn = execCommand
+): Promise<ExecResult> {
   // Unjailed under BLUD_ALLOW_UNJAILED=1 is operator/owner-only
   // (host-wide subprocess); other signed-in accounts get a 403-style
   // tool error. This covers diagnostics/test_run/git_* — any
@@ -237,7 +243,7 @@ async function runJailed(ctx: ToolContext, cwd: string, command: string, options
     options.timeoutMs ?? ctx.config.exec.timeoutMs, 1000, ctx.config.exec.maxTimeoutMs
   );
   await mkdir(ctx.workspaceDir, { recursive: true });
-  return execCommand(command, {
+  return execFn(command, {
     cwd,
     timeoutMs,
     maxBytes: ctx.config.exec.maxBytes,
@@ -1056,7 +1062,8 @@ async function checkFilesBatched(
   files: string[],
   checkerCommand: string,
   timeoutMs: number,
-  env?: Record<string, string>
+  env?: Record<string, string>,
+  execFn: CodeExecFn = execCommand
 ): Promise<Map<string, string>> {
   const failures = new Map<string, string>();
   if (files.length === 0) return failures;
@@ -1070,7 +1077,7 @@ async function checkFilesBatched(
     .join("\n");
   const result = await runJailed(ctx, cwd, script, {
     timeoutMs, ...(env ? { env } : {})
-  });
+  }, execFn);
   const combined = result.stdout + "\n" + result.stderr;
   const parts = combined.split(/===BLUD-CHECK-(\d+)===/);
   for (let i = 1; i < parts.length; i += 2) {
@@ -1085,7 +1092,9 @@ async function checkFilesBatched(
   return failures;
 }
 
-async function diagnostics(args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> {
+async function diagnostics(
+  args: Record<string, unknown>, ctx: ToolContext, execFn: CodeExecFn = execCommand
+): Promise<unknown> {
   // path may name a single file or a project directory.
   let projectAbs: string;
   let projectRel: string;
@@ -1156,13 +1165,13 @@ async function diagnostics(args: Record<string, unknown>, ctx: ToolContext): Pro
   }
 
   checked.node = jsFiles.length;
-  for (const [file, output] of await checkFilesBatched(ctx, projectAbs, jsFiles, "node --check", timeoutMs)) {
+  for (const [file, output] of await checkFilesBatched(ctx, projectAbs, jsFiles, "node --check", timeoutMs, undefined, execFn)) {
     errors.push(parseNodeCheckError(file, output));
   }
   checked.python = pyFiles.length;
   for (const [file, output] of await checkFilesBatched(
     ctx, projectAbs, pyFiles, "python3 -m py_compile", timeoutMs,
-    { PYTHONPYCACHEPREFIX: join(projectAbs, ".tmp", "pycache") }
+    { PYTHONPYCACHEPREFIX: join(projectAbs, ".tmp", "pycache") }, execFn
   )) {
     errors.push(parsePythonError(file, output));
   }
@@ -1179,7 +1188,7 @@ async function diagnostics(args: Record<string, unknown>, ctx: ToolContext): Pro
       checked.typescript = 1;
       const result = await runJailed(
         ctx, projectAbs, "./node_modules/.bin/tsc --noEmit -p tsconfig.json",
-        { timeoutMs }
+        { timeoutMs }, execFn
       );
       const output = result.stdout + "\n" + result.stderr;
       for (const line of output.split("\n")) {
@@ -1257,7 +1266,9 @@ function summarizeTestOutput(output: string, code: number | null, timedOut: bool
   return { summary, failingExcerpts: excerpts };
 }
 
-async function testRun(args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> {
+async function testRun(
+  args: Record<string, unknown>, ctx: ToolContext, execFn: CodeExecFn = execCommand
+): Promise<unknown> {
   const project = await resolveProjectDir(ctx, args);
   const script = typeof args.script === "string" && args.script.trim() ? args.script.trim() : "test";
   if (!/^[A-Za-z0-9:_-]+$/.test(script)) throw new ToolError("invalid script name: " + script);
@@ -1303,7 +1314,7 @@ async function testRun(args: Record<string, unknown>, ctx: ToolContext): Promise
     );
   }
 
-  const result = await runJailed(ctx, project.abs, command, { timeoutMs });
+  const result = await runJailed(ctx, project.abs, command, { timeoutMs }, execFn);
   const output = (result.stdout + (result.stderr ? "\n" + result.stderr : "")).trim();
   const tail = output.length > 8000 ? "…\n" + output.slice(-8000) : output;
   const { summary, failingExcerpts } = summarizeTestOutput(output, result.code, result.timedOut);
@@ -1353,7 +1364,8 @@ async function git(
   ctx: ToolContext,
   cwd: string,
   gitArgs: string[],
-  options: { timeoutMs?: number } = {}
+  options: { timeoutMs?: number } = {},
+  execFn: CodeExecFn = execCommand
 ) {
   // safe.directory: the bubblewrap user namespace can make the tenant's
   // own repo look foreign-owned to git; the workspace is per-account and
@@ -1372,7 +1384,7 @@ async function git(
     network: false, // local operations only, even if exec network is on
     env: GIT_ENV,
     ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {})
-  });
+  }, execFn);
 }
 
 /**
@@ -1380,8 +1392,10 @@ async function git(
  * otherwise git's own error — a broken git/jail combination must not be
  * misreported to the user as "not a repository".
  */
-async function repoState(ctx: ToolContext, cwd: string): Promise<"repo" | "not-repo" | string> {
-  const result = await git(ctx, cwd, ["rev-parse", "--is-inside-work-tree"]);
+async function repoState(
+  ctx: ToolContext, cwd: string, execFn: CodeExecFn = execCommand
+): Promise<"repo" | "not-repo" | string> {
+  const result = await git(ctx, cwd, ["rev-parse", "--is-inside-work-tree"], {}, execFn);
   if (result.code === 0 && result.stdout.trim() === "true") return "repo";
   const hasGitDir = await stat(join(cwd, ".git")).then(() => true, () => false);
   if (!hasGitDir) return "not-repo";
@@ -1389,16 +1403,20 @@ async function repoState(ctx: ToolContext, cwd: string): Promise<"repo" | "not-r
   return "git failed in this directory" + (detail ? ": " + detail.slice(0, 300) : "");
 }
 
-async function requireRepo(ctx: ToolContext, cwd: string, rel: string): Promise<void> {
-  const state = await repoState(ctx, cwd);
+async function requireRepo(
+  ctx: ToolContext, cwd: string, rel: string, execFn: CodeExecFn = execCommand
+): Promise<void> {
+  const state = await repoState(ctx, cwd, execFn);
   if (state === "repo") return;
   throw new ToolError(state === "not-repo" ? "not a git repository: " + rel : state);
 }
 
-async function gitStatus(args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> {
+async function gitStatus(
+  args: Record<string, unknown>, ctx: ToolContext, execFn: CodeExecFn = execCommand
+): Promise<unknown> {
   const project = await resolveProjectDir(ctx, args);
   const operatorRoot = isOperatorRoot(ctx, project.abs);
-  const state = await repoState(ctx, project.abs);
+  const state = await repoState(ctx, project.abs, execFn);
   if (state !== "repo") {
     return {
       root: project.rel, isRepo: false,
@@ -1407,8 +1425,8 @@ async function gitStatus(args: Record<string, unknown>, ctx: ToolContext): Promi
         : { error: state })
     };
   }
-  const branchResult = await git(ctx, project.abs, ["branch", "--show-current"]);
-  const statusResult = await git(ctx, project.abs, ["status", "--porcelain=v1", "--branch"]);
+  const branchResult = await git(ctx, project.abs, ["branch", "--show-current"], {}, execFn);
+  const statusResult = await git(ctx, project.abs, ["status", "--porcelain=v1", "--branch"], {}, execFn);
   const staged: string[] = [];
   const unstaged: string[] = [];
   const untracked: string[] = [];
@@ -1446,10 +1464,12 @@ async function gitStatus(args: Record<string, unknown>, ctx: ToolContext): Promi
   };
 }
 
-async function gitDiff(args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> {
+async function gitDiff(
+  args: Record<string, unknown>, ctx: ToolContext, execFn: CodeExecFn = execCommand
+): Promise<unknown> {
   const project = await resolveProjectDir(ctx, args);
   const operatorRoot = isOperatorRoot(ctx, project.abs);
-  await requireRepo(ctx, project.abs, project.rel);
+  await requireRepo(ctx, project.abs, project.rel, execFn);
   const staged = args.staged === true;
   const maxChars = clampInt(numberArg(args, "max_chars", 12000), 500, 60000);
   const pathspec: string[] = [];
@@ -1464,7 +1484,7 @@ async function gitDiff(args: Record<string, unknown>, ctx: ToolContext): Promise
   let effectivePathspec = pathspec;
   let excludedSecrets: string[] = [];
   if (pathspec.length === 0) {
-    const names = await git(ctx, project.abs, [...base, "--name-only", "-z"]);
+    const names = await git(ctx, project.abs, [...base, "--name-only", "-z"], {}, execFn);
     const changed = names.stdout.split("\0").filter(Boolean);
     excludedSecrets = changed.filter((file) => isSecretPath(file));
     const visible = changed.filter(
@@ -1474,8 +1494,8 @@ async function gitDiff(args: Record<string, unknown>, ctx: ToolContext): Promise
     if (visible.length > 0) effectivePathspec = ["--", ...visible.slice(0, 500)];
     else if (changed.length > 0) effectivePathspec = ["--", ":(literal).blud-no-visible-files"];
   }
-  const statResult = await git(ctx, project.abs, [...base, "--stat", ...effectivePathspec]);
-  const diffResult = await git(ctx, project.abs, [...base, ...effectivePathspec]);
+  const statResult = await git(ctx, project.abs, [...base, "--stat", ...effectivePathspec], {}, execFn);
+  const diffResult = await git(ctx, project.abs, [...base, ...effectivePathspec], {}, execFn);
   const diff = diffResult.stdout;
   return {
     root: project.rel,
@@ -1488,13 +1508,15 @@ async function gitDiff(args: Record<string, unknown>, ctx: ToolContext): Promise
   };
 }
 
-async function gitCommit(args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> {
+async function gitCommit(
+  args: Record<string, unknown>, ctx: ToolContext, execFn: CodeExecFn = execCommand
+): Promise<unknown> {
   const project = await resolveProjectDir(ctx, args);
   const operatorRoot = isOperatorRoot(ctx, project.abs);
   const message = stringArg(args, "message").trim();
   if (!message) throw new ToolError("commit message must not be empty");
   if (message.length > 2000) throw new ToolError("commit message too long (max 2000 chars)");
-  await requireRepo(ctx, project.abs, project.rel);
+  await requireRepo(ctx, project.abs, project.rel, execFn);
 
   let paths: string[] | undefined;
   if (args.paths !== undefined) {
@@ -1513,7 +1535,7 @@ async function gitCommit(args: Record<string, unknown>, ctx: ToolContext): Promi
   } else {
     // add -A would sweep up secrets the user forgot to .gitignore; refuse
     // and let them fix .gitignore (or commit explicit paths) instead.
-    const status = await git(ctx, project.abs, ["status", "--porcelain=v1"]);
+    const status = await git(ctx, project.abs, ["status", "--porcelain=v1"], {}, execFn);
     const secrets = status.stdout.split("\n")
       .map((line) => line.slice(3).replace(/^"|"$/g, ""))
       .filter(
@@ -1531,7 +1553,7 @@ async function gitCommit(args: Record<string, unknown>, ctx: ToolContext): Promi
 
   // Secrets already staged before this call would ride along in the
   // commit; refuse up front instead of resetting the user's index.
-  const preStaged = await git(ctx, project.abs, ["diff", "--cached", "--name-only", "-z"]);
+  const preStaged = await git(ctx, project.abs, ["diff", "--cached", "--name-only", "-z"], {}, execFn);
   const preAccounts = operatorRoot
     ? preStaged.stdout.split("\0").filter((file) => file && isAccountsPath(file))
     : [];
@@ -1548,7 +1570,7 @@ async function gitCommit(args: Record<string, unknown>, ctx: ToolContext): Promi
       " — unstage them first"
     );
   }
-  const add = await git(ctx, project.abs, ["add", ...(paths ? ["--", ...paths] : ["-A", "--", "."])]);
+  const add = await git(ctx, project.abs, ["add", ...(paths ? ["--", ...paths] : ["-A", "--", "."])], {}, execFn);
   if (add.code !== 0) throw new ToolError("git add failed: " + (add.stderr || add.stdout).trim().slice(0, 500));
   if (!paths) {
     // Jail scratch dirs are never committed (literal pathspecs mean
@@ -1557,17 +1579,17 @@ async function gitCommit(args: Record<string, unknown>, ctx: ToolContext): Promi
     // never ride along in an operator commit.
     await git(ctx, project.abs, [
       "reset", "--quiet", "--", ".tmp", ".npm", ...(operatorRoot ? ["accounts"] : [])
-    ]);
+    ], {}, execFn);
   }
 
-  const stagedNames = await git(ctx, project.abs, ["diff", "--cached", "--name-only"]);
+  const stagedNames = await git(ctx, project.abs, ["diff", "--cached", "--name-only"], {}, execFn);
   const files = stagedNames.stdout.split("\n").filter(Boolean);
   if (files.length === 0) {
     throw new ToolError("nothing to commit — working tree is clean (or the given paths are unchanged)");
   }
   const stagedAccounts = operatorRoot ? files.filter((path) => isAccountsPath(path)) : [];
   if (stagedAccounts.length > 0) {
-    await git(ctx, project.abs, ["reset", "--quiet", "--", ...stagedAccounts]);
+    await git(ctx, project.abs, ["reset", "--quiet", "--", ...stagedAccounts], {}, execFn);
     throw new ToolError(
       "refusing to commit tenant workspace file(s): " + stagedAccounts.slice(0, 10).join(", ")
     );
@@ -1576,14 +1598,14 @@ async function gitCommit(args: Record<string, unknown>, ctx: ToolContext): Promi
   if (stagedSecrets.length > 0) {
     // Unstage only the secret paths this add introduced; never wipe
     // the user's whole index.
-    await git(ctx, project.abs, ["reset", "--quiet", "--", ...stagedSecrets]);
+    await git(ctx, project.abs, ["reset", "--quiet", "--", ...stagedSecrets], {}, execFn);
     throw new ToolError("refusing to commit secret-looking file(s): " + stagedSecrets.join(", "));
   }
 
   // Fresh workspaces often have no git identity; fall back to a blud
   // identity for this commit only (never writes git config).
-  const nameResult = await git(ctx, project.abs, ["config", "user.name"]);
-  const emailResult = await git(ctx, project.abs, ["config", "user.email"]);
+  const nameResult = await git(ctx, project.abs, ["config", "user.name"], {}, execFn);
+  const emailResult = await git(ctx, project.abs, ["config", "user.email"], {}, execFn);
   const identityArgs: string[] = [];
   let author: string | undefined;
   if (!nameResult.stdout.trim() || !emailResult.stdout.trim()) {
@@ -1592,13 +1614,13 @@ async function gitCommit(args: Record<string, unknown>, ctx: ToolContext): Promi
   }
   const commit = await git(ctx, project.abs, [
     ...identityArgs, "-c", "commit.gpgsign=false", "commit", "-m", message
-  ]);
+  ], {}, execFn);
   if (commit.code !== 0) {
     throw new ToolError(
       "git commit failed: " + (commit.stderr || commit.stdout).trim().slice(0, 1000)
     );
   }
-  const head = await git(ctx, project.abs, ["rev-parse", "--short", "HEAD"]);
+  const head = await git(ctx, project.abs, ["rev-parse", "--short", "HEAD"], {}, execFn);
   return {
     root: project.rel,
     committed: true,
@@ -1610,14 +1632,16 @@ async function gitCommit(args: Record<string, unknown>, ctx: ToolContext): Promi
   };
 }
 
-async function gitLog(args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> {
+async function gitLog(
+  args: Record<string, unknown>, ctx: ToolContext, execFn: CodeExecFn = execCommand
+): Promise<unknown> {
   const project = await resolveProjectDir(ctx, args);
-  await requireRepo(ctx, project.abs, project.rel);
+  await requireRepo(ctx, project.abs, project.rel, execFn);
   const limit = clampInt(numberArg(args, "limit", 20), 1, 50);
   const result = await git(ctx, project.abs, [
     "log", "--no-ext-diff", "--no-textconv", "-n", String(limit), "--date=iso-strict",
     "--pretty=format:%h%x1f%an%x1f%ad%x1f%s"
-  ]);
+  ], {}, execFn);
   if (result.code !== 0) {
     // Empty repo (no commits yet) lands here.
     return { root: project.rel, commits: [], note: "no commits yet" };
@@ -1639,7 +1663,9 @@ const PATH_ARG = {
 } as const;
 
 /** Register the code tools (lazy "code" group). See skills/coding.md. */
-export function registerCodeTools(registry: ToolRegistry): void {
+export function registerCodeTools(
+  registry: ToolRegistry, execFn: CodeExecFn = execCommand
+): void {
   registry.register({
     name: "repo_map",
     description:
@@ -1740,7 +1766,7 @@ export function registerCodeTools(registry: ToolRegistry): void {
       },
       required: []
     },
-    run: diagnostics
+    run: (args, ctx) => diagnostics(args, ctx, execFn)
   });
 
   registry.register({
@@ -1761,7 +1787,7 @@ export function registerCodeTools(registry: ToolRegistry): void {
       },
       required: []
     },
-    run: testRun
+    run: (args, ctx) => testRun(args, ctx, execFn)
   });
 
   registry.register({
@@ -1771,7 +1797,7 @@ export function registerCodeTools(registry: ToolRegistry): void {
     group: CODE_GROUP,
     keywords: CODE_KEYWORDS,
     parameters: { type: "object", properties: { path: PATH_ARG }, required: [] },
-    run: gitStatus
+    run: (args, ctx) => gitStatus(args, ctx, execFn)
   });
 
   registry.register({
@@ -1790,7 +1816,7 @@ export function registerCodeTools(registry: ToolRegistry): void {
       },
       required: []
     },
-    run: gitDiff
+    run: (args, ctx) => gitDiff(args, ctx, execFn)
   });
 
   registry.register({
@@ -1811,7 +1837,7 @@ export function registerCodeTools(registry: ToolRegistry): void {
       },
       required: ["message"]
     },
-    run: gitCommit
+    run: (args, ctx) => gitCommit(args, ctx, execFn)
   });
 
   registry.register({
@@ -1827,6 +1853,6 @@ export function registerCodeTools(registry: ToolRegistry): void {
       },
       required: []
     },
-    run: gitLog
+    run: (args, ctx) => gitLog(args, ctx, execFn)
   });
 }

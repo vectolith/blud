@@ -94,7 +94,7 @@ const NAMED_ENTITIES: Record<string, string> = {
 };
 
 export function decodeEntities(text: string): string {
-  return text.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]+);/g, (whole, body: string) => {
+  return text.replace(/&(#(?:[xX][0-9a-fA-F]+|[0-9]+)|[a-zA-Z][a-zA-Z0-9]+);/g, (whole, body: string) => {
     if (body.startsWith("#x") || body.startsWith("#X")) {
       const code = parseInt(body.slice(2), 16);
       return Number.isFinite(code) ? safeCodePoint(code, whole) : whole;
@@ -108,11 +108,7 @@ export function decodeEntities(text: string): string {
 }
 
 function safeCodePoint(code: number, fallback: string): string {
-  try {
-    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : fallback;
-  } catch {
-    return fallback;
-  }
+  return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : fallback;
 }
 
 /** Tags -> text: block boundaries become newlines, entities decoded.

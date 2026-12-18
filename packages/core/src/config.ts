@@ -309,19 +309,24 @@ let cachedExecutionSafety: string | undefined;
  * embedded copy; never throws, never returns empty.
  */
 export function loadExecutionSafety(
-  env: Record<string, string | undefined> = process.env
+  env: Record<string, string | undefined> = process.env,
+  // Search locations after the env override; injectable so the
+  // embedded-copy fallback is testable without renaming repo files.
+  searchPaths?: string[]
 ): string {
   const override = str(env, "BLUD_EXECUTION_SAFETY_PATH");
   if (!override && cachedExecutionSafety !== undefined) return cachedExecutionSafety;
   const moduleDir = dirname(fileURLToPath(import.meta.url));
   const candidates = [
     ...(override ? [resolve(override)] : []),
-    // packages/core/dist/src -> packages/runtime/instructions
-    join(moduleDir, "..", "..", "..", "runtime", "instructions", "execution-safety.md"),
-    // packages/core/src -> packages/runtime/instructions
-    join(moduleDir, "..", "..", "runtime", "instructions", "execution-safety.md"),
-    join(process.cwd(), "packages", "runtime", "instructions", "execution-safety.md"),
-    join(process.cwd(), "instructions", "execution-safety.md")
+    ...(searchPaths ?? [
+      // packages/core/dist/src -> packages/runtime/instructions
+      join(moduleDir, "..", "..", "..", "runtime", "instructions", "execution-safety.md"),
+      // packages/core/src -> packages/runtime/instructions
+      join(moduleDir, "..", "..", "runtime", "instructions", "execution-safety.md"),
+      join(process.cwd(), "packages", "runtime", "instructions", "execution-safety.md"),
+      join(process.cwd(), "instructions", "execution-safety.md")
+    ])
   ];
   for (const candidate of candidates) {
     try {
@@ -728,18 +733,16 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 }
 
 function isLoopbackBaseUrl(baseUrl: string): boolean {
-  try {
-    const host = new URL(baseUrl).hostname.toLowerCase();
-    return (
-      host === "localhost" ||
-      host === "::1" ||
-      host === "[::1]" ||
-      host === "0.0.0.0" ||
-      /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
-    );
-  } catch {
-    return false;
-  }
+  // Every caller has already parsed/validated this URL (or built it
+  // from a parsed host), so the parse here cannot fail.
+  const host = new URL(baseUrl).hostname.toLowerCase();
+  return (
+    host === "localhost" ||
+    host === "::1" ||
+    host === "[::1]" ||
+    host === "0.0.0.0" ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+  );
 }
 
 /**

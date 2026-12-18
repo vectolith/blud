@@ -39,6 +39,13 @@ export interface EgressProxyOptions {
    * Production callers must never set it.
    */
   allowPrivate?: boolean | readonly string[];
+  /**
+   * TEST SEAM ONLY — dial injection, so the connect-timeout path can
+   * be exercised without a blackholed destination (real networks
+   * refuse or intercept such connects long before the timeout).
+   * The addresses passed to it are still the validated ones.
+   */
+  connect?: (options: { host: string; port: number; family: number }) => Socket;
 }
 
 export interface EgressProxy {
@@ -131,13 +138,14 @@ function parseAuthority(authority: string): { host: string; port: number } | und
 /** Dial the first validated address that connects. */
 function dialValidated(
   addresses: { address: string; family: number }[],
-  port: number
+  port: number,
+  connect: NonNullable<EgressProxyOptions["connect"]> = netConnect
 ): Promise<Socket> {
   return new Promise((resolve, reject) => {
     let index = 0;
     const attempt = (): void => {
       const entry = addresses[index] as { address: string; family: number };
-      const socket = netConnect({ host: entry.address, port, family: entry.family });
+      const socket = connect({ host: entry.address, port, family: entry.family });
       const timer = setTimeout(() => {
         socket.destroy(new Error("connect timed out"));
       }, CONNECT_TIMEOUT_MS);
@@ -196,7 +204,7 @@ export function createEgressProxy(options: EgressProxyOptions = {}): Promise<Egr
       let upstream: Socket;
       try {
         const addresses = await resolveValidated(authority.host, options);
-        upstream = await dialValidated(addresses, authority.port);
+        upstream = await dialValidated(addresses, authority.port, options.connect);
       } catch (error) {
         const blocked = error instanceof Error && error.message.startsWith("blocked");
         clientSocket.end(
@@ -337,14 +345,23 @@ export function createEgressProxy(options: EgressProxyOptions = {}): Promise<Egr
 
 let sharedProxy: Promise<EgressProxy> | undefined;
 
+/** Test seam: forget the cached shared proxy (mirrors resetJailProbeForTests). */
+export function resetSharedEgressProxyForTests(): void {
+  sharedProxy = undefined;
+}
+
 /**
  * Proxy env from the process-wide shared filtering proxy, started
  * lazily on first use. Rejects if the proxy cannot start — callers
  * must fail closed (refuse the child) rather than spawn it with
- * unfiltered egress.
+ * unfiltered egress. A failed start is not cached: the next call
+ * retries. `createProxy` is a TEST SEAM ONLY (start-failure
+ * injection); it is consulted only when no shared proxy exists yet.
  */
-export async function egressProxyEnv(): Promise<Record<string, string>> {
-  sharedProxy ??= createEgressProxy().catch((error: unknown) => {
+export async function egressProxyEnv(
+  createProxy: () => Promise<EgressProxy> = createEgressProxy
+): Promise<Record<string, string>> {
+  sharedProxy ??= createProxy().catch((error: unknown) => {
     sharedProxy = undefined;
     throw error;
   });

@@ -658,6 +658,25 @@ export class ImageProxyError extends Error {
   }
 }
 
+/**
+ * Transport seams for fetchProxiedImage, injectable for tests (the
+ * same pattern as the github/connectorFetch seams above): the real
+ * fetcher is https-on-443 to a validated public address with full
+ * certificate verification, which no hermetic test can stand up, so
+ * tests inject a resolver plus a request function that dials a local
+ * TLS origin while every validation/pinning/cap/redirect rule above
+ * still runs for real. Production callers pass nothing and get DNS +
+ * https.request + the 10s budget, unchanged.
+ */
+export interface ImageProxyDeps {
+  lookup?: (
+    hostname: string,
+    options: { all: true; verbatim: true }
+  ) => Promise<{ address: string; family: number }[]>;
+  request?: typeof httpsRequest;
+  timeoutMs?: number;
+}
+
 const IMAGE_PROXY_MAX_BYTES = 10 * 1024 * 1024;
 const IMAGE_PROXY_TYPES = new Set([
   "image/png",
@@ -703,12 +722,15 @@ function imageProxyTarget(raw: string): URL {
 
 async function fetchImageHop(
   parsed: URL,
-  signal: AbortSignal
+  signal: AbortSignal,
+  deps: ImageProxyDeps
 ): Promise<{ status: number; location?: string; contentType: string; body: Buffer }> {
   const host = parsed.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  const resolveHost: NonNullable<ImageProxyDeps["lookup"]> =
+    deps.lookup ?? ((hostname, options) => dnsLookup(hostname, options));
   const addresses = isIP(host)
     ? [{ address: host, family: isIP(host) }]
-    : await dnsLookup(host, { all: true, verbatim: true }).catch(() => {
+    : await resolveHost(host, { all: true, verbatim: true }).catch(() => {
         throw new ImageProxyError(502, "image host could not be resolved");
       });
   if (addresses.length === 0 || addresses.some(({ address }) => isBlockedAddress(address))) {
@@ -718,7 +740,7 @@ async function fetchImageHop(
   for (const pinned of addresses) {
     try {
       return await new Promise((resolvePromise, reject) => {
-        const req = httpsRequest(
+        const req = (deps.request ?? httpsRequest)(
           {
             protocol: "https:",
             hostname: host,
@@ -802,11 +824,14 @@ async function fetchImageHop(
   );
 }
 
-export async function fetchProxiedImage(rawUrl: string): Promise<ProxiedImage> {
+export async function fetchProxiedImage(
+  rawUrl: string,
+  deps: ImageProxyDeps = {}
+): Promise<ProxiedImage> {
   let current = imageProxyTarget(rawUrl);
-  const signal = AbortSignal.timeout(10_000);
+  const signal = AbortSignal.timeout(deps.timeoutMs ?? 10_000);
   for (let hop = 0; ; hop += 1) {
-    const result = await fetchImageHop(current, signal);
+    const result = await fetchImageHop(current, signal, deps);
     if (result.status >= 300 && result.status < 400 && result.location) {
       if (hop >= 3) throw new ImageProxyError(502, "image redirected too many times");
       let next: string;
@@ -4040,8 +4065,13 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           if (res.writableEnded || res.destroyed) return;
           if (!res.write(chunk)) {
             await new Promise<void>((resolvePromise) => {
-              res.once("drain", resolvePromise);
-              res.once("close", resolvePromise);
+              const done = (): void => {
+                res.off("drain", done);
+                res.off("close", done);
+                resolvePromise();
+              };
+              res.once("drain", done);
+              res.once("close", done);
             });
           }
         };
@@ -4736,18 +4766,22 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               "channel " + channelId + ": turn failed for " + message.externalId + ": " +
                 (error instanceof Error ? error.message : String(error))
             );
-            try {
-              await adapter.send(
-                message.replyTo,
-                "Sorry — something went wrong handling that message. Please try again.",
-                message.threadId
-              );
-            } catch (noticeError) {
-              deps.log(
-                "channel " + channelId + ": failure notice failed: " +
-                  (noticeError instanceof Error ? noticeError.message : String(noticeError))
-              );
-            }
+            // Promise.resolve().then(...) so a synchronously-throwing
+            // send() is caught exactly like a rejected one.
+            await Promise.resolve()
+              .then(() =>
+                adapter.send(
+                  message.replyTo,
+                  "Sorry — something went wrong handling that message. Please try again.",
+                  message.threadId
+                )
+              )
+              .catch((noticeError: unknown) => {
+                deps.log(
+                  "channel " + channelId + ": failure notice failed: " +
+                    (noticeError instanceof Error ? noticeError.message : String(noticeError))
+                );
+              });
           } finally {
             release();
           }

@@ -200,10 +200,7 @@ export class FileStore implements Store {
 
   async init(): Promise<void> {
     await mkdir(this.root, { recursive: true });
-    const entries = await readdir(this.root).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return [] as string[];
-      throw error;
-    });
+    const entries = await readdir(this.root);
     for (const name of entries) {
       await this.table(name).loaded;
     }

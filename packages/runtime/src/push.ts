@@ -258,6 +258,13 @@ export type PushFetch = (
   init: { method: string; headers: Record<string, string>; body: Buffer; signal: AbortSignal }
 ) => Promise<{ status: number }>;
 
+export interface PinnedPushFetchDeps {
+  /** DNS seam for tests; defaults to the system resolver (all addresses). */
+  lookup?: (host: string) => Promise<{ address: string; family: number }[]>;
+  /** HTTPS request seam for tests; defaults to node:https request. */
+  request?: typeof httpsRequest;
+}
+
 /**
  * Delivery with SSRF pinning, mirroring @blud/computer/http: resolve
  * once, refuse if ANY address is non-public, dial only a validated
@@ -265,58 +272,66 @@ export type PushFetch = (
  * redirects (a 3xx from a push service is just a failure). Plain
  * fetch() would follow a redirect to an internal address and would
  * re-resolve DNS between any check and the connect (rebinding).
+ * The seams exist so the pinning itself is testable hermetically —
+ * a real dial can only ever go to a public push endpoint.
  */
-const defaultFetch: PushFetch = async (url, init) => {
-  const parsed = new URL(url);
-  if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
-    throw new Error("push endpoint must be a public https URL");
-  }
-  const host = parsed.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
-  if (host === "localhost" || host.endsWith(".localhost")) {
-    throw new Error("push endpoint host must be public");
-  }
-  const addresses = isIP(host)
-    ? [{ address: host, family: isIP(host) }]
-    : await dnsLookup(host, { all: true, verbatim: true });
-  if (addresses.length === 0 || addresses.some(({ address }) => isBlockedAddress(address))) {
-    throw new Error("push endpoint host must be public");
-  }
-  const pinned = addresses[0] as { address: string; family: number };
-  return new Promise<{ status: number }>((resolvePromise, reject) => {
-    const req = httpsRequest(
-      {
-        protocol: "https:",
-        hostname: host,
-        port: parsed.port ? Number(parsed.port) : 443,
-        path: parsed.pathname + parsed.search,
-        method: init.method,
-        headers: { ...init.headers, "content-length": String(init.body.length) },
-        signal: init.signal,
-        agent: false,
-        lookup: ((_host: string, options: unknown, callback?: unknown) => {
-          const cb = (typeof options === "function" ? options : callback) as (
-            err: Error | null,
-            address?: string | { address: string; family: number }[],
-            family?: number
-          ) => void;
-          const opts = (typeof options === "object" && options !== null ? options : {}) as { all?: boolean };
-          if (opts.all) cb(null, [pinned]);
-          else cb(null, pinned.address, pinned.family);
-        }) as never,
-        autoSelectFamily: false,
-        ...(isIP(host) ? {} : { servername: host }),
-        rejectUnauthorized: true
-      } as unknown as HttpsRequestOptions,
-      (res) => {
-        res.resume();
-        res.on("end", () => resolvePromise({ status: res.statusCode ?? 0 }));
-        res.on("error", reject);
-      }
-    );
-    req.on("error", reject);
-    req.end(init.body);
-  });
-};
+export function createPinnedPushFetch(deps: PinnedPushFetchDeps = {}): PushFetch {
+  const lookup = deps.lookup ?? ((host: string) => dnsLookup(host, { all: true, verbatim: true }));
+  const request = deps.request ?? httpsRequest;
+  return async (url, init) => {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+      throw new Error("push endpoint must be a public https URL");
+    }
+    const host = parsed.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+    if (host === "localhost" || host.endsWith(".localhost")) {
+      throw new Error("push endpoint host must be public");
+    }
+    const addresses = isIP(host)
+      ? [{ address: host, family: isIP(host) }]
+      : await lookup(host);
+    if (addresses.length === 0 || addresses.some(({ address }) => isBlockedAddress(address))) {
+      throw new Error("push endpoint host must be public");
+    }
+    const pinned = addresses[0] as { address: string; family: number };
+    return new Promise<{ status: number }>((resolvePromise, reject) => {
+      const req = request(
+        {
+          protocol: "https:",
+          hostname: host,
+          port: parsed.port ? Number(parsed.port) : 443,
+          path: parsed.pathname + parsed.search,
+          method: init.method,
+          headers: { ...init.headers, "content-length": String(init.body.length) },
+          signal: init.signal,
+          agent: false,
+          lookup: ((_host: string, options: unknown, callback?: unknown) => {
+            const cb = (typeof options === "function" ? options : callback) as (
+              err: Error | null,
+              address?: string | { address: string; family: number }[],
+              family?: number
+            ) => void;
+            const opts = (typeof options === "object" && options !== null ? options : {}) as { all?: boolean };
+            if (opts.all) cb(null, [pinned]);
+            else cb(null, pinned.address, pinned.family);
+          }) as never,
+          autoSelectFamily: false,
+          ...(isIP(host) ? {} : { servername: host }),
+          rejectUnauthorized: true
+        } as unknown as HttpsRequestOptions,
+        (res) => {
+          res.resume();
+          res.on("end", () => resolvePromise({ status: res.statusCode ?? 0 }));
+          res.on("error", reject);
+        }
+      );
+      req.on("error", reject);
+      req.end(init.body);
+    });
+  };
+}
+
+const defaultFetch: PushFetch = createPinnedPushFetch();
 
 export interface NotifyDeps {
   store: Store;

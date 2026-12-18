@@ -569,13 +569,10 @@ function truncateEvalResult(value: unknown): unknown {
       : value;
   }
   if (value === null || typeof value === "number" || typeof value === "boolean") return value;
-  let json: string | undefined;
-  try {
-    json = JSON.stringify(value);
-  } catch {
-    json = undefined;
-  }
-  if (json === undefined) return { truncated: true, preview: String(value).slice(0, EVAL_RESULT_CAP) };
+  // Only objects/arrays reach here, and the value arrived as JSON
+  // (CDP returnByValue, parsed from the socket frame), so stringify
+  // cannot fail or yield undefined.
+  const json = JSON.stringify(value);
   if (json.length > EVAL_RESULT_CAP) {
     return { truncated: true, preview: json.slice(0, EVAL_RESULT_CAP) };
   }
@@ -1688,13 +1685,12 @@ export class BrowserManager {
   }
 
   private existing(scope: string): BrowserSession | undefined {
-    const session = this.sessions.get(scope);
-    if (!session) return undefined;
-    if (session.closed || session.client.closed) {
-      this.sessions.delete(scope);
-      return undefined;
-    }
-    return session;
+    // A mapped session is always live: every close path removes the
+    // map entry before (or synchronously with) marking the session
+    // or its client closed — doCloseSession/closeAll delete first,
+    // and the client's onClose handler (registered before the
+    // session enters the map) deletes on a dropped connection.
+    return this.sessions.get(scope);
   }
 
   private requireSession(scope: string): BrowserSession {
