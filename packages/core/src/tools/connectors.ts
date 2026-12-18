@@ -211,7 +211,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     id: "huggingface",
     name: "Hugging Face",
     description:
-      "Search models, datasets and Spaces on the Hub, inspect them, and chat with hosted models through Inference Providers.",
+      "Search and inspect models, datasets, Spaces, papers and collections on the Hugging Face Hub, and create, upload to and manage your repos, discussions, collections and Spaces.",
     icon: "huggingface",
     auth: "token",
     tools: [
@@ -220,12 +220,49 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "hf_search_datasets",
       "hf_dataset_info",
       "hf_search_spaces",
-      "hf_chat"
+      "hf_create_repo",
+      "hf_upload_file",
+      "hf_update_repo_settings",
+      "hf_delete_file",
+      "hf_delete_repo",
+      "hf_search_papers",
+      "hf_paper_info",
+      "hf_search_collections",
+      "hf_collection_info",
+      "hf_create_collection",
+      "hf_add_collection_item",
+      "hf_remove_collection_item",
+      "hf_delete_collection",
+      "hf_move_repo",
+      "hf_duplicate_repo",
+      "hf_list_files",
+      "hf_read_file",
+      "hf_list_refs",
+      "hf_create_branch",
+      "hf_delete_branch",
+      "hf_create_tag",
+      "hf_delete_tag",
+      "hf_list_discussions",
+      "hf_create_discussion",
+      "hf_comment_discussion",
+      "hf_close_discussion",
+      "hf_merge_discussion",
+      "hf_list_access_requests",
+      "hf_handle_access_request",
+      "hf_like_repo",
+      "hf_follow",
+      "hf_space_runtime",
+      "hf_restart_space",
+      "hf_pause_space",
+      "hf_space_variables",
+      "hf_space_secrets",
+      "hf_org_members",
+      "hf_org_member_role"
     ],
     setupSteps: [
-      "Create an access token at huggingface.co/settings/tokens (a fine-grained token needs Hub read access, plus \"Make calls to Inference Providers\" for hf_chat).",
-      "Paste the token (starts with hf_) here. It is verified live against Hugging Face (whoami) before it is stored encrypted, and is never shown again.",
-      "Searching and inspecting the Hub works with any valid token. hf_chat spends your Hugging Face inference balance: free accounts currently include no monthly inference credits, so chat calls need purchased credits or a PRO plan — Blud will say so plainly if Hugging Face reports no balance."
+      "Create an access token at huggingface.co/settings/tokens with write access — a fine-grained token with write (or admin) permissions over your personal repos and any org repos blud should manage, or a classic write token.",
+      "Paste the token (starts with hf_) here. It is verified live against Hugging Face (whoami) before it is stored encrypted, and is never shown again. Blud detects and shows the token's actual access level (read, write or admin).",
+      "A read-only token still connects for search and inspection, but creating repos, uploading and changing settings need write/admin — blud warns plainly when the token is read-only. Blud never runs models on your Hugging Face account."
     ],
     tokenPaste: true
   },
@@ -460,6 +497,7 @@ const defaultFetch: ConnectorFetch = (url, options) => fetchLimited(url, options
 
 interface ProviderReply {
   status: number;
+  text: string;
   json: Record<string, unknown>;
   /** Parsed body whatever its shape (Hub list endpoints answer arrays). */
   data: unknown;
@@ -487,9 +525,10 @@ async function providerRequest(
   fetchFn: ConnectorFetch,
   url: string,
   options: {
-    method?: "GET" | "POST";
+    method?: "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
     headers?: Record<string, string>;
     body?: unknown;
+    contentType?: string;
     signal?: AbortSignal;
     maxBytes?: number;
   } = {}
@@ -504,10 +543,14 @@ async function providerRequest(
       headers: {
         accept: "application/json",
         "user-agent": "blud-runtime",
-        ...(options.body !== undefined ? { "content-type": "application/json" } : {}),
+        ...(options.body !== undefined
+          ? { "content-type": options.contentType ?? "application/json" }
+          : {}),
         ...(options.headers ?? {})
       },
-      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      ...(options.body !== undefined
+        ? { body: typeof options.body === "string" ? options.body : JSON.stringify(options.body) }
+        : {}),
       ...(options.signal ? { signal: options.signal } : {})
     });
   } catch (error) {
@@ -531,7 +574,7 @@ async function providerRequest(
   } catch {
     data = null;
   }
-  return { status: result.status, json: parseJsonObject(result.text), data };
+  return { status: result.status, text: result.text, json: parseJsonObject(result.text), data };
 }
 
 function bearer(token: string): Record<string, string> {
@@ -827,7 +870,6 @@ const DRIVE_API = "https://www.googleapis.com/drive/v3";
 /* Hugging Face ------------------------------------------------------------- */
 
 const HF_API = "https://huggingface.co/api";
-const HF_ROUTER = "https://router.huggingface.co/v1";
 
 function hfErrorMessage(json: Record<string, unknown>): string | undefined {
   const error = json.error as { message?: unknown } | string | undefined;
@@ -836,22 +878,23 @@ function hfErrorMessage(json: Record<string, unknown>): string | undefined {
 }
 
 /**
- * One Hugging Face request (Hub API or Inference Providers router —
- * both fixed hosts). Auth, credit, permission, rate-limit and
- * not-found failures each get their own honest copy; the token only
- * ever rides the Authorization header.
+ * One Hugging Face Hub API request (fixed host). Auth, permission,
+ * rate-limit, conflict and not-found failures each get their own
+ * honest copy; the token only ever rides the Authorization header.
  */
 async function hfRequest(
   token: string,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH",
   url: string,
   body: unknown,
-  options: ClientOptions
+  options: ClientOptions,
+  contentType?: string
 ): Promise<ProviderReply> {
   const reply = await providerRequest("huggingface", options.fetchFn ?? defaultFetch, url, {
     method,
     headers: bearer(token),
     ...(body !== undefined ? { body } : {}),
+    ...(contentType ? { contentType } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
     maxBytes: 2 * 1024 * 1024
   });
@@ -863,20 +906,10 @@ async function hfRequest(
         (providerMessage ? ": " + providerMessage.slice(0, 200) : "")
     );
   }
-  if (reply.status === 402) {
-    throw new ConnectorProblem(
-      "huggingface_no_credits",
-      "Your Hugging Face account has no inference balance for that call. Free accounts include no monthly inference credits — add credits or a PRO plan at huggingface.co/settings/billing, then try again. Hub search still works.",
-      {
-        retryable: false,
-        detail: "Hugging Face answered 402" + (providerMessage ? ": " + providerMessage.slice(0, 200) : "")
-      }
-    );
-  }
   if (reply.status === 403) {
     throw new ConnectorProblem(
       "huggingface_missing_permission",
-      "That Hugging Face token does not include the permission this needs. Create a token at huggingface.co/settings/tokens with Hub read access (plus \"Make calls to Inference Providers\" for chat), then reconnect in Settings.",
+      "That Hugging Face token does not have the write/admin access this needs. Create a token at huggingface.co/settings/tokens with write (or admin) permissions over the repo, then reconnect in Settings.",
       {
         action: "reconnect_huggingface",
         retryable: false,
@@ -889,6 +922,16 @@ async function hfRequest(
       "huggingface_rate_limited",
       "Hugging Face is rate-limiting requests right now — wait a moment and try again.",
       { retryable: true, detail: "Hugging Face answered 429" }
+    );
+  }
+  if (reply.status === 409) {
+    throw new ConnectorProblem(
+      "huggingface_conflict",
+      "Hugging Face reports a conflict — that repo may already exist, or the branch moved. Check the repo and try again.",
+      {
+        retryable: false,
+        detail: "Hugging Face answered 409" + (providerMessage ? ": " + providerMessage.slice(0, 200) : "")
+      }
     );
   }
   if (reply.status === 404) {
@@ -994,39 +1037,6 @@ function hfFiles(entry: Record<string, unknown>): {
   };
 }
 
-/** Inference Providers availability from a model-info reply, if stated. */
-function hfInference(entry: Record<string, unknown>): Record<string, unknown> {
-  const mapping = entry.inferenceProviderMapping;
-  const providers: { provider: string | null; status: string | null; task: string | null }[] = [];
-  const push = (provider: unknown, value: unknown): void => {
-    const record =
-      value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-    providers.push({
-      provider: str(provider) ?? str(record.provider) ?? null,
-      status: str(record.status) ?? null,
-      task: str(record.task) ?? null
-    });
-  };
-  if (Array.isArray(mapping)) {
-    for (const item of mapping.slice(0, 20)) {
-      if (item && typeof item === "object") {
-        push((item as Record<string, unknown>).provider, item);
-      }
-    }
-  } else if (mapping && typeof mapping === "object") {
-    for (const [provider, value] of Object.entries(mapping as Record<string, unknown>).slice(0, 20)) {
-      push(provider, value);
-    }
-  }
-  return {
-    available: providers.some((provider) => provider.status === "live") || undefined,
-    providers,
-    note: providers.length
-      ? "hf_chat can call this model if a provider is live and your account has inference balance."
-      : "No Inference Providers mapping was reported for this model; hf_chat may not be able to call it."
-  };
-}
-
 /* OpenAI-compatible -------------------------------------------------------- */
 
 async function openAiRequest(
@@ -1080,6 +1090,58 @@ function openAiModels(json: Record<string, unknown>): string[] {
  * store nothing unless this returns. GitHub is verified by the
  * runtime's existing GitHub seam, not here.
  */
+export type HfAccessLevel = "read" | "write" | "admin";
+
+/**
+ * The token's actual Hub access level, from whoami-v2: classic token
+ * role (read/write), fine-grained permission strings wherever the
+ * reply nests them, and org roles. Unknown shapes read as "read" —
+ * the safe claim; write tools then surface HF's own 403 honestly.
+ */
+export function hfAccessLevel(who: Record<string, unknown>): HfAccessLevel {
+  const auth = who.auth as
+    | { accessToken?: { role?: unknown; fineGrained?: unknown } }
+    | undefined;
+  const role = (str(auth?.accessToken?.role) ?? "").toLowerCase();
+  if (role === "admin") return "admin";
+  if (role === "write") return "write";
+  const permissions: string[] = [];
+  const collect = (value: unknown, depth: number): void => {
+    if (depth > 6) return;
+    if (typeof value === "string") {
+      permissions.push(value.toLowerCase());
+    } else if (Array.isArray(value)) {
+      for (const item of value) collect(item, depth + 1);
+    } else if (value && typeof value === "object") {
+      for (const item of Object.values(value)) collect(item, depth + 1);
+    }
+  };
+  collect(auth?.accessToken?.fineGrained, 0);
+  const orgs = Array.isArray(who.orgs) ? who.orgs : [];
+  const orgRoles = orgs
+    .map((org) =>
+      org && typeof org === "object"
+        ? (str((org as Record<string, unknown>).roleInOrg) ?? "").toLowerCase()
+        : ""
+    )
+    .filter(Boolean);
+  if (
+    permissions.some((permission) => permission.includes("admin")) ||
+    orgRoles.includes("admin")
+  ) {
+    return "admin";
+  }
+  if (
+    permissions.some(
+      (permission) => permission.includes("write") || permission.includes("create")
+    ) ||
+    orgRoles.includes("write")
+  ) {
+    return "write";
+  }
+  return "read";
+}
+
 export async function verifyConnectorCredential(
   id: ConnectorId,
   storedCredential: string,
@@ -1164,13 +1226,15 @@ export async function verifyConnectorCredential(
         throw reconnectProblem("huggingface", "Hugging Face whoami-v2 returned no account name");
       }
       const type = str(who.type);
+      const access = hfAccessLevel(who);
       const auth = who.auth as
         | { accessToken?: { role?: unknown; displayName?: unknown } }
         | undefined;
       const role = str(auth?.accessToken?.role);
       return {
-        accountLabel: type ? name + " (" + type + ")" : name,
-        scopes: role ? [role] : []
+        accountLabel:
+          (type ? name + " (" + type + ")" : name) + " · " + access + " access",
+        scopes: ["access:" + access, ...(role ? [role] : [])]
       };
     }
     case "openai_compatible": {
@@ -2137,7 +2201,7 @@ export function registerConnectorTools(
     group: "huggingface",
     keywords: keywords("huggingface", ["hugging face model", "model card", "model info"]),
     description:
-      "Inspect one Hugging Face model by id (owner/name): card metadata, license, files summary and Inference Providers availability.",
+      "Inspect one Hugging Face model by id (owner/name): card metadata, license and files summary.",
     parameters: {
       type: "object",
       properties: { model: { type: "string", description: "Model id, e.g. meta-llama/Llama-3.1-8B-Instruct." } },
@@ -2164,8 +2228,7 @@ export function registerConnectorTools(
             datasets: Array.isArray(card.datasets) ? card.datasets.slice(0, 10) : null,
             baseModel: str(card.base_model) ?? null
           },
-          files: hfFiles(entry),
-          inference: hfInference(entry)
+          files: hfFiles(entry)
         };
       });
     }
@@ -2299,88 +2362,295 @@ export function registerConnectorTools(
     }
   });
 
+
+  /* Hugging Face write tools (Hub API only; destructive = confirm-gated) */
+  const hfRepoType = (args: Record<string, unknown>): "model" | "dataset" | "space" => {
+    const type = optionalTextArg(args, "repoType", 16) ?? "model";
+    if (type !== "model" && type !== "dataset" && type !== "space") {
+      throw new ToolError("repoType must be model, dataset or space, got: " + type);
+    }
+    return type;
+  };
+  const hfPlural = (type: "model" | "dataset" | "space"): string =>
+    type === "model" ? "models" : type === "dataset" ? "datasets" : "spaces";
+  const hfRepoUrl = (type: "model" | "dataset" | "space", repo: string): string =>
+    "https://huggingface.co/" +
+    (type === "dataset" ? "datasets/" : type === "space" ? "spaces/" : "") +
+    repo;
+  const hfRequireConfirm = (args: Record<string, unknown>, action: string): void => {
+    if (args.confirm !== true) {
+      throw new ToolError(
+        "Refusing to " + action + " without explicit confirmation. Ask the user to confirm, " +
+          "then call again with confirm: true.",
+        { code: "confirmation_required", retryable: false }
+      );
+    }
+  };
+  const hfPathInRepo = (args: Record<string, unknown>): string => {
+    const path = textArg(args, "path", 512);
+    if (
+      path.startsWith("/") ||
+      path.includes("\\") ||
+      path.split("/").some((segment) => segment === ".." || segment === "." || segment === "")
+    ) {
+      throw new ToolError("path must be a clean repo-relative path like docs/README.md, got: " + path);
+    }
+    return path;
+  };
+  const hfCommit = async (
+    credential: DecodedCredential,
+    options: ClientOptions,
+    type: "model" | "dataset" | "space",
+    repo: string,
+    revision: string,
+    summary: string,
+    operations: Record<string, unknown>[]
+  ): Promise<Record<string, unknown>> => {
+    const lines = [
+      JSON.stringify({ key: "header", value: { summary } }),
+      ...operations.map((operation) => JSON.stringify(operation))
+    ];
+    const reply = await hfRequest(
+      credential.token,
+      "POST",
+      HF_API + "/" + hfPlural(type) + "/" +
+        repo.split("/").map(encodeURIComponent).join("/") +
+        "/commit/" + encodeURIComponent(revision),
+      lines.join("\n"),
+      options,
+      "application/x-ndjson"
+    );
+    return {
+      repo,
+      repoType: type,
+      revision,
+      commit: str(reply.json.commitOid) ?? str(reply.json.oid) ?? null,
+      url: hfRepoUrl(type, repo)
+    };
+  };
+
   registry.register({
-    name: "hf_chat",
+    name: "hf_create_repo",
     group: "huggingface",
-    keywords: keywords("huggingface", ["hugging face chat", "hf inference", "inference providers", "hosted model"]),
+    keywords: keywords("huggingface", ["hugging face create repo", "new hub repo", "create model repo", "create dataset", "create space"]),
     description:
-      "Send one chat completion to a hosted model through Hugging Face Inference Providers (model id from hf_search_models/hf_model_info) and return its reply. This spends the user's Hugging Face inference balance; free accounts include no monthly credits, so it needs purchased credits or PRO.",
+      "Create a Hugging Face repo (model, dataset or Space) with the connected write/admin token. Repo is owner/name; spaces default to the gradio SDK.",
     parameters: {
       type: "object",
       properties: {
-        model: { type: "string", description: "Model id served by Inference Providers, e.g. meta-llama/Llama-3.1-8B-Instruct." },
-        prompt: { type: "string", description: "User prompt." },
-        system: { type: "string", description: "Optional system prompt." },
-        maxTokens: { type: "number", description: "Max reply tokens (default 1024, max 8192)." },
-        temperature: { type: "number", description: "Sampling temperature 0-2 (optional)." }
+        repo: { type: "string", description: "Repo id owner/name (owner = user or org)." },
+        repoType: { type: "string", description: "model (default), dataset or space." },
+        private: { type: "boolean", description: "Create private (default false)." },
+        sdk: { type: "string", description: "Space SDK: gradio (default), streamlit, docker or static." }
       },
-      required: ["model", "prompt"]
+      required: ["repo"]
     },
     async run(args, ctx) {
-      const model = hfId(args, "model");
-      const prompt = textArg(args, "prompt", 32000);
-      const system = optionalTextArg(args, "system", 8000);
-      const maxTokens = Math.min(
-        Math.max(Math.trunc(numberArg(args, "maxTokens", 1024)), 1),
-        8192
-      );
-      const temperature =
-        typeof args.temperature === "number" && Number.isFinite(args.temperature)
-          ? Math.min(Math.max(args.temperature, 0), 2)
-          : undefined;
+      const repo = hfId(args, "repo");
+      if (!repo.includes("/")) {
+        throw new ToolError("repo must be owner/name so the namespace is explicit, got: " + repo);
+      }
+      const type = hfRepoType(args);
+      const sdk = optionalTextArg(args, "sdk", 32) ?? "gradio";
+      if (type === "space" && !["gradio", "streamlit", "docker", "static"].includes(sdk)) {
+        throw new ToolError("sdk must be gradio, streamlit, docker or static, got: " + sdk);
+      }
+      const [organization, name] = repo.split("/") as [string, string];
       return run("huggingface", ctx, async (credential, options) => {
-        let reply: ProviderReply;
-        try {
-          reply = await hfRequest(
-            credential.token,
-            "POST",
-            HF_ROUTER + "/chat/completions",
-            {
-              model,
-              messages: [
-                ...(system ? [{ role: "system", content: system }] : []),
-                { role: "user", content: prompt }
-              ],
-              max_tokens: maxTokens,
-              ...(temperature !== undefined ? { temperature } : {})
-            },
-            options
-          );
-        } catch (error) {
-          // A 404/400 from the router for a Hub model that exists
-          // usually means no inference provider serves it.
-          if (
-            error instanceof ConnectorProblem &&
-            (error.code === "huggingface_not_found" || error.code === "huggingface_request_failed")
-          ) {
-            throw new ConnectorProblem(
-              "huggingface_model_unavailable",
-              model +
-                " is not available through Hugging Face Inference Providers right now. Check hf_model_info for live providers, or pick another model from hf_search_models.",
-              { retryable: false, detail: error.detail ?? error.message }
-            );
-          }
-          throw error;
-        }
-        const json = reply.json;
-        const choices = Array.isArray(json.choices) ? json.choices : [];
-        const first = (choices[0] ?? {}) as {
-          message?: { content?: unknown };
-          finish_reason?: unknown;
-        };
-        const usage = json.usage as
-          | { prompt_tokens?: unknown; completion_tokens?: unknown }
-          | undefined;
+        const reply = await hfRequest(
+          credential.token,
+          "POST",
+          HF_API + "/repos/create",
+          {
+            type,
+            name,
+            organization,
+            private: args.private === true,
+            ...(type === "space" ? { sdk } : {})
+          },
+          options
+        );
         return {
-          model: str(json.model) ?? model,
-          reply: (str(first.message?.content) ?? "").slice(0, 16000),
-          finishReason: str(first.finish_reason) ?? null,
-          usage: {
-            promptTokens: typeof usage?.prompt_tokens === "number" ? usage.prompt_tokens : null,
-            completionTokens:
-              typeof usage?.completion_tokens === "number" ? usage.completion_tokens : null
-          }
+          repo,
+          repoType: type,
+          private: args.private === true,
+          url: str(reply.json.url) ?? hfRepoUrl(type, repo)
         };
+      });
+    }
+  });
+
+  registry.register({
+    name: "hf_upload_file",
+    group: "huggingface",
+    keywords: keywords("huggingface", ["hugging face upload", "upload to hub", "commit file hub", "push file hugging face"]),
+    description:
+      "Upload one file to a Hugging Face repo as a commit (text content, or base64 for binary; max 5 MB). Needs a write/admin token.",
+    parameters: {
+      type: "object",
+      properties: {
+        repo: { type: "string", description: "Repo id owner/name." },
+        repoType: { type: "string", description: "model (default), dataset or space." },
+        path: { type: "string", description: "Path in repo, e.g. README.md or data/train.jsonl." },
+        content: { type: "string", description: "File content as text (omit when using contentBase64)." },
+        contentBase64: { type: "string", description: "File content base64-encoded (binary)." },
+        message: { type: "string", description: "Commit summary (optional)." },
+        revision: { type: "string", description: "Branch (default main)." }
+      },
+      required: ["repo", "path"]
+    },
+    async run(args, ctx) {
+      const repo = hfId(args, "repo");
+      const type = hfRepoType(args);
+      const path = hfPathInRepo(args);
+      const revision = optionalTextArg(args, "revision", 128) ?? "main";
+      const summary = optionalTextArg(args, "message", 200) ?? "Upload " + path + " via blud";
+      const text = typeof args.content === "string" ? args.content : undefined;
+      const base64 = optionalTextArg(args, "contentBase64", 8 * 1024 * 1024);
+      if ((text === undefined) === (base64 === undefined)) {
+        throw new ToolError("provide exactly one of content (text) or contentBase64 (binary)");
+      }
+      let encoded: string;
+      if (base64 !== undefined) {
+        if (!/^[A-Za-z0-9+/=\s]+$/.test(base64)) {
+          throw new ToolError("contentBase64 is not valid base64");
+        }
+        encoded = base64.replace(/\s+/g, "");
+      } else {
+        encoded = Buffer.from(text ?? "", "utf8").toString("base64");
+      }
+      if (encoded.length > 7 * 1024 * 1024) {
+        throw new ToolError("file is too large for one upload (max 5 MB); split it or use git/LFS");
+      }
+      return run("huggingface", ctx, async (credential, options) => {
+        const result = await hfCommit(credential, options, type, repo, revision, summary, [
+          { key: "file", value: { path, encoding: "base64", content: encoded } }
+        ]);
+        return { ...result, path };
+      });
+    }
+  });
+
+  registry.register({
+    name: "hf_update_repo_settings",
+    group: "huggingface",
+    keywords: keywords("huggingface", ["hugging face settings", "repo visibility", "make private", "make public", "gated repo"]),
+    description:
+      "Update Hugging Face repo settings: visibility (private true/false) and/or gating (auto, manual, false). Making a repo public needs confirm: true. Needs write/admin.",
+    parameters: {
+      type: "object",
+      properties: {
+        repo: { type: "string", description: "Repo id owner/name." },
+        repoType: { type: "string", description: "model (default), dataset or space." },
+        private: { type: "boolean", description: "true = private, false = public (public needs confirm)." },
+        gated: { description: "auto, manual, or false to disable gating." },
+        confirm: { type: "boolean", description: "Must be true when making the repo public." }
+      },
+      required: ["repo"]
+    },
+    async run(args, ctx) {
+      const repo = hfId(args, "repo");
+      const type = hfRepoType(args);
+      const body: Record<string, unknown> = {};
+      if (typeof args.private === "boolean") body.private = args.private;
+      if (args.gated === "auto" || args.gated === "manual" || args.gated === false) {
+        body.gated = args.gated;
+      } else if (args.gated !== undefined) {
+        throw new ToolError('gated must be "auto", "manual" or false');
+      }
+      if (!Object.keys(body).length) {
+        throw new ToolError("nothing to update: pass private and/or gated");
+      }
+      if (body.private === false) {
+        hfRequireConfirm(args, "make " + repo + " public");
+      }
+      return run("huggingface", ctx, async (credential, options) => {
+        await hfRequest(
+          credential.token,
+          "PUT",
+          HF_API + "/" + hfPlural(type) + "/" +
+            repo.split("/").map(encodeURIComponent).join("/") + "/settings",
+          body,
+          options
+        );
+        return { repo, repoType: type, settings: body, url: hfRepoUrl(type, repo) };
+      });
+    }
+  });
+
+  registry.register({
+    name: "hf_delete_file",
+    group: "huggingface",
+    keywords: keywords("huggingface", ["hugging face delete file", "remove file hub"]),
+    description:
+      "Delete one file from a Hugging Face repo as a commit. Destructive: needs confirm: true after the user agrees. Needs write/admin.",
+    parameters: {
+      type: "object",
+      properties: {
+        repo: { type: "string", description: "Repo id owner/name." },
+        repoType: { type: "string", description: "model (default), dataset or space." },
+        path: { type: "string", description: "Path in repo to delete." },
+        message: { type: "string", description: "Commit summary (optional)." },
+        revision: { type: "string", description: "Branch (default main)." },
+        confirm: { type: "boolean", description: "Must be true; only after explicit user confirmation." }
+      },
+      required: ["repo", "path"]
+    },
+    async run(args, ctx) {
+      const repo = hfId(args, "repo");
+      const type = hfRepoType(args);
+      const path = hfPathInRepo(args);
+      hfRequireConfirm(args, "delete " + path + " from " + repo);
+      const revision = optionalTextArg(args, "revision", 128) ?? "main";
+      const summary = optionalTextArg(args, "message", 200) ?? "Delete " + path + " via blud";
+      return run("huggingface", ctx, async (credential, options) => {
+        const result = await hfCommit(credential, options, type, repo, revision, summary, [
+          { key: "deletedFile", value: { path } }
+        ]);
+        return { ...result, deletedPath: path };
+      });
+    }
+  });
+
+  registry.register({
+    name: "hf_delete_repo",
+    group: "huggingface",
+    keywords: keywords("huggingface", ["hugging face delete repo", "remove hub repo"]),
+    description:
+      "Delete a whole Hugging Face repo. Irreversible: needs confirm: true AND confirmRepo exactly matching the repo id, only after explicit user confirmation. Needs write/admin.",
+    parameters: {
+      type: "object",
+      properties: {
+        repo: { type: "string", description: "Repo id owner/name." },
+        repoType: { type: "string", description: "model (default), dataset or space." },
+        confirm: { type: "boolean", description: "Must be true; only after explicit user confirmation." },
+        confirmRepo: { type: "string", description: "Must exactly repeat the repo id." }
+      },
+      required: ["repo"]
+    },
+    async run(args, ctx) {
+      const repo = hfId(args, "repo");
+      if (!repo.includes("/")) {
+        throw new ToolError("repo must be owner/name, got: " + repo);
+      }
+      const type = hfRepoType(args);
+      hfRequireConfirm(args, "delete the repo " + repo);
+      if (args.confirmRepo !== repo) {
+        throw new ToolError(
+          "Refusing to delete " + repo + ": confirmRepo must exactly repeat the repo id.",
+          { code: "confirmation_required", retryable: false }
+        );
+      }
+      const [organization, name] = repo.split("/") as [string, string];
+      return run("huggingface", ctx, async (credential, options) => {
+        await hfRequest(
+          credential.token,
+          "DELETE",
+          HF_API + "/repos/delete",
+          { type, name, organization },
+          options
+        );
+        return { repo, repoType: type, deleted: true };
       });
     }
   });
@@ -2466,4 +2736,829 @@ export function registerConnectorTools(
       });
     }
   });
+
+  /* Hugging Face full Hub surface (no inference, no paid compute) */
+  const hfEnc = (value: string): string =>
+    value.split("/").map(encodeURIComponent).join("/");
+  const hfRepoPath = (type: "model" | "dataset" | "space", repo: string): string =>
+    HF_API + "/" + hfPlural(type) + "/" + hfEnc(repo);
+  const hfName = (args: Record<string, unknown>, key: string): string => {
+    const value = textArg(args, key, 128);
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value)) {
+      throw new ToolError(key + " must be a plain name, got: " + value);
+    }
+    return value;
+  };
+  const hfSlug = (args: Record<string, unknown>): string => {
+    const slug = textArg(args, "slug", 256);
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(slug)) {
+      throw new ToolError("slug must be owner/collection-slug, got: " + slug);
+    }
+    return slug;
+  };
+  type HfHandler = (
+    args: Record<string, unknown>,
+    credential: DecodedCredential,
+    options: ClientOptions
+  ) => Promise<unknown>;
+  const hfTool = (
+    name: string,
+    description: string,
+    properties: Record<string, unknown>,
+    required: string[],
+    handler: HfHandler
+  ): void => {
+    registry.register({
+      name,
+      group: "huggingface",
+      keywords: keywords("huggingface", ["hugging face", "hf " + name.replace(/^hf_/, "").replace(/_/g, " ")]),
+      description,
+      parameters: { type: "object", properties, required },
+      async run(args, ctx) {
+        return run("huggingface", ctx, (credential, options) => handler(args, credential, options));
+      }
+    });
+  };
+  const repoProps = {
+    repo: { type: "string", description: "Repo id owner/name." },
+    repoType: { type: "string", description: "model (default), dataset or space." }
+  };
+  const confirmProp = {
+    confirm: { type: "boolean", description: "Must be true; only after explicit user confirmation." }
+  };
+
+  hfTool(
+    "hf_search_papers",
+    "Search Hugging Face papers by keyword.",
+    { query: { type: "string", description: "Search text." }, limit: { type: "number", description: "Max papers (default 10, max 50)." } },
+    ["query"],
+    async (args, credential, options) => {
+      const query = textArg(args, "query", 250);
+      const params = new URLSearchParams({ q: query, limit: String(limitOf(args, 10, 50)) });
+      const reply = await hfRequest(credential.token, "GET", HF_API + "/papers/search?" + params.toString(), undefined, options);
+      return {
+        papers: hfList(reply).map((paper) => ({
+          id: str(paper.id) ?? null,
+          title: str(paper.title) ?? null,
+          upvotes: hfCount(paper.upvotes),
+          publishedAt: str(paper.publishedAt) ?? null,
+          url: str(paper.id) ? "https://huggingface.co/papers/" + str(paper.id) : null
+        }))
+      };
+    }
+  );
+  hfTool(
+    "hf_paper_info",
+    "Inspect one Hugging Face paper by arXiv id: title, authors, abstract, links.",
+    { paper: { type: "string", description: "arXiv id, e.g. 1706.03762." } },
+    ["paper"],
+    async (args, credential, options) => {
+      const paper = textArg(args, "paper", 64);
+      if (!/^[0-9]{4}\.[0-9]{4,5}(v[0-9]+)?$/.test(paper)) {
+        throw new ToolError("paper must be an arXiv id like 1706.03762, got: " + paper);
+      }
+      const reply = await hfRequest(credential.token, "GET", HF_API + "/papers/" + encodeURIComponent(paper), undefined, options);
+      const entry = reply.json;
+      const authors = Array.isArray(entry.authors)
+        ? entry.authors
+            .map((author) =>
+              author && typeof author === "object"
+                ? str((author as Record<string, unknown>).name) ?? null
+                : str(author) ?? null
+            )
+            .filter(Boolean)
+            .slice(0, 30)
+        : [];
+      return {
+        id: str(entry.id) ?? paper,
+        title: str(entry.title) ?? null,
+        authors,
+        summary: (str(entry.summary) ?? "").slice(0, 4000) || null,
+        upvotes: hfCount(entry.upvotes),
+        publishedAt: str(entry.publishedAt) ?? null,
+        url: "https://huggingface.co/papers/" + paper
+      };
+    }
+  );
+  hfTool(
+    "hf_search_collections",
+    "Search Hugging Face collections, optionally by owner.",
+    {
+      query: { type: "string", description: "Search text (optional)." },
+      owner: { type: "string", description: "Owner user/org (optional)." },
+      limit: { type: "number", description: "Max collections (default 10, max 50)." }
+    },
+    [],
+    async (args, credential, options) => {
+      const params = new URLSearchParams({ limit: String(limitOf(args, 10, 50)) });
+      const query = optionalTextArg(args, "query", 250);
+      const owner = optionalTextArg(args, "owner", 128);
+      if (query) params.set("q", query);
+      if (owner) params.set("owner", owner);
+      const reply = await hfRequest(credential.token, "GET", HF_API + "/collections?" + params.toString(), undefined, options);
+      const items = Array.isArray(reply.json.items) ? reply.json.items : hfList(reply);
+      return {
+        collections: items
+          .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+          .map((item) => ({
+            slug: str(item.slug) ?? null,
+            title: str(item.title) ?? null,
+            description: str(item.description) ?? null,
+            private: item.private === true,
+            upvotes: hfCount(item.upvotes),
+            url: str(item.slug) ? "https://huggingface.co/collections/" + str(item.slug) : null
+          }))
+      };
+    }
+  );
+  hfTool(
+    "hf_collection_info",
+    "Inspect one collection by slug (owner/slug): metadata and items with their item ids.",
+    { slug: { type: "string", description: "Collection slug owner/name-id." } },
+    ["slug"],
+    async (args, credential, options) => {
+      const slug = hfSlug(args);
+      const reply = await hfRequest(credential.token, "GET", HF_API + "/collections/" + hfEnc(slug), undefined, options);
+      const entry = reply.json;
+      const items = Array.isArray(entry.items) ? entry.items : [];
+      return {
+        slug: str(entry.slug) ?? slug,
+        title: str(entry.title) ?? null,
+        description: str(entry.description) ?? null,
+        private: entry.private === true,
+        items: items
+          .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+          .slice(0, 100)
+          .map((item) => ({
+            itemObjectId: str(item._id) ?? str(item.id) ?? null,
+            type: str(item.type) ?? null,
+            id: str(item.id) ?? null,
+            note: str(item.note) ?? null
+          })),
+        url: "https://huggingface.co/collections/" + slug
+      };
+    }
+  );
+  hfTool(
+    "hf_create_collection",
+    "Create a Hugging Face collection. Needs write/admin.",
+    {
+      title: { type: "string", description: "Collection title." },
+      description: { type: "string", description: "Description (optional)." },
+      private: { type: "boolean", description: "Create private (default false)." },
+      owner: { type: "string", description: "Owner org (optional; default your account)." }
+    },
+    ["title"],
+    async (args, credential, options) => {
+      const body: Record<string, unknown> = {
+        title: textArg(args, "title", 200),
+        private: args.private === true
+      };
+      const description = optionalTextArg(args, "description", 2000);
+      const owner = optionalTextArg(args, "owner", 128);
+      if (description) body.description = description;
+      if (owner) body.namespace = owner;
+      const reply = await hfRequest(credential.token, "POST", HF_API + "/collections", body, options);
+      const slug = str(reply.json.slug) ?? null;
+      return { slug, title: body.title, url: slug ? "https://huggingface.co/collections/" + slug : null };
+    }
+  );
+  hfTool(
+    "hf_add_collection_item",
+    "Add a model/dataset/Space/paper to a collection. Needs write/admin.",
+    {
+      slug: { type: "string", description: "Collection slug owner/name-id." },
+      itemType: { type: "string", description: "model, dataset, space or paper." },
+      itemId: { type: "string", description: "Item id (owner/name, or arXiv id for papers)." },
+      note: { type: "string", description: "Note on the item (optional)." }
+    },
+    ["slug", "itemType", "itemId"],
+    async (args, credential, options) => {
+      const slug = hfSlug(args);
+      const itemType = textArg(args, "itemType", 16);
+      if (!["model", "dataset", "space", "paper"].includes(itemType)) {
+        throw new ToolError("itemType must be model, dataset, space or paper, got: " + itemType);
+      }
+      const body: Record<string, unknown> = {
+        item: { type: itemType, id: textArg(args, "itemId", 256) }
+      };
+      const note = optionalTextArg(args, "note", 500);
+      if (note) body.note = note;
+      await hfRequest(credential.token, "POST", HF_API + "/collections/" + hfEnc(slug) + "/items", body, options);
+      return { slug, added: body.item, url: "https://huggingface.co/collections/" + slug };
+    }
+  );
+  hfTool(
+    "hf_remove_collection_item",
+    "Remove an item from a collection by its itemObjectId (from hf_collection_info). Needs write/admin.",
+    {
+      slug: { type: "string", description: "Collection slug owner/name-id." },
+      itemObjectId: { type: "string", description: "Item object id from hf_collection_info." }
+    },
+    ["slug", "itemObjectId"],
+    async (args, credential, options) => {
+      const slug = hfSlug(args);
+      const itemObjectId = textArg(args, "itemObjectId", 128);
+      await hfRequest(
+        credential.token,
+        "DELETE",
+        HF_API + "/collections/" + hfEnc(slug) + "/items/" + encodeURIComponent(itemObjectId),
+        undefined,
+        options
+      );
+      return { slug, removedItemObjectId: itemObjectId };
+    }
+  );
+  hfTool(
+    "hf_delete_collection",
+    "Delete a whole collection. Destructive: needs confirm: true AND confirmSlug exactly matching. Needs write/admin.",
+    {
+      slug: { type: "string", description: "Collection slug owner/name-id." },
+      ...confirmProp,
+      confirmSlug: { type: "string", description: "Must exactly repeat the slug." }
+    },
+    ["slug"],
+    async (args, credential, options) => {
+      const slug = hfSlug(args);
+      hfRequireConfirm(args, "delete the collection " + slug);
+      if (args.confirmSlug !== slug) {
+        throw new ToolError("Refusing to delete " + slug + ": confirmSlug must exactly repeat the slug.", {
+          code: "confirmation_required",
+          retryable: false
+        });
+      }
+      await hfRequest(credential.token, "DELETE", HF_API + "/collections/" + hfEnc(slug), undefined, options);
+      return { slug, deleted: true };
+    }
+  );
+  hfTool(
+    "hf_move_repo",
+    "Rename/move a repo to a new owner/name. Destructive: needs confirm: true. Needs write/admin.",
+    {
+      repo: repoProps.repo,
+      repoType: repoProps.repoType,
+      toRepo: { type: "string", description: "New repo id owner/name." },
+      ...confirmProp
+    },
+    ["repo", "toRepo"],
+    async (args, credential, options) => {
+      const repo = hfId(args, "repo");
+      const toRepo = hfId(args, "toRepo");
+      const type = hfRepoType(args);
+      hfRequireConfirm(args, "move " + repo + " to " + toRepo);
+      await hfRequest(
+        credential.token,
+        "POST",
+        HF_API + "/repos/move",
+        { fromRepo: repo, toRepo, type },
+        options
+      );
+      return { repo: toRepo, repoType: type, url: hfRepoUrl(type, toRepo) };
+    }
+  );
+  hfTool(
+    "hf_duplicate_repo",
+    "Duplicate a repo (Space, model or dataset) to a new owner/name. Needs write/admin; no paid hardware is requested.",
+    {
+      repo: repoProps.repo,
+      repoType: repoProps.repoType,
+      toRepo: { type: "string", description: "New repo id owner/name." },
+      private: { type: "boolean", description: "Make the copy private (default false)." }
+    },
+    ["repo", "toRepo"],
+    async (args, credential, options) => {
+      const repo = hfId(args, "repo");
+      const toRepo = hfId(args, "toRepo");
+      const type = hfRepoType(args);
+      const reply = await hfRequest(
+        credential.token,
+        "POST",
+        hfRepoPath(type, repo) + "/duplicate",
+        { repository: toRepo, private: args.private === true },
+        options
+      );
+      return {
+        repo: toRepo,
+        repoType: type,
+        url: str(reply.json.url) ?? hfRepoUrl(type, toRepo),
+        filesCopyPending: reply.json.filesCopyPending === true
+      };
+    }
+  );
+  hfTool(
+    "hf_list_files",
+    "List files in a repo tree (optionally a subfolder, recursive).",
+    {
+      ...repoProps,
+      path: { type: "string", description: "Subfolder (optional)." },
+      revision: { type: "string", description: "Branch (default main)." },
+      recursive: { type: "boolean", description: "Recurse into subfolders." }
+    },
+    ["repo"],
+    async (args, credential, options) => {
+      const repo = hfId(args, "repo");
+      const type = hfRepoType(args);
+      const revision = optionalTextArg(args, "revision", 128) ?? "main";
+      const path = optionalTextArg(args, "path", 512);
+      const params = new URLSearchParams();
+      if (args.recursive === true) params.set("recursive", "true");
+      const url =
+        hfRepoPath(type, repo) + "/tree/" + encodeURIComponent(revision) +
+        (path ? "/" + hfEnc(path) : "") +
+        (params.toString() ? "?" + params.toString() : "");
+      const reply = await hfRequest(credential.token, "GET", url, undefined, options);
+      return {
+        repo,
+        repoType: type,
+        revision,
+        files: hfList(reply).slice(0, 200).map((file) => ({
+          type: str(file.type) ?? null,
+          path: str(file.path) ?? null,
+          size: hfCount(file.size)
+        }))
+      };
+    }
+  );
+  hfTool(
+    "hf_read_file",
+    "Read a text file from a repo (capped at 64 KB of text).",
+    {
+      ...repoProps,
+      path: { type: "string", description: "Path in repo." },
+      revision: { type: "string", description: "Branch (default main)." }
+    },
+    ["repo", "path"],
+    async (args, credential, options) => {
+      const repo = hfId(args, "repo");
+      const type = hfRepoType(args);
+      const path = hfPathInRepo(args);
+      const revision = optionalTextArg(args, "revision", 128) ?? "main";
+      const prefix = type === "dataset" ? "datasets/" : type === "space" ? "spaces/" : "";
+      const url =
+        "https://huggingface.co/" + prefix + hfEnc(repo) +
+        "/resolve/" + encodeURIComponent(revision) + "/" + hfEnc(path);
+      const reply = await hfRequest(credential.token, "GET", url, undefined, options);
+      const text = reply.text;
+      return {
+        repo,
+        repoType: type,
+        path,
+        revision,
+        truncated: text.length > 65536,
+        content: text.slice(0, 65536)
+      };
+    }
+  );
+  hfTool(
+    "hf_list_refs",
+    "List branches and tags of a repo.",
+    { ...repoProps },
+    ["repo"],
+    async (args, credential, options) => {
+      const repo = hfId(args, "repo");
+      const type = hfRepoType(args);
+      const reply = await hfRequest(credential.token, "GET", hfRepoPath(type, repo) + "/refs", undefined, options);
+      const names = (value: unknown): string[] =>
+        Array.isArray(value)
+          ? value
+              .map((entry) =>
+                entry && typeof entry === "object"
+                  ? str((entry as Record<string, unknown>).name) ?? null
+                  : str(entry) ?? null
+              )
+              .filter((entry): entry is string => Boolean(entry))
+          : [];
+      return { repo, repoType: type, branches: names(reply.json.branches), tags: names(reply.json.tags) };
+    }
+  );
+  const hfRefTool = (
+    name: string,
+    kind: "branch" | "tag",
+    action: "create" | "delete"
+  ): void => {
+    hfTool(
+      name,
+      (action === "create" ? "Create" : "Delete") + " a " + kind + " on a repo." +
+        (action === "delete" ? " Destructive: needs confirm: true." : "") + " Needs write/admin.",
+      {
+        ...repoProps,
+        [kind]: { type: "string", description: kind === "branch" ? "Branch name." : "Tag name." },
+        ...(action === "create"
+          ? { revision: { type: "string", description: "Start from revision (default main)." } }
+          : confirmProp)
+      },
+      ["repo", kind],
+      async (args, credential, options) => {
+        const repo = hfId(args, "repo");
+        const type = hfRepoType(args);
+        const ref = textArg(args, kind, 128);
+        if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(ref) || ref.includes("..")) {
+          throw new ToolError(kind + " name is not valid: " + ref);
+        }
+        if (action === "delete") hfRequireConfirm(args, "delete " + kind + " " + ref + " from " + repo);
+        const revision = optionalTextArg(args, "revision", 128);
+        await hfRequest(
+          credential.token,
+          action === "create" ? "POST" : "DELETE",
+          hfRepoPath(type, repo) + "/" + kind + "/" + hfEnc(ref),
+          action === "create" && revision ? { revision } : undefined,
+          options
+        );
+        return { repo, repoType: type, [kind]: ref, [action === "create" ? "created" : "deleted"]: true };
+      }
+    );
+  };
+  hfRefTool("hf_create_branch", "branch", "create");
+  hfRefTool("hf_delete_branch", "branch", "delete");
+  hfRefTool("hf_create_tag", "tag", "create");
+  hfRefTool("hf_delete_tag", "tag", "delete");
+
+  const hfDiscussionSummary = (entry: Record<string, unknown>): Record<string, unknown> => ({
+    num: hfCount(entry.num),
+    title: str(entry.title) ?? null,
+    status: str(entry.status) ?? null,
+    isPullRequest: entry.isPullRequest === true,
+    author: str(entry.author) ?? null,
+    createdAt: str(entry.createdAt) ?? null
+  });
+  hfTool(
+    "hf_list_discussions",
+    "List discussions and pull requests on a repo.",
+    {
+      ...repoProps,
+      status: { type: "string", description: "open (default), closed, merged or all." },
+      limit: { type: "number", description: "Max discussions (default 20, max 100)." }
+    },
+    ["repo"],
+    async (args, credential, options) => {
+      const repo = hfId(args, "repo");
+      const type = hfRepoType(args);
+      const status = optionalTextArg(args, "status", 16) ?? "open";
+      if (!["open", "closed", "merged", "all"].includes(status)) {
+        throw new ToolError("status must be open, closed, merged or all, got: " + status);
+      }
+      const params = new URLSearchParams({ status, limit: String(limitOf(args, 20, 100)) });
+      const reply = await hfRequest(
+        credential.token, "GET",
+        hfRepoPath(type, repo) + "/discussions?" + params.toString(), undefined, options
+      );
+      const items = Array.isArray(reply.json.discussions) ? reply.json.discussions : hfList(reply);
+      return {
+        repo,
+        discussions: items
+          .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+          .map(hfDiscussionSummary)
+      };
+    }
+  );
+  hfTool(
+    "hf_create_discussion",
+    "Open a discussion on a repo. Needs write/admin (or contribute access).",
+    {
+      ...repoProps,
+      title: { type: "string", description: "Discussion title." },
+      description: { type: "string", description: "Opening message (markdown)." }
+    },
+    ["repo", "title", "description"],
+    async (args, credential, options) => {
+      const repo = hfId(args, "repo");
+      const type = hfRepoType(args);
+      const reply = await hfRequest(
+        credential.token, "POST", hfRepoPath(type, repo) + "/discussions",
+        { title: textArg(args, "title", 500), description: textArg(args, "description", 20000) },
+        options
+      );
+      return { repo, ...hfDiscussionSummary(reply.json) };
+    }
+  );
+  hfTool(
+    "hf_comment_discussion",
+    "Comment on a discussion or pull request by number. Needs write/contribute access.",
+    {
+      ...repoProps,
+      num: { type: "number", description: "Discussion/PR number." },
+      content: { type: "string", description: "Comment (markdown)." }
+    },
+    ["repo", "num", "content"],
+    async (args, credential, options) => {
+      const repo = hfId(args, "repo");
+      const type = hfRepoType(args);
+      const num = Math.trunc(numberArg(args, "num", 0));
+      if (num <= 0) throw new ToolError("num must be a positive discussion number");
+      await hfRequest(
+        credential.token, "POST",
+        hfRepoPath(type, repo) + "/discussions/" + num + "/comment",
+        { content: textArg(args, "content", 20000) }, options
+      );
+      return { repo, num, commented: true };
+    }
+  );
+  hfTool(
+    "hf_close_discussion",
+    "Close (or reopen) a discussion/PR by number. Needs write/admin.",
+    {
+      ...repoProps,
+      num: { type: "number", description: "Discussion/PR number." },
+      status: { type: "string", description: "closed (default) or open." }
+    },
+    ["repo", "num"],
+    async (args, credential, options) => {
+      const repo = hfId(args, "repo");
+      const type = hfRepoType(args);
+      const num = Math.trunc(numberArg(args, "num", 0));
+      if (num <= 0) throw new ToolError("num must be a positive discussion number");
+      const status = optionalTextArg(args, "status", 16) ?? "closed";
+      if (status !== "closed" && status !== "open") {
+        throw new ToolError("status must be closed or open, got: " + status);
+      }
+      await hfRequest(
+        credential.token, "POST",
+        hfRepoPath(type, repo) + "/discussions/" + num + "/status",
+        { status }, options
+      );
+      return { repo, num, status };
+    }
+  );
+  hfTool(
+    "hf_merge_discussion",
+    "Merge a pull request by number. Destructive: needs confirm: true. Needs write/admin.",
+    { ...repoProps, num: { type: "number", description: "PR number." }, ...confirmProp },
+    ["repo", "num"],
+    async (args, credential, options) => {
+      const repo = hfId(args, "repo");
+      const type = hfRepoType(args);
+      const num = Math.trunc(numberArg(args, "num", 0));
+      if (num <= 0) throw new ToolError("num must be a positive PR number");
+      hfRequireConfirm(args, "merge PR #" + num + " on " + repo);
+      await hfRequest(
+        credential.token, "POST",
+        hfRepoPath(type, repo) + "/discussions/" + num + "/merge",
+        {}, options
+      );
+      return { repo, num, merged: true };
+    }
+  );
+  hfTool(
+    "hf_list_access_requests",
+    "List gated-repo access requests by status (pending, accepted, rejected). Needs write/admin on the repo.",
+    {
+      ...repoProps,
+      status: { type: "string", description: "pending (default), accepted or rejected." }
+    },
+    ["repo"],
+    async (args, credential, options) => {
+      const repo = hfId(args, "repo");
+      const type = hfRepoType(args);
+      if (type === "space") throw new ToolError("gated access requests apply to model/dataset repos");
+      const status = optionalTextArg(args, "status", 16) ?? "pending";
+      if (!["pending", "accepted", "rejected"].includes(status)) {
+        throw new ToolError("status must be pending, accepted or rejected, got: " + status);
+      }
+      const reply = await hfRequest(
+        credential.token, "GET",
+        hfRepoPath(type, repo) + "/user-access-request/" + status, undefined, options
+      );
+      return {
+        repo,
+        status,
+        requests: hfList(reply).slice(0, 100).map((request) => ({
+          requestId: str(request.requestId) ?? str(request._id) ?? null,
+          user: str(request.user) ?? str(request.username) ?? null,
+          timestamp: str(request.timestamp) ?? null
+        }))
+      };
+    }
+  );
+  hfTool(
+    "hf_handle_access_request",
+    "Accept, cancel or reject a gated access request, or grant a user access. Reject/cancel need confirm: true. Needs write/admin.",
+    {
+      ...repoProps,
+      action: { type: "string", description: "accept, cancel, reject or grant." },
+      user: { type: "string", description: "Username the request belongs to." },
+      reason: { type: "string", description: "Reason shown to the user (optional, max 200 chars)." },
+      ...confirmProp
+    },
+    ["repo", "action", "user"],
+    async (args, credential, options) => {
+      const repo = hfId(args, "repo");
+      const type = hfRepoType(args);
+      if (type === "space") throw new ToolError("gated access requests apply to model/dataset repos");
+      const action = textArg(args, "action", 16);
+      if (!["accept", "cancel", "reject", "grant"].includes(action)) {
+        throw new ToolError("action must be accept, cancel, reject or grant, got: " + action);
+      }
+      const user = hfName(args, "user");
+      if (action === "reject" || action === "cancel") {
+        hfRequireConfirm(args, action + " " + user + "'s access to " + repo);
+      }
+      const reason = optionalTextArg(args, "reason", 200);
+      if (action === "grant") {
+        await hfRequest(
+          credential.token, "POST",
+          hfRepoPath(type, repo) + "/user-access-request/grant",
+          { user }, options
+        );
+      } else {
+        const status = action === "accept" ? "accepted" : action === "reject" ? "rejected" : "reset";
+        await hfRequest(
+          credential.token, "POST",
+          hfRepoPath(type, repo) + "/user-access-request/handle",
+          {
+            user,
+            status,
+            ...(reason && action === "reject" ? { rejectionReason: reason } : {}),
+            ...(reason && action === "cancel" ? { resetReason: reason } : {})
+          },
+          options
+        );
+      }
+      return { repo, user, action, done: true };
+    }
+  );
+  hfTool(
+    "hf_like_repo",
+    "Like or unlike a repo.",
+    { ...repoProps, like: { type: "boolean", description: "true = like (default), false = unlike." } },
+    ["repo"],
+    async (args, credential, options) => {
+      const repo = hfId(args, "repo");
+      const type = hfRepoType(args);
+      const like = args.like !== false;
+      await hfRequest(
+        credential.token, like ? "POST" : "DELETE",
+        hfRepoPath(type, repo) + "/like", like ? {} : undefined, options
+      );
+      return { repo, repoType: type, liked: like };
+    }
+  );
+  hfTool(
+    "hf_follow",
+    "Follow or unfollow a user or organization.",
+    {
+      name: { type: "string", description: "Username or org name." },
+      kind: { type: "string", description: "user (default) or org." },
+      follow: { type: "boolean", description: "true = follow (default), false = unfollow." }
+    },
+    ["name"],
+    async (args, credential, options) => {
+      const name = hfName(args, "name");
+      const kind = optionalTextArg(args, "kind", 8) ?? "user";
+      if (kind !== "user" && kind !== "org") throw new ToolError("kind must be user or org");
+      const follow = args.follow !== false;
+      const base = kind === "org" ? HF_API + "/organizations/" : HF_API + "/users/";
+      await hfRequest(
+        credential.token, follow ? "POST" : "DELETE",
+        base + encodeURIComponent(name) + "/follow", follow ? {} : undefined, options
+      );
+      return { name, kind, following: follow };
+    }
+  );
+  const hfSpaceRepo = (args: Record<string, unknown>): string => hfId(args, "repo");
+  hfTool(
+    "hf_space_runtime",
+    "Get a Space's runtime stage and hardware.",
+    { repo: repoProps.repo },
+    ["repo"],
+    async (args, credential, options) => {
+      const repo = hfSpaceRepo(args);
+      const reply = await hfRequest(
+        credential.token, "GET",
+        HF_API + "/spaces/" + hfEnc(repo) + "/runtime", undefined, options
+      );
+      const hardware = (reply.json.hardware ?? {}) as Record<string, unknown>;
+      return {
+        repo,
+        stage: str(reply.json.stage) ?? null,
+        hardware: str(hardware.current) ?? null,
+        url: hfRepoUrl("space", repo)
+      };
+    }
+  );
+  hfTool(
+    "hf_restart_space",
+    "Restart a Space. Needs write/admin.",
+    { repo: repoProps.repo },
+    ["repo"],
+    async (args, credential, options) => {
+      const repo = hfSpaceRepo(args);
+      await hfRequest(credential.token, "POST", HF_API + "/spaces/" + hfEnc(repo) + "/restart", {}, options);
+      return { repo, restarted: true };
+    }
+  );
+  hfTool(
+    "hf_pause_space",
+    "Pause a Space (it stays down until restarted). Destructive: needs confirm: true. Needs write/admin.",
+    { repo: repoProps.repo, ...confirmProp },
+    ["repo"],
+    async (args, credential, options) => {
+      const repo = hfSpaceRepo(args);
+      hfRequireConfirm(args, "pause the Space " + repo);
+      await hfRequest(credential.token, "POST", HF_API + "/spaces/" + hfEnc(repo) + "/pause", {}, options);
+      return { repo, paused: true };
+    }
+  );
+  const hfSpaceEnvTool = (name: string, kind: "variables" | "secrets"): void => {
+    hfTool(
+      name,
+      kind === "variables"
+        ? "List, set or delete Space variables (values are visible). Needs write/admin."
+        : "List secret keys (never values), set or delete Space secrets. Changing/deleting a secret needs confirm: true. Needs write/admin.",
+      {
+        repo: repoProps.repo,
+        action: { type: "string", description: "list (default), set or delete." },
+        key: { type: "string", description: "Variable/secret key (for set/delete)." },
+        value: { type: "string", description: "Value (for set; secrets are write-only)." },
+        ...confirmProp
+      },
+      ["repo"],
+      async (args, credential, options) => {
+        const repo = hfSpaceRepo(args);
+        const action = optionalTextArg(args, "action", 8) ?? "list";
+        if (!["list", "set", "delete"].includes(action)) {
+          throw new ToolError("action must be list, set or delete, got: " + action);
+        }
+        const url = HF_API + "/spaces/" + hfEnc(repo) + "/" + kind;
+        if (action === "list") {
+          const reply = await hfRequest(credential.token, "GET", url, undefined, options);
+          const entries = Object.entries(reply.json).map(([key, value]) => {
+            const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+            return kind === "variables"
+              ? { key, value: str(record.value) ?? null }
+              : { key, updatedAt: str(record.updatedAt) ?? null };
+          });
+          return { repo, [kind]: entries };
+        }
+        const key = textArg(args, "key", 128);
+        if (!/^[A-Za-z][_A-Za-z0-9]*$/.test(key)) {
+          throw new ToolError("key must be an env-style name like HF_TOKEN, got: " + key);
+        }
+        if (kind === "secrets") {
+          hfRequireConfirm(args, action + " the secret " + key + " on " + repo);
+        }
+        if (action === "set") {
+          const value = typeof args.value === "string" ? args.value : undefined;
+          if (value === undefined || value.length > 8192) {
+            throw new ToolError("value is required (max 8192 chars)");
+          }
+          await hfRequest(credential.token, "POST", url, { key, value }, options);
+          return { repo, key, set: true };
+        }
+        await hfRequest(credential.token, "DELETE", url, { key }, options);
+        return { repo, key, deleted: true };
+      }
+    );
+  };
+  hfSpaceEnvTool("hf_space_variables", "variables");
+  hfSpaceEnvTool("hf_space_secrets", "secrets");
+  hfTool(
+    "hf_org_members",
+    "List members of an organization (admin tokens see roles).",
+    { org: { type: "string", description: "Organization name." } },
+    ["org"],
+    async (args, credential, options) => {
+      const org = hfName(args, "org");
+      const reply = await hfRequest(
+        credential.token, "GET",
+        HF_API + "/organizations/" + encodeURIComponent(org) + "/members", undefined, options
+      );
+      const items = Array.isArray(reply.json.members) ? reply.json.members : hfList(reply);
+      return {
+        org,
+        members: items
+          .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+          .slice(0, 200)
+          .map((item) => ({
+            user: str(item.user) ?? str(item.name) ?? null,
+            role: str(item.roleInOrg) ?? str(item.role) ?? null
+          }))
+      };
+    }
+  );
+  hfTool(
+    "hf_org_member_role",
+    "Change an org member's role (admin/write/contributor/read). Needs org admin; HF may require a paid org plan.",
+    {
+      org: { type: "string", description: "Organization name." },
+      user: { type: "string", description: "Member username." },
+      role: { type: "string", description: "admin, write, contributor or read." }
+    },
+    ["org", "user", "role"],
+    async (args, credential, options) => {
+      const org = hfName(args, "org");
+      const user = hfName(args, "user");
+      const role = textArg(args, "role", 16);
+      if (!["admin", "write", "contributor", "read"].includes(role)) {
+        throw new ToolError("role must be admin, write, contributor or read, got: " + role);
+      }
+      await hfRequest(
+        credential.token, "PUT",
+        HF_API + "/organizations/" + encodeURIComponent(org) +
+          "/members/" + encodeURIComponent(user) + "/role",
+        { role }, options
+      );
+      return { org, user, role };
+    }
+  );
+
 }

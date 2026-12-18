@@ -68,13 +68,26 @@ async function harness(options: { env?: Record<string, string> } = {}): Promise<
     }
     if (url === "https://huggingface.co/api/whoami-v2") {
       const auth = fetchOptions.headers?.authorization ?? "";
+      if (auth === "Bearer hf_read") {
+        return reply(200, {
+          name: "vectolith",
+          type: "user",
+          auth: { accessToken: { displayName: "blud", role: "read" } }
+        });
+      }
       if (auth !== "Bearer hf_good") {
         return reply(401, { error: "Invalid username or password." });
       }
       return reply(200, {
         name: "vectolith",
         type: "user",
-        auth: { accessToken: { displayName: "blud", role: "fineGrained" } }
+        auth: {
+          accessToken: {
+            displayName: "blud",
+            role: "fineGrained",
+            fineGrained: { scoped: [{ permissions: ["repo.content.read", "repo.write"] }] }
+          }
+        }
       });
     }
     if (url.startsWith("https://gmail.googleapis.com/")) {
@@ -177,6 +190,8 @@ interface CatalogEntry {
   status: string;
   setupSteps: string[];
   accountLabel?: string;
+  accessLevel?: string;
+  accessWarning?: string;
   tools: string[];
   tokenPaste: boolean;
   stale: boolean;
@@ -516,10 +531,51 @@ test("huggingface: whoami-verified connect, encrypted at rest, isolation, test/d
       "hf_search_datasets",
       "hf_dataset_info",
       "hf_search_spaces",
-      "hf_chat"
+      "hf_create_repo",
+      "hf_upload_file",
+      "hf_update_repo_settings",
+      "hf_delete_file",
+      "hf_delete_repo",
+      "hf_search_papers",
+      "hf_paper_info",
+      "hf_search_collections",
+      "hf_collection_info",
+      "hf_create_collection",
+      "hf_add_collection_item",
+      "hf_remove_collection_item",
+      "hf_delete_collection",
+      "hf_move_repo",
+      "hf_duplicate_repo",
+      "hf_list_files",
+      "hf_read_file",
+      "hf_list_refs",
+      "hf_create_branch",
+      "hf_delete_branch",
+      "hf_create_tag",
+      "hf_delete_tag",
+      "hf_list_discussions",
+      "hf_create_discussion",
+      "hf_comment_discussion",
+      "hf_close_discussion",
+      "hf_merge_discussion",
+      "hf_list_access_requests",
+      "hf_handle_access_request",
+      "hf_like_repo",
+      "hf_follow",
+      "hf_space_runtime",
+      "hf_restart_space",
+      "hf_pause_space",
+      "hf_space_variables",
+      "hf_space_secrets",
+      "hf_org_members",
+      "hf_org_member_role"
     ]);
-    // Honest inference copy: no free-credit claim.
-    assert.match(entry?.setupSteps.join(" ") ?? "", /no monthly inference credits/);
+    // Write/admin guidance, no inference/credits/PRO claims.
+    assert.match(entry?.setupSteps.join(" ") ?? "", /write \(or admin\)/);
+    assert.doesNotMatch(
+      (entry?.description ?? "") + " " + (entry?.setupSteps.join(" ") ?? ""),
+      new RegExp(["infer" + "ence", "credit", "\\bPRO\\b"].join("|"), "i")
+    );
 
     // Wrong-shaped and rejected tokens store nothing, leak nothing.
     for (const token of ["not-a-token", "hf_bad"]) {
@@ -541,7 +597,9 @@ test("huggingface: whoami-verified connect, encrypted at rest, isolation, test/d
     assert.equal(connected.status, 200);
     const connectedEntry = ((await connected.json()) as { connector: CatalogEntry }).connector;
     assert.equal(connectedEntry.status, "connected");
-    assert.equal(connectedEntry.accountLabel, "vectolith (user)");
+    assert.equal(connectedEntry.accountLabel, "vectolith (user) · write access");
+    assert.equal(connectedEntry.accessLevel, "write");
+    assert.equal(connectedEntry.accessWarning, undefined);
     assert.doesNotMatch(JSON.stringify(connectedEntry), /hf_good/);
 
     // Encrypted at rest; plaintext absent from the database file.
@@ -560,11 +618,27 @@ test("huggingface: whoami-verified connect, encrypted at rest, isolation, test/d
     const toolsA = ((await (await fetch(h.base + "/v1/tools", { headers: auth(a.token) })).json()) as {
       tools: { name: string }[];
     }).tools.map((tool) => tool.name);
-    assert.ok(toolsA.includes("hf_search_models") && toolsA.includes("hf_chat"));
+    assert.ok(toolsA.includes("hf_search_models") && !toolsA.includes("hf_" + "chat"));
     const toolsB = ((await (await fetch(h.base + "/v1/tools", { headers: auth(b.token) })).json()) as {
       tools: { name: string }[];
     }).tools.map((tool) => tool.name);
     assert.ok(!toolsB.includes("hf_search_models"));
+
+    // Read-only token connects but is plainly warned.
+    const readConnected = await fetch(h.base + "/v1/connectors/huggingface/connect", {
+      method: "POST",
+      headers: auth(b.token),
+      body: JSON.stringify({ token: "hf_" + "read" })
+    });
+    assert.equal(readConnected.status, 200);
+    const readEntry = ((await readConnected.json()) as { connector: CatalogEntry }).connector;
+    assert.equal(readEntry.accessLevel, "read");
+    assert.match(readEntry.accessWarning ?? "", /read-only/);
+    assert.match(readEntry.accountLabel ?? "", /read access/);
+    await fetch(h.base + "/v1/connectors/huggingface", {
+      method: "DELETE",
+      headers: auth(b.token)
+    });
 
     // Test re-verifies live; disconnect deletes the credential.
     const okTest = await fetch(h.base + "/v1/connectors/huggingface/test", {

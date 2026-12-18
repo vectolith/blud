@@ -14,6 +14,7 @@ import {
   CONNECTOR_TOOL_PROVIDERS,
   ConnectorProblem,
   encodeConnectorCredential,
+  hfAccessLevel,
   registerConnectorTools,
   validateOpenAiBaseUrl,
   verifyConnectorCredential,
@@ -37,7 +38,15 @@ function mockFetch(handler: Handler): { fetchFn: ConnectorFetch; calls: Call[] }
       url,
       method: options.method ?? "GET",
       headers: options.headers ?? {},
-      body: options.body ? (JSON.parse(options.body) as unknown) : undefined
+      body: options.body
+        ? (() => {
+            try {
+              return JSON.parse(options.body) as unknown;
+            } catch {
+              return options.body;
+            }
+          })()
+        : undefined
     };
     calls.push(call);
     const reply = await handler(call);
@@ -685,8 +694,8 @@ test("agent reality: browser tools withheld when no browser lane is configured",
   }
 });
 
-test("huggingface: whoami verify, hub search/info, chat, honest credit/auth errors", async () => {
-  let mode: "ok" | "unauthorized" | "no-credits" | "rate-limited" = "ok";
+test("huggingface: whoami verify + access level, hub search/info/write, gating, honest errors", async () => {
+  let mode: "ok" | "unauthorized" | "rate-limited" = "ok";
   const { fetchFn, calls } = mockFetch((call) => {
     if (mode === "unauthorized") return { status: 401, json: { error: "Invalid username or password." } };
     if (mode === "rate-limited") return { status: 429, json: { error: "Too Many Requests" } };
@@ -698,7 +707,22 @@ test("huggingface: whoami verify, hub search/info, chat, honest credit/auth erro
           fullname: "Vectolith",
           type: "user",
           isPro: false,
-          auth: { accessToken: { displayName: "blud", role: "fineGrained" } }
+          orgs: [{ name: "vectolith-labs", roleInOrg: "admin" }],
+          auth: {
+            accessToken: {
+              displayName: "blud",
+              role: "fineGrained",
+              fineGrained: {
+                global: [],
+                scoped: [
+                  {
+                    entity: { type: "user", name: "vectolith" },
+                    permissions: ["repo.content.read", "repo.write"]
+                  }
+                ]
+              }
+            }
+          }
         }
       };
     }
@@ -773,25 +797,83 @@ test("huggingface: whoami verify, hub search/info, chat, honest credit/auth erro
         ]
       };
     }
-    if (call.url === "https://router.huggingface.co/v1/chat/completions") {
-      if (mode === "no-credits") {
-        return { status: 402, json: { error: { message: "You have exhausted your monthly included credits" } } };
+    if (call.url === "https://huggingface.co/api/repos/create" && call.method === "POST") {
+      const body = call.body as { name?: string };
+      if (body.name === "forbidden") {
+        return { status: 403, json: { error: "You don't have the rights to create a model under this namespace" } };
       }
-      const body = call.body as { model?: string };
-      if (body.model === "nobody/not-served") {
-        return { status: 404, json: { error: { message: "model not found" } } };
-      }
-      return {
-        status: 200,
-        json: {
-          model: "meta-llama/Llama-3.1-8B-Instruct",
-          choices: [{ message: { content: "hello from hf" }, finish_reason: "stop" }],
-          usage: { prompt_tokens: 3, completion_tokens: 4 }
-        }
-      };
+      if (body.name === "taken") return { status: 409, json: { error: "repo already exists" } };
+      return { status: 200, json: { url: "https://huggingface.co/vectolith/" + (body.name ?? "") } };
+    }
+    if (call.url.includes("/commit/") && call.method === "POST") {
+      return { status: 200, json: { commitOid: "abc123" } };
+    }
+    if (call.url.endsWith("/settings") && call.method === "PUT") {
+      return { status: 200, json: {} };
+    }
+    if (call.url === "https://huggingface.co/api/repos/delete" && call.method === "DELETE") {
+      return { status: 200, json: {} };
+    }
+    if (call.url.includes("/api/papers/search")) {
+      return { status: 200, json: [{ id: "1706.03762", title: "Attention Is All You Need", upvotes: 900 }] };
+    }
+    if (call.url.includes("/api/papers/")) {
+      return { status: 200, json: { id: "1706.03762", title: "Attention", authors: [{ name: "Ashish Vaswani" }], summary: "Transformers." } };
+    }
+    if (call.url.includes("/api/collections") && call.method === "GET" && call.url.includes("?")) {
+      return { status: 200, json: { items: [{ slug: "vectolith/picks-abc", title: "Picks" }] } };
+    }
+    if (call.url.includes("/api/collections/") && call.method === "GET") {
+      return { status: 200, json: { slug: "vectolith/picks-abc", title: "Picks", items: [{ _id: "item1", type: "model", id: "a/b" }] } };
+    }
+    if (call.url.includes("/tree/")) {
+      return { status: 200, json: [{ type: "file", path: "README.md", size: 12 }] };
+    }
+    if (call.url.includes("/resolve/")) return { status: 200, json: "hello file" };
+    if (call.url.endsWith("/refs")) {
+      return { status: 200, json: { branches: [{ name: "main" }], tags: [{ name: "v1" }] } };
+    }
+    if (call.url.includes("/discussions") && call.method === "GET") {
+      return { status: 200, json: { discussions: [{ num: 3, title: "Bug", status: "open", isPullRequest: false }] } };
+    }
+    if (call.url.includes("/user-access-request/pending")) {
+      return { status: 200, json: [{ user: "someone", requestId: "req1" }] };
+    }
+    if (call.url.endsWith("/runtime")) {
+      return { status: 200, json: { stage: "RUNNING", hardware: { current: "cpu-basic" } } };
+    }
+    if (call.url.endsWith("/variables") && call.method === "GET") {
+      return { status: 200, json: { FOO: { value: "bar" } } };
+    }
+    if (call.url.endsWith("/secrets") && call.method === "GET") {
+      return { status: 200, json: { HF_TOKEN: { updatedAt: "2026-12-18T00:00:00Z" } } };
+    }
+    if (call.url.endsWith("/members") && call.method === "GET") {
+      return { status: 200, json: [{ user: "vectolith", roleInOrg: "admin" }] };
+    }
+    if (call.url.startsWith("https://huggingface.co/api/")) {
+      return { status: 200, json: { slug: "vectolith/picks-abc", num: 4, title: "New", status: "open" } };
     }
     return { status: 404, json: { error: "unexpected url in test: " + call.url } };
   });
+
+  // Access-level detection across token shapes.
+  assert.equal(hfAccessLevel({ auth: { accessToken: { role: "read" } } }), "read");
+  assert.equal(hfAccessLevel({ auth: { accessToken: { role: "write" } } }), "write");
+  assert.equal(
+    hfAccessLevel({
+      auth: { accessToken: { role: "fineGrained", fineGrained: { scoped: [{ permissions: ["repo.content.read"] }] } } }
+    }),
+    "read"
+  );
+  assert.equal(
+    hfAccessLevel({
+      auth: { accessToken: { role: "fineGrained", fineGrained: { global: ["org.admin"] } } }
+    }),
+    "admin"
+  );
+  assert.equal(hfAccessLevel({ orgs: [{ name: "x", roleInOrg: "write" }] }), "write");
+  assert.equal(hfAccessLevel({}), "read");
 
   // Token shape is checked before any network call.
   assert.throws(
@@ -801,8 +883,8 @@ test("huggingface: whoami verify, hub search/info, chat, honest credit/auth erro
   assert.equal(encodeConnectorCredential("huggingface", { token: " hf_secret " }), "hf_secret");
 
   const verified = await verifyConnectorCredential("huggingface", "hf_secret", { fetchFn });
-  assert.equal(verified.accountLabel, "vectolith (user)");
-  assert.deepEqual(verified.scopes, ["fineGrained"]);
+  assert.equal(verified.accountLabel, "vectolith (user) · admin access");
+  assert.deepEqual(verified.scopes, ["access:admin", "fineGrained"]);
 
   const tools = registryWith(fetchFn);
   const stale: string[] = [];
@@ -824,14 +906,12 @@ test("huggingface: whoami verify, hub search/info, chat, honest credit/auth erro
     "hf_model_info",
     { model: "meta-llama/Llama-3.1-8B-Instruct" },
     ctx
-  )) as {
-    files: { fileCount: number; totalBytes: number };
-    inference: { available?: boolean; providers: { provider: string }[] };
-  };
+  )) as { files: { fileCount: number; totalBytes: number } };
   assert.equal(info.files.fileCount, 2);
   assert.equal(info.files.totalBytes, 1100);
-  assert.equal(info.inference.available, true);
-  assert.equal(info.inference.providers[0]?.provider, "groq");
+  // Hub-only connector: no provider-availability mapping in the output,
+  // even when the Hub reply carries one.
+  assert.ok(!("infer" + "ence" in info));
 
   const datasets = (await tools.call("hf_search_datasets", { query: "squad" }, ctx)) as {
     datasets: Record<string, unknown>[];
@@ -848,31 +928,252 @@ test("huggingface: whoami verify, hub search/info, chat, honest credit/auth erro
   assert.equal(spaces.spaces[0]?.title, "Whisper");
   assert.equal(spaces.spaces[0]?.stage, "RUNNING");
 
-  const chat = (await tools.call(
-    "hf_chat",
-    { model: "meta-llama/Llama-3.1-8B-Instruct", prompt: "hi" },
+  // Write tools: request shaping.
+  const created = (await tools.call(
+    "hf_create_repo",
+    { repo: "vectolith/new-dataset", repoType: "dataset", private: true },
     ctx
-  )) as { reply: string; usage: { completionTokens: number } };
-  assert.equal(chat.reply, "hello from hf");
-  assert.equal(chat.usage.completionTokens, 4);
-
-  // Unserved model and empty balance are distinct, honest errors.
+  )) as { url: string; private: boolean };
+  assert.equal(created.private, true);
+  const createCall = calls.find((call) => call.url.endsWith("/api/repos/create"));
+  assert.deepEqual(createCall?.body, {
+    type: "dataset",
+    name: "new-dataset",
+    organization: "vectolith",
+    private: true
+  });
   await assert.rejects(
-    tools.call("hf_chat", { model: "nobody/not-served", prompt: "hi" }, ctx),
+    tools.call("hf_create_repo", { repo: "vectolith/forbidden" }, ctx),
     (error: unknown) =>
-      error instanceof ToolError && error.code === "huggingface_model_unavailable"
+      error instanceof ToolError &&
+      error.code === "huggingface_missing_permission" &&
+      /write\/admin/.test(error.message)
   );
-  mode = "no-credits";
   await assert.rejects(
-    tools.call("hf_chat", { model: "meta-llama/Llama-3.1-8B-Instruct", prompt: "hi" }, ctx),
-    (error: unknown) => {
-      assert.ok(error instanceof ToolError);
-      assert.equal(error.code, "huggingface_no_credits");
-      assert.match(error.message, /no monthly inference credits/);
-      assert.doesNotMatch(error.message, /hf_secret/);
-      return true;
-    }
+    tools.call("hf_create_repo", { repo: "vectolith/taken" }, ctx),
+    (error: unknown) => error instanceof ToolError && error.code === "huggingface_conflict"
   );
+
+  const uploaded = (await tools.call(
+    "hf_upload_file",
+    { repo: "vectolith/new-dataset", repoType: "dataset", path: "data/README.md", content: "hello hub" },
+    ctx
+  )) as { commit: string; path: string };
+  assert.equal(uploaded.commit, "abc123");
+  const commitCall = calls.find((call) => call.url.includes("/api/datasets/vectolith/new-dataset/commit/main"));
+  const ndjson = String(commitCall?.body ?? "").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+  assert.equal((ndjson[0]?.value as { summary?: string })?.summary, "Upload data/README.md via blud");
+  assert.deepEqual(ndjson[1], {
+    key: "file",
+    value: {
+      path: "data/README.md",
+      encoding: "base64",
+      content: Buffer.from("hello hub", "utf8").toString("base64")
+    }
+  });
+  assert.equal(commitCall?.headers["content-type"], "application/x-ndjson");
+  await assert.rejects(
+    tools.call("hf_upload_file", { repo: "vectolith/x", path: "../escape.txt", content: "x" }, ctx),
+    (error: unknown) => error instanceof ToolError && /repo-relative/.test(error.message)
+  );
+
+  // Settings: private is free, public is confirm-gated.
+  await tools.call(
+    "hf_update_repo_settings",
+    { repo: "vectolith/new-dataset", repoType: "dataset", private: true },
+    ctx
+  );
+  const beforePublic = calls.length;
+  await assert.rejects(
+    tools.call(
+      "hf_update_repo_settings",
+      { repo: "vectolith/new-dataset", repoType: "dataset", private: false },
+      ctx
+    ),
+    (error: unknown) => error instanceof ToolError && error.code === "confirmation_required"
+  );
+  assert.equal(calls.length, beforePublic, "no request before confirmation");
+  await tools.call(
+    "hf_update_repo_settings",
+    { repo: "vectolith/new-dataset", repoType: "dataset", private: false, confirm: true },
+    ctx
+  );
+  const settingsCall = calls.filter((call) => call.url.endsWith("/settings")).at(-1);
+  assert.equal(settingsCall?.method, "PUT");
+  assert.deepEqual(settingsCall?.body, { private: false });
+
+  // Deletes: confirm-gated, repo delete also needs exact echo.
+  await assert.rejects(
+    tools.call("hf_delete_file", { repo: "vectolith/new-dataset", repoType: "dataset", path: "data/README.md" }, ctx),
+    (error: unknown) => error instanceof ToolError && error.code === "confirmation_required"
+  );
+  await tools.call(
+    "hf_delete_file",
+    { repo: "vectolith/new-dataset", repoType: "dataset", path: "data/README.md", confirm: true },
+    ctx
+  );
+  const deleteFileCall = calls.filter((call) => call.url.includes("/commit/")).at(-1);
+  assert.match(String(deleteFileCall?.body ?? ""), /"deletedFile"/);
+  await assert.rejects(
+    tools.call("hf_delete_repo", { repo: "vectolith/new-dataset", repoType: "dataset", confirm: true }, ctx),
+    (error: unknown) => error instanceof ToolError && error.code === "confirmation_required"
+  );
+  await assert.rejects(
+    tools.call(
+      "hf_delete_repo",
+      { repo: "vectolith/new-dataset", repoType: "dataset", confirm: true, confirmRepo: "vectolith/other" },
+      ctx
+    ),
+    (error: unknown) => error instanceof ToolError && error.code === "confirmation_required"
+  );
+  const deleted = (await tools.call(
+    "hf_delete_repo",
+    {
+      repo: "vectolith/new-dataset",
+      repoType: "dataset",
+      confirm: true,
+      confirmRepo: "vectolith/new-dataset"
+    },
+    ctx
+  )) as { deleted: boolean };
+  assert.equal(deleted.deleted, true);
+  const deleteRepoCall = calls.find((call) => call.url.endsWith("/api/repos/delete"));
+  assert.equal(deleteRepoCall?.method, "DELETE");
+  assert.deepEqual(deleteRepoCall?.body, {
+    type: "dataset",
+    name: "new-dataset",
+    organization: "vectolith"
+  });
+
+
+  // Full Hub surface: papers/collections/files/discussions/spaces/org.
+  const papers = (await tools.call("hf_search_papers", { query: "attention" }, ctx)) as {
+    papers: Record<string, unknown>[];
+  };
+  assert.equal(papers.papers[0]?.id, "1706.03762");
+  const paper = (await tools.call("hf_paper_info", { paper: "1706.03762" }, ctx)) as {
+    authors: string[];
+  };
+  assert.deepEqual(paper.authors, ["Ashish Vaswani"]);
+  const collections = (await tools.call("hf_search_collections", { owner: "vectolith" }, ctx)) as {
+    collections: Record<string, unknown>[];
+  };
+  assert.equal(collections.collections[0]?.slug, "vectolith/picks-abc");
+  const collection = (await tools.call(
+    "hf_collection_info", { slug: "vectolith/picks-abc" }, ctx
+  )) as { items: Record<string, unknown>[] };
+  assert.equal(collection.items[0]?.itemObjectId, "item1");
+  await tools.call("hf_create_collection", { title: "Picks" }, ctx);
+  await tools.call(
+    "hf_add_collection_item",
+    { slug: "vectolith/picks-abc", itemType: "model", itemId: "a/b" }, ctx
+  );
+  await tools.call(
+    "hf_remove_collection_item",
+    { slug: "vectolith/picks-abc", itemObjectId: "item1" }, ctx
+  );
+  const files = (await tools.call(
+    "hf_list_files", { repo: "vectolith/x", recursive: true }, ctx
+  )) as { files: Record<string, unknown>[] };
+  assert.equal(files.files[0]?.path, "README.md");
+  const read = (await tools.call(
+    "hf_read_file", { repo: "vectolith/x", path: "README.md" }, ctx
+  )) as { content: string };
+  assert.match(read.content, /hello file/);
+  const refs = (await tools.call("hf_list_refs", { repo: "vectolith/x" }, ctx)) as {
+    branches: string[]; tags: string[];
+  };
+  assert.deepEqual(refs.branches, ["main"]);
+  assert.deepEqual(refs.tags, ["v1"]);
+  await tools.call("hf_create_branch", { repo: "vectolith/x", branch: "dev" }, ctx);
+  await tools.call("hf_create_tag", { repo: "vectolith/x", tag: "v2" }, ctx);
+  const discussions = (await tools.call(
+    "hf_list_discussions", { repo: "vectolith/x" }, ctx
+  )) as { discussions: Record<string, unknown>[] };
+  assert.equal(discussions.discussions[0]?.num, 3);
+  await tools.call(
+    "hf_create_discussion", { repo: "vectolith/x", title: "Hi", description: "Body" }, ctx
+  );
+  await tools.call(
+    "hf_comment_discussion", { repo: "vectolith/x", num: 3, content: "Reply" }, ctx
+  );
+  await tools.call("hf_close_discussion", { repo: "vectolith/x", num: 3 }, ctx);
+  const access = (await tools.call(
+    "hf_list_access_requests", { repo: "vectolith/x" }, ctx
+  )) as { requests: Record<string, unknown>[] };
+  assert.equal(access.requests[0]?.user, "someone");
+  await tools.call(
+    "hf_handle_access_request",
+    { repo: "vectolith/x", action: "accept", user: "someone" }, ctx
+  );
+  await tools.call("hf_like_repo", { repo: "vectolith/x" }, ctx);
+  await tools.call("hf_follow", { name: "vectolith-labs", kind: "org" }, ctx);
+  const runtime = (await tools.call(
+    "hf_space_runtime", { repo: "vectolith/space" }, ctx
+  )) as { stage: string };
+  assert.equal(runtime.stage, "RUNNING");
+  await tools.call("hf_restart_space", { repo: "vectolith/space" }, ctx);
+  const variables = (await tools.call(
+    "hf_space_variables", { repo: "vectolith/space" }, ctx
+  )) as { variables: Record<string, unknown>[] };
+  assert.deepEqual(variables.variables, [{ key: "FOO", value: "bar" }]);
+  const secrets = (await tools.call(
+    "hf_space_secrets", { repo: "vectolith/space" }, ctx
+  )) as { secrets: Record<string, unknown>[] };
+  assert.equal(secrets.secrets[0]?.key, "HF_TOKEN");
+  assert.ok(!JSON.stringify(secrets).includes("value"));
+  const members = (await tools.call(
+    "hf_org_members", { org: "vectolith-labs" }, ctx
+  )) as { members: Record<string, unknown>[] };
+  assert.equal(members.members[0]?.role, "admin");
+  await tools.call(
+    "hf_org_member_role",
+    { org: "vectolith-labs", user: "someone", role: "write" }, ctx
+  );
+  await tools.call(
+    "hf_duplicate_repo",
+    { repo: "vectolith/space", repoType: "space", toRepo: "vectolith/space-copy" }, ctx
+  );
+
+  // Every destructive action is confirm-gated BEFORE any request.
+  const gated: [string, Record<string, unknown>][] = [
+    ["hf_delete_collection", { slug: "vectolith/picks-abc", confirmSlug: "vectolith/picks-abc" }],
+    ["hf_move_repo", { repo: "vectolith/x", toRepo: "vectolith/y" }],
+    ["hf_delete_branch", { repo: "vectolith/x", branch: "dev" }],
+    ["hf_delete_tag", { repo: "vectolith/x", tag: "v2" }],
+    ["hf_merge_discussion", { repo: "vectolith/x", num: 3 }],
+    ["hf_handle_access_request", { repo: "vectolith/x", action: "reject", user: "someone" }],
+    ["hf_pause_space", { repo: "vectolith/space" }],
+    ["hf_space_secrets", { repo: "vectolith/space", action: "set", key: "NEW_KEY", value: "v" }],
+    ["hf_space_secrets", { repo: "vectolith/space", action: "delete", key: "HF_TOKEN" }]
+  ];
+  for (const [name, args] of gated) {
+    const before = calls.length;
+    await assert.rejects(
+      tools.call(name, args, ctx),
+      (error: unknown) => error instanceof ToolError && error.code === "confirmation_required",
+      name
+    );
+    assert.equal(calls.length, before, name + " made no request before confirmation");
+  }
+  // Confirmed destructive actions go through.
+  await tools.call(
+    "hf_delete_collection",
+    { slug: "vectolith/picks-abc", confirm: true, confirmSlug: "vectolith/picks-abc" }, ctx
+  );
+  await tools.call(
+    "hf_move_repo", { repo: "vectolith/x", toRepo: "vectolith/y", confirm: true }, ctx
+  );
+  await tools.call(
+    "hf_pause_space", { repo: "vectolith/space", confirm: true }, ctx
+  );
+  await tools.call(
+    "hf_space_secrets",
+    { repo: "vectolith/space", action: "set", key: "NEW_KEY", value: "v", confirm: true }, ctx
+  );
+  const moveCall = calls.find((call) => call.url.endsWith("/api/repos/move"));
+  assert.deepEqual(moveCall?.body, { fromRepo: "vectolith/x", toRepo: "vectolith/y", type: "model" });
+
   mode = "rate-limited";
   await assert.rejects(
     tools.call("hf_search_models", {}, ctx),
@@ -898,14 +1199,12 @@ test("huggingface: whoami verify, hub search/info, chat, honest credit/auth erro
   );
   assert.deepEqual(stale, ["huggingface"]);
 
-  // Every request went to a fixed HF host with the bearer token.
-  assert.ok(
-    calls.every(
-      (call) =>
-        call.url.startsWith("https://huggingface.co/api/") ||
-        call.url.startsWith("https://router.huggingface.co/v1/")
-    )
-  );
+  // No chat tool is registered, and every request went to the fixed
+  // Hub API host with the bearer token.
+  assert.equal(tools.get("hf_" + "chat"), undefined);
+  assert.ok(!tools.names().some((name) => name.startsWith("hf_") && name.endsWith("chat")));
+  assert.ok(calls.every((call) => call.url.startsWith("https://huggingface.co/")));
+  assert.ok(calls.every((call) => !call.url.includes("router." + "huggingface.co")));
   assert.ok(calls.every((call) => call.headers.authorization === "Bearer hf_secret"));
 
   // Not connected: tools refuse before any request.

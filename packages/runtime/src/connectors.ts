@@ -40,6 +40,10 @@ export interface ConnectorCatalogEntry {
   setupSteps: string[];
   /** Present only when connected: who the credential belongs to. */
   accountLabel?: string;
+  /** Hugging Face only: the token's detected access level. */
+  accessLevel?: "read" | "write" | "admin";
+  /** Plain warning when access is below what the connector needs. */
+  accessWarning?: string;
   /** Agent tools available once connected (real registered tools). */
   tools: string[];
   /** A pasted token/key can connect this today (verified live). */
@@ -55,6 +59,8 @@ export interface ConnectorTestResult {
   ok: boolean;
   status: ConnectorStatus;
   accountLabel?: string;
+  accessLevel?: "read" | "write" | "admin";
+  accessWarning?: string;
   stale: boolean;
   needsReconnect: boolean;
   /** Classified failure when ok is false. */
@@ -102,6 +108,27 @@ export interface ConnectorServiceDeps {
   log?: (message: string) => void;
 }
 
+/** Access level + read-only warning from stored HF scopes ("access:<level>"). */
+function hfAccessFields(scopes: string[]): {
+  accessLevel: "read" | "write" | "admin";
+  accessWarning?: string;
+} {
+  const level = scopes.includes("access:admin")
+    ? "admin"
+    : scopes.includes("access:write")
+      ? "write"
+      : "read";
+  return {
+    accessLevel: level,
+    ...(level === "read"
+      ? {
+          accessWarning:
+            "This token is read-only: search and inspection work, but creating repos, uploading and changing settings need a write/admin token. Reconnect with one to enable writes."
+        }
+      : {})
+  };
+}
+
 export class ConnectorService {
   private readonly deps: ConnectorServiceDeps;
 
@@ -135,6 +162,7 @@ export class ConnectorService {
       status,
       setupSteps: definition.setupSteps,
       ...(connection ? { accountLabel: connection.login, connectedAt: connection.connectedAt } : {}),
+      ...(connection && id === "huggingface" ? hfAccessFields(connection.scopes) : {}),
       tools: [...definition.tools],
       tokenPaste: definition.tokenPaste,
       stale: connection?.stale ?? false,
@@ -227,21 +255,21 @@ export class ConnectorService {
     try {
       const verified = await this.verify(connectorId, stored);
       this.deps.connections.clearStale(accountId, connectorId);
-      if (verified.accountLabel !== connection.login) {
-        this.deps.connections.set(
-          accountId,
-          connectorId,
-          stored,
-          verified.accountLabel,
-          verified.scopes.length ? verified.scopes : connection.scopes
-        );
-      }
+      this.deps.connections.set(
+        accountId,
+        connectorId,
+        stored,
+        verified.accountLabel,
+        verified.scopes.length ? verified.scopes : connection.scopes
+      );
       const entry = this.entry(accountId, connectorId);
       return {
         id: connectorId,
         ok: true,
         status: entry.status,
         ...(entry.accountLabel ? { accountLabel: entry.accountLabel } : {}),
+        ...(entry.accessLevel ? { accessLevel: entry.accessLevel } : {}),
+        ...(entry.accessWarning ? { accessWarning: entry.accessWarning } : {}),
         stale: false,
         needsReconnect: false
       };

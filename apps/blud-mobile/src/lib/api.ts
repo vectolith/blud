@@ -117,6 +117,8 @@ export interface ConnectorEntry {
   auth?: string;
   setupSteps?: string[];
   accountLabel?: string;
+  accessLevel?: string;
+  accessWarning?: string;
 }
 
 const TIMEOUT_MS = 20_000;

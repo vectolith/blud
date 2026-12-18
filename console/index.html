@@ -5555,6 +5555,8 @@ function normalizeConnector(raw) {
     status,
     auth,
     accountLabel: String(raw.accountLabel || raw.account_label || raw.login || raw.account || ""),
+    accessLevel: String(raw.accessLevel || ""),
+    accessWarning: String(raw.accessWarning || ""),
     setupSteps: steps.map((s) => typeof s === "string" ? { text: s }
       : { text: String((s && (s.text || s.title || s.label || s.detail)) || ""),
           url: s && typeof s.url === "string" ? s.url : "" }).filter((s) => s.text),
@@ -5659,7 +5661,8 @@ function connectorRow(entry, fallback, reload) {
   const main = el("div", "lrMain");
   main.append(el("div", "lrTitle", entry.name));
   const sub = [entry.description,
-    entry.status === "connected" && entry.accountLabel ? "Connected as " + entry.accountLabel : ""]
+    entry.status === "connected" && entry.accountLabel ? "Connected as " + entry.accountLabel : "",
+    entry.status === "connected" && entry.accessWarning ? entry.accessWarning : ""]
     .filter(Boolean).join(" ");
   if (sub) main.appendChild(el("div", "lrSub", sub));
   const pill = el("span", "statusPill " + entry.status,

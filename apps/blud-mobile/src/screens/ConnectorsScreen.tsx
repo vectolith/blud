@@ -410,6 +410,7 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
                     >
                       {entry.description}
                       {entry.accountLabel ? " · " + entry.accountLabel : ""}
+                      {entry.accessWarning ? " " + entry.accessWarning : ""}
                     </Text>
                   </View>
                   <View
