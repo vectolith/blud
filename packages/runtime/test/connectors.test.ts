@@ -66,6 +66,17 @@ async function harness(options: { env?: Record<string, string> } = {}): Promise<
       }
       return reply(200, { name: "Blud integration" });
     }
+    if (url === "https://huggingface.co/api/whoami-v2") {
+      const auth = fetchOptions.headers?.authorization ?? "";
+      if (auth !== "Bearer hf_good") {
+        return reply(401, { error: "Invalid username or password." });
+      }
+      return reply(200, {
+        name: "vectolith",
+        type: "user",
+        auth: { accessToken: { displayName: "blud", role: "fineGrained" } }
+      });
+    }
     if (url.startsWith("https://gmail.googleapis.com/")) {
       return reply(200, { emailAddress: "a@example.com" });
     }
@@ -186,7 +197,7 @@ test("connectors catalog: shape, needs_setup honesty, auth required", async () =
 
     const account = await signUp(h, "a@example.com");
     const entries = await catalog(h, account.token);
-    assert.equal(entries.length, 10);
+    assert.equal(entries.length, 11);
     const byId = new Map(entries.map((entry) => [entry.id, entry]));
     for (const entry of entries) {
       assert.ok(entry.name && entry.description && entry.icon, entry.id);
@@ -197,7 +208,7 @@ test("connectors catalog: shape, needs_setup honesty, auth required", async () =
       assert.equal(entry.stale, false);
     }
     // Token/bot platforms are connectable today.
-    for (const id of ["github", "notion", "slack", "telegram", "discord", "openai_compatible"]) {
+    for (const id of ["github", "notion", "slack", "telegram", "discord", "huggingface", "openai_compatible"]) {
       assert.equal(byId.get(id)?.status, "available", id);
     }
     // Operator OAuth app not configured: needs_setup, never available/connected.
@@ -485,6 +496,93 @@ test("connector errors: missing credential, unknown id, bad github token", async
     assert.equal(badBody.code, "github_reconnect");
     assert.doesNotMatch(JSON.stringify(badBody), /ghp_bad/);
     assert.equal(h.connections.get(account.id, "github"), undefined);
+  } finally {
+    await h.close();
+  }
+});
+
+test("huggingface: whoami-verified connect, encrypted at rest, isolation, test/disconnect", async () => {
+  const h = await harness();
+  try {
+    const a = await signUp(h, "a@example.com");
+    const b = await signUp(h, "b@example.com");
+
+    const entry = (await catalog(h, a.token)).find((item) => item.id === "huggingface");
+    assert.equal(entry?.status, "available");
+    assert.equal(entry?.auth, "token");
+    assert.deepEqual(entry?.tools, [
+      "hf_search_models",
+      "hf_model_info",
+      "hf_search_datasets",
+      "hf_dataset_info",
+      "hf_search_spaces",
+      "hf_chat"
+    ]);
+    // Honest inference copy: no free-credit claim.
+    assert.match(entry?.setupSteps.join(" ") ?? "", /no monthly inference credits/);
+
+    // Wrong-shaped and rejected tokens store nothing, leak nothing.
+    for (const token of ["not-a-token", "hf_bad"]) {
+      const rejected = await fetch(h.base + "/v1/connectors/huggingface/connect", {
+        method: "POST",
+        headers: auth(a.token),
+        body: JSON.stringify({ token })
+      });
+      assert.equal(rejected.status, 400, token);
+      assert.doesNotMatch(JSON.stringify(await rejected.json()), new RegExp(token));
+      assert.equal(h.connections.get(a.id, "huggingface"), undefined);
+    }
+
+    const connected = await fetch(h.base + "/v1/connectors/huggingface/connect", {
+      method: "POST",
+      headers: auth(a.token),
+      body: JSON.stringify({ token: "hf_good" })
+    });
+    assert.equal(connected.status, 200);
+    const connectedEntry = ((await connected.json()) as { connector: CatalogEntry }).connector;
+    assert.equal(connectedEntry.status, "connected");
+    assert.equal(connectedEntry.accountLabel, "vectolith (user)");
+    assert.doesNotMatch(JSON.stringify(connectedEntry), /hf_good/);
+
+    // Encrypted at rest; plaintext absent from the database file.
+    const db = new DatabaseSync(join(h.root, "connections.db"), { readOnly: true });
+    const row = db
+      .prepare("SELECT token FROM connections WHERE account_id = ? AND provider = 'huggingface'")
+      .get(a.id) as { token: string };
+    db.close();
+    assert.ok(row.token.startsWith("enc:v1:"));
+    assert.ok(!(await readFile(join(h.root, "connections.db"))).includes(Buffer.from("hf_good")));
+
+    // Isolation + tool listing follow the connection, per account.
+    const bEntry = (await catalog(h, b.token)).find((item) => item.id === "huggingface");
+    assert.equal(bEntry?.status, "available");
+    assert.equal(bEntry?.accountLabel, undefined);
+    const toolsA = ((await (await fetch(h.base + "/v1/tools", { headers: auth(a.token) })).json()) as {
+      tools: { name: string }[];
+    }).tools.map((tool) => tool.name);
+    assert.ok(toolsA.includes("hf_search_models") && toolsA.includes("hf_chat"));
+    const toolsB = ((await (await fetch(h.base + "/v1/tools", { headers: auth(b.token) })).json()) as {
+      tools: { name: string }[];
+    }).tools.map((tool) => tool.name);
+    assert.ok(!toolsB.includes("hf_search_models"));
+
+    // Test re-verifies live; disconnect deletes the credential.
+    const okTest = await fetch(h.base + "/v1/connectors/huggingface/test", {
+      method: "POST",
+      headers: auth(a.token),
+      body: "{}"
+    });
+    assert.equal(((await okTest.json()) as { ok: boolean }).ok, true);
+    const removed = await fetch(h.base + "/v1/connectors/huggingface", {
+      method: "DELETE",
+      headers: auth(a.token)
+    });
+    assert.equal(((await removed.json()) as { removed: boolean }).removed, true);
+    assert.equal(h.connections.token(a.id, "huggingface"), undefined);
+    assert.equal(
+      (await catalog(h, a.token)).find((item) => item.id === "huggingface")?.status,
+      "available"
+    );
   } finally {
     await h.close();
   }

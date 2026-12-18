@@ -74,6 +74,8 @@ function ConnectorIcon({ entry, palette }: { entry: ConnectorEntry; palette: Pal
     >
       {entry.id === "github" ? (
         <Icon name="github" size={22} color={palette.onSurface} />
+      ) : entry.id === "huggingface" ? (
+        <Icon name="sparkle" size={22} color={palette.onSurface} />
       ) : /^https:\/\//.test(icon) ? (
         <Image source={{ uri: icon }} style={styles.iconImage} resizeMode="contain" />
       ) : icon.length > 0 && icon.length <= 4 ? (

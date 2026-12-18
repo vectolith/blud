@@ -1,7 +1,7 @@
 /**
  * Connectors: real, per-account links to external platforms (Notion,
- * Slack, Telegram, Discord, Spotify, Google, an OpenAI-compatible
- * endpoint, and GitHub via tools/github.ts).
+ * Slack, Telegram, Discord, Spotify, Google, Hugging Face, an
+ * OpenAI-compatible endpoint, and GitHub via tools/github.ts).
  *
  * Honesty rules, enforced here and in the runtime's connector service:
  * - A connector is "connected" only after a live API call with the
@@ -39,6 +39,7 @@ export type ConnectorId =
   | "google_gmail"
   | "google_calendar"
   | "google_drive"
+  | "huggingface"
   | "openai_compatible";
 
 export type ConnectorAuth = "oauth" | "api_key" | "token" | "bot_token";
@@ -207,6 +208,28 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     tokenPaste: true
   },
   {
+    id: "huggingface",
+    name: "Hugging Face",
+    description:
+      "Search models, datasets and Spaces on the Hub, inspect them, and chat with hosted models through Inference Providers.",
+    icon: "huggingface",
+    auth: "token",
+    tools: [
+      "hf_search_models",
+      "hf_model_info",
+      "hf_search_datasets",
+      "hf_dataset_info",
+      "hf_search_spaces",
+      "hf_chat"
+    ],
+    setupSteps: [
+      "Create an access token at huggingface.co/settings/tokens (a fine-grained token needs Hub read access, plus \"Make calls to Inference Providers\" for hf_chat).",
+      "Paste the token (starts with hf_) here. It is verified live against Hugging Face (whoami) before it is stored encrypted, and is never shown again.",
+      "Searching and inspecting the Hub works with any valid token. hf_chat spends your Hugging Face inference balance: free accounts currently include no monthly inference credits, so chat calls need purchased credits or a PRO plan — Blud will say so plainly if Hugging Face reports no balance."
+    ],
+    tokenPaste: true
+  },
+  {
     id: "openai_compatible",
     name: "OpenAI-compatible endpoint",
     description: "List models and chat through any OpenAI-compatible API you supply (your key, your endpoint).",
@@ -271,6 +294,13 @@ export function encodeConnectorCredential(
     throw new ConnectorProblem(
       "connector_credential_invalid",
       "That does not look like a token — paste the token only, with no spaces.",
+      { retryable: false }
+    );
+  }
+  if (id === "huggingface" && !token.startsWith("hf_")) {
+    throw new ConnectorProblem(
+      "connector_credential_invalid",
+      "Hugging Face access tokens start with hf_ — paste one from huggingface.co/settings/tokens.",
       { retryable: false }
     );
   }
@@ -431,6 +461,8 @@ const defaultFetch: ConnectorFetch = (url, options) => fetchLimited(url, options
 interface ProviderReply {
   status: number;
   json: Record<string, unknown>;
+  /** Parsed body whatever its shape (Hub list endpoints answer arrays). */
+  data: unknown;
 }
 
 function parseJsonObject(text: string): Record<string, unknown> {
@@ -493,7 +525,13 @@ async function providerRequest(
       { retryable: true, detail: name + " request failed: " + raw }
     );
   }
-  return { status: result.status, json: parseJsonObject(result.text) };
+  let data: unknown = null;
+  try {
+    data = JSON.parse(result.text) as unknown;
+  } catch {
+    data = null;
+  }
+  return { status: result.status, json: parseJsonObject(result.text), data };
 }
 
 function bearer(token: string): Record<string, string> {
@@ -786,6 +824,209 @@ const GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me";
 const CALENDAR_API = "https://www.googleapis.com/calendar/v3";
 const DRIVE_API = "https://www.googleapis.com/drive/v3";
 
+/* Hugging Face ------------------------------------------------------------- */
+
+const HF_API = "https://huggingface.co/api";
+const HF_ROUTER = "https://router.huggingface.co/v1";
+
+function hfErrorMessage(json: Record<string, unknown>): string | undefined {
+  const error = json.error as { message?: unknown } | string | undefined;
+  if (typeof error === "string") return error;
+  return str(error?.message) ?? str(json.message);
+}
+
+/**
+ * One Hugging Face request (Hub API or Inference Providers router —
+ * both fixed hosts). Auth, credit, permission, rate-limit and
+ * not-found failures each get their own honest copy; the token only
+ * ever rides the Authorization header.
+ */
+async function hfRequest(
+  token: string,
+  method: "GET" | "POST",
+  url: string,
+  body: unknown,
+  options: ClientOptions
+): Promise<ProviderReply> {
+  const reply = await providerRequest("huggingface", options.fetchFn ?? defaultFetch, url, {
+    method,
+    headers: bearer(token),
+    ...(body !== undefined ? { body } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
+    maxBytes: 2 * 1024 * 1024
+  });
+  const providerMessage = hfErrorMessage(reply.json);
+  if (reply.status === 401) {
+    throw reconnectProblem(
+      "huggingface",
+      "Hugging Face answered 401 (token rejected)" +
+        (providerMessage ? ": " + providerMessage.slice(0, 200) : "")
+    );
+  }
+  if (reply.status === 402) {
+    throw new ConnectorProblem(
+      "huggingface_no_credits",
+      "Your Hugging Face account has no inference balance for that call. Free accounts include no monthly inference credits — add credits or a PRO plan at huggingface.co/settings/billing, then try again. Hub search still works.",
+      {
+        retryable: false,
+        detail: "Hugging Face answered 402" + (providerMessage ? ": " + providerMessage.slice(0, 200) : "")
+      }
+    );
+  }
+  if (reply.status === 403) {
+    throw new ConnectorProblem(
+      "huggingface_missing_permission",
+      "That Hugging Face token does not include the permission this needs. Create a token at huggingface.co/settings/tokens with Hub read access (plus \"Make calls to Inference Providers\" for chat), then reconnect in Settings.",
+      {
+        action: "reconnect_huggingface",
+        retryable: false,
+        detail: "Hugging Face answered 403" + (providerMessage ? ": " + providerMessage.slice(0, 200) : "")
+      }
+    );
+  }
+  if (reply.status === 429) {
+    throw new ConnectorProblem(
+      "huggingface_rate_limited",
+      "Hugging Face is rate-limiting requests right now — wait a moment and try again.",
+      { retryable: true, detail: "Hugging Face answered 429" }
+    );
+  }
+  if (reply.status === 404) {
+    throw new ConnectorProblem(
+      "huggingface_not_found",
+      "Hugging Face could not find that — check the id, or it may be private/gated for your account.",
+      {
+        retryable: false,
+        detail: "Hugging Face answered 404" + (providerMessage ? ": " + providerMessage.slice(0, 200) : "")
+      }
+    );
+  }
+  if (reply.status < 200 || reply.status >= 300) {
+    throw requestFailed("huggingface", reply.status, providerMessage);
+  }
+  return reply;
+}
+
+function hfList(reply: ProviderReply): Record<string, unknown>[] {
+  return Array.isArray(reply.data)
+    ? reply.data.filter(
+        (entry): entry is Record<string, unknown> =>
+          Boolean(entry) && typeof entry === "object" && !Array.isArray(entry)
+      )
+    : [];
+}
+
+function hfLicense(entry: Record<string, unknown>): string | null {
+  const card = entry.cardData as { license?: unknown } | undefined;
+  const fromCard = str(card?.license);
+  if (fromCard) return fromCard;
+  const tags = Array.isArray(entry.tags) ? entry.tags : [];
+  const tag = tags.find(
+    (value): value is string => typeof value === "string" && value.startsWith("license:")
+  );
+  return tag ? tag.slice("license:".length) : null;
+}
+
+function hfTags(entry: Record<string, unknown>): string[] {
+  const tags = Array.isArray(entry.tags) ? entry.tags : [];
+  return tags
+    .filter((value): value is string => typeof value === "string")
+    .slice(0, 20);
+}
+
+function hfCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function hfModelSummary(model: Record<string, unknown>): Record<string, unknown> {
+  const id = str(model.id) ?? str(model.modelId) ?? null;
+  return {
+    id,
+    author: str(model.author) ?? null,
+    pipeline: str(model.pipeline_tag) ?? null,
+    downloads: hfCount(model.downloads),
+    likes: hfCount(model.likes),
+    license: hfLicense(model),
+    gated: model.gated === true || (typeof model.gated === "string" && model.gated !== "false"),
+    private: model.private === true,
+    lastModified: str(model.lastModified) ?? null,
+    url: id ? "https://huggingface.co/" + id : null
+  };
+}
+
+function hfDatasetSummary(dataset: Record<string, unknown>): Record<string, unknown> {
+  const id = str(dataset.id) ?? null;
+  return {
+    id,
+    author: str(dataset.author) ?? null,
+    downloads: hfCount(dataset.downloads),
+    likes: hfCount(dataset.likes),
+    license: hfLicense(dataset),
+    gated: dataset.gated === true || (typeof dataset.gated === "string" && dataset.gated !== "false"),
+    private: dataset.private === true,
+    lastModified: str(dataset.lastModified) ?? null,
+    url: id ? "https://huggingface.co/datasets/" + id : null
+  };
+}
+
+function hfFiles(entry: Record<string, unknown>): {
+  fileCount: number;
+  totalBytes: number | null;
+  files: { name: string | null; bytes: number | null }[];
+} {
+  const siblings = Array.isArray(entry.siblings) ? entry.siblings : [];
+  const files = siblings
+    .filter(
+      (sibling): sibling is Record<string, unknown> =>
+        Boolean(sibling) && typeof sibling === "object" && !Array.isArray(sibling)
+    )
+    .map((sibling) => ({
+      name: str(sibling.rfilename) ?? null,
+      bytes: hfCount(sibling.size)
+    }));
+  const sized = files.filter((file) => file.bytes !== null);
+  return {
+    fileCount: files.length,
+    totalBytes: sized.length
+      ? sized.reduce((sum, file) => sum + (file.bytes ?? 0), 0)
+      : null,
+    files: files.slice(0, 100)
+  };
+}
+
+/** Inference Providers availability from a model-info reply, if stated. */
+function hfInference(entry: Record<string, unknown>): Record<string, unknown> {
+  const mapping = entry.inferenceProviderMapping;
+  const providers: { provider: string | null; status: string | null; task: string | null }[] = [];
+  const push = (provider: unknown, value: unknown): void => {
+    const record =
+      value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+    providers.push({
+      provider: str(provider) ?? str(record.provider) ?? null,
+      status: str(record.status) ?? null,
+      task: str(record.task) ?? null
+    });
+  };
+  if (Array.isArray(mapping)) {
+    for (const item of mapping.slice(0, 20)) {
+      if (item && typeof item === "object") {
+        push((item as Record<string, unknown>).provider, item);
+      }
+    }
+  } else if (mapping && typeof mapping === "object") {
+    for (const [provider, value] of Object.entries(mapping as Record<string, unknown>).slice(0, 20)) {
+      push(provider, value);
+    }
+  }
+  return {
+    available: providers.some((provider) => provider.status === "live") || undefined,
+    providers,
+    note: providers.length
+      ? "hf_chat can call this model if a provider is live and your account has inference balance."
+      : "No Inference Providers mapping was reported for this model; hf_chat may not be able to call it."
+  };
+}
+
 /* OpenAI-compatible -------------------------------------------------------- */
 
 async function openAiRequest(
@@ -914,6 +1155,22 @@ export async function verifyConnectorCredential(
       return {
         accountLabel: str(user?.emailAddress) ?? str(user?.displayName) ?? "Google Drive",
         scopes: []
+      };
+    }
+    case "huggingface": {
+      const who = (await hfRequest(token, "GET", HF_API + "/whoami-v2", undefined, options)).json;
+      const name = str(who.name) ?? str(who.fullname);
+      if (!name) {
+        throw reconnectProblem("huggingface", "Hugging Face whoami-v2 returned no account name");
+      }
+      const type = str(who.type);
+      const auth = who.auth as
+        | { accessToken?: { role?: unknown; displayName?: unknown } }
+        | undefined;
+      const role = str(auth?.accessToken?.role);
+      return {
+        accountLabel: type ? name + " (" + type + ")" : name,
+        scopes: role ? [role] : []
       };
     }
     case "openai_compatible": {
@@ -1806,6 +2063,323 @@ export function registerConnectorTools(
               size: str(file.size) ?? null,
               url: str(file.webViewLink) ?? null
             }))
+        };
+      });
+    }
+  });
+
+  /* Hugging Face */
+  const hfId = (args: Record<string, unknown>, key: string): string => {
+    const id = textArg(args, key, 256);
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*)?$/.test(id)) {
+      throw new ToolError(key + " must be a Hugging Face id like owner/name, got: " + id);
+    }
+    return id;
+  };
+  const hfSort = (
+    args: Record<string, unknown>,
+    allowed: string[],
+    fallback: string
+  ): string => {
+    const sort = optionalTextArg(args, "sort", 32) ?? fallback;
+    if (!allowed.includes(sort)) {
+      throw new ToolError("sort must be one of " + allowed.join(", ") + ", got: " + sort);
+    }
+    return sort;
+  };
+
+  registry.register({
+    name: "hf_search_models",
+    group: "huggingface",
+    keywords: keywords("huggingface", ["hugging face", "hf models", "model hub", "search models", "find a model"]),
+    description:
+      "Search Hugging Face Hub models by text, optionally filtered by task/pipeline (e.g. text-generation, image-classification), sorted by downloads or likes.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Search text (optional)." },
+        task: { type: "string", description: "Pipeline/task filter, e.g. text-generation (optional)." },
+        sort: { type: "string", description: "downloads (default), likes, lastModified or trendingScore." },
+        limit: { type: "number", description: "Max models (default 10, max 50)." }
+      },
+      required: []
+    },
+    async run(args, ctx) {
+      const query = optionalTextArg(args, "query", 500);
+      const task = optionalTextArg(args, "task", 100);
+      if (task && !/^[a-z0-9-]+$/.test(task)) {
+        throw new ToolError("task must be a pipeline tag like text-generation, got: " + task);
+      }
+      const sort = hfSort(args, ["downloads", "likes", "lastModified", "trendingScore"], "downloads");
+      const params = new URLSearchParams({
+        sort,
+        direction: "-1",
+        limit: String(limitOf(args, 10, 50)),
+        full: "true"
+      });
+      if (query) params.set("search", query);
+      if (task) params.set("pipeline_tag", task);
+      return run("huggingface", ctx, async (credential, options) => {
+        const reply = await hfRequest(
+          credential.token,
+          "GET",
+          HF_API + "/models?" + params.toString(),
+          undefined,
+          options
+        );
+        return { models: hfList(reply).map(hfModelSummary) };
+      });
+    }
+  });
+
+  registry.register({
+    name: "hf_model_info",
+    group: "huggingface",
+    keywords: keywords("huggingface", ["hugging face model", "model card", "model info"]),
+    description:
+      "Inspect one Hugging Face model by id (owner/name): card metadata, license, files summary and Inference Providers availability.",
+    parameters: {
+      type: "object",
+      properties: { model: { type: "string", description: "Model id, e.g. meta-llama/Llama-3.1-8B-Instruct." } },
+      required: ["model"]
+    },
+    async run(args, ctx) {
+      const model = hfId(args, "model");
+      return run("huggingface", ctx, async (credential, options) => {
+        const reply = await hfRequest(
+          credential.token,
+          "GET",
+          HF_API + "/models/" + model.split("/").map(encodeURIComponent).join("/") + "?blobs=true",
+          undefined,
+          options
+        );
+        const entry = reply.json;
+        const card = (entry.cardData ?? {}) as Record<string, unknown>;
+        return {
+          ...hfModelSummary(entry),
+          tags: hfTags(entry),
+          card: {
+            license: hfLicense(entry),
+            language: Array.isArray(card.language) ? card.language.slice(0, 10) : (str(card.language) ?? null),
+            datasets: Array.isArray(card.datasets) ? card.datasets.slice(0, 10) : null,
+            baseModel: str(card.base_model) ?? null
+          },
+          files: hfFiles(entry),
+          inference: hfInference(entry)
+        };
+      });
+    }
+  });
+
+  registry.register({
+    name: "hf_search_datasets",
+    group: "huggingface",
+    keywords: keywords("huggingface", ["hugging face datasets", "search datasets", "find a dataset"]),
+    description: "Search Hugging Face Hub datasets by text, sorted by downloads or likes.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Search text (optional)." },
+        sort: { type: "string", description: "downloads (default), likes or lastModified." },
+        limit: { type: "number", description: "Max datasets (default 10, max 50)." }
+      },
+      required: []
+    },
+    async run(args, ctx) {
+      const query = optionalTextArg(args, "query", 500);
+      const sort = hfSort(args, ["downloads", "likes", "lastModified"], "downloads");
+      const params = new URLSearchParams({
+        sort,
+        direction: "-1",
+        limit: String(limitOf(args, 10, 50)),
+        full: "true"
+      });
+      if (query) params.set("search", query);
+      return run("huggingface", ctx, async (credential, options) => {
+        const reply = await hfRequest(
+          credential.token,
+          "GET",
+          HF_API + "/datasets?" + params.toString(),
+          undefined,
+          options
+        );
+        return { datasets: hfList(reply).map(hfDatasetSummary) };
+      });
+    }
+  });
+
+  registry.register({
+    name: "hf_dataset_info",
+    group: "huggingface",
+    keywords: keywords("huggingface", ["hugging face dataset", "dataset card", "dataset info"]),
+    description: "Inspect one Hugging Face dataset by id (owner/name): card metadata, license and files summary.",
+    parameters: {
+      type: "object",
+      properties: { dataset: { type: "string", description: "Dataset id, e.g. squad." } },
+      required: ["dataset"]
+    },
+    async run(args, ctx) {
+      const dataset = hfId(args, "dataset");
+      return run("huggingface", ctx, async (credential, options) => {
+        const reply = await hfRequest(
+          credential.token,
+          "GET",
+          HF_API + "/datasets/" + dataset.split("/").map(encodeURIComponent).join("/") + "?full=true",
+          undefined,
+          options
+        );
+        const entry = reply.json;
+        const card = (entry.cardData ?? {}) as Record<string, unknown>;
+        return {
+          ...hfDatasetSummary(entry),
+          tags: hfTags(entry),
+          card: {
+            license: hfLicense(entry),
+            taskCategories: Array.isArray(card.task_categories) ? card.task_categories.slice(0, 10) : null,
+            sizeCategories: Array.isArray(card.size_categories) ? card.size_categories.slice(0, 10) : null,
+            language: Array.isArray(card.language) ? card.language.slice(0, 10) : (str(card.language) ?? null)
+          },
+          files: hfFiles(entry)
+        };
+      });
+    }
+  });
+
+  registry.register({
+    name: "hf_search_spaces",
+    group: "huggingface",
+    keywords: keywords("huggingface", ["hugging face spaces", "search spaces", "gradio space"]),
+    description: "Search Hugging Face Spaces (hosted demos/apps) by text, sorted by likes or recent activity.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Search text (optional)." },
+        sort: { type: "string", description: "likes (default), lastModified or createdAt." },
+        limit: { type: "number", description: "Max Spaces (default 10, max 50)." }
+      },
+      required: []
+    },
+    async run(args, ctx) {
+      const query = optionalTextArg(args, "query", 500);
+      const sort = hfSort(args, ["likes", "lastModified", "createdAt"], "likes");
+      const params = new URLSearchParams({
+        sort,
+        direction: "-1",
+        limit: String(limitOf(args, 10, 50)),
+        full: "true"
+      });
+      if (query) params.set("search", query);
+      return run("huggingface", ctx, async (credential, options) => {
+        const reply = await hfRequest(
+          credential.token,
+          "GET",
+          HF_API + "/spaces?" + params.toString(),
+          undefined,
+          options
+        );
+        return {
+          spaces: hfList(reply).map((space) => {
+            const id = str(space.id) ?? null;
+            const card = (space.cardData ?? {}) as Record<string, unknown>;
+            const runtime = (space.runtime ?? {}) as Record<string, unknown>;
+            return {
+              id,
+              author: str(space.author) ?? null,
+              title: str(card.title) ?? null,
+              sdk: str(space.sdk) ?? null,
+              likes: hfCount(space.likes),
+              stage: str(runtime.stage) ?? null,
+              private: space.private === true,
+              lastModified: str(space.lastModified) ?? null,
+              url: id ? "https://huggingface.co/spaces/" + id : null
+            };
+          })
+        };
+      });
+    }
+  });
+
+  registry.register({
+    name: "hf_chat",
+    group: "huggingface",
+    keywords: keywords("huggingface", ["hugging face chat", "hf inference", "inference providers", "hosted model"]),
+    description:
+      "Send one chat completion to a hosted model through Hugging Face Inference Providers (model id from hf_search_models/hf_model_info) and return its reply. This spends the user's Hugging Face inference balance; free accounts include no monthly credits, so it needs purchased credits or PRO.",
+    parameters: {
+      type: "object",
+      properties: {
+        model: { type: "string", description: "Model id served by Inference Providers, e.g. meta-llama/Llama-3.1-8B-Instruct." },
+        prompt: { type: "string", description: "User prompt." },
+        system: { type: "string", description: "Optional system prompt." },
+        maxTokens: { type: "number", description: "Max reply tokens (default 1024, max 8192)." },
+        temperature: { type: "number", description: "Sampling temperature 0-2 (optional)." }
+      },
+      required: ["model", "prompt"]
+    },
+    async run(args, ctx) {
+      const model = hfId(args, "model");
+      const prompt = textArg(args, "prompt", 32000);
+      const system = optionalTextArg(args, "system", 8000);
+      const maxTokens = Math.min(
+        Math.max(Math.trunc(numberArg(args, "maxTokens", 1024)), 1),
+        8192
+      );
+      const temperature =
+        typeof args.temperature === "number" && Number.isFinite(args.temperature)
+          ? Math.min(Math.max(args.temperature, 0), 2)
+          : undefined;
+      return run("huggingface", ctx, async (credential, options) => {
+        let reply: ProviderReply;
+        try {
+          reply = await hfRequest(
+            credential.token,
+            "POST",
+            HF_ROUTER + "/chat/completions",
+            {
+              model,
+              messages: [
+                ...(system ? [{ role: "system", content: system }] : []),
+                { role: "user", content: prompt }
+              ],
+              max_tokens: maxTokens,
+              ...(temperature !== undefined ? { temperature } : {})
+            },
+            options
+          );
+        } catch (error) {
+          // A 404/400 from the router for a Hub model that exists
+          // usually means no inference provider serves it.
+          if (
+            error instanceof ConnectorProblem &&
+            (error.code === "huggingface_not_found" || error.code === "huggingface_request_failed")
+          ) {
+            throw new ConnectorProblem(
+              "huggingface_model_unavailable",
+              model +
+                " is not available through Hugging Face Inference Providers right now. Check hf_model_info for live providers, or pick another model from hf_search_models.",
+              { retryable: false, detail: error.detail ?? error.message }
+            );
+          }
+          throw error;
+        }
+        const json = reply.json;
+        const choices = Array.isArray(json.choices) ? json.choices : [];
+        const first = (choices[0] ?? {}) as {
+          message?: { content?: unknown };
+          finish_reason?: unknown;
+        };
+        const usage = json.usage as
+          | { prompt_tokens?: unknown; completion_tokens?: unknown }
+          | undefined;
+        return {
+          model: str(json.model) ?? model,
+          reply: (str(first.message?.content) ?? "").slice(0, 16000),
+          finishReason: str(first.finish_reason) ?? null,
+          usage: {
+            promptTokens: typeof usage?.prompt_tokens === "number" ? usage.prompt_tokens : null,
+            completionTokens:
+              typeof usage?.completion_tokens === "number" ? usage.completion_tokens : null
+          }
         };
       });
     }

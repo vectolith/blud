@@ -92,6 +92,7 @@ test("catalog: every connector has real registered tools, unique ids, honest set
     "google_gmail",
     "google_calendar",
     "google_drive",
+    "huggingface",
     "openai_compatible"
   ]);
   for (const definition of CONNECTOR_CATALOG) {
@@ -682,4 +683,237 @@ test("agent reality: browser tools withheld when no browser lane is configured",
     await store.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("huggingface: whoami verify, hub search/info, chat, honest credit/auth errors", async () => {
+  let mode: "ok" | "unauthorized" | "no-credits" | "rate-limited" = "ok";
+  const { fetchFn, calls } = mockFetch((call) => {
+    if (mode === "unauthorized") return { status: 401, json: { error: "Invalid username or password." } };
+    if (mode === "rate-limited") return { status: 429, json: { error: "Too Many Requests" } };
+    if (call.url === "https://huggingface.co/api/whoami-v2") {
+      return {
+        status: 200,
+        json: {
+          name: "vectolith",
+          fullname: "Vectolith",
+          type: "user",
+          isPro: false,
+          auth: { accessToken: { displayName: "blud", role: "fineGrained" } }
+        }
+      };
+    }
+    if (call.url.startsWith("https://huggingface.co/api/models?")) {
+      return {
+        status: 200,
+        json: [
+          {
+            id: "meta-llama/Llama-3.1-8B-Instruct",
+            author: "meta-llama",
+            pipeline_tag: "text-generation",
+            downloads: 123456,
+            likes: 789,
+            gated: "manual",
+            private: false,
+            lastModified: "2026-12-01T00:00:00Z",
+            tags: ["license:llama3.1", "text-generation"],
+            cardData: { license: "llama3.1" }
+          }
+        ]
+      };
+    }
+    if (call.url.startsWith("https://huggingface.co/api/models/meta-llama/")) {
+      return {
+        status: 200,
+        json: {
+          id: "meta-llama/Llama-3.1-8B-Instruct",
+          author: "meta-llama",
+          pipeline_tag: "text-generation",
+          downloads: 123456,
+          likes: 789,
+          tags: ["license:llama3.1"],
+          cardData: { license: "llama3.1", language: ["en"] },
+          siblings: [
+            { rfilename: "config.json", size: 100 },
+            { rfilename: "model.safetensors", size: 1000 }
+          ],
+          inferenceProviderMapping: [{ provider: "groq", status: "live", task: "conversational" }]
+        }
+      };
+    }
+    if (call.url.startsWith("https://huggingface.co/api/datasets?")) {
+      return {
+        status: 200,
+        json: [{ id: "squad", author: "rajpurkar", downloads: 5000, likes: 100, tags: ["license:cc-by-4.0"] }]
+      };
+    }
+    if (call.url.startsWith("https://huggingface.co/api/datasets/squad")) {
+      return {
+        status: 200,
+        json: {
+          id: "squad",
+          downloads: 5000,
+          likes: 100,
+          cardData: { license: "cc-by-4.0", task_categories: ["question-answering"] },
+          siblings: [{ rfilename: "README.md", size: 42 }]
+        }
+      };
+    }
+    if (call.url.startsWith("https://huggingface.co/api/spaces?")) {
+      return {
+        status: 200,
+        json: [
+          {
+            id: "victor/whisper",
+            author: "victor",
+            sdk: "gradio",
+            likes: 55,
+            cardData: { title: "Whisper" },
+            runtime: { stage: "RUNNING" }
+          }
+        ]
+      };
+    }
+    if (call.url === "https://router.huggingface.co/v1/chat/completions") {
+      if (mode === "no-credits") {
+        return { status: 402, json: { error: { message: "You have exhausted your monthly included credits" } } };
+      }
+      const body = call.body as { model?: string };
+      if (body.model === "nobody/not-served") {
+        return { status: 404, json: { error: { message: "model not found" } } };
+      }
+      return {
+        status: 200,
+        json: {
+          model: "meta-llama/Llama-3.1-8B-Instruct",
+          choices: [{ message: { content: "hello from hf" }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 3, completion_tokens: 4 }
+        }
+      };
+    }
+    return { status: 404, json: { error: "unexpected url in test: " + call.url } };
+  });
+
+  // Token shape is checked before any network call.
+  assert.throws(
+    () => encodeConnectorCredential("huggingface", { token: "not-a-hf-token" }),
+    (error: unknown) => error instanceof ConnectorProblem && /hf_/.test(error.message)
+  );
+  assert.equal(encodeConnectorCredential("huggingface", { token: " hf_secret " }), "hf_secret");
+
+  const verified = await verifyConnectorCredential("huggingface", "hf_secret", { fetchFn });
+  assert.equal(verified.accountLabel, "vectolith (user)");
+  assert.deepEqual(verified.scopes, ["fineGrained"]);
+
+  const tools = registryWith(fetchFn);
+  const stale: string[] = [];
+  const ctx = ctxWith({ huggingface: "hf_secret" }, stale);
+
+  const models = (await tools.call(
+    "hf_search_models",
+    { query: "llama", task: "text-generation", sort: "likes", limit: 5 },
+    ctx
+  )) as { models: Record<string, unknown>[] };
+  assert.equal(models.models[0]?.id, "meta-llama/Llama-3.1-8B-Instruct");
+  assert.equal(models.models[0]?.license, "llama3.1");
+  assert.equal(models.models[0]?.gated, true);
+  const searchCall = calls.find((call) => call.url.includes("/api/models?"));
+  assert.match(searchCall?.url ?? "", /pipeline_tag=text-generation/);
+  assert.match(searchCall?.url ?? "", /sort=likes/);
+
+  const info = (await tools.call(
+    "hf_model_info",
+    { model: "meta-llama/Llama-3.1-8B-Instruct" },
+    ctx
+  )) as {
+    files: { fileCount: number; totalBytes: number };
+    inference: { available?: boolean; providers: { provider: string }[] };
+  };
+  assert.equal(info.files.fileCount, 2);
+  assert.equal(info.files.totalBytes, 1100);
+  assert.equal(info.inference.available, true);
+  assert.equal(info.inference.providers[0]?.provider, "groq");
+
+  const datasets = (await tools.call("hf_search_datasets", { query: "squad" }, ctx)) as {
+    datasets: Record<string, unknown>[];
+  };
+  assert.equal(datasets.datasets[0]?.license, "cc-by-4.0");
+  const dataset = (await tools.call("hf_dataset_info", { dataset: "squad" }, ctx)) as {
+    card: { taskCategories: string[] };
+  };
+  assert.deepEqual(dataset.card.taskCategories, ["question-answering"]);
+
+  const spaces = (await tools.call("hf_search_spaces", { query: "whisper" }, ctx)) as {
+    spaces: Record<string, unknown>[];
+  };
+  assert.equal(spaces.spaces[0]?.title, "Whisper");
+  assert.equal(spaces.spaces[0]?.stage, "RUNNING");
+
+  const chat = (await tools.call(
+    "hf_chat",
+    { model: "meta-llama/Llama-3.1-8B-Instruct", prompt: "hi" },
+    ctx
+  )) as { reply: string; usage: { completionTokens: number } };
+  assert.equal(chat.reply, "hello from hf");
+  assert.equal(chat.usage.completionTokens, 4);
+
+  // Unserved model and empty balance are distinct, honest errors.
+  await assert.rejects(
+    tools.call("hf_chat", { model: "nobody/not-served", prompt: "hi" }, ctx),
+    (error: unknown) =>
+      error instanceof ToolError && error.code === "huggingface_model_unavailable"
+  );
+  mode = "no-credits";
+  await assert.rejects(
+    tools.call("hf_chat", { model: "meta-llama/Llama-3.1-8B-Instruct", prompt: "hi" }, ctx),
+    (error: unknown) => {
+      assert.ok(error instanceof ToolError);
+      assert.equal(error.code, "huggingface_no_credits");
+      assert.match(error.message, /no monthly inference credits/);
+      assert.doesNotMatch(error.message, /hf_secret/);
+      return true;
+    }
+  );
+  mode = "rate-limited";
+  await assert.rejects(
+    tools.call("hf_search_models", {}, ctx),
+    (error: unknown) =>
+      error instanceof ToolError &&
+      error.code === "huggingface_rate_limited" &&
+      error.retryable === true
+  );
+
+  // Auth rejection: reconnect copy, stale marking, no token leak.
+  mode = "unauthorized";
+  await assert.rejects(
+    verifyConnectorCredential("huggingface", "hf_secret", { fetchFn }),
+    (error: unknown) =>
+      error instanceof ConnectorProblem &&
+      error.code === "huggingface_reconnect" &&
+      error.authFailure === true &&
+      !/hf_secret|Invalid username/.test(error.message)
+  );
+  await assert.rejects(
+    tools.call("hf_search_models", {}, ctx),
+    (error: unknown) => error instanceof ToolError && error.code === "huggingface_reconnect"
+  );
+  assert.deepEqual(stale, ["huggingface"]);
+
+  // Every request went to a fixed HF host with the bearer token.
+  assert.ok(
+    calls.every(
+      (call) =>
+        call.url.startsWith("https://huggingface.co/api/") ||
+        call.url.startsWith("https://router.huggingface.co/v1/")
+    )
+  );
+  assert.ok(calls.every((call) => call.headers.authorization === "Bearer hf_secret"));
+
+  // Not connected: tools refuse before any request.
+  const before = calls.length;
+  await assert.rejects(
+    tools.call("hf_search_models", {}, ctxWith({})),
+    (error: unknown) =>
+      error instanceof ToolError && error.code === "huggingface_not_connected"
+  );
+  assert.equal(calls.length, before);
 });
