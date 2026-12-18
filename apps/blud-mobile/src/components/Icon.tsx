@@ -36,7 +36,9 @@ export type IconName =
   | "bookmark"
   | "monitor"
   | "book"
-  | "plug";
+  | "plug"
+  | "plus"
+  | "mic";
 
 export interface IconProps {
   name: IconName;
@@ -131,6 +133,21 @@ export function Icon({ name, size = 22, color }: IconProps) {
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24">
           <Rect x={6} y={6} width={12} height={12} rx={2.5} fill={c} />
+        </Svg>
+      );
+    case "plus":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Line x1={12} y1={5} x2={12} y2={19} {...s} />
+          <Line x1={5} y1={12} x2={19} y2={12} {...s} />
+        </Svg>
+      );
+    case "mic":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Rect x={9} y={2} width={6} height={12} rx={3} {...s} />
+          <Path d="M5 10a7 7 0 0 0 14 0" {...s} />
+          <Line x1={12} y1={19} x2={12} y2={22} {...s} />
         </Svg>
       );
     case "send":

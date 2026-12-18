@@ -496,7 +496,7 @@ export function ConversationScreen({ sessionId, draft, onBack, onOpenSettings }:
           value={input}
           onChangeText={setInput}
           onSend={submit}
-          placeholder="Message Blud"
+          placeholder="Message"
           disabled={false}
           busy={busy}
           onStop={() => {

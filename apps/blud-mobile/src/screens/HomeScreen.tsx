@@ -276,7 +276,7 @@ export function HomeScreen({ onOpenSettings, onOpenSession, onStartConversation 
           value={draft}
           onChangeText={setDraft}
           onSend={send}
-          placeholder="Ask anything"
+          placeholder="Message"
           disabled={!connected}
         />
       </View>
