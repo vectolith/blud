@@ -106,6 +106,7 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [token, setToken] = useState("");
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ id: string; text: string; ok: boolean } | null>(null);
 
@@ -182,16 +183,33 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
   const connect = useCallback(
     async (entry: ConnectorEntry) => {
       if (!api || busyId) return;
-      const value = token.trim();
-      if (!value) {
-        setNotice({ id: entry.id, text: "Paste the API key first.", ok: false });
-        return;
+      const fields = entry.credentialFields ?? [];
+      let credential: string | Record<string, string>;
+      if (fields.length > 0) {
+        const values: Record<string, string> = {};
+        for (const field of fields) {
+          const value = (fieldValues[field.key] ?? "").trim();
+          if (value) values[field.key] = value;
+          else if (!field.optional) {
+            setNotice({ id: entry.id, text: "Enter " + field.label + " first.", ok: false });
+            return;
+          }
+        }
+        credential = values;
+      } else {
+        const value = token.trim();
+        if (!value) {
+          setNotice({ id: entry.id, text: "Paste the API key first.", ok: false });
+          return;
+        }
+        credential = value;
       }
       setBusyId(entry.id);
       setNotice(null);
       try {
-        await api.connectConnector(entry.id, value);
+        await api.connectConnector(entry.id, credential);
         setToken("");
+        setFieldValues({});
         setNotice({ id: entry.id, text: "Connected.", ok: true });
         await load();
       } catch (caught) {
@@ -200,7 +218,7 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
         setBusyId(null);
       }
     },
-    [api, busyId, load, token]
+    [api, busyId, fieldValues, load, token]
   );
 
   const test = useCallback(
@@ -392,6 +410,7 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
                   onPress={() => {
                     setExpandedId(expanded ? null : entry.id);
                     setToken("");
+                    setFieldValues({});
                     setNotice(null);
                   }}
                   accessibilityRole="button"
@@ -439,7 +458,7 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
 
                 {expanded ? (
                   <View style={styles.cardBody}>
-                    {kind === "needs-setup" && entry.setupSteps && entry.setupSteps.length > 0 ? (
+                    {kind !== "connected" && entry.setupSteps && entry.setupSteps.length > 0 ? (
                       <View style={styles.steps}>
                         <Text
                           style={[typography.eyebrow, styles.eyebrow, { color: palette.onSurfaceMuted }]}
@@ -477,7 +496,58 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
                       </Text>
                     ) : null}
 
-                    {kind !== "connected" && takesToken(entry) && !fallback ? (
+                    {kind !== "connected" && !fallback && entry.credentialFields && entry.credentialFields.length > 0 ? (
+                      <View style={styles.fieldForm}>
+                        {entry.credentialFields.map((field) => (
+                          <View key={field.key} style={styles.fieldGroup}>
+                            <Text style={[typography.label, { color: palette.onSurfaceMuted }]}>
+                              {field.label + (field.optional ? " (optional)" : "")}
+                            </Text>
+                            <TextInput
+                              value={fieldValues[field.key] ?? ""}
+                              onChangeText={(value) =>
+                                setFieldValues((prev) => ({ ...prev, [field.key]: value }))
+                              }
+                              placeholder={field.placeholder || field.label}
+                              placeholderTextColor={palette.onSurfaceMuted}
+                              selectionColor={palette.accent}
+                              secureTextEntry={field.secret !== false}
+                              autoCapitalize="none"
+                              autoCorrect={false}
+                              autoComplete="off"
+                              accessibilityLabel={field.label}
+                              style={[
+                                typography.body,
+                                styles.tokenInput,
+                                {
+                                  color: palette.onSurface,
+                                  backgroundColor: palette.surfaceInset,
+                                  borderColor: palette.border
+                                }
+                              ]}
+                            />
+                          </View>
+                        ))}
+                        <Pressable
+                          onPress={() => void connect(entry)}
+                          disabled={busy}
+                          accessibilityRole="button"
+                          accessibilityLabel={"Connect " + entry.name}
+                          accessibilityState={{ disabled: busy }}
+                          style={withPressed(
+                            [styles.primaryPill, { backgroundColor: palette.accent }],
+                            busy
+                          )}
+                        >
+                          <Text style={[typography.label, { color: palette.accentContrast }]}>
+                            {busy ? "Connecting…" : "Connect"}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
+
+                    {kind !== "connected" && takesToken(entry) && !fallback &&
+                    !(entry.credentialFields && entry.credentialFields.length > 0) ? (
                       <View style={styles.connectRow}>
                         <TextInput
                           value={token}
@@ -694,6 +764,8 @@ const styles = StyleSheet.create({
   },
   stepText: { flex: 1 },
   connectRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  fieldForm: { gap: spacing.sm, alignItems: "flex-start" },
+  fieldGroup: { gap: spacing.xs, alignSelf: "stretch" },
   tokenInput: {
     flex: 1,
     minHeight: 48,

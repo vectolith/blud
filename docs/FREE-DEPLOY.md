@@ -127,7 +127,7 @@ sleeping free service mostly costs a slow sign-in, not slow replies.
   `BLUD_EXEC_NETWORK=1` so Code-mode terminal/exec can
   `npm install` and `git fetch`; delete it (or set `0`) for a
   fully offline exec — `run_code` never gets network either way.
-  Dev servers started in Code mode die when the service sleeps
+  Dev servers the agent starts die when the service sleeps
   and share the 512 MB with everything else. If you can pass a
   card verification, Oracle Always Free (12 GB, always on, local
   Chromium, real disk) removes this whole class of limit for $0:
@@ -416,7 +416,7 @@ Render's blueprint is the maintained path; Railway is a fallback.
 - [ ] Mobile `extra.bludBaseUrl` (or Settings URL) points at Render
 - [ ] Backup snapshot env set (or users told accounts reset on redeploy)
 - [ ] `BLUD_TZ` set (cron/heartbeat wall-clock), `BLUD_EXEC_NETWORK`
-      decision made (blueprint default: on, for Code mode)
+      decision made (blueprint default: on, for the agent's computer/terminal)
 - [ ] SMTP all-or-none set, or users told to use Google sign-in
 - [ ] Users told: slow first load after idle, shared free model quotas
 - [ ] (Optional) Browser chain set: `BLUD_BROWSER_CHAIN` + at least

@@ -5,8 +5,11 @@
  *
  * Activity, Memory and Soul are backed by the runtime (usage, jobs,
  * recent chats, memories/projects, persona + custom instructions).
- * Approvals and Browser have no live backing in blud today, so those
- * panels say exactly that instead of pretending.
+ * Computer holds the workspace terminal: blud's computer works
+ * behind the scenes from chat, so there is no Code tab — the
+ * terminal is here only for looking under the hood. Approvals and
+ * Browser have no live backing in blud today, so those panels say
+ * exactly that instead of pretending.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
@@ -36,15 +39,17 @@ import { useTheme } from "../theme/theme";
 import { layout, radii, shadows, spacing, typography } from "../theme/tokens";
 import { Icon } from "./Icon";
 import { MascotAvatar } from "./Mascot";
+import { TerminalPanel } from "./TerminalPanel";
 import { withPressed } from "./pressable";
 import type { TabId } from "./TabBar";
 
-type Segment = "activity" | "approvals" | "browser" | "memory" | "soul";
+type Segment = "activity" | "approvals" | "browser" | "computer" | "memory" | "soul";
 
 const SEGMENTS: { id: Segment; label: string }[] = [
   { id: "activity", label: "Activity" },
   { id: "approvals", label: "Approvals" },
   { id: "browser", label: "Browser" },
+  { id: "computer", label: "Computer" },
   { id: "memory", label: "Memory" },
   { id: "soul", label: "Soul" }
 ];
@@ -351,7 +356,7 @@ export function ProfileSheet({
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
-            {loading && segment !== "approvals" && segment !== "browser" ? (
+            {loading && segment !== "approvals" && segment !== "browser" && segment !== "computer" ? (
               <View style={styles.loadingRow} accessibilityLiveRegion="polite">
                 <ActivityIndicator color={palette.onSurfaceMuted} />
                 <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>Loading…</Text>
@@ -507,6 +512,40 @@ export function ProfileSheet({
                 </Pressable>
               </View>
             ) : null}
+
+            {/* Computer stays mounted while the sheet is open (hidden
+                off-segment) so terminal output, cwd and history — and
+                a running command — survive peeking at another panel. */}
+            <View style={segment === "computer" ? styles.panel : styles.hiddenPanel}>
+              <Text style={[typography.body, styles.note, { color: palette.onSurfaceMuted }]}>
+                blud has a computer on the server — a terminal, files and a browser — and uses
+                it behind the scenes when you ask in chat on the web. Documents, apps and
+                charts it builds land in your Library; you don't need to drive the computer
+                yourself. This terminal is here only if you want to look under the hood.
+              </Text>
+              {api ? (
+                <TerminalPanel api={api} />
+              ) : (
+                <Text style={[typography.body, styles.note, { color: palette.onSurfaceMuted }]}>
+                  No runtime is configured, so blud's computer can't be reached from this
+                  phone. Chats on this phone still work; add a runtime in Settings.
+                </Text>
+              )}
+              <Pressable
+                onPress={() => onOpenTab("library")}
+                accessibilityRole="button"
+                accessibilityLabel="Open the Library tab"
+                style={withPressed([
+                  styles.actionPill,
+                  { backgroundColor: palette.surfaceRaised, borderColor: palette.border }
+                ])}
+              >
+                <Text style={[typography.label, { color: palette.onSurface }]}>
+                  Open Library tab
+                </Text>
+                <Icon name="chevron" size={15} color={palette.onSurfaceMuted} />
+              </Pressable>
+            </View>
 
             {segment === "memory" ? (
               <View style={styles.panel}>
@@ -728,6 +767,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.gutter
   },
   panel: { gap: spacing.sm },
+  hiddenPanel: { display: "none" },
   loadingRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.sm },
   stats: { flexDirection: "row", gap: spacing.sm },
   stat: {

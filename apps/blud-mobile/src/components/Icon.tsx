@@ -37,7 +37,6 @@ export type IconName =
   | "chat"
   | "library"
   | "target"
-  | "code"
   | "memory"
   | "folder"
   | "file"
@@ -278,14 +277,6 @@ export function Icon({ name, size = 22, color }: IconProps) {
           <Circle cx={12} cy={12} r={9} {...s} />
           <Circle cx={12} cy={12} r={5} {...s} />
           <Circle cx={12} cy={12} r={1.4} fill={c} />
-        </Svg>
-      );
-    case "code":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Polyline points="8 6 3 12 8 18" {...s} />
-          <Polyline points="16 6 21 12 16 18" {...s} />
-          <Line x1={13.5} y1={4} x2={10.5} y2={20} {...s} />
         </Svg>
       );
     case "memory":

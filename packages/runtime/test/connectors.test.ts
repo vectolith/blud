@@ -93,6 +93,12 @@ async function harness(options: { env?: Record<string, string> } = {}): Promise<
     if (url.startsWith("https://gmail.googleapis.com/")) {
       return reply(200, { emailAddress: "a@example.com" });
     }
+    if (url.startsWith("https://demo.myshopify.com/")) {
+      const auth = fetchOptions.headers?.["x-shopify-access-token"] ?? "";
+      if (auth !== "shpat_good") return reply(401, { errors: "Invalid API key" });
+      return reply(200, { data: { shop: { name: "Demo", myshopifyDomain: "demo.myshopify.com",
+        currencyCode: "USD", plan: { displayName: "Basic" } } } });
+    }
     if (url.startsWith("https://api.example.com/")) {
       return reply(200, { data: [{ id: "model-a" }] });
     }
@@ -182,6 +188,7 @@ const auth = (token: string) => ({
 });
 
 interface CatalogEntry {
+  credentialFields?: { key: string; label: string; secret?: boolean; optional?: boolean }[];
   id: string;
   name: string;
   description: string;
@@ -212,7 +219,7 @@ test("connectors catalog: shape, needs_setup honesty, auth required", async () =
 
     const account = await signUp(h, "a@example.com");
     const entries = await catalog(h, account.token);
-    assert.equal(entries.length, 11);
+    assert.equal(entries.length, 39);
     const byId = new Map(entries.map((entry) => [entry.id, entry]));
     for (const entry of entries) {
       assert.ok(entry.name && entry.description && entry.icon, entry.id);
@@ -657,6 +664,71 @@ test("huggingface: whoami-verified connect, encrypted at rest, isolation, test/d
       (await catalog(h, a.token)).find((item) => item.id === "huggingface")?.status,
       "available"
     );
+  } finally {
+    await h.close();
+  }
+});
+
+test("multi-field connect: shopify fields verified, encrypted, isolated, catalog form exposed", async () => {
+  const h = await harness();
+  try {
+    const a = await signUp(h, "a@example.com");
+    const b = await signUp(h, "b@example.com");
+    const entries = await catalog(h, a.token);
+    const shopify = entries.find((entry) => entry.id === "shopify");
+    assert.ok(shopify, "shopify in catalog");
+    assert.deepEqual(
+      shopify.credentialFields?.map((field) => field.key),
+      ["shop", "token"]
+    );
+    assert.equal(shopify.status, "available");
+    // Missing a required field stores nothing.
+    const missing = await fetch(h.base + "/v1/connectors/shopify/connect", {
+      method: "POST",
+      headers: auth(a.token),
+      body: JSON.stringify({ fields: { shop: "demo.myshopify.com" } })
+    });
+    assert.equal(missing.status, 400);
+    assert.equal(h.connections.get(a.id, "shopify"), undefined);
+    // Bad token: verified live, rejected, nothing stored.
+    const bad = await fetch(h.base + "/v1/connectors/shopify/connect", {
+      method: "POST",
+      headers: auth(a.token),
+      body: JSON.stringify({ fields: { shop: "demo.myshopify.com", token: "shpat_bad" } })
+    });
+    assert.notEqual(bad.status, 200);
+    assert.equal(h.connections.get(a.id, "shopify"), undefined);
+    // Good fields connect; label is real; secrets never echoed or plaintext.
+    const ok = await fetch(h.base + "/v1/connectors/shopify/connect", {
+      method: "POST",
+      headers: auth(a.token),
+      body: JSON.stringify({ fields: { shop: "demo.myshopify.com", token: "shpat_good" } })
+    });
+    assert.equal(ok.status, 200);
+    const entry = ((await ok.json()) as { connector: CatalogEntry }).connector;
+    assert.equal(entry.status, "connected");
+    assert.match(entry.accountLabel ?? "", /Demo/);
+    assert.doesNotMatch(JSON.stringify(entry), /shpat_good/);
+    assert.ok(
+      !(await readFile(join(h.root, "connections.db"))).includes(Buffer.from("shpat_good")),
+      "multi-field secret encrypted at rest"
+    );
+    // Per-account isolation: B still sees shopify as available.
+    const bEntries = await catalog(h, b.token);
+    assert.equal(bEntries.find((e) => e.id === "shopify")?.status, "available");
+    // Test + disconnect lifecycle.
+    const tested = await fetch(h.base + "/v1/connectors/shopify/test", {
+      method: "POST",
+      headers: auth(a.token),
+      body: "{}"
+    });
+    assert.equal(tested.status, 200);
+    const removed = await fetch(h.base + "/v1/connectors/shopify", {
+      method: "DELETE",
+      headers: auth(a.token)
+    });
+    assert.equal(removed.status, 200);
+    assert.equal(h.connections.get(a.id, "shopify"), undefined);
   } finally {
     await h.close();
   }

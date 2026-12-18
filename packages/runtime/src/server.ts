@@ -2656,7 +2656,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                   json(res, 200, await connectorService.test(account.id, connectorId));
                   return;
                 }
-                let body: { token?: unknown; apiKey?: unknown; baseUrl?: unknown };
+                let body: { token?: unknown; apiKey?: unknown; baseUrl?: unknown; fields?: unknown };
                 try {
                   body = (await readJson(req)) as typeof body;
                 } catch {
@@ -2665,10 +2665,22 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                 }
                 const text = (value: unknown): string | undefined =>
                   typeof value === "string" && value.trim() ? value : undefined;
+                // Multi-field credentials (e.g. Shopify shop + token).
+                // Only string values, capped; never logged.
+                const fields: Record<string, string> = {};
+                if (body.fields && typeof body.fields === "object" && !Array.isArray(body.fields)) {
+                  for (const [key, value] of Object.entries(body.fields as Record<string, unknown>)) {
+                    if (Object.keys(fields).length >= 12) break;
+                    if (/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(key) && typeof value === "string" && value.trim()) {
+                      fields[key] = value.slice(0, 8192);
+                    }
+                  }
+                }
                 const connector = await connectorService.connect(account.id, connectorId, {
                   ...(text(body.token) ? { token: text(body.token) } : {}),
                   ...(text(body.apiKey) ? { apiKey: text(body.apiKey) } : {}),
-                  ...(text(body.baseUrl) ? { baseUrl: text(body.baseUrl) } : {})
+                  ...(text(body.baseUrl) ? { baseUrl: text(body.baseUrl) } : {}),
+                  ...(Object.keys(fields).length ? { fields } : {})
                 });
                 json(res, 200, { connector });
                 return;

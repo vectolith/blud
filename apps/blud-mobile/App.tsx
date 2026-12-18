@@ -2,7 +2,7 @@
  * Blud mobile shell.
  *
  * One state value routes between Main chat (home / conversation) and
- * the Library, Goals, Code and Memory tabs; the drawer, profile sheet,
+ * the Library, Goals and Memory tabs; the drawer, profile sheet,
  * connectors hub and Settings are overlays that never unmount the
  * screen beneath them, so a half-typed message, the scroll position,
  * and a streaming reply all survive the round trip. The floating tab
@@ -52,12 +52,7 @@ import { ConnectorsScreen } from "./src/screens/ConnectorsScreen";
 import { ConversationScreen } from "./src/screens/ConversationScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
 import { SettingsScreen } from "./src/screens/SettingsScreen";
-import {
-  CodeScreen,
-  GoalsScreen,
-  LibraryScreen,
-  MemoryScreen
-} from "./src/screens/TabScreens";
+import { GoalsScreen, LibraryScreen, MemoryScreen } from "./src/screens/TabScreens";
 import { ThemeProvider, useTheme } from "./src/theme/theme";
 import { palettes, radii, spacing, typography } from "./src/theme/tokens";
 
@@ -290,8 +285,6 @@ function Shell() {
                 <LibraryScreen {...tabProps} />
               ) : tab === "goals" ? (
                 <GoalsScreen {...tabProps} />
-              ) : tab === "code" ? (
-                <CodeScreen {...tabProps} />
               ) : (
                 <MemoryScreen {...tabProps} />
               )}

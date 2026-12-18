@@ -22,6 +22,7 @@ import {
   encodeConnectorCredential,
   verifyConnectorCredential,
   type ConnectorAuth,
+  type ConnectorCredentialField,
   type ConnectorCredentialInput,
   type ConnectorFetch,
   type ConnectorId
@@ -38,6 +39,8 @@ export interface ConnectorCatalogEntry {
   auth: ConnectorAuth;
   status: ConnectorStatus;
   setupSteps: string[];
+  /** Multi-field credential form (present when connect needs more than one value). */
+  credentialFields?: ConnectorCredentialField[];
   /** Present only when connected: who the credential belongs to. */
   accountLabel?: string;
   /** Hugging Face only: the token's detected access level. */
@@ -161,6 +164,7 @@ export class ConnectorService {
       auth: definition.auth,
       status,
       setupSteps: definition.setupSteps,
+      ...(definition.credentialFields ? { credentialFields: definition.credentialFields } : {}),
       ...(connection ? { accountLabel: connection.login, connectedAt: connection.connectedAt } : {}),
       ...(connection && id === "huggingface" ? hfAccessFields(connection.scopes) : {}),
       tools: [...definition.tools],

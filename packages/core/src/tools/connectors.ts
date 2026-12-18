@@ -25,6 +25,7 @@
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 import { fetchLimited, isBlockedAddress, type FetchResult } from "@blud/computer/http.js";
 import { ToolError, numberArg, stringArg, type ToolContext, type ToolRegistry } from "../tools.js";
@@ -40,9 +41,47 @@ export type ConnectorId =
   | "google_calendar"
   | "google_drive"
   | "huggingface"
-  | "openai_compatible";
+  | "openai_compatible"
+  | "instagram"
+  | "facebook"
+  | "threads"
+  | "whatsapp"
+  | "messenger"
+  | "plaid"
+  | "shopify"
+  | "stripe"
+  | "x"
+  | "reddit"
+  | "youtube"
+  | "twitch"
+  | "linear"
+  | "trello"
+  | "airtable"
+  | "supabase"
+  | "vercel"
+  | "cloudflare"
+  | "render"
+  | "gitlab"
+  | "bitbucket"
+  | "jira"
+  | "asana"
+  | "todoist"
+  | "dropbox"
+  | "box"
+  | "zoom"
+  | "calendly";
 
 export type ConnectorAuth = "oauth" | "api_key" | "token" | "bot_token";
+
+/** One credential input a connector needs at connect time. */
+export interface ConnectorCredentialField {
+  key: string;
+  label: string;
+  /** Rendered as a password field; never echoed. Default true. */
+  secret?: boolean;
+  placeholder?: string;
+  optional?: boolean;
+}
 
 export interface ConnectorDefinition {
   id: ConnectorId;
@@ -63,6 +102,12 @@ export interface ConnectorDefinition {
   operatorEnv?: string[];
   /** A user-pasted token/key can connect this today (verified live). */
   tokenPaste: boolean;
+  /**
+   * Credential inputs beyond a single token (shop domain, ids, key
+   * pairs…). Absent = one token field. Stored together in one
+   * encrypted envelope; clients render exactly these fields.
+   */
+  credentialFields?: ConnectorCredentialField[];
 }
 
 export const GITHUB_CONNECTOR_TOOLS = [
@@ -273,11 +318,852 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     icon: "openai",
     auth: "api_key",
     tools: ["openai_list_models", "openai_chat"],
+    credentialFields: [
+      { key: "baseUrl", label: "Base URL", secret: false, placeholder: "https://api.openai.com/v1" },
+      { key: "apiKey", label: "API key" }
+    ],
     setupSteps: [
       "Enter the provider's https base URL (for example https://api.openai.com/v1) and your API key for it.",
       "The endpoint must be publicly reachable over https — private, loopback and link-local addresses are refused. The key is verified by listing models, then stored encrypted."
     ],
     tokenPaste: true
+  },
+  {
+    "id": "instagram",
+    "name": "Instagram",
+    "description": "Your Instagram professional account: profile, media, comments and publishing.",
+    "icon": "instagram",
+    "auth": "token",
+    "tools": [
+      "instagram_profile",
+      "instagram_media",
+      "instagram_comments",
+      "instagram_publish",
+      "instagram_delete_comment"
+    ],
+    "setupSteps": [
+      "Needs an Instagram professional (Business/Creator) account \u2014 personal accounts have no API.",
+      "Create a Meta app with Instagram Login, add your account, and generate a long-lived access token with instagram_business_basic and instagram_business_content_publish.",
+      "Paste the token here. It is verified live and stored encrypted. Long-lived tokens last about 60 days; reconnect when it expires.",
+      "Publishing needs a public image/video URL (Instagram fetches it) \u2014 there is no direct file upload or text-only post."
+    ],
+    "tokenPaste": true
+  },
+  {
+    "id": "facebook",
+    "name": "Facebook Pages",
+    "description": "Your Facebook Page: posts, comments, publishing and scheduling.",
+    "icon": "facebook",
+    "auth": "token",
+    "tools": [
+      "facebook_page",
+      "facebook_posts",
+      "facebook_post_comments",
+      "facebook_create_post",
+      "facebook_delete_post"
+    ],
+    "setupSteps": [
+      "Create a Meta app, add your Page, and generate a Page access token with pages_read_engagement and pages_manage_posts (from a long-lived user token it does not expire).",
+      "Paste the Page token. Page ID is optional \u2014 blud derives it from the token when left blank.",
+      "Personal profiles and Groups cannot be posted to; this is Pages only."
+    ],
+    "tokenPaste": true,
+    "credentialFields": [
+      {
+        "key": "token",
+        "label": "Page access token"
+      },
+      {
+        "key": "pageId",
+        "label": "Page ID (optional)",
+        "secret": false,
+        "placeholder": "1234567890",
+        "optional": true
+      }
+    ]
+  },
+  {
+    "id": "threads",
+    "name": "Threads",
+    "description": "Your Threads profile: posts, replies, insights and publishing.",
+    "icon": "threads",
+    "auth": "token",
+    "tools": [
+      "threads_profile",
+      "threads_posts",
+      "threads_replies",
+      "threads_publish",
+      "threads_delete_post"
+    ],
+    "setupSteps": [
+      "Create a Meta app with the Threads API, add your account as a tester, and generate a long-lived access token with threads_basic and threads_content_publish.",
+      "Paste the token here; verified live, stored encrypted. It lasts about 60 days \u2014 reconnect when it expires."
+    ],
+    "tokenPaste": true
+  },
+  {
+    "id": "whatsapp",
+    "name": "WhatsApp",
+    "description": "Send WhatsApp messages and templates from your WhatsApp Business number.",
+    "icon": "whatsapp",
+    "auth": "token",
+    "tools": [
+      "whatsapp_number",
+      "whatsapp_templates",
+      "whatsapp_send_text",
+      "whatsapp_send_template"
+    ],
+    "setupSteps": [
+      "In your Meta app's WhatsApp setup, create a permanent System User token with whatsapp_business_messaging and whatsapp_business_management (the dashboard test token dies in 24 hours).",
+      "Paste the token, the numeric phone number ID, and your WhatsApp Business account ID (for templates).",
+      "Honest limits: free-form text only works within 24 hours of the person's last message; outside that, an approved template is required. Meta charges per delivered message beyond the free service allowance. Receiving messages needs a webhook, which blud does not run for WhatsApp yet."
+    ],
+    "tokenPaste": true,
+    "credentialFields": [
+      {
+        "key": "token",
+        "label": "System User access token"
+      },
+      {
+        "key": "phoneNumberId",
+        "label": "Phone number ID",
+        "secret": false,
+        "placeholder": "123456789012345"
+      },
+      {
+        "key": "wabaId",
+        "label": "WhatsApp Business account ID (optional, for templates)",
+        "secret": false,
+        "optional": true
+      }
+    ]
+  },
+  {
+    "id": "messenger",
+    "name": "Messenger",
+    "description": "Message people who contacted your Facebook Page, and read Page conversations.",
+    "icon": "messenger",
+    "auth": "token",
+    "tools": [
+      "messenger_page",
+      "messenger_conversations",
+      "messenger_conversation_messages",
+      "messenger_send"
+    ],
+    "setupSteps": [
+      "Generate a Page access token with pages_messaging and pages_read_engagement for your Page.",
+      "Paste the token and the numeric Page ID.",
+      "You can only message people who messaged your Page first, and free-form replies only within 24 hours of their last message."
+    ],
+    "tokenPaste": true,
+    "credentialFields": [
+      {
+        "key": "token",
+        "label": "Page access token"
+      },
+      {
+        "key": "pageId",
+        "label": "Page ID",
+        "secret": false,
+        "placeholder": "1234567890"
+      }
+    ]
+  },
+  {
+    "id": "plaid",
+    "name": "Plaid",
+    "description": "Bank accounts, balances and transactions through Plaid.",
+    "icon": "plaid",
+    "auth": "api_key",
+    "tools": [
+      "plaid_accounts",
+      "plaid_balance",
+      "plaid_transactions",
+      "plaid_remove_item"
+    ],
+    "setupSteps": [
+      "Create a Plaid account and copy your client ID and secret for the environment you use (sandbox is free with fake data; production needs Plaid approval and is billed per linked bank).",
+      "Bank data needs an access token from Plaid Link. blud does not run the Link flow yet, so paste an access token you obtained through your own Link integration; without one, only your Plaid credentials are verified and bank tools will say so.",
+      "Environment: production or sandbox."
+    ],
+    "tokenPaste": true,
+    "credentialFields": [
+      {
+        "key": "clientId",
+        "label": "Plaid client ID",
+        "secret": false
+      },
+      {
+        "key": "secret",
+        "label": "Plaid secret"
+      },
+      {
+        "key": "accessToken",
+        "label": "Plaid access token (from Link; optional)",
+        "placeholder": "access-production-\u2026",
+        "optional": true
+      },
+      {
+        "key": "environment",
+        "label": "Environment: production or sandbox",
+        "secret": false,
+        "placeholder": "production",
+        "optional": true
+      }
+    ]
+  },
+  {
+    "id": "shopify",
+    "name": "Shopify",
+    "description": "Your Shopify store: products, orders, customers and inventory.",
+    "icon": "shopify",
+    "auth": "token",
+    "tools": [
+      "shopify_shop",
+      "shopify_products",
+      "shopify_orders",
+      "shopify_customers",
+      "shopify_update_product"
+    ],
+    "setupSteps": [
+      "In Shopify admin, create a custom app (Settings \u2192 Apps and sales channels \u2192 Develop apps) with read_products, read_orders, read_customers and any write scopes you want blud to have, install it, and copy the Admin API access token (shpat_\u2026).",
+      "Enter your permanent shop domain (your-store.myshopify.com) and the token.",
+      "Orders older than 60 days need Shopify's read_all_orders approval; customer contact details may be redacted without protected-data approval."
+    ],
+    "tokenPaste": true,
+    "credentialFields": [
+      {
+        "key": "shop",
+        "label": "Shop domain",
+        "secret": false,
+        "placeholder": "your-store.myshopify.com"
+      },
+      {
+        "key": "token",
+        "label": "Admin API access token"
+      }
+    ]
+  },
+  {
+    "id": "stripe",
+    "name": "Stripe",
+    "description": "Stripe balance, charges, customers, subscriptions, invoices, payouts and refunds.",
+    "icon": "stripe",
+    "auth": "api_key",
+    "tools": [
+      "stripe_balance",
+      "stripe_charges",
+      "stripe_customers",
+      "stripe_subscriptions",
+      "stripe_invoices",
+      "stripe_payouts",
+      "stripe_create_customer",
+      "stripe_refund",
+      "stripe_cancel_subscription"
+    ],
+    "setupSteps": [
+      "In the Stripe Dashboard (Developers \u2192 API keys) create a restricted key with Read on Balance, Charges, Customers, Subscriptions, Invoices and Payouts \u2014 add Write on Refunds/Customers/Subscriptions only if you want blud to use them.",
+      "Paste the restricted key (rk_live_\u2026 or rk_test_\u2026). A full secret key works too but gives full account access; publishable keys do not work."
+    ],
+    "tokenPaste": true
+  },
+  {
+    "id": "x",
+    "name": "X (Twitter)",
+    "description": "Your X account: profile, search, your posts, posting and deleting.",
+    "icon": "x",
+    "auth": "api_key",
+    "tools": [
+      "x_profile",
+      "x_search",
+      "x_user_posts",
+      "x_post",
+      "x_delete_post"
+    ],
+    "setupSteps": [
+      "In the X developer console, set your app permission to Read and Write first, then generate the API key/secret and access token/secret for your account.",
+      "Paste all four values. They do not expire unless regenerated.",
+      "Honest cost: X has no free tier for new developers \u2014 reads and posts spend pay-per-use credits bought with a card. Search only covers the last 7 days."
+    ],
+    "tokenPaste": true,
+    "credentialFields": [
+      {
+        "key": "apiKey",
+        "label": "API key (consumer key)"
+      },
+      {
+        "key": "apiSecret",
+        "label": "API key secret"
+      },
+      {
+        "key": "accessToken",
+        "label": "Access token"
+      },
+      {
+        "key": "accessTokenSecret",
+        "label": "Access token secret"
+      }
+    ]
+  },
+  {
+    "id": "reddit",
+    "name": "Reddit",
+    "description": "Reddit posts and comments: browse, search, submit and comment.",
+    "icon": "reddit",
+    "auth": "api_key",
+    "tools": [
+      "reddit_profile",
+      "reddit_posts",
+      "reddit_search",
+      "reddit_comments",
+      "reddit_submit",
+      "reddit_comment"
+    ],
+    "setupSteps": [
+      "Reddit's Data API is approval-only: request API access from Reddit first, then create a script app at reddit.com/prefs/apps.",
+      "Paste the client ID, client secret, and the username/password of the account the app belongs to. With 2FA, append :code to the password \u2014 a dedicated account without 2FA is more reliable.",
+      "Posting is subject to each subreddit's rules and karma/age gates."
+    ],
+    "tokenPaste": true,
+    "credentialFields": [
+      {
+        "key": "clientId",
+        "label": "Client ID",
+        "secret": false
+      },
+      {
+        "key": "clientSecret",
+        "label": "Client secret"
+      },
+      {
+        "key": "username",
+        "label": "Reddit username",
+        "secret": false
+      },
+      {
+        "key": "password",
+        "label": "Reddit password"
+      }
+    ]
+  },
+  {
+    "id": "youtube",
+    "name": "YouTube",
+    "description": "YouTube search, videos, channels and comments (read-only with an API key).",
+    "icon": "youtube",
+    "auth": "api_key",
+    "tools": [
+      "youtube_search",
+      "youtube_video",
+      "youtube_channel",
+      "youtube_comments"
+    ],
+    "setupSteps": [
+      "In Google Cloud Console, enable YouTube Data API v3 and create an API key.",
+      "Paste the key. This reads public data; uploading or commenting needs Google OAuth, which this connector does not do.",
+      "Free quota: about 100 searches a day per project, plus 10,000 units for other calls."
+    ],
+    "tokenPaste": true
+  },
+  {
+    "id": "twitch",
+    "name": "Twitch",
+    "description": "Twitch channels, live streams and search.",
+    "icon": "twitch",
+    "auth": "api_key",
+    "tools": [
+      "twitch_user",
+      "twitch_streams",
+      "twitch_search_channels",
+      "twitch_channel"
+    ],
+    "setupSteps": [
+      "Register an application at dev.twitch.tv/console (needs 2FA on your Twitch account) and copy its client ID and secret.",
+      "Paste both. This reads public channel/stream data; chat and channel management need a user token and are not included."
+    ],
+    "tokenPaste": true,
+    "credentialFields": [
+      {
+        "key": "clientId",
+        "label": "Client ID",
+        "secret": false
+      },
+      {
+        "key": "clientSecret",
+        "label": "Client secret"
+      }
+    ]
+  },
+  {
+    "id": "linear",
+    "name": "Linear",
+    "description": "Linear teams, issues and projects: search, create, update, comment.",
+    "icon": "linear",
+    "auth": "token",
+    "tools": [
+      "linear_viewer",
+      "linear_teams",
+      "linear_issues",
+      "linear_projects",
+      "linear_create_issue",
+      "linear_update_issue",
+      "linear_comment_issue",
+      "linear_delete_issue"
+    ],
+    "setupSteps": [
+      "In Linear, Settings \u2192 Security & access \u2192 Personal API keys, create a key (lin_api_\u2026) with the access you want blud to have.",
+      "Paste the key; verified live and stored encrypted."
+    ],
+    "tokenPaste": true
+  },
+  {
+    "id": "trello",
+    "name": "Trello",
+    "description": "Trello boards, lists and cards: read, search, create, update, archive.",
+    "icon": "trello",
+    "auth": "api_key",
+    "tools": [
+      "trello_profile",
+      "trello_boards",
+      "trello_lists",
+      "trello_cards",
+      "trello_search",
+      "trello_create_card",
+      "trello_update_card",
+      "trello_comment_card",
+      "trello_delete_card"
+    ],
+    "setupSteps": [
+      "At trello.com/power-ups/admin create a Power-Up, generate its API key, then use the Token link on the same page to authorize (choose read/write, never expire).",
+      "Paste the API key and token. The token carries your board access."
+    ],
+    "tokenPaste": true,
+    "credentialFields": [
+      {
+        "key": "apiKey",
+        "label": "Trello API key"
+      },
+      {
+        "key": "token",
+        "label": "Trello token"
+      }
+    ]
+  },
+  {
+    "id": "airtable",
+    "name": "Airtable",
+    "description": "Airtable bases, tables and records: schema, list, create, update, delete.",
+    "icon": "airtable",
+    "auth": "token",
+    "tools": [
+      "airtable_bases",
+      "airtable_schema",
+      "airtable_list_records",
+      "airtable_create_records",
+      "airtable_update_records",
+      "airtable_delete_records"
+    ],
+    "setupSteps": [
+      "At airtable.com/create/tokens create a personal access token with data.records:read, data.records:write, schema.bases:read and user.email:read.",
+      "Add each base you want blud to see to the token's Access list \u2014 scopes alone are not enough.",
+      "Paste the token (pat\u2026). Free-plan API call caps apply per workspace."
+    ],
+    "tokenPaste": true
+  },
+  {
+    "id": "supabase",
+    "name": "Supabase",
+    "description": "Supabase projects: list, health, read-only SQL, functions, pause/restore.",
+    "icon": "supabase",
+    "auth": "token",
+    "tools": [
+      "supabase_projects",
+      "supabase_project",
+      "supabase_sql_readonly",
+      "supabase_functions",
+      "supabase_secrets_list",
+      "supabase_pause_project",
+      "supabase_restore_project",
+      "supabase_delete_project"
+    ],
+    "setupSteps": [
+      "At supabase.com/dashboard/account/tokens create a personal access token (sbp_\u2026). Project anon/service keys do not work here.",
+      "Warning: a Supabase personal access token has full account privileges across your organizations. Paste it only if you want blud to have that reach. It is verified live and stored encrypted."
+    ],
+    "tokenPaste": true
+  },
+  {
+    "id": "vercel",
+    "name": "Vercel",
+    "description": "Vercel projects, deployments and build logs; redeploy with confirmation.",
+    "icon": "vercel",
+    "auth": "token",
+    "tools": [
+      "vercel_user",
+      "vercel_projects",
+      "vercel_deployments",
+      "vercel_deployment",
+      "vercel_logs",
+      "vercel_redeploy"
+    ],
+    "setupSteps": [
+      "At vercel.com \u2192 Settings \u2192 Tokens, create a token scoped to your account or team. Vercel tokens have no read-only type \u2014 it has full access within its scope.",
+      "Paste the token; add the team ID (team_\u2026) if it is team-scoped."
+    ],
+    "tokenPaste": true,
+    "credentialFields": [
+      {
+        "key": "token",
+        "label": "Vercel access token"
+      },
+      {
+        "key": "teamId",
+        "label": "Team ID (optional)",
+        "secret": false,
+        "placeholder": "team_\u2026",
+        "optional": true
+      }
+    ]
+  },
+  {
+    "id": "cloudflare",
+    "name": "Cloudflare",
+    "description": "Cloudflare zones, DNS records, Workers and Pages; DNS changes gated.",
+    "icon": "cloudflare",
+    "auth": "token",
+    "tools": [
+      "cloudflare_verify",
+      "cloudflare_zones",
+      "cloudflare_dns_list",
+      "cloudflare_dns_create",
+      "cloudflare_dns_delete",
+      "cloudflare_workers",
+      "cloudflare_pages",
+      "cloudflare_purge_cache"
+    ],
+    "setupSteps": [
+      "In Cloudflare, My Profile \u2192 API Tokens, create a scoped token with Zone:Read and Zone:DNS:Edit on the zones blud should manage (add Workers/Pages read if wanted). Do not use the Global API Key.",
+      "Paste the token; account ID is optional and only needed for Workers/Pages listing."
+    ],
+    "tokenPaste": true,
+    "credentialFields": [
+      {
+        "key": "token",
+        "label": "Cloudflare API token"
+      },
+      {
+        "key": "accountId",
+        "label": "Account ID (optional)",
+        "secret": false,
+        "optional": true
+      }
+    ]
+  },
+  {
+    "id": "render",
+    "name": "Render",
+    "description": "Render services, deploys and events; deploy/suspend/resume gated.",
+    "icon": "render",
+    "auth": "api_key",
+    "tools": [
+      "render_owners",
+      "render_services",
+      "render_service",
+      "render_deploys",
+      "render_events",
+      "render_deploy",
+      "render_suspend",
+      "render_resume"
+    ],
+    "setupSteps": [
+      "In Render, Account Settings \u2192 API Keys, create a key (rnd_\u2026). Render keys have no scopes \u2014 it reaches every workspace you can.",
+      "Paste the key; verified live and stored encrypted."
+    ],
+    "tokenPaste": true
+  },
+  {
+    "id": "gitlab",
+    "name": "GitLab",
+    "description": "GitLab projects, issues, merge requests and pipelines.",
+    "icon": "gitlab",
+    "auth": "token",
+    "tools": [
+      "gitlab_user",
+      "gitlab_projects",
+      "gitlab_issues",
+      "gitlab_merge_requests",
+      "gitlab_pipelines",
+      "gitlab_create_issue",
+      "gitlab_comment_issue",
+      "gitlab_merge_mr"
+    ],
+    "setupSteps": [
+      "In GitLab, User Settings \u2192 Access Tokens, create a token with api scope for write access (read_api is read-only). Tokens expire within a year.",
+      "Paste the token (glpat-\u2026). Host is optional for self-managed GitLab."
+    ],
+    "tokenPaste": true,
+    "credentialFields": [
+      {
+        "key": "token",
+        "label": "GitLab access token"
+      },
+      {
+        "key": "host",
+        "label": "Host (optional, default gitlab.com)",
+        "secret": false,
+        "placeholder": "gitlab.com",
+        "optional": true
+      }
+    ]
+  },
+  {
+    "id": "bitbucket",
+    "name": "Bitbucket",
+    "description": "Bitbucket repositories, pull requests, commits and pipelines.",
+    "icon": "bitbucket",
+    "auth": "token",
+    "tools": [
+      "bitbucket_user",
+      "bitbucket_repos",
+      "bitbucket_pull_requests",
+      "bitbucket_commits",
+      "bitbucket_pipelines",
+      "bitbucket_create_pr",
+      "bitbucket_comment_pr",
+      "bitbucket_merge_pr"
+    ],
+    "setupSteps": [
+      "At id.atlassian.com \u2192 Security \u2192 API tokens, create a scoped token for Bitbucket with read:user, read:workspace, read:repository and read:pullrequest (add write:pullrequest to create/comment/merge). App passwords no longer work.",
+      "Paste your Atlassian account email, the token, and optionally your workspace slug."
+    ],
+    "tokenPaste": true,
+    "credentialFields": [
+      {
+        "key": "email",
+        "label": "Atlassian account email",
+        "secret": false
+      },
+      {
+        "key": "token",
+        "label": "Bitbucket API token"
+      },
+      {
+        "key": "workspace",
+        "label": "Workspace slug (optional)",
+        "secret": false,
+        "optional": true
+      }
+    ]
+  },
+  {
+    "id": "jira",
+    "name": "Jira",
+    "description": "Jira issues: search with JQL, read, create, comment, transition, delete.",
+    "icon": "jira",
+    "auth": "token",
+    "tools": [
+      "jira_myself",
+      "jira_search",
+      "jira_get_issue",
+      "jira_create_issue",
+      "jira_comment_issue",
+      "jira_transitions",
+      "jira_transition_issue",
+      "jira_delete_issue"
+    ],
+    "setupSteps": [
+      "At id.atlassian.com/manage-profile/security/api-tokens create a classic (unscoped) API token.",
+      "Enter your site (your-team.atlassian.net), your Atlassian email, and the token. Tokens expire within a year."
+    ],
+    "tokenPaste": true,
+    "credentialFields": [
+      {
+        "key": "site",
+        "label": "Jira site",
+        "secret": false,
+        "placeholder": "your-team.atlassian.net"
+      },
+      {
+        "key": "email",
+        "label": "Atlassian email",
+        "secret": false
+      },
+      {
+        "key": "token",
+        "label": "Jira API token"
+      }
+    ]
+  },
+  {
+    "id": "asana",
+    "name": "Asana",
+    "description": "Asana projects and tasks: list, create, update, comment, delete.",
+    "icon": "asana",
+    "auth": "token",
+    "tools": [
+      "asana_me",
+      "asana_projects",
+      "asana_tasks",
+      "asana_create_task",
+      "asana_update_task",
+      "asana_comment_task",
+      "asana_delete_task"
+    ],
+    "setupSteps": [
+      "In Asana, Settings \u2192 Apps \u2192 Developer apps \u2192 Personal access tokens, create a token. It has your full Asana access.",
+      "Paste the token; verified live and stored encrypted."
+    ],
+    "tokenPaste": true
+  },
+  {
+    "id": "todoist",
+    "name": "Todoist",
+    "description": "Todoist projects and tasks: list, filter, create, complete, delete.",
+    "icon": "todoist",
+    "auth": "token",
+    "tools": [
+      "todoist_projects",
+      "todoist_tasks",
+      "todoist_filter_tasks",
+      "todoist_create_task",
+      "todoist_close_task",
+      "todoist_delete_task"
+    ],
+    "setupSteps": [
+      "In Todoist, Settings \u2192 Integrations \u2192 Developer, copy your API token. It has full account access.",
+      "Paste the token; verified live against your projects and stored encrypted."
+    ],
+    "tokenPaste": true
+  },
+  {
+    "id": "dropbox",
+    "name": "Dropbox",
+    "description": "Dropbox files: list, search, read, upload, delete.",
+    "icon": "dropbox",
+    "auth": "api_key",
+    "tools": [
+      "dropbox_account",
+      "dropbox_list",
+      "dropbox_search",
+      "dropbox_read_file",
+      "dropbox_upload_file",
+      "dropbox_delete_file"
+    ],
+    "setupSteps": [
+      "Create a scoped app at dropbox.com/developers/apps with account_info.read, files.metadata.read, files.content.read and files.content.write. Full Dropbox access sees everything; an App folder app only sees its own folder.",
+      "Authorize it with token_access_type=offline and exchange the code for a refresh token (the console's generated token dies in about 4 hours \u2014 do not paste that).",
+      "Paste the app key, app secret and refresh token. blud mints short-lived access tokens from them."
+    ],
+    "tokenPaste": true,
+    "credentialFields": [
+      {
+        "key": "appKey",
+        "label": "Dropbox app key",
+        "secret": false
+      },
+      {
+        "key": "appSecret",
+        "label": "Dropbox app secret"
+      },
+      {
+        "key": "refreshToken",
+        "label": "Dropbox refresh token"
+      }
+    ]
+  },
+  {
+    "id": "box",
+    "name": "Box",
+    "description": "Box files: list, search, read, upload, delete (service account).",
+    "icon": "box",
+    "auth": "api_key",
+    "tools": [
+      "box_me",
+      "box_list",
+      "box_search",
+      "box_read_file",
+      "box_upload_file",
+      "box_delete_file"
+    ],
+    "setupSteps": [
+      "At developer.box.com create a Custom App with Server Authentication (Client Credentials Grant), scope root_readwrite, and authorize it in the Admin Console. The 60-minute developer token is not durable \u2014 do not paste that.",
+      "Paste the client ID, client secret and enterprise ID.",
+      "Important: this acts as the app's service account with its own empty root. Share folders with its AutomationUser login (shown after connecting) or blud will see nothing."
+    ],
+    "tokenPaste": true,
+    "credentialFields": [
+      {
+        "key": "clientId",
+        "label": "Box client ID",
+        "secret": false
+      },
+      {
+        "key": "clientSecret",
+        "label": "Box client secret"
+      },
+      {
+        "key": "enterpriseId",
+        "label": "Enterprise ID",
+        "secret": false
+      }
+    ]
+  },
+  {
+    "id": "zoom",
+    "name": "Zoom",
+    "description": "Zoom meetings: list, inspect, create, update, delete.",
+    "icon": "zoom",
+    "auth": "api_key",
+    "tools": [
+      "zoom_me",
+      "zoom_list_meetings",
+      "zoom_get_meeting",
+      "zoom_create_meeting",
+      "zoom_update_meeting",
+      "zoom_delete_meeting"
+    ],
+    "setupSteps": [
+      "At marketplace.zoom.us create a Server-to-Server OAuth app, add meeting read/write scopes, and Activate it.",
+      "Paste the account ID, client ID and client secret from the app's credentials page.",
+      "Free Basic accounts work; group meetings are capped at 40 minutes on free."
+    ],
+    "tokenPaste": true,
+    "credentialFields": [
+      {
+        "key": "accountId",
+        "label": "Zoom account ID",
+        "secret": false
+      },
+      {
+        "key": "clientId",
+        "label": "Zoom client ID",
+        "secret": false
+      },
+      {
+        "key": "clientSecret",
+        "label": "Zoom client secret"
+      }
+    ]
+  },
+  {
+    "id": "calendly",
+    "name": "Calendly",
+    "description": "Calendly event types, scheduled events, invitees and booking links.",
+    "icon": "calendly",
+    "auth": "token",
+    "tools": [
+      "calendly_me",
+      "calendly_event_types",
+      "calendly_events",
+      "calendly_invitees",
+      "calendly_scheduling_link",
+      "calendly_cancel_event"
+    ],
+    "setupSteps": [
+      "At calendly.com/integrations/api_webhooks generate a personal access token and tick users:read, event_types:read, scheduled_events:read, scheduled_events:write and scheduling_links:write \u2014 scopes cannot be added later.",
+      "Paste the token; verified live and stored encrypted. Event types cannot be created via the API."
+    ],
+    "tokenPaste": true
   }
 ];
 
@@ -301,6 +1187,8 @@ export interface ConnectorCredentialInput {
   token?: string;
   apiKey?: string;
   baseUrl?: string;
+  /** Multi-field credentials, keyed by ConnectorCredentialField.key. */
+  fields?: Record<string, string>;
 }
 
 /**
@@ -316,10 +1204,52 @@ export function encodeConnectorCredential(
   input: ConnectorCredentialInput
 ): string {
   if (id === "openai_compatible") {
-    const baseUrl = validateOpenAiBaseUrl(input.baseUrl ?? "");
-    return JSON.stringify({ v: 1, baseUrl, apiKey: (input.apiKey ?? input.token ?? "").trim() });
+    const baseUrl = validateOpenAiBaseUrl(input.baseUrl ?? input.fields?.baseUrl ?? "");
+    return JSON.stringify({
+      v: 1, baseUrl,
+      apiKey: (input.apiKey ?? input.token ?? input.fields?.apiKey ?? "").trim()
+    });
   }
-  const token = (input.token ?? input.apiKey ?? "").trim();
+  const definition = connectorDefinition(id);
+  if (definition?.credentialFields?.length) {
+    const supplied: Record<string, string> = { ...(input.fields ?? {}) };
+    // A lone token fills the single secret field (older clients).
+    const secretFields = definition.credentialFields.filter((field) => field.secret !== false);
+    const lone = (input.token ?? input.apiKey ?? "").trim();
+    if (lone && secretFields.length === 1 && !supplied[secretFields[0]!.key]) {
+      supplied[secretFields[0]!.key] = lone;
+    }
+    const fields: Record<string, string> = {};
+    for (const field of definition.credentialFields) {
+      const value = (supplied[field.key] ?? "").trim();
+      if (!value) {
+        if (field.optional) continue;
+        throw new ConnectorProblem(
+          "connector_credential_required",
+          "Enter " + field.label + " to connect " + definition.name + ".",
+          { retryable: false }
+        );
+      }
+      if (value.length > 4096 || /[\u0000-\u001f\u007f]/.test(value)) {
+        throw new ConnectorProblem(
+          "connector_credential_invalid",
+          field.label + " does not look right — paste the value only.",
+          { retryable: false }
+        );
+      }
+      if (field.secret !== false && /\s/.test(value)) {
+        throw new ConnectorProblem(
+          "connector_credential_invalid",
+          field.label + " must not contain spaces — paste the value only.",
+          { retryable: false }
+        );
+      }
+      fields[field.key] = value;
+    }
+    validateConnectorFields(id, fields);
+    return JSON.stringify({ v: 2, fields });
+  }
+  const token = (input.token ?? input.apiKey ?? input.fields?.token ?? "").trim();
   if (!token) {
     throw new ConnectorProblem(
       "connector_credential_required",
@@ -341,22 +1271,92 @@ export function encodeConnectorCredential(
       { retryable: false }
     );
   }
+  if (id === "stripe" && !/^(rk|sk)_(live|test)_/.test(token)) {
+    throw new ConnectorProblem(
+      "connector_credential_invalid",
+      "Stripe keys start with rk_live_/rk_test_ (restricted, recommended) or sk_live_/sk_test_.",
+      { retryable: false }
+    );
+  }
   return token;
+}
+
+/** Shape checks for multi-field credentials (hosts, enums, ids). */
+function validateConnectorFields(id: ConnectorId, fields: Record<string, string>): void {
+  const invalid = (message: string): ConnectorProblem =>
+    new ConnectorProblem("connector_credential_invalid", message, { retryable: false });
+  if (id === "shopify") {
+    const shop = (fields.shop ?? "").toLowerCase().replace(/^https?:\/\//, "").replace(/\/$/, "");
+    if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(shop)) {
+      throw invalid("Enter your shop domain like your-store.myshopify.com.");
+    }
+    fields.shop = shop;
+  }
+  if (id === "jira") {
+    const site = (fields.site ?? "").toLowerCase().replace(/^https?:\/\//, "").replace(/\/$/, "");
+    if (!/^[a-z0-9][a-z0-9-]*\.atlassian\.net$/.test(site)) {
+      throw invalid("Enter your Jira site like your-team.atlassian.net.");
+    }
+    fields.site = site;
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(fields.email ?? "")) {
+      throw invalid("Enter the email address of your Atlassian account.");
+    }
+  }
+  if (id === "plaid") {
+    const env = (fields.environment ?? "production").toLowerCase();
+    if (!["production", "sandbox"].includes(env)) {
+      throw invalid("Plaid environment must be production or sandbox.");
+    }
+    fields.environment = env;
+  }
+  if (id === "whatsapp" && !/^\d{5,}$/.test(fields.phoneNumberId ?? "")) {
+    throw invalid("Enter the numeric WhatsApp phone number ID from your Meta app (not the phone number itself).");
+  }
+  if (id === "messenger" && !/^\d{5,}$/.test(fields.pageId ?? "")) {
+    throw invalid("Enter the numeric Facebook Page ID the Messenger token belongs to.");
+  }
 }
 
 export interface DecodedCredential {
   token: string;
   baseUrl?: string;
+  /** Multi-field credentials (empty for single-token connectors). */
+  fields: Record<string, string>;
 }
 
 export function decodeConnectorCredential(id: ConnectorId, stored: string): DecodedCredential {
-  if (id !== "openai_compatible") return { token: stored };
+  const definition = connectorDefinition(id);
+  // OpenAI-compatible declares credentialFields for the form, but stores
+  // its own v1 envelope (baseUrl + apiKey) — decode that shape below.
+  if (id !== "openai_compatible" && definition?.credentialFields?.length) {
+    try {
+      const parsed = JSON.parse(stored) as { fields?: Record<string, unknown> };
+      const fields: Record<string, string> = {};
+      for (const field of definition.credentialFields) {
+        const value = parsed.fields?.[field.key];
+        if (typeof value === "string" && value) fields[field.key] = value;
+        else if (!field.optional) throw new Error("missing field");
+      }
+      return {
+        token: fields.token ?? fields.accessToken ?? fields.apiKey ?? "",
+        fields
+      };
+    } catch {
+      throw new ConnectorProblem(
+        id + "_reconnect",
+        "Your " + definition.name + " connection needs to be reconnected in Settings.",
+        { retryable: false, authFailure: true, action: "reconnect_" + id }
+      );
+    }
+  }
+  if (id !== "openai_compatible") return { token: stored, fields: {} };
   try {
     const parsed = JSON.parse(stored) as { baseUrl?: unknown; apiKey?: unknown };
     if (typeof parsed.baseUrl === "string" && parsed.baseUrl) {
       return {
         token: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
-        baseUrl: validateOpenAiBaseUrl(parsed.baseUrl)
+        baseUrl: validateOpenAiBaseUrl(parsed.baseUrl),
+        fields: {}
       };
     }
   } catch (error) {
@@ -1082,6 +2082,952 @@ function openAiModels(json: Record<string, unknown>): string[] {
     .slice(0, 200);
 }
 
+/* Generic provider client (the long-tail platforms) ----------------------- */
+
+/**
+ * One request to a fixed provider host with classified errors:
+ * 401 (and provider-specific auth statuses) = reconnect/stale,
+ * 403 = missing permission with honest copy, 429 = rate-limited,
+ * 404 = not found, other failures generic. Provider error text goes
+ * to operator detail only, never into user copy verbatim.
+ */
+async function apiRequest(
+  id: ConnectorId,
+  options: ClientOptions,
+  method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH",
+  url: string,
+  init: {
+    headers?: Record<string, string>;
+    body?: unknown;
+    form?: Record<string, string>;
+    authStatuses?: number[];
+    permissionHint?: string;
+  } = {}
+): Promise<ProviderReply> {
+  const name = connectorDefinition(id)?.name ?? id;
+  const reply = await providerRequest(id, options.fetchFn ?? defaultFetch, url, {
+    method,
+    ...(init.headers ? { headers: init.headers } : {}),
+    ...(init.form
+      ? { body: new URLSearchParams(init.form).toString(), contentType: "application/x-www-form-urlencoded" }
+      : init.body !== undefined
+        ? { body: init.body }
+        : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
+    maxBytes: 2 * 1024 * 1024
+  });
+  const providerMessage = providerErrorText(reply.json);
+  const authStatuses = init.authStatuses ?? [401];
+  if (authStatuses.includes(reply.status)) {
+    throw reconnectProblem(
+      id,
+      name + " answered " + reply.status + (providerMessage ? ": " + providerMessage.slice(0, 200) : "")
+    );
+  }
+  if (reply.status === 403) {
+    throw new ConnectorProblem(
+      id + "_missing_permission",
+      "That " + name + " credential does not have the permission this needs." +
+        (init.permissionHint ? " " + init.permissionHint : " Reconnect in Settings with a credential that has it."),
+      {
+        action: "reconnect_" + id,
+        retryable: false,
+        detail: name + " answered 403" + (providerMessage ? ": " + providerMessage.slice(0, 200) : "")
+      }
+    );
+  }
+  if (reply.status === 429) {
+    throw new ConnectorProblem(
+      id + "_rate_limited",
+      name + " is rate-limiting requests right now — wait a moment and try again.",
+      { retryable: true, detail: name + " answered 429" }
+    );
+  }
+  if (reply.status === 404) {
+    throw new ConnectorProblem(
+      id + "_not_found",
+      name + " could not find that — check the id, or your credential may not have access to it.",
+      {
+        retryable: false,
+        detail: name + " answered 404" + (providerMessage ? ": " + providerMessage.slice(0, 200) : "")
+      }
+    );
+  }
+  if (reply.status < 200 || reply.status >= 300) {
+    throw requestFailed(id, reply.status, providerMessage);
+  }
+  return reply;
+}
+
+function providerErrorText(json: Record<string, unknown>): string | undefined {
+  const error = json.error as
+    | { message?: unknown; code?: unknown; type?: unknown }
+    | string
+    | undefined;
+  if (typeof error === "string") return error;
+  return (
+    str(error?.message) ??
+    str(json.message) ??
+    str(json.error_message) ??
+    (Array.isArray(json.errors)
+      ? json.errors
+          .map((entry) =>
+            typeof entry === "string"
+              ? entry
+              : str((entry as { message?: unknown; title?: unknown }).message) ??
+                str((entry as { title?: unknown }).title) ??
+                ""
+          )
+          .filter(Boolean)
+          .join("; ") || undefined
+      : undefined)
+  );
+}
+
+/** Array of objects from a reply field (or the reply body itself). */
+function rows(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value)
+    ? value.filter(
+        (entry): entry is Record<string, unknown> =>
+          Boolean(entry) && typeof entry === "object" && !Array.isArray(entry)
+      )
+    : [];
+}
+
+function num(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function boolOrNull(value: unknown): boolean | null {
+  return typeof value === "boolean" ? value : null;
+}
+
+/** Destructive-action gate: refuse before any request is made. */
+function requireConfirm(args: Record<string, unknown>, action: string): void {
+  if (args.confirm !== true) {
+    throw new ToolError(
+      "Refusing to " + action + " without explicit confirmation. Ask the user to confirm, " +
+        "then call again with confirm: true.",
+      { code: "confirmation_required", retryable: false }
+    );
+  }
+}
+
+const CONFIRM_PROP = {
+  confirm: {
+    type: "boolean",
+    description: "Must be true; only after explicit user confirmation."
+  }
+} as const;
+
+function basicAuth(user: string, password: string): Record<string, string> {
+  return {
+    authorization: "Basic " + Buffer.from(user + ":" + password, "utf8").toString("base64")
+  };
+}
+
+/* Meta (Instagram / Facebook / Threads / WhatsApp / Messenger) ------------ */
+
+const GRAPH = "https://graph.facebook.com/v23.0";
+const IG_GRAPH = "https://graph.instagram.com/v23.0";
+const THREADS_GRAPH = "https://graph.threads.net/v1.0";
+
+/**
+ * Meta Graph request. Errors arrive as {error:{message,code,error_subcode}}
+ * sometimes on HTTP 200/500, so the body decides: code 190 = token dead
+ * (reconnect), 10/200-299 = permission, 4/17/32/613 = rate limit.
+ */
+async function metaRequest(
+  id: ConnectorId,
+  token: string,
+  method: "GET" | "POST" | "DELETE",
+  url: string,
+  init: { form?: Record<string, string>; body?: unknown } = {},
+  options: ClientOptions
+): Promise<Record<string, unknown>> {
+  const reply = await providerRequest(id, options.fetchFn ?? defaultFetch, url, {
+    method,
+    headers: bearer(token),
+    ...(init.form
+      ? { body: new URLSearchParams(init.form).toString(), contentType: "application/x-www-form-urlencoded" }
+      : init.body !== undefined
+        ? { body: init.body }
+        : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
+    maxBytes: 2 * 1024 * 1024
+  });
+  const error = reply.json.error as
+    | { message?: unknown; code?: unknown; error_subcode?: unknown }
+    | undefined;
+  const name = connectorDefinition(id)?.name ?? id;
+  if (error && (typeof error.code === "number" || reply.status >= 400)) {
+    const code = typeof error.code === "number" ? error.code : 0;
+    const detail =
+      name + " error " + code + (str(error.message) ? ": " + String(error.message).slice(0, 200) : "");
+    if (code === 190 || reply.status === 401) throw reconnectProblem(id, detail);
+    if (code === 10 || (code >= 200 && code <= 299)) {
+      throw new ConnectorProblem(
+        id + "_missing_permission",
+        "That " + name + " token does not include the permission this needs. Regenerate it with the scopes listed in Settings, then reconnect.",
+        { action: "reconnect_" + id, retryable: false, detail }
+      );
+    }
+    if ([4, 17, 32, 613].includes(code) || reply.status === 429) {
+      throw new ConnectorProblem(
+        id + "_rate_limited",
+        name + " is rate-limiting requests right now — wait a moment and try again.",
+        { retryable: true, detail }
+      );
+    }
+    if (code === 100) {
+      throw new ConnectorProblem(
+        id + "_not_found",
+        name + " could not find that, or your token cannot see it — check the id and the token's access.",
+        { retryable: false, detail }
+      );
+    }
+    throw requestFailed(id, reply.status >= 400 ? reply.status : 400, detail);
+  }
+  if (reply.status < 200 || reply.status >= 300) {
+    throw requestFailed(id, reply.status, providerErrorText(reply.json));
+  }
+  return reply.json;
+}
+
+function metaData(json: Record<string, unknown>): Record<string, unknown>[] {
+  return rows(json.data);
+}
+
+/* Minted access tokens (Reddit / Dropbox / Box / Zoom / Twitch) ----------- */
+
+/**
+ * Short-lived tokens minted from long-lived credentials, cached in
+ * memory only, keyed by a hash of the credential (never the secret
+ * itself). A 401 from the provider should invalidate and re-mint once;
+ * callers use mintToken(..., force) for that.
+ */
+const mintCache = new Map<string, { token: string; expiresAt: number }>();
+
+async function mintToken(
+  id: ConnectorId,
+  credential: DecodedCredential,
+  _options: ClientOptions,
+  mint: () => Promise<{ token: string; expiresInSeconds: number }>,
+  force = false
+): Promise<string> {
+  const fingerprint = createHash("sha256")
+    .update(id + "\n" + JSON.stringify(credential.fields) + "\n" + credential.token)
+    .digest("hex");
+  const cached = mintCache.get(fingerprint);
+  if (!force && cached && cached.expiresAt > Date.now() + 60_000) return cached.token;
+  const minted = await mint();
+  mintCache.set(fingerprint, {
+    token: minted.token,
+    expiresAt: Date.now() + Math.max(60, minted.expiresInSeconds) * 1000
+  });
+  return minted.token;
+}
+
+/** OAuth 1.0a HMAC-SHA1 signing for X (user-context quad). */
+function oauth1Header(
+  method: string,
+  url: string,
+  fields: Record<string, string>
+): Record<string, string> {
+  const oauth: Record<string, string> = {
+    oauth_consumer_key: fields.apiKey ?? "",
+    oauth_nonce: randomBytes(16).toString("hex"),
+    oauth_signature_method: "HMAC-SHA1",
+    oauth_timestamp: String(Math.floor(Date.now() / 1000)),
+    oauth_token: fields.accessToken ?? "",
+    oauth_version: "1.0"
+  };
+  const parsed = new URL(url);
+  const params: [string, string][] = [
+    ...Object.entries(oauth),
+    ...[...parsed.searchParams.entries()]
+  ];
+  const encode = (value: string): string =>
+    encodeURIComponent(value).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+  const paramString = params
+    .map(([key, value]) => [encode(key), encode(value)] as [string, string])
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([key, value]) => key + "=" + value)
+    .join("&");
+  const base = [method.toUpperCase(), encode(parsed.origin + parsed.pathname), encode(paramString)].join("&");
+  const signingKey = encode(fields.apiSecret ?? "") + "&" + encode(fields.accessTokenSecret ?? "");
+  oauth.oauth_signature = createHmac("sha1", signingKey).update(base).digest("base64");
+  const header =
+    "OAuth " +
+    Object.entries(oauth)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([key, value]) => encode(key) + '="' + encode(value) + '"')
+      .join(", ");
+  return { authorization: header };
+}
+
+/** GraphQL POST with userErrors/errors surfaced honestly (Shopify/Linear). */
+async function graphqlRequest(
+  id: ConnectorId,
+  options: ClientOptions,
+  url: string,
+  headers: Record<string, string>,
+  query: string,
+  variables: Record<string, unknown> = {}
+): Promise<Record<string, unknown>> {
+  const reply = await apiRequest(id, options, "POST", url, {
+    headers,
+    body: { query, variables }
+  });
+  const errors = rows(reply.json.errors);
+  if (errors.length) {
+    const name = connectorDefinition(id)?.name ?? id;
+    const first = errors[0]!;
+    const code = str((first.extensions as { code?: unknown } | undefined)?.code) ?? "";
+    const message = str(first.message) ?? "GraphQL error";
+    if (/AUTHENTICATION|UNAUTHORIZED/i.test(code) || /invalid api key|access token/i.test(message)) {
+      throw reconnectProblem(id, name + " GraphQL auth error: " + message.slice(0, 200));
+    }
+    if (/THROTTLED|RATE/i.test(code)) {
+      throw new ConnectorProblem(
+        id + "_rate_limited",
+        name + " is rate-limiting requests right now — wait a moment and try again.",
+        { retryable: true, detail: name + " GraphQL throttled" }
+      );
+    }
+    throw new ConnectorProblem(id + "_request_failed", name + " couldn't complete that request.", {
+      retryable: false,
+      detail: name + " GraphQL error" + (code ? " " + code : "") + ": " + message.slice(0, 300)
+    });
+  }
+  const data = reply.json.data;
+  return data && typeof data === "object" && !Array.isArray(data)
+    ? (data as Record<string, unknown>)
+    : {};
+}
+
+/** Shopify/Linear mutation userErrors -> classified problem. */
+function throwOnUserErrors(id: ConnectorId, payload: Record<string, unknown> | undefined): void {
+  const userErrors = rows(payload?.userErrors);
+  if (!userErrors.length) return;
+  const name = connectorDefinition(id)?.name ?? id;
+  const message = userErrors
+    .map((entry) => str(entry.message) ?? "")
+    .filter(Boolean)
+    .join("; ");
+  throw new ConnectorProblem(
+    id + "_request_failed",
+    name + " rejected that change" + (message ? ": " + message.slice(0, 300) : "."),
+    { retryable: false, detail: name + " userErrors: " + message.slice(0, 300) }
+  );
+}
+
+/* Long-tail provider clients ---------------------------------------------- */
+
+function plaidBase(credential: DecodedCredential): string {
+  return credential.fields.environment === "sandbox"
+    ? "https://sandbox.plaid.com"
+    : "https://production.plaid.com";
+}
+
+async function plaidRequest(
+  credential: DecodedCredential,
+  options: ClientOptions,
+  path: string,
+  body: Record<string, unknown> = {}
+): Promise<Record<string, unknown>> {
+  const reply = await providerRequest("plaid", options.fetchFn ?? defaultFetch, plaidBase(credential) + path, {
+    method: "POST",
+    headers: {
+      "plaid-client-id": credential.fields.clientId ?? "",
+      "plaid-secret": credential.fields.secret ?? "",
+      "plaid-version": "2020-09-14"
+    },
+    body,
+    ...(options.signal ? { signal: options.signal } : {}),
+    maxBytes: 2 * 1024 * 1024
+  });
+  const errorCode = str(reply.json.error_code) ?? "";
+  if (reply.status >= 200 && reply.status < 300) return reply.json;
+  const detail = "Plaid " + errorCode + ": " + (str(reply.json.error_message) ?? reply.status);
+  if (errorCode === "INVALID_API_KEYS" || errorCode === "INVALID_ACCESS_TOKEN") {
+    throw reconnectProblem("plaid", detail);
+  }
+  if (errorCode === "ITEM_LOGIN_REQUIRED") {
+    throw new ConnectorProblem(
+      "plaid_relink_required",
+      "Your bank needs you to sign in again through Plaid Link before blud can read it. blud does not run Link yet, so re-link through your own Plaid integration and paste the new access token.",
+      { action: "reconnect_plaid", retryable: false, detail }
+    );
+  }
+  if (errorCode === "INVALID_PRODUCT" || errorCode === "PRODUCT_NOT_READY") {
+    throw new ConnectorProblem(
+      "plaid_product_unavailable",
+      "That Plaid product is not enabled or not ready for this bank connection.",
+      { retryable: errorCode === "PRODUCT_NOT_READY", detail }
+    );
+  }
+  if (reply.status === 429) {
+    throw new ConnectorProblem("plaid_rate_limited", "Plaid is rate-limiting requests right now — wait a moment and try again.",
+      { retryable: true, detail });
+  }
+  throw requestFailed("plaid", reply.status, detail);
+}
+
+function plaidAccessToken(credential: DecodedCredential): string {
+  const accessToken = credential.fields.accessToken ?? "";
+  if (!accessToken) {
+    throw new ConnectorProblem(
+      "plaid_no_bank_linked",
+      "No bank is linked yet: this Plaid connection has credentials but no access token. Link a bank through Plaid Link (blud does not run Link yet) and reconnect with the access token.",
+      { action: "reconnect_plaid", retryable: false }
+    );
+  }
+  return accessToken;
+}
+
+async function plaidVerify(credential: DecodedCredential, options: ClientOptions): Promise<string> {
+  const env = credential.fields.environment ?? "production";
+  if (credential.fields.accessToken) {
+    const item = await plaidRequest(credential, options, "/item/get", {
+      access_token: credential.fields.accessToken
+    });
+    const record = item.item as Record<string, unknown> | undefined;
+    return "Plaid " + env + " · bank " + (str(record?.institution_id) ?? "linked");
+  }
+  // No bank yet: prove the client credentials by creating a Link token
+  // (discarded; blud does not run Link). Invalid keys fail here.
+  await plaidRequest(credential, options, "/link/token/create", {
+    user: { client_user_id: "blud-verify" },
+    client_name: "blud",
+    products: ["transactions"],
+    country_codes: ["US"],
+    language: "en"
+  });
+  return "Plaid " + env + " credentials (no bank linked yet)";
+}
+
+async function xRequest(
+  credential: DecodedCredential,
+  options: ClientOptions,
+  method: "GET" | "POST" | "DELETE",
+  url: string,
+  body?: unknown
+): Promise<Record<string, unknown>> {
+  const reply = await apiRequest("x", options, method, url, {
+    headers: oauth1Header(method, url, credential.fields),
+    ...(body !== undefined ? { body } : {}),
+    permissionHint:
+      "Check the app permission is Read and Write and the access token was generated after setting it; X reads/posts also need pay-per-use credits."
+  });
+  return reply.json;
+}
+
+async function redditToken(
+  credential: DecodedCredential,
+  options: ClientOptions,
+  force = false
+): Promise<string> {
+  return mintToken("reddit", credential, options, async () => {
+    const reply = await providerRequest("reddit", options.fetchFn ?? defaultFetch,
+      "https://www.reddit.com/api/v1/access_token", {
+        method: "POST",
+        headers: {
+          ...basicAuth(credential.fields.clientId ?? "", credential.fields.clientSecret ?? ""),
+          "user-agent": "web:blud:1.0 (by /u/" + (credential.fields.username ?? "blud") + ")"
+        },
+        body: new URLSearchParams({
+          grant_type: "password",
+          username: credential.fields.username ?? "",
+          password: credential.fields.password ?? ""
+        }).toString(),
+        contentType: "application/x-www-form-urlencoded",
+        ...(options.signal ? { signal: options.signal } : {})
+      });
+    const token = str(reply.json.access_token);
+    if (!token) {
+      throw reconnectProblem(
+        "reddit",
+        "Reddit token mint failed " + reply.status + " (" + (str(reply.json.error) ?? "no token") + ")"
+      );
+    }
+    return { token, expiresInSeconds: num(reply.json.expires_in) ?? 3600 };
+  }, force);
+}
+
+async function redditRequest(
+  credential: DecodedCredential,
+  options: ClientOptions,
+  method: "GET" | "POST",
+  path: string,
+  form?: Record<string, string>
+): Promise<Record<string, unknown>> {
+  const call = async (force: boolean): Promise<ProviderReply> => {
+    const token = await redditToken(credential, options, force);
+    return providerRequest("reddit", options.fetchFn ?? defaultFetch, "https://oauth.reddit.com" + path, {
+      method,
+      headers: {
+        authorization: "bearer " + token,
+        "user-agent": "web:blud:1.0 (by /u/" + (credential.fields.username ?? "blud") + ")"
+      },
+      ...(form
+        ? { body: new URLSearchParams(form).toString(), contentType: "application/x-www-form-urlencoded" }
+        : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+      maxBytes: 2 * 1024 * 1024
+    });
+  };
+  let reply = await call(false);
+  if (reply.status === 401) reply = await call(true);
+  if (reply.status === 401 || reply.status === 403) {
+    throw reconnectProblem("reddit", "Reddit answered " + reply.status);
+  }
+  if (reply.status === 429) {
+    throw new ConnectorProblem("reddit_rate_limited", "Reddit is rate-limiting requests right now — wait a moment and try again.",
+      { retryable: true, detail: "Reddit answered 429" });
+  }
+  if (reply.status < 200 || reply.status >= 300) {
+    throw requestFailed("reddit", reply.status, providerErrorText(reply.json));
+  }
+  // Write endpoints report failures in-body on HTTP 200.
+  const inner = reply.json.json as { errors?: unknown } | undefined;
+  if (Array.isArray(inner?.errors) && inner.errors.length) {
+    const first = inner.errors[0] as unknown[];
+    const code = Array.isArray(first) ? String(first[0] ?? "") : "";
+    const message = Array.isArray(first) ? String(first[1] ?? "") : "";
+    throw new ConnectorProblem(
+      "reddit_request_failed",
+      "Reddit rejected that" + (message ? ": " + message.slice(0, 300) : "."),
+      { retryable: code === "RATELIMIT", detail: "Reddit in-body error " + code }
+    );
+  }
+  return reply.json;
+}
+
+async function twitchToken(
+  credential: DecodedCredential,
+  options: ClientOptions,
+  force = false
+): Promise<string> {
+  return mintToken("twitch", credential, options, async () => {
+    const reply = await providerRequest("twitch", options.fetchFn ?? defaultFetch,
+      "https://id.twitch.tv/oauth2/token", {
+        method: "POST",
+        body: new URLSearchParams({
+          client_id: credential.fields.clientId ?? "",
+          client_secret: credential.fields.clientSecret ?? "",
+          grant_type: "client_credentials"
+        }).toString(),
+        contentType: "application/x-www-form-urlencoded",
+        ...(options.signal ? { signal: options.signal } : {})
+      });
+    const token = str(reply.json.access_token);
+    if (!token) {
+      throw reconnectProblem("twitch", "Twitch token mint failed " + reply.status);
+    }
+    return { token, expiresInSeconds: num(reply.json.expires_in) ?? 3600 };
+  }, force);
+}
+
+async function twitchRequest(
+  credential: DecodedCredential,
+  options: ClientOptions,
+  path: string
+): Promise<Record<string, unknown>> {
+  const call = async (force: boolean): Promise<ProviderReply> => {
+    const token = await twitchToken(credential, options, force);
+    return providerRequest("twitch", options.fetchFn ?? defaultFetch,
+      "https://api.twitch.tv/helix" + path, {
+        method: "GET",
+        headers: { authorization: "Bearer " + token, "client-id": credential.fields.clientId ?? "" },
+        ...(options.signal ? { signal: options.signal } : {}),
+        maxBytes: 2 * 1024 * 1024
+      });
+  };
+  let reply = await call(false);
+  if (reply.status === 401) reply = await call(true);
+  if (reply.status === 401) throw reconnectProblem("twitch", "Twitch answered 401");
+  if (reply.status === 429) {
+    throw new ConnectorProblem("twitch_rate_limited", "Twitch is rate-limiting requests right now — wait a moment and try again.",
+      { retryable: true, detail: "Twitch answered 429" });
+  }
+  if (reply.status < 200 || reply.status >= 300) {
+    throw requestFailed("twitch", reply.status, providerErrorText(reply.json));
+  }
+  return reply.json;
+}
+
+async function trelloRequest(
+  credential: DecodedCredential,
+  options: ClientOptions,
+  method: "GET" | "POST" | "PUT" | "DELETE",
+  path: string,
+  body?: unknown
+): Promise<unknown> {
+  const reply = await apiRequest("trello", options, method, "https://api.trello.com/1" + path, {
+    headers: {
+      authorization:
+        'OAuth oauth_consumer_key="' + (credential.fields.apiKey ?? "") +
+        '", oauth_token="' + credential.token + '"'
+    },
+    ...(body !== undefined ? { body } : {})
+  });
+  return reply.data;
+}
+
+async function cloudflareRequest(
+  credential: DecodedCredential,
+  options: ClientOptions,
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  path: string,
+  body?: unknown
+): Promise<Record<string, unknown>> {
+  const reply = await providerRequest("cloudflare", options.fetchFn ?? defaultFetch,
+    "https://api.cloudflare.com/client/v4" + path, {
+      method,
+      headers: bearer(credential.token),
+      ...(body !== undefined ? { body } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+      maxBytes: 2 * 1024 * 1024
+    });
+  if (reply.json.success === true) return reply.json;
+  const errors = rows(reply.json.errors);
+  const code = num(errors[0]?.code) ?? 0;
+  const message = str(errors[0]?.message) ?? "";
+  const detail = "Cloudflare " + reply.status + " code " + code + ": " + message.slice(0, 200);
+  if (reply.status === 401 || code === 10000) {
+    // 10000 covers both bad token and missing scope; verify distinguishes
+    // at connect time, tools surface the permission copy.
+    if (path === "/user/tokens/verify") throw reconnectProblem("cloudflare", detail);
+    throw new ConnectorProblem(
+      "cloudflare_missing_permission",
+      "That Cloudflare token is invalid or lacks the permission this needs. Check its scopes in Settings → Connectors → Cloudflare, then reconnect.",
+      { action: "reconnect_cloudflare", retryable: false, detail }
+    );
+  }
+  if (reply.status === 403) {
+    throw new ConnectorProblem(
+      "cloudflare_missing_permission",
+      "That Cloudflare token does not have the permission this needs. Add the scope listed in Settings, then reconnect.",
+      { action: "reconnect_cloudflare", retryable: false, detail }
+    );
+  }
+  if (reply.status === 429) {
+    throw new ConnectorProblem("cloudflare_rate_limited", "Cloudflare is rate-limiting requests right now — wait a moment and try again.",
+      { retryable: true, detail });
+  }
+  if (reply.status === 404) {
+    throw new ConnectorProblem("cloudflare_not_found", "Cloudflare could not find that zone or record — check the id.",
+      { retryable: false, detail });
+  }
+  throw requestFailed("cloudflare", reply.status >= 400 ? reply.status : 400, detail);
+}
+
+async function gitlabRequest(
+  credential: DecodedCredential,
+  options: ClientOptions,
+  method: "GET" | "POST" | "PUT" | "DELETE",
+  path: string,
+  body?: unknown
+): Promise<unknown> {
+  const host = (credential.fields.host ?? "gitlab.com").toLowerCase()
+    .replace(/^https?:\/\//, "").replace(/\/$/, "");
+  if (!/^[a-z0-9.-]+$/.test(host) || host === "localhost" || host.endsWith(".local")) {
+    throw new ConnectorProblem("connector_endpoint_blocked",
+      "That GitLab host is not a public address, so it cannot be connected.", { retryable: false });
+  }
+  const reply = await apiRequest("gitlab", options, method, "https://" + host + "/api/v4" + path, {
+    headers: { "private-token": credential.token },
+    ...(body !== undefined ? { body } : {}),
+    permissionHint: "Writes need the api scope; read_api tokens are read-only."
+  });
+  return reply.data;
+}
+
+async function jiraRequest(
+  credential: DecodedCredential,
+  options: ClientOptions,
+  method: "GET" | "POST" | "DELETE",
+  path: string,
+  body?: unknown
+): Promise<Record<string, unknown>> {
+  const reply = await apiRequest("jira", options, method,
+    "https://" + credential.fields.site + path, {
+      headers: basicAuth(credential.fields.email ?? "", credential.token),
+      ...(body !== undefined ? { body } : {})
+    });
+  return reply.json;
+}
+
+function adf(text: string): Record<string, unknown> {
+  return {
+    type: "doc",
+    version: 1,
+    content: text.split(/\n{2,}/).map((paragraph) => ({
+      type: "paragraph",
+      content: [{ type: "text", text: paragraph }]
+    }))
+  };
+}
+
+function adfText(node: unknown, depth = 0): string {
+  if (depth > 8 || !node || typeof node !== "object") return "";
+  const record = node as Record<string, unknown>;
+  const own = record.type === "text" ? (str(record.text) ?? "") : "";
+  const children = Array.isArray(record.content)
+    ? record.content.map((child) => adfText(child, depth + 1)).join(
+        record.type === "paragraph" ? "" : "\n"
+      )
+    : "";
+  return own + children;
+}
+
+async function dropboxToken(
+  credential: DecodedCredential,
+  options: ClientOptions,
+  force = false
+): Promise<string> {
+  return mintToken("dropbox", credential, options, async () => {
+    const reply = await providerRequest("dropbox", options.fetchFn ?? defaultFetch,
+      "https://api.dropbox.com/oauth2/token", {
+        method: "POST",
+        headers: basicAuth(credential.fields.appKey ?? "", credential.fields.appSecret ?? ""),
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          refresh_token: credential.fields.refreshToken ?? ""
+        }).toString(),
+        contentType: "application/x-www-form-urlencoded",
+        ...(options.signal ? { signal: options.signal } : {})
+      });
+    const token = str(reply.json.access_token);
+    if (!token) {
+      throw reconnectProblem("dropbox",
+        "Dropbox token refresh failed " + reply.status + " (" + (str(reply.json.error) ?? "no token") + ")");
+    }
+    return { token, expiresInSeconds: num(reply.json.expires_in) ?? 14_400 };
+  }, force);
+}
+
+async function dropboxRequest(
+  credential: DecodedCredential,
+  options: ClientOptions,
+  path: string,
+  body?: unknown
+): Promise<Record<string, unknown>> {
+  const call = async (force: boolean): Promise<ProviderReply> => {
+    const token = await dropboxToken(credential, options, force);
+    return providerRequest("dropbox", options.fetchFn ?? defaultFetch,
+      "https://api.dropboxapi.com/2" + path, {
+        method: "POST",
+        headers: bearer(token),
+        ...(body !== undefined ? { body } : {}),
+        ...(options.signal ? { signal: options.signal } : {}),
+        maxBytes: 2 * 1024 * 1024
+      });
+  };
+  let reply = await call(false);
+  const errorTag = str((reply.json.error as { ".tag"?: unknown } | undefined)?.[".tag"]) ?? "";
+  if (reply.status === 401 && errorTag !== "missing_scope") reply = await call(true);
+  if (reply.status === 401) {
+    const tag = str((reply.json.error as { ".tag"?: unknown } | undefined)?.[".tag"]) ?? "";
+    if (tag === "missing_scope") {
+      throw new ConnectorProblem(
+        "dropbox_missing_permission",
+        "Your Dropbox app is missing a scope this needs. Enable it in the app console, re-authorize, and reconnect with the new refresh token.",
+        { action: "reconnect_dropbox", retryable: false, detail: "Dropbox missing_scope" }
+      );
+    }
+    throw reconnectProblem("dropbox", "Dropbox answered 401 (" + tag + ")");
+  }
+  if (reply.status === 409) {
+    throw new ConnectorProblem(
+      "dropbox_not_found",
+      "Dropbox could not find that path, or it conflicts with what is there — check the path.",
+      { retryable: false, detail: "Dropbox 409: " + (str(reply.json.error_summary) ?? "") }
+    );
+  }
+  if (reply.status === 429) {
+    throw new ConnectorProblem("dropbox_rate_limited", "Dropbox is rate-limiting requests right now — wait a moment and try again.",
+      { retryable: true, detail: "Dropbox answered 429" });
+  }
+  if (reply.status < 200 || reply.status >= 300) {
+    throw requestFailed("dropbox", reply.status, str(reply.json.error_summary));
+  }
+  return reply.json;
+}
+
+/** Dropbox content endpoints (download/upload): text only, capped. */
+async function dropboxContent(
+  credential: DecodedCredential,
+  options: ClientOptions,
+  path: string,
+  arg: Record<string, unknown>,
+  body?: string
+): Promise<{ text: string; metadata: Record<string, unknown> }> {
+  const token = await dropboxToken(credential, options);
+  const reply = await providerRequest("dropbox", options.fetchFn ?? defaultFetch,
+    "https://content.dropboxapi.com/2" + path, {
+      method: "POST",
+      headers: {
+        ...bearer(token),
+        "dropbox-api-arg": JSON.stringify(arg).replace(/[\u007f-\uffff]/g,
+          (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"))
+      },
+      ...(body !== undefined ? { body, contentType: "application/octet-stream" } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+      maxBytes: 512 * 1024
+    });
+  if (reply.status === 401) throw reconnectProblem("dropbox", "Dropbox content answered 401");
+  if (reply.status === 409) {
+    throw new ConnectorProblem("dropbox_not_found",
+      "Dropbox could not find that path — check it and try again.",
+      { retryable: false, detail: "Dropbox content 409" });
+  }
+  if (reply.status < 200 || reply.status >= 300) {
+    throw requestFailed("dropbox", reply.status, str(reply.json.error_summary));
+  }
+  return { text: reply.text, metadata: reply.json };
+}
+
+async function boxToken(
+  credential: DecodedCredential,
+  options: ClientOptions,
+  force = false
+): Promise<string> {
+  return mintToken("box", credential, options, async () => {
+    const reply = await providerRequest("box", options.fetchFn ?? defaultFetch,
+      "https://api.box.com/oauth2/token", {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "client_credentials",
+          client_id: credential.fields.clientId ?? "",
+          client_secret: credential.fields.clientSecret ?? "",
+          box_subject_type: "enterprise",
+          box_subject_id: credential.fields.enterpriseId ?? ""
+        }).toString(),
+        contentType: "application/x-www-form-urlencoded",
+        ...(options.signal ? { signal: options.signal } : {})
+      });
+    const token = str(reply.json.access_token);
+    if (!token) {
+      throw reconnectProblem("box",
+        "Box token mint failed " + reply.status + " (" + (str(reply.json.error) ?? "no token") + ")");
+    }
+    return { token, expiresInSeconds: num(reply.json.expires_in) ?? 3600 };
+  }, force);
+}
+
+async function boxRequest(
+  credential: DecodedCredential,
+  options: ClientOptions,
+  method: "GET" | "POST" | "PUT" | "DELETE",
+  path: string,
+  body?: unknown
+): Promise<Record<string, unknown>> {
+  const call = async (force: boolean): Promise<ProviderReply> => {
+    const token = await boxToken(credential, options, force);
+    return providerRequest("box", options.fetchFn ?? defaultFetch, "https://api.box.com" + path, {
+      method,
+      headers: bearer(token),
+      ...(body !== undefined ? { body } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+      maxBytes: 2 * 1024 * 1024
+    });
+  };
+  let reply = await call(false);
+  if (reply.status === 401) reply = await call(true);
+  if (reply.status === 401) throw reconnectProblem("box", "Box answered 401");
+  if (reply.status === 403) {
+    throw new ConnectorProblem(
+      "box_missing_permission",
+      "Box refused that — the app may lack the scope, or the folder is not shared with the service account. Share it with the AutomationUser login shown in Settings.",
+      { action: "reconnect_box", retryable: false, detail: "Box answered 403" }
+    );
+  }
+  if (reply.status === 404) {
+    throw new ConnectorProblem("box_not_found",
+      "Box could not find that — check the id, or share the folder with the service account first.",
+      { retryable: false, detail: "Box answered 404" });
+  }
+  if (reply.status === 409) {
+    throw new ConnectorProblem("box_conflict",
+      "Box reports a name conflict there — rename or pick another folder.",
+      { retryable: false, detail: "Box answered 409" });
+  }
+  if (reply.status === 429) {
+    throw new ConnectorProblem("box_rate_limited", "Box is rate-limiting requests right now — wait a moment and try again.",
+      { retryable: true, detail: "Box answered 429" });
+  }
+  if (reply.status < 200 || reply.status >= 300) {
+    throw requestFailed("box", reply.status, providerErrorText(reply.json));
+  }
+  return reply.json;
+}
+
+async function zoomToken(
+  credential: DecodedCredential,
+  options: ClientOptions,
+  force = false
+): Promise<string> {
+  return mintToken("zoom", credential, options, async () => {
+    const reply = await providerRequest("zoom", options.fetchFn ?? defaultFetch,
+      "https://zoom.us/oauth/token?grant_type=account_credentials&account_id=" +
+        encodeURIComponent(credential.fields.accountId ?? ""), {
+        method: "POST",
+        headers: basicAuth(credential.fields.clientId ?? "", credential.fields.clientSecret ?? ""),
+        ...(options.signal ? { signal: options.signal } : {})
+      });
+    const token = str(reply.json.access_token);
+    if (!token) {
+      throw reconnectProblem("zoom",
+        "Zoom token mint failed " + reply.status + " — check the app is Activated and the credentials match.");
+    }
+    return { token, expiresInSeconds: num(reply.json.expires_in) ?? 3600 };
+  }, force);
+}
+
+async function zoomRequest(
+  credential: DecodedCredential,
+  options: ClientOptions,
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  path: string,
+  body?: unknown
+): Promise<Record<string, unknown>> {
+  const call = async (force: boolean): Promise<ProviderReply> => {
+    const token = await zoomToken(credential, options, force);
+    return providerRequest("zoom", options.fetchFn ?? defaultFetch, "https://api.zoom.us" + path, {
+      method,
+      headers: bearer(token),
+      ...(body !== undefined ? { body } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+      maxBytes: 2 * 1024 * 1024
+    });
+  };
+  let reply = await call(false);
+  if (reply.status === 401) reply = await call(true);
+  const code = num(reply.json.code) ?? 0;
+  if (reply.status === 401) throw reconnectProblem("zoom", "Zoom answered 401 (code " + code + ")");
+  if (code === 4711 || code === 4700) {
+    throw new ConnectorProblem(
+      "zoom_missing_permission",
+      "Your Zoom app is missing a scope this needs. Add it in the app's scopes, re-activate, then reconnect.",
+      { action: "reconnect_zoom", retryable: false, detail: "Zoom code " + code }
+    );
+  }
+  if (reply.status === 404) {
+    throw new ConnectorProblem("zoom_not_found", "Zoom could not find that meeting or user — check the id.",
+      { retryable: false, detail: "Zoom 404 code " + code });
+  }
+  if (reply.status === 429) {
+    throw new ConnectorProblem("zoom_rate_limited", "Zoom is rate-limiting requests right now — wait a moment and try again.",
+      { retryable: true, detail: "Zoom answered 429" });
+  }
+  if (reply.status < 200 || reply.status >= 300) {
+    throw requestFailed("zoom", reply.status, providerErrorText(reply.json));
+  }
+  return reply.json;
+}
+
 /* Verify (connect + test) -------------------------------------------------- */
 
 /**
@@ -1244,6 +3190,188 @@ export async function verifyConnectorCredential(
         accountLabel: host + (models.length ? " (" + models.length + " models)" : ""),
         scopes: []
       };
+    }
+    case "instagram": {
+      const me = await metaRequest("instagram", token, "GET",
+        IG_GRAPH + "/me?fields=id,username,account_type,followers_count,media_count", {}, options);
+      return { accountLabel: "@" + (str(me.username) ?? "instagram"), scopes: [] };
+    }
+    case "facebook": {
+      const pageId = credential.fields.pageId;
+      const page = await metaRequest("facebook", token, "GET",
+        GRAPH + "/" + encodeURIComponent(pageId || "me") + "?fields=id,name,fan_count", {}, options);
+      return { accountLabel: str(page.name) ?? "Facebook Page", scopes: [] };
+    }
+    case "threads": {
+      const me = await metaRequest("threads", token, "GET",
+        THREADS_GRAPH + "/me?fields=id,username,name", {}, options);
+      return { accountLabel: "@" + (str(me.username) ?? "threads"), scopes: [] };
+    }
+    case "whatsapp": {
+      const number = await metaRequest("whatsapp", token, "GET",
+        GRAPH + "/" + encodeURIComponent(credential.fields.phoneNumberId ?? "") +
+          "?fields=display_phone_number,verified_name,quality_rating", {}, options);
+      return {
+        accountLabel:
+          (str(number.verified_name) ?? "WhatsApp") +
+          (str(number.display_phone_number) ? " (" + str(number.display_phone_number) + ")" : ""),
+        scopes: []
+      };
+    }
+    case "messenger": {
+      const page = await metaRequest("messenger", token, "GET",
+        GRAPH + "/" + encodeURIComponent(credential.fields.pageId ?? "") + "?fields=id,name", {}, options);
+      return { accountLabel: str(page.name) ?? "Messenger Page", scopes: [] };
+    }
+    case "plaid": {
+      const label = await plaidVerify(credential, options);
+      return { accountLabel: label, scopes: [] };
+    }
+    case "shopify": {
+      const data = await graphqlRequest("shopify", options,
+        "https://" + credential.fields.shop + "/admin/api/2026-01/graphql.json",
+        { "x-shopify-access-token": token },
+        "{ shop { name myshopifyDomain currencyCode plan { displayName } } }");
+      const shop = data.shop as Record<string, unknown> | undefined;
+      if (!shop) throw reconnectProblem("shopify", "Shopify returned no shop");
+      return { accountLabel: (str(shop.name) ?? credential.fields.shop) + " (" + credential.fields.shop + ")", scopes: [] };
+    }
+    case "stripe": {
+      const balance = await apiRequest("stripe", options, "GET", "https://api.stripe.com/v1/balance",
+        { headers: bearer(token) });
+      return {
+        accountLabel: "Stripe " + (balance.json.livemode === true ? "live" : "test") + " account",
+        scopes: [balance.json.livemode === true ? "live" : "test"]
+      };
+    }
+    case "x": {
+      const me = await xRequest(credential, options, "GET",
+        "https://api.x.com/2/users/me?user.fields=id,name,username,public_metrics");
+      const data = me.data as Record<string, unknown> | undefined;
+      return { accountLabel: "@" + (str(data?.username) ?? "x"), scopes: [] };
+    }
+    case "reddit": {
+      const me = await redditRequest(credential, options, "GET", "/api/v1/me");
+      return { accountLabel: "u/" + (str(me.name) ?? "reddit"), scopes: [] };
+    }
+    case "youtube": {
+      const reply = await apiRequest("youtube", options, "GET",
+        "https://www.googleapis.com/youtube/v3/channels?part=snippet&chart=mostPopular&maxResults=1",
+        { headers: { "x-goog-api-key": token } });
+      void reply;
+      return { accountLabel: "YouTube Data API key", scopes: [] };
+    }
+    case "twitch": {
+      const appToken = await twitchToken(credential, options, true);
+      const validate = await apiRequest("twitch", options, "GET",
+        "https://id.twitch.tv/oauth2/validate",
+        { headers: { authorization: "OAuth " + appToken } });
+      return { accountLabel: "Twitch app " + (str(validate.json.client_id) ?? credential.fields.clientId ?? ""), scopes: [] };
+    }
+    case "linear": {
+      const data = await graphqlRequest("linear", options, "https://api.linear.app/graphql",
+        { authorization: token },
+        "{ viewer { id name email } organization { name } }");
+      const viewer = data.viewer as Record<string, unknown> | undefined;
+      const org = data.organization as Record<string, unknown> | undefined;
+      return {
+        accountLabel: (str(viewer?.name) ?? "Linear") + (str(org?.name) ? " @ " + str(org?.name) : ""),
+        scopes: []
+      };
+    }
+    case "trello": {
+      const me = await trelloRequest(credential, options, "GET", "/members/me?fields=id,username,fullName") as Record<string, unknown>;
+      return { accountLabel: str(me.fullName) ?? str(me.username) ?? "Trello", scopes: [] };
+    }
+    case "airtable": {
+      const who = await apiRequest("airtable", options, "GET", "https://api.airtable.com/v0/meta/whoami",
+        { headers: bearer(token) });
+      const bases = await apiRequest("airtable", options, "GET", "https://api.airtable.com/v0/meta/bases",
+        { headers: bearer(token) });
+      const count = rows(bases.json.bases).length;
+      return {
+        accountLabel: (str(who.json.email) ?? "Airtable") + " (" + count + (count === 1 ? " base" : " bases") + ")",
+        scopes: []
+      };
+    }
+    case "supabase": {
+      const reply = await apiRequest("supabase", options, "GET", "https://api.supabase.com/v1/projects",
+        { headers: bearer(token) });
+      const projects = rows(reply.data);
+      return { accountLabel: "Supabase (" + projects.length + (projects.length === 1 ? " project" : " projects") + ")", scopes: [] };
+    }
+    case "vercel": {
+      const reply = await apiRequest("vercel", options, "GET", "https://api.vercel.com/v2/user",
+        { headers: bearer(token) });
+      const user = reply.json.user as Record<string, unknown> | undefined;
+      return { accountLabel: str(user?.username) ?? str(user?.email) ?? "Vercel", scopes: [] };
+    }
+    case "cloudflare": {
+      const reply = await cloudflareRequest(credential, options, "GET", "/user/tokens/verify");
+      const result = reply.result as Record<string, unknown> | undefined;
+      if (str(result?.status) !== "active") {
+        throw reconnectProblem("cloudflare", "Cloudflare token status is " + (str(result?.status) ?? "unknown"));
+      }
+      return { accountLabel: "Cloudflare API token (active)", scopes: [] };
+    }
+    case "render": {
+      const reply = await apiRequest("render", options, "GET", "https://api.render.com/v1/owners?limit=20",
+        { headers: bearer(token) });
+      const owners = rows(reply.data);
+      const first = owners[0]?.owner as Record<string, unknown> | undefined;
+      return { accountLabel: str(first?.name) ?? str(first?.email) ?? "Render", scopes: [] };
+    }
+    case "gitlab": {
+      const me = await gitlabRequest(credential, options, "GET", "/user") as Record<string, unknown>;
+      return { accountLabel: "@" + (str(me.username) ?? "gitlab"), scopes: [] };
+    }
+    case "bitbucket": {
+      const me = await apiRequest("bitbucket", options, "GET", "https://api.bitbucket.org/2.0/user",
+        { headers: basicAuth(credential.fields.email ?? "", token) });
+      return { accountLabel: str(me.json.display_name) ?? str(me.json.username) ?? "Bitbucket", scopes: [] };
+    }
+    case "jira": {
+      const me = await jiraRequest(credential, options, "GET", "/rest/api/3/myself");
+      return { accountLabel: str(me.displayName) ?? str(me.emailAddress) ?? "Jira", scopes: [] };
+    }
+    case "asana": {
+      const me = await apiRequest("asana", options, "GET",
+        "https://app.asana.com/api/1.0/users/me?opt_fields=name,email,workspaces.name",
+        { headers: bearer(token) });
+      const data = me.json.data as Record<string, unknown> | undefined;
+      return { accountLabel: str(data?.name) ?? str(data?.email) ?? "Asana", scopes: [] };
+    }
+    case "todoist": {
+      const reply = await apiRequest("todoist", options, "GET",
+        "https://api.todoist.com/api/v1/projects?limit=1", { headers: bearer(token) });
+      const projects = rows(reply.json.results);
+      return {
+        accountLabel: "Todoist" + (str(projects[0]?.name) ? " (inbox: " + str(projects[0]?.name) + ")" : ""),
+        scopes: []
+      };
+    }
+    case "dropbox": {
+      const account = await dropboxRequest(credential, options, "/users/get_current_account");
+      const name = account.name as Record<string, unknown> | undefined;
+      return { accountLabel: str(name?.display_name) ?? str(account.email) ?? "Dropbox", scopes: [] };
+    }
+    case "box": {
+      const me = await boxRequest(credential, options, "GET", "/2.0/users/me?fields=id,name,login");
+      return {
+        accountLabel: (str(me.name) ?? "Box service account") + (str(me.login) ? " (" + str(me.login) + ")" : ""),
+        scopes: []
+      };
+    }
+    case "zoom": {
+      const me = await zoomRequest(credential, options, "GET", "/v2/users/me");
+      const name = [str(me.first_name), str(me.last_name)].filter(Boolean).join(" ");
+      return { accountLabel: name || str(me.email) || "Zoom", scopes: [] };
+    }
+    case "calendly": {
+      const me = await apiRequest("calendly", options, "GET", "https://api.calendly.com/users/me",
+        { headers: bearer(token) });
+      const resource = me.json.resource as Record<string, unknown> | undefined;
+      return { accountLabel: str(resource?.name) ?? str(resource?.email) ?? "Calendly", scopes: [] };
     }
     case "github":
       throw new ConnectorProblem(
@@ -3560,5 +5688,2729 @@ export function registerConnectorTools(
       return { org, user, role };
     }
   );
+
+  /* Long-tail platforms ---------------------------------------------------- */
+
+  type ConnectorHandler = (
+    args: Record<string, unknown>,
+    credential: DecodedCredential,
+    options: ClientOptions
+  ) => Promise<unknown>;
+  const ctool = (
+    id: ConnectorId,
+    name: string,
+    description: string,
+    properties: Record<string, unknown>,
+    required: string[],
+    handler: ConnectorHandler
+  ): void => {
+    registry.register({
+      name,
+      group: id,
+      keywords: keywords(id, [name.replace(/_/g, " ")]),
+      description,
+      parameters: { type: "object", properties, required },
+      async run(args, ctx) {
+        return run(id, ctx, (credential, options) => handler(args, credential, options));
+      }
+    });
+  };
+  const limitProp = { limit: { type: "number", description: "Max results." } };
+  const idProp = (label: string) => ({ type: "string", description: label });
+
+  /* Instagram */
+  ctool("instagram", "instagram_profile", "Show the connected Instagram professional account's profile and counts.", {}, [],
+    async (_args, credential, options) => {
+      const me = await metaRequest("instagram", credential.token, "GET",
+        IG_GRAPH + "/me?fields=id,username,account_type,followers_count,follows_count,media_count", {}, options);
+      return {
+        id: str(me.id) ?? null, username: str(me.username) ?? null,
+        accountType: str(me.account_type) ?? null,
+        followers: num(me.followers_count), following: num(me.follows_count),
+        mediaCount: num(me.media_count)
+      };
+    });
+  ctool("instagram", "instagram_media", "List recent media on the connected Instagram account with captions and engagement counts.",
+    { ...limitProp }, [],
+    async (args, credential, options) => {
+      const json = await metaRequest("instagram", credential.token, "GET",
+        IG_GRAPH + "/me/media?fields=id,caption,media_type,permalink,timestamp,like_count,comments_count&limit=" +
+          limitOf(args, 25, 100), {}, options);
+      return { media: metaData(json).map((item) => ({
+        id: str(item.id) ?? null, caption: (str(item.caption) ?? "").slice(0, 500) || null,
+        type: str(item.media_type) ?? null, permalink: str(item.permalink) ?? null,
+        timestamp: str(item.timestamp) ?? null, likes: num(item.like_count),
+        comments: num(item.comments_count)
+      })) };
+    });
+  ctool("instagram", "instagram_comments", "List comments on an Instagram media item (from instagram_media).",
+    { mediaId: idProp("Instagram media id."), ...limitProp }, ["mediaId"],
+    async (args, credential, options) => {
+      const mediaId = textArg(args, "mediaId", 64);
+      const json = await metaRequest("instagram", credential.token, "GET",
+        IG_GRAPH + "/" + encodeURIComponent(mediaId) +
+          "/comments?fields=id,text,username,timestamp,like_count&limit=" + limitOf(args, 25, 100),
+        {}, options);
+      return { mediaId, comments: metaData(json).map((item) => ({
+        id: str(item.id) ?? null, text: (str(item.text) ?? "").slice(0, 1000),
+        username: str(item.username) ?? null, timestamp: str(item.timestamp) ?? null,
+        likes: num(item.like_count)
+      })) };
+    });
+  ctool("instagram", "instagram_publish",
+    "Publish a photo or reel to Instagram from a public media URL (Instagram fetches it; no direct upload, no text-only posts). Confirm with the user before publishing anything they did not dictate.",
+    {
+      mediaUrl: idProp("Public https URL of a JPEG image or video."),
+      caption: { type: "string", description: "Caption (max 2200 chars)." },
+      mediaType: { type: "string", description: "IMAGE (default) or REELS for video." }
+    }, ["mediaUrl"],
+    async (args, credential, options) => {
+      const mediaUrl = textArg(args, "mediaUrl", 2000);
+      if (!/^https:\/\//.test(mediaUrl)) throw new ToolError("mediaUrl must be a public https URL");
+      const caption = optionalTextArg(args, "caption", 2200);
+      const mediaType = (optionalTextArg(args, "mediaType", 16) ?? "IMAGE").toUpperCase();
+      if (!["IMAGE", "REELS"].includes(mediaType)) throw new ToolError("mediaType must be IMAGE or REELS");
+      const me = await metaRequest("instagram", credential.token, "GET", IG_GRAPH + "/me?fields=id", {}, options);
+      const igId = str(me.id);
+      if (!igId) throw new ToolError("Instagram did not return an account id");
+      const form: Record<string, string> = mediaType === "REELS"
+        ? { media_type: "REELS", video_url: mediaUrl }
+        : { image_url: mediaUrl };
+      if (caption) form.caption = caption;
+      const container = await metaRequest("instagram", credential.token, "POST",
+        IG_GRAPH + "/" + igId + "/media", { form }, options);
+      const containerId = str(container.id);
+      if (!containerId) throw new ToolError("Instagram did not return a media container");
+      // Poll until processed (bounded); publish only on FINISHED.
+      let status = "";
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const check = await metaRequest("instagram", credential.token, "GET",
+          IG_GRAPH + "/" + containerId + "?fields=status_code", {}, options);
+        status = str(check.status_code) ?? "";
+        if (status === "FINISHED" || status === "PUBLISHED") break;
+        if (status === "ERROR" || status === "EXPIRED") {
+          throw new ToolError("Instagram could not process that media (" + status + "). Check the URL is public and the format is supported.");
+        }
+        await new Promise((resolvePromise) => setTimeout(resolvePromise, 3000));
+      }
+      if (status !== "FINISHED" && status !== "PUBLISHED") {
+        return { published: false, containerId, status: status || "IN_PROGRESS",
+          note: "Instagram is still processing; not published yet." };
+      }
+      const published = await metaRequest("instagram", credential.token, "POST",
+        IG_GRAPH + "/" + igId + "/media_publish", { form: { creation_id: containerId } }, options);
+      return { published: true, mediaId: str(published.id) ?? null };
+    });
+  ctool("instagram", "instagram_delete_comment",
+    "Delete a comment on your Instagram media. Destructive: needs confirm: true after the user agrees.",
+    { commentId: idProp("Instagram comment id."), ...CONFIRM_PROP }, ["commentId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Instagram comment");
+      const commentId = textArg(args, "commentId", 64);
+      await metaRequest("instagram", credential.token, "DELETE",
+        IG_GRAPH + "/" + encodeURIComponent(commentId), {}, options);
+      return { deleted: true, commentId };
+    });
+
+  /* Facebook Pages */
+  const facebookPageId = async (credential: DecodedCredential, options: ClientOptions): Promise<string> => {
+    if (credential.fields.pageId) return credential.fields.pageId;
+    const me = await metaRequest("facebook", credential.token, "GET", GRAPH + "/me?fields=id", {}, options);
+    const id = str(me.id);
+    if (!id) throw new ToolError("Facebook did not return a Page id; reconnect with the Page ID filled in");
+    return id;
+  };
+  ctool("facebook", "facebook_page", "Show the connected Facebook Page's name and follower counts.", {}, [],
+    async (_args, credential, options) => {
+      const pageId = await facebookPageId(credential, options);
+      const page = await metaRequest("facebook", credential.token, "GET",
+        GRAPH + "/" + pageId + "?fields=id,name,fan_count,followers_count,link", {}, options);
+      return { id: str(page.id) ?? pageId, name: str(page.name) ?? null,
+        fans: num(page.fan_count), followers: num(page.followers_count), link: str(page.link) ?? null };
+    });
+  ctool("facebook", "facebook_posts", "List recent posts on the connected Facebook Page with reaction/comment counts.",
+    { ...limitProp }, [],
+    async (args, credential, options) => {
+      const pageId = await facebookPageId(credential, options);
+      const json = await metaRequest("facebook", credential.token, "GET",
+        GRAPH + "/" + pageId + "/posts?fields=id,message,created_time,permalink_url,shares,reactions.summary(true),comments.summary(true)&limit=" +
+          limitOf(args, 25, 100), {}, options);
+      return { posts: metaData(json).map((post) => ({
+        id: str(post.id) ?? null, message: (str(post.message) ?? "").slice(0, 1000) || null,
+        createdTime: str(post.created_time) ?? null, permalink: str(post.permalink_url) ?? null,
+        reactions: num((post.reactions as { summary?: { total_count?: unknown } } | undefined)?.summary?.total_count),
+        comments: num((post.comments as { summary?: { total_count?: unknown } } | undefined)?.summary?.total_count),
+        shares: num((post.shares as { count?: unknown } | undefined)?.count)
+      })) };
+    });
+  ctool("facebook", "facebook_post_comments", "List comments on a Facebook Page post (from facebook_posts).",
+    { postId: idProp("Facebook post id."), ...limitProp }, ["postId"],
+    async (args, credential, options) => {
+      const postId = textArg(args, "postId", 64);
+      const json = await metaRequest("facebook", credential.token, "GET",
+        GRAPH + "/" + encodeURIComponent(postId) +
+          "/comments?fields=id,message,from{id,name},created_time,like_count&limit=" + limitOf(args, 25, 100),
+        {}, options);
+      return { postId, comments: metaData(json).map((item) => ({
+        id: str(item.id) ?? null, message: (str(item.message) ?? "").slice(0, 1000),
+        from: str((item.from as { name?: unknown } | undefined)?.name) ?? null,
+        createdTime: str(item.created_time) ?? null, likes: num(item.like_count)
+      })) };
+    });
+  ctool("facebook", "facebook_create_post",
+    "Publish (or schedule) a post on the connected Facebook Page. Confirm with the user before posting anything they did not dictate.",
+    {
+      message: { type: "string", description: "Post text." },
+      link: { type: "string", description: "Optional https link to attach." },
+      scheduledAt: { type: "string", description: "Optional ISO time to schedule (10 minutes to 30 days ahead)." }
+    }, ["message"],
+    async (args, credential, options) => {
+      const message = textArg(args, "message", 8000);
+      const link = optionalTextArg(args, "link", 2000);
+      if (link && !/^https:\/\//.test(link)) throw new ToolError("link must start with https://");
+      const scheduledAt = optionalTextArg(args, "scheduledAt", 64);
+      const pageId = await facebookPageId(credential, options);
+      const form: Record<string, string> = { message };
+      if (link) form.link = link;
+      if (scheduledAt) {
+        const when = Date.parse(scheduledAt);
+        if (!Number.isFinite(when)) throw new ToolError("scheduledAt must be an ISO date-time");
+        form.published = "false";
+        form.scheduled_publish_time = String(Math.floor(when / 1000));
+      }
+      const created = await metaRequest("facebook", credential.token, "POST",
+        GRAPH + "/" + pageId + "/feed", { form }, options);
+      return { posted: !scheduledAt, scheduled: Boolean(scheduledAt), postId: str(created.id) ?? null };
+    });
+  ctool("facebook", "facebook_delete_post",
+    "Delete a post from the connected Facebook Page. Destructive: needs confirm: true after the user agrees.",
+    { postId: idProp("Facebook post id."), ...CONFIRM_PROP }, ["postId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Facebook post");
+      const postId = textArg(args, "postId", 64);
+      await metaRequest("facebook", credential.token, "DELETE",
+        GRAPH + "/" + encodeURIComponent(postId), {}, options);
+      return { deleted: true, postId };
+    });
+
+  /* Threads */
+  ctool("threads", "threads_profile", "Show the connected Threads profile.", {}, [],
+    async (_args, credential, options) => {
+      const me = await metaRequest("threads", credential.token, "GET",
+        THREADS_GRAPH + "/me?fields=id,username,name,threads_biography,is_verified", {}, options);
+      return { id: str(me.id) ?? null, username: str(me.username) ?? null,
+        name: str(me.name) ?? null, biography: str(me.threads_biography) ?? null,
+        verified: boolOrNull(me.is_verified) };
+    });
+  ctool("threads", "threads_posts", "List your recent Threads posts.",
+    { ...limitProp }, [],
+    async (args, credential, options) => {
+      const json = await metaRequest("threads", credential.token, "GET",
+        THREADS_GRAPH + "/me/threads?fields=id,text,media_type,permalink,timestamp,username&limit=" +
+          limitOf(args, 25, 100), {}, options);
+      return { posts: metaData(json).map((post) => ({
+        id: str(post.id) ?? null, text: (str(post.text) ?? "").slice(0, 1000) || null,
+        type: str(post.media_type) ?? null, permalink: str(post.permalink) ?? null,
+        timestamp: str(post.timestamp) ?? null
+      })) };
+    });
+  ctool("threads", "threads_replies", "List replies to a Threads post (from threads_posts).",
+    { mediaId: idProp("Threads post id."), ...limitProp }, ["mediaId"],
+    async (args, credential, options) => {
+      const mediaId = textArg(args, "mediaId", 64);
+      const json = await metaRequest("threads", credential.token, "GET",
+        THREADS_GRAPH + "/" + encodeURIComponent(mediaId) +
+          "/replies?fields=id,text,username,timestamp,permalink&reverse=true&limit=" + limitOf(args, 25, 100),
+        {}, options);
+      return { mediaId, replies: metaData(json).map((item) => ({
+        id: str(item.id) ?? null, text: (str(item.text) ?? "").slice(0, 1000),
+        username: str(item.username) ?? null, timestamp: str(item.timestamp) ?? null,
+        permalink: str(item.permalink) ?? null
+      })) };
+    });
+  ctool("threads", "threads_publish",
+    "Publish a Threads post (text, or text with a public image/video URL). Confirm with the user before posting anything they did not dictate.",
+    {
+      text: { type: "string", description: "Post text (max 500 chars)." },
+      mediaUrl: { type: "string", description: "Optional public https image/video URL." },
+      mediaType: { type: "string", description: "TEXT (default), IMAGE or VIDEO." },
+      replyToId: { type: "string", description: "Optional post id to reply to." }
+    }, ["text"],
+    async (args, credential, options) => {
+      const text = textArg(args, "text", 500);
+      const mediaUrl = optionalTextArg(args, "mediaUrl", 2000);
+      if (mediaUrl && !/^https:\/\//.test(mediaUrl)) throw new ToolError("mediaUrl must be a public https URL");
+      const mediaType = (optionalTextArg(args, "mediaType", 16) ?? (mediaUrl ? "IMAGE" : "TEXT")).toUpperCase();
+      if (!["TEXT", "IMAGE", "VIDEO"].includes(mediaType)) throw new ToolError("mediaType must be TEXT, IMAGE or VIDEO");
+      const me = await metaRequest("threads", credential.token, "GET", THREADS_GRAPH + "/me?fields=id", {}, options);
+      const userId = str(me.id);
+      if (!userId) throw new ToolError("Threads did not return a user id");
+      const form: Record<string, string> = { media_type: mediaType, text };
+      if (mediaType === "IMAGE" && mediaUrl) form.image_url = mediaUrl;
+      if (mediaType === "VIDEO" && mediaUrl) form.video_url = mediaUrl;
+      const replyToId = optionalTextArg(args, "replyToId", 64);
+      if (replyToId) form.reply_to_id = replyToId;
+      const container = await metaRequest("threads", credential.token, "POST",
+        THREADS_GRAPH + "/" + userId + "/threads", { form }, options);
+      const containerId = str(container.id);
+      if (!containerId) throw new ToolError("Threads did not return a media container");
+      let status = "";
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const check = await metaRequest("threads", credential.token, "GET",
+          THREADS_GRAPH + "/" + containerId + "?fields=status,error_message", {}, options);
+        status = str(check.status) ?? "";
+        if (status === "FINISHED" || status === "PUBLISHED") break;
+        if (status === "ERROR" || status === "EXPIRED") {
+          throw new ToolError("Threads could not process that post (" + status + ").");
+        }
+        await new Promise((resolvePromise) => setTimeout(resolvePromise, 3000));
+      }
+      if (status !== "FINISHED" && status !== "PUBLISHED") {
+        return { published: false, containerId, status: status || "IN_PROGRESS",
+          note: "Threads is still processing; not published yet." };
+      }
+      const published = await metaRequest("threads", credential.token, "POST",
+        THREADS_GRAPH + "/" + userId + "/threads_publish", { form: { creation_id: containerId } }, options);
+      return { published: true, postId: str(published.id) ?? null };
+    });
+  ctool("threads", "threads_delete_post",
+    "Delete one of your Threads posts. Destructive: needs confirm: true after the user agrees.",
+    { mediaId: idProp("Threads post id."), ...CONFIRM_PROP }, ["mediaId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Threads post");
+      const mediaId = textArg(args, "mediaId", 64);
+      await metaRequest("threads", credential.token, "DELETE",
+        THREADS_GRAPH + "/" + encodeURIComponent(mediaId), {}, options);
+      return { deleted: true, mediaId };
+    });
+
+  /* WhatsApp */
+  ctool("whatsapp", "whatsapp_number", "Show the connected WhatsApp Business number, verified name and quality rating.", {}, [],
+    async (_args, credential, options) => {
+      const number = await metaRequest("whatsapp", credential.token, "GET",
+        GRAPH + "/" + encodeURIComponent(credential.fields.phoneNumberId ?? "") +
+          "?fields=display_phone_number,verified_name,quality_rating,platform_type", {}, options);
+      return { phoneNumber: str(number.display_phone_number) ?? null,
+        verifiedName: str(number.verified_name) ?? null,
+        qualityRating: str(number.quality_rating) ?? null };
+    });
+  ctool("whatsapp", "whatsapp_templates", "List message templates on the WhatsApp Business account (needs the account ID from connect).",
+    { ...limitProp }, [],
+    async (args, credential, options) => {
+      const wabaId = credential.fields.wabaId;
+      if (!wabaId) {
+        throw new ToolError("No WhatsApp Business account ID stored — reconnect with it filled in to list templates.");
+      }
+      const json = await metaRequest("whatsapp", credential.token, "GET",
+        GRAPH + "/" + encodeURIComponent(wabaId) +
+          "/message_templates?fields=name,status,category,language&limit=" + limitOf(args, 50, 100),
+        {}, options);
+      return { templates: metaData(json).map((item) => ({
+        name: str(item.name) ?? null, status: str(item.status) ?? null,
+        category: str(item.category) ?? null, language: str(item.language) ?? null
+      })) };
+    });
+  const whatsappTo = (args: Record<string, unknown>): string => {
+    const to = textArg(args, "to", 32).replace(/[^\d]/g, "");
+    if (!/^\d{7,15}$/.test(to)) throw new ToolError("to must be a phone number in international format (digits, with country code)");
+    return to;
+  };
+  ctool("whatsapp", "whatsapp_send_text",
+    "Send a WhatsApp text message. Only works within 24 hours of the person's last message; outside that Meta requires a template (whatsapp_send_template). Confirm with the user before sending anything they did not dictate.",
+    { to: idProp("Recipient phone number with country code, e.g. 2348012345678."),
+      text: { type: "string", description: "Message text." } }, ["to", "text"],
+    async (args, credential, options) => {
+      const to = whatsappTo(args);
+      const text = textArg(args, "text", 4096);
+      const sent = await metaRequest("whatsapp", credential.token, "POST",
+        GRAPH + "/" + encodeURIComponent(credential.fields.phoneNumberId ?? "") + "/messages",
+        { body: { messaging_product: "whatsapp", recipient_type: "individual", to,
+            type: "text", text: { body: text, preview_url: false } } }, options);
+      const messages = rows(sent.messages);
+      return { accepted: true, messageId: str(messages[0]?.id) ?? null,
+        note: "Accepted by Meta; delivery is only confirmed via webhook, which blud does not run." };
+    });
+  ctool("whatsapp", "whatsapp_send_template",
+    "Send an approved WhatsApp template message (works outside the 24-hour window; Meta charges per delivered message). Confirm with the user first.",
+    { to: idProp("Recipient phone number with country code."),
+      template: idProp("Approved template name, e.g. hello_world."),
+      language: { type: "string", description: "Template language code (default en_US)." },
+      parameters: { type: "array", items: { type: "string" }, description: "Body parameters in order." } },
+    ["to", "template"],
+    async (args, credential, options) => {
+      const to = whatsappTo(args);
+      const template = textArg(args, "template", 128);
+      const language = optionalTextArg(args, "language", 16) ?? "en_US";
+      const parameters = Array.isArray(args.parameters)
+        ? args.parameters.filter((value): value is string => typeof value === "string").slice(0, 20)
+        : [];
+      const sent = await metaRequest("whatsapp", credential.token, "POST",
+        GRAPH + "/" + encodeURIComponent(credential.fields.phoneNumberId ?? "") + "/messages",
+        { body: { messaging_product: "whatsapp", to, type: "template",
+            template: { name: template, language: { code: language },
+              ...(parameters.length
+                ? { components: [{ type: "body",
+                    parameters: parameters.map((text) => ({ type: "text", text })) }] }
+                : {}) } } }, options);
+      const messages = rows(sent.messages);
+      return { accepted: true, messageId: str(messages[0]?.id) ?? null };
+    });
+
+  /* Messenger */
+  ctool("messenger", "messenger_page", "Show the connected Messenger Page.", {}, [],
+    async (_args, credential, options) => {
+      const page = await metaRequest("messenger", credential.token, "GET",
+        GRAPH + "/" + encodeURIComponent(credential.fields.pageId ?? "") + "?fields=id,name,fan_count",
+        {}, options);
+      return { id: str(page.id) ?? credential.fields.pageId ?? null,
+        name: str(page.name) ?? null, fans: num(page.fan_count) };
+    });
+  ctool("messenger", "messenger_conversations", "List recent Messenger conversations on the Page.",
+    { ...limitProp }, [],
+    async (args, credential, options) => {
+      const json = await metaRequest("messenger", credential.token, "GET",
+        GRAPH + "/" + encodeURIComponent(credential.fields.pageId ?? "") +
+          "/conversations?fields=id,updated_time,participants,snippet,message_count&limit=" +
+          limitOf(args, 25, 100), {}, options);
+      return { conversations: metaData(json).map((item) => ({
+        id: str(item.id) ?? null, updatedTime: str(item.updated_time) ?? null,
+        snippet: (str(item.snippet) ?? "").slice(0, 300) || null,
+        messageCount: num(item.message_count),
+        participants: rows((item.participants as { data?: unknown } | undefined)?.data)
+          .map((person) => ({ id: str(person.id) ?? null, name: str(person.name) ?? null }))
+      })) };
+    });
+  ctool("messenger", "messenger_conversation_messages", "Read messages in a Messenger conversation (from messenger_conversations).",
+    { conversationId: idProp("Conversation id."), ...limitProp }, ["conversationId"],
+    async (args, credential, options) => {
+      const conversationId = textArg(args, "conversationId", 128);
+      const json = await metaRequest("messenger", credential.token, "GET",
+        GRAPH + "/" + encodeURIComponent(conversationId) +
+          "/messages?fields=id,message,from,to,created_time&limit=" + limitOf(args, 25, 100),
+        {}, options);
+      return { conversationId, messages: metaData(json).map((item) => ({
+        id: str(item.id) ?? null, message: (str(item.message) ?? "").slice(0, 2000),
+        from: str((item.from as { name?: unknown } | undefined)?.name) ?? null,
+        createdTime: str(item.created_time) ?? null
+      })).reverse() };
+    });
+  ctool("messenger", "messenger_send",
+    "Send a Messenger message to a person who messaged the Page (PSID from messenger_conversations). Free-form only within 24 hours of their last message. Confirm with the user first.",
+    { recipientId: idProp("Page-scoped user id (PSID)."),
+      text: { type: "string", description: "Message text." } }, ["recipientId", "text"],
+    async (args, credential, options) => {
+      const recipientId = textArg(args, "recipientId", 64);
+      const text = textArg(args, "text", 2000);
+      const sent = await metaRequest("messenger", credential.token, "POST",
+        GRAPH + "/" + encodeURIComponent(credential.fields.pageId ?? "") + "/messages",
+        { body: { recipient: { id: recipientId }, messaging_type: "RESPONSE",
+            message: { text } } }, options);
+      return { sent: true, messageId: str(sent.message_id) ?? null,
+        recipientId: str(sent.recipient_id) ?? recipientId };
+    });
+
+  /* X */
+  const xPostSummary = (post: Record<string, unknown>): Record<string, unknown> => {
+    const metrics = post.public_metrics as Record<string, unknown> | undefined;
+    return { id: str(post.id) ?? null, text: (str(post.text) ?? "").slice(0, 1000),
+      createdAt: str(post.created_at) ?? null, authorId: str(post.author_id) ?? null,
+      likes: num(metrics?.like_count), reposts: num(metrics?.retweet_count),
+      replies: num(metrics?.reply_count) };
+  };
+  ctool("x", "x_profile", "Show the connected X account's profile and counts. Reads spend X pay-per-use credits.", {}, [],
+    async (_args, credential, options) => {
+      const me = await xRequest(credential, options, "GET",
+        "https://api.x.com/2/users/me?user.fields=id,name,username,description,public_metrics,verified");
+      const data = me.data as Record<string, unknown> | undefined;
+      const metrics = data?.public_metrics as Record<string, unknown> | undefined;
+      return { id: str(data?.id) ?? null, username: str(data?.username) ?? null,
+        name: str(data?.name) ?? null, followers: num(metrics?.followers_count),
+        following: num(metrics?.following_count), posts: num(metrics?.tweet_count) };
+    });
+  ctool("x", "x_search", "Search X posts from the last 7 days. Each result returned spends pay-per-use credits, so keep limit small.",
+    { query: idProp("Search query (X operators supported)."), ...limitProp }, ["query"],
+    async (args, credential, options) => {
+      const query = textArg(args, "query", 512);
+      const limit = Math.max(10, limitOf(args, 10, 100));
+      const json = await xRequest(credential, options, "GET",
+        "https://api.x.com/2/tweets/search/recent?query=" + encodeURIComponent(query) +
+          "&max_results=" + limit + "&tweet.fields=created_at,public_metrics,author_id");
+      return { query, posts: rows(json.data).map(xPostSummary) };
+    });
+  ctool("x", "x_user_posts", "List recent posts by an X user id (from x_profile/x_search). Spends pay-per-use credits.",
+    { userId: idProp("Numeric X user id."), ...limitProp }, ["userId"],
+    async (args, credential, options) => {
+      const userId = textArg(args, "userId", 32);
+      if (!/^\d+$/.test(userId)) throw new ToolError("userId must be a numeric X user id");
+      const limit = Math.max(5, limitOf(args, 10, 100));
+      const json = await xRequest(credential, options, "GET",
+        "https://api.x.com/2/users/" + userId + "/tweets?max_results=" + limit +
+          "&tweet.fields=created_at,public_metrics,author_id&exclude=retweets,replies");
+      return { userId, posts: rows(json.data).map(xPostSummary) };
+    });
+  ctool("x", "x_post",
+    "Post to X as the connected account (spends pay-per-use credits; posts with links cost more). Confirm with the user before posting anything they did not dictate.",
+    { text: { type: "string", description: "Post text (max 280 weighted chars)." },
+      replyToId: { type: "string", description: "Optional post id to reply to." } }, ["text"],
+    async (args, credential, options) => {
+      const text = textArg(args, "text", 4000);
+      const replyToId = optionalTextArg(args, "replyToId", 32);
+      const created = await xRequest(credential, options, "POST", "https://api.x.com/2/tweets", {
+        text,
+        ...(replyToId ? { reply: { in_reply_to_tweet_id: replyToId } } : {})
+      });
+      const data = created.data as Record<string, unknown> | undefined;
+      return { posted: true, postId: str(data?.id) ?? null };
+    });
+  ctool("x", "x_delete_post",
+    "Delete one of your X posts. Destructive: needs confirm: true after the user agrees.",
+    { postId: idProp("X post id."), ...CONFIRM_PROP }, ["postId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that X post");
+      const postId = textArg(args, "postId", 32);
+      await xRequest(credential, options, "DELETE", "https://api.x.com/2/tweets/" + encodeURIComponent(postId));
+      return { deleted: true, postId };
+    });
+
+  /* Reddit */
+  const redditPostSummary = (child: Record<string, unknown>): Record<string, unknown> => {
+    const data = child.data as Record<string, unknown> | undefined;
+    return { id: str(data?.id) ?? null, fullname: str(data?.name) ?? null,
+      title: str(data?.title) ?? null, author: str(data?.author) ?? null,
+      subreddit: str(data?.subreddit) ?? null, score: num(data?.score),
+      comments: num(data?.num_comments),
+      permalink: str(data?.permalink) ? "https://www.reddit.com" + str(data?.permalink) : null,
+      text: (str(data?.selftext) ?? "").slice(0, 1000) || null };
+  };
+  ctool("reddit", "reddit_profile", "Show the connected Reddit account and karma.", {}, [],
+    async (_args, credential, options) => {
+      const me = await redditRequest(credential, options, "GET", "/api/v1/me");
+      return { username: str(me.name) ?? null, linkKarma: num(me.link_karma),
+        commentKarma: num(me.comment_karma), totalKarma: num(me.total_karma) };
+    });
+  ctool("reddit", "reddit_posts", "List posts in a subreddit (hot, new, top or rising).",
+    { subreddit: idProp("Subreddit name without r/."),
+      sort: { type: "string", description: "hot (default), new, top or rising." }, ...limitProp },
+    ["subreddit"],
+    async (args, credential, options) => {
+      const subreddit = textArg(args, "subreddit", 64).replace(/^r\//, "");
+      if (!/^[A-Za-z0-9_]+$/.test(subreddit)) throw new ToolError("subreddit must be a subreddit name");
+      const sort = (optionalTextArg(args, "sort", 16) ?? "hot").toLowerCase();
+      if (!["hot", "new", "top", "rising"].includes(sort)) throw new ToolError("sort must be hot, new, top or rising");
+      const json = await redditRequest(credential, options, "GET",
+        "/r/" + subreddit + "/" + sort + "?limit=" + limitOf(args, 25, 100) + "&raw_json=1");
+      const data = json.data as Record<string, unknown> | undefined;
+      return { subreddit, sort, posts: rows(data?.children).map(redditPostSummary) };
+    });
+  ctool("reddit", "reddit_search", "Search Reddit posts, optionally inside one subreddit.",
+    { query: idProp("Search text."), subreddit: { type: "string", description: "Optional subreddit to scope to." },
+      ...limitProp }, ["query"],
+    async (args, credential, options) => {
+      const query = textArg(args, "query", 512);
+      const subreddit = optionalTextArg(args, "subreddit", 64)?.replace(/^r\//, "");
+      const path = subreddit
+        ? "/r/" + encodeURIComponent(subreddit) + "/search?q=" + encodeURIComponent(query) + "&restrict_sr=1"
+        : "/search?q=" + encodeURIComponent(query);
+      const json = await redditRequest(credential, options, "GET",
+        path + "&sort=relevance&limit=" + limitOf(args, 25, 100) + "&raw_json=1");
+      const data = json.data as Record<string, unknown> | undefined;
+      return { query, posts: rows(data?.children).map(redditPostSummary) };
+    });
+  ctool("reddit", "reddit_comments", "Read top comments on a Reddit post.",
+    { subreddit: idProp("Subreddit name."), postId: idProp("Post id (from reddit_posts)."), ...limitProp },
+    ["subreddit", "postId"],
+    async (args, credential, options) => {
+      const subreddit = textArg(args, "subreddit", 64).replace(/^r\//, "");
+      const postId = textArg(args, "postId", 32);
+      // Listing endpoint answers an array; providerRequest keeps it in data.
+      const token = await redditToken(credential, options);
+      const reply = await providerRequest("reddit", options.fetchFn ?? defaultFetch,
+        "https://oauth.reddit.com/r/" + encodeURIComponent(subreddit) + "/comments/" +
+          encodeURIComponent(postId) + "?sort=top&limit=" + limitOf(args, 25, 100) + "&raw_json=1",
+        { method: "GET",
+          headers: { authorization: "bearer " + token,
+            "user-agent": "web:blud:1.0 (by /u/" + (credential.fields.username ?? "blud") + ")" },
+          ...(options.signal ? { signal: options.signal } : {}), maxBytes: 2 * 1024 * 1024 });
+      if (reply.status === 401 || reply.status === 403) {
+        throw reconnectProblem("reddit", "Reddit answered " + reply.status);
+      }
+      if (reply.status < 200 || reply.status >= 300) {
+        throw requestFailed("reddit", reply.status, providerErrorText(reply.json));
+      }
+      const listings = Array.isArray(reply.data) ? reply.data : [];
+      const commentListing = listings[1] as { data?: { children?: unknown } } | undefined;
+      return { subreddit, postId, comments: rows(commentListing?.data?.children)
+        .filter((child) => child.kind === "t1")
+        .map((child) => {
+          const data = child.data as Record<string, unknown> | undefined;
+          return { id: str(data?.id) ?? null, author: str(data?.author) ?? null,
+            body: (str(data?.body) ?? "").slice(0, 2000), score: num(data?.score) };
+        }) };
+    });
+  ctool("reddit", "reddit_submit",
+    "Submit a text or link post to a subreddit as the connected account. Confirm with the user first; subreddit rules apply.",
+    { subreddit: idProp("Subreddit name."), title: idProp("Post title (max 300 chars)."),
+      text: { type: "string", description: "Markdown body for a text post." },
+      url: { type: "string", description: "URL for a link post (instead of text)." } },
+    ["subreddit", "title"],
+    async (args, credential, options) => {
+      const subreddit = textArg(args, "subreddit", 64).replace(/^r\//, "");
+      const title = textArg(args, "title", 300);
+      const text = optionalTextArg(args, "text", 40_000);
+      const url = optionalTextArg(args, "url", 2000);
+      if (url && !/^https?:\/\//.test(url)) throw new ToolError("url must start with http:// or https://");
+      const json = await redditRequest(credential, options, "POST", "/api/submit", {
+        api_type: "json", sr: subreddit, kind: url ? "link" : "self", title,
+        ...(url ? { url } : { text: text ?? "" }), sendreplies: "true"
+      });
+      const data = (json.json as { data?: Record<string, unknown> } | undefined)?.data;
+      return { submitted: true, postId: str(data?.id) ?? null, url: str(data?.url) ?? null };
+    });
+  ctool("reddit", "reddit_comment",
+    "Comment on a Reddit post or comment (thing id t3_… or t1_…). Confirm with the user first.",
+    { thingId: idProp("Fullname like t3_abc123."), text: { type: "string", description: "Markdown comment." } },
+    ["thingId", "text"],
+    async (args, credential, options) => {
+      const thingId = textArg(args, "thingId", 32);
+      if (!/^t[13]_[A-Za-z0-9]+$/.test(thingId)) throw new ToolError("thingId must look like t3_abc123");
+      const text = textArg(args, "text", 10_000);
+      const json = await redditRequest(credential, options, "POST", "/api/comment", {
+        api_type: "json", thing_id: thingId, text
+      });
+      const things = rows(((json.json as { data?: { things?: unknown } } | undefined)?.data)?.things);
+      const data = things[0]?.data as Record<string, unknown> | undefined;
+      return { commented: true, commentId: str(data?.id) ?? null };
+    });
+
+  /* YouTube (API-key read tier) */
+  const youtubeRequest = async (
+    credential: DecodedCredential,
+    options: ClientOptions,
+    path: string
+  ): Promise<Record<string, unknown>> => {
+    const reply = await apiRequest("youtube", options, "GET",
+      "https://www.googleapis.com/youtube/v3" + path,
+      { headers: { "x-goog-api-key": credential.token },
+        permissionHint: "Check the API key is valid and YouTube Data API v3 is enabled for its project; quota resets at midnight Pacific." });
+    return reply.json;
+  };
+  const youtubeSnippet = (item: Record<string, unknown>): Record<string, unknown> => {
+    const snippet = item.snippet as Record<string, unknown> | undefined;
+    const id = item.id as Record<string, unknown> | string | undefined;
+    return {
+      id: typeof id === "string" ? id : (str(id?.videoId) ?? str(id?.channelId) ?? str(id?.playlistId) ?? null),
+      title: str(snippet?.title) ?? null,
+      channel: str(snippet?.channelTitle) ?? null,
+      publishedAt: str(snippet?.publishedAt) ?? null,
+      description: (str(snippet?.description) ?? "").slice(0, 500) || null
+    };
+  };
+  ctool("youtube", "youtube_search", "Search YouTube videos/channels/playlists. About 100 searches/day on free quota.",
+    { query: idProp("Search text."),
+      type: { type: "string", description: "video (default), channel or playlist." }, ...limitProp },
+    ["query"],
+    async (args, credential, options) => {
+      const query = textArg(args, "query", 500);
+      const type = (optionalTextArg(args, "type", 16) ?? "video").toLowerCase();
+      if (!["video", "channel", "playlist"].includes(type)) throw new ToolError("type must be video, channel or playlist");
+      const json = await youtubeRequest(credential, options,
+        "/search?part=snippet&q=" + encodeURIComponent(query) + "&type=" + type +
+          "&maxResults=" + limitOf(args, 10, 50));
+      return { query, results: rows(json.items).map(youtubeSnippet) };
+    });
+  ctool("youtube", "youtube_video", "Get a YouTube video's details and statistics by id.",
+    { videoId: idProp("YouTube video id.") }, ["videoId"],
+    async (args, credential, options) => {
+      const videoId = textArg(args, "videoId", 32);
+      const json = await youtubeRequest(credential, options,
+        "/videos?part=snippet,statistics,contentDetails&id=" + encodeURIComponent(videoId));
+      const item = rows(json.items)[0];
+      if (!item) throw new ToolError("YouTube could not find that video id");
+      const stats = item.statistics as Record<string, unknown> | undefined;
+      const details = item.contentDetails as Record<string, unknown> | undefined;
+      return { ...youtubeSnippet(item), id: videoId,
+        views: num(Number(stats?.viewCount)), likes: num(Number(stats?.likeCount)),
+        comments: num(Number(stats?.commentCount)), duration: str(details?.duration) ?? null,
+        url: "https://www.youtube.com/watch?v=" + videoId };
+    });
+  ctool("youtube", "youtube_channel", "Get a YouTube channel's details by id or @handle, with recent uploads.",
+    { channel: idProp("Channel id (UC…) or @handle.") }, ["channel"],
+    async (args, credential, options) => {
+      const channel = textArg(args, "channel", 128);
+      const selector = channel.startsWith("@")
+        ? "forHandle=" + encodeURIComponent(channel)
+        : "id=" + encodeURIComponent(channel);
+      const json = await youtubeRequest(credential, options,
+        "/channels?part=snippet,statistics,contentDetails&" + selector);
+      const item = rows(json.items)[0];
+      if (!item) throw new ToolError("YouTube could not find that channel");
+      const stats = item.statistics as Record<string, unknown> | undefined;
+      const uploads = ((item.contentDetails as { relatedPlaylists?: { uploads?: unknown } } | undefined)
+        ?.relatedPlaylists)?.uploads;
+      let recent: Record<string, unknown>[] = [];
+      if (typeof uploads === "string") {
+        const playlist = await youtubeRequest(credential, options,
+          "/playlistItems?part=snippet&playlistId=" + encodeURIComponent(uploads) + "&maxResults=10");
+        recent = rows(playlist.items).map((entry) => {
+          const snippet = entry.snippet as Record<string, unknown> | undefined;
+          const resource = snippet?.resourceId as { videoId?: unknown } | undefined;
+          return { id: str(resource?.videoId) ?? null, title: str(snippet?.title) ?? null,
+            publishedAt: str(snippet?.publishedAt) ?? null };
+        });
+      }
+      return { ...youtubeSnippet(item), subscribers: num(Number(stats?.subscriberCount)),
+        videos: num(Number(stats?.videoCount)), views: num(Number(stats?.viewCount)),
+        recentUploads: recent };
+    });
+  ctool("youtube", "youtube_comments", "Read top-level comments on a YouTube video.",
+    { videoId: idProp("YouTube video id."), ...limitProp }, ["videoId"],
+    async (args, credential, options) => {
+      const videoId = textArg(args, "videoId", 32);
+      const json = await youtubeRequest(credential, options,
+        "/commentThreads?part=snippet&videoId=" + encodeURIComponent(videoId) +
+          "&maxResults=" + limitOf(args, 20, 100) + "&order=relevance");
+      return { videoId, comments: rows(json.items).map((item) => {
+        const top = (item.snippet as { topLevelComment?: { snippet?: Record<string, unknown> } } | undefined)
+          ?.topLevelComment?.snippet;
+        return { author: str(top?.authorDisplayName) ?? null,
+          text: (str(top?.textDisplay) ?? "").slice(0, 1000),
+          likes: num(top?.likeCount), publishedAt: str(top?.publishedAt) ?? null };
+      }) };
+    });
+
+  /* Twitch */
+  ctool("twitch", "twitch_user", "Look up a Twitch user by login name.",
+    { login: idProp("Twitch login name.") }, ["login"],
+    async (args, credential, options) => {
+      const login = textArg(args, "login", 64).toLowerCase();
+      const json = await twitchRequest(credential, options, "/users?login=" + encodeURIComponent(login));
+      const user = rows(json.data)[0];
+      if (!user) throw new ToolError("Twitch could not find that login");
+      return { id: str(user.id) ?? null, login: str(user.login) ?? null,
+        displayName: str(user.display_name) ?? null,
+        description: (str(user.description) ?? "").slice(0, 500) || null,
+        broadcasterType: str(user.broadcaster_type) || null,
+        createdAt: str(user.created_at) ?? null };
+    });
+  ctool("twitch", "twitch_streams", "Check live Twitch streams, optionally for one login; empty means offline.",
+    { login: { type: "string", description: "Optional login to check." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const login = optionalTextArg(args, "login", 64)?.toLowerCase();
+      const json = await twitchRequest(credential, options,
+        "/streams?first=" + limitOf(args, 20, 100) +
+          (login ? "&user_login=" + encodeURIComponent(login) : ""));
+      return { streams: rows(json.data).map((stream) => ({
+        user: str(stream.user_login) ?? null, title: str(stream.title) ?? null,
+        game: str(stream.game_name) ?? null, viewers: num(stream.viewer_count),
+        startedAt: str(stream.started_at) ?? null, language: str(stream.language) ?? null
+      })) };
+    });
+  ctool("twitch", "twitch_search_channels", "Search Twitch channels by name/topic.",
+    { query: idProp("Search text."), liveOnly: { type: "boolean", description: "Only live channels." }, ...limitProp },
+    ["query"],
+    async (args, credential, options) => {
+      const query = textArg(args, "query", 200);
+      const json = await twitchRequest(credential, options,
+        "/search/channels?query=" + encodeURIComponent(query) + "&first=" + limitOf(args, 20, 100) +
+          (args.liveOnly === true ? "&live_only=true" : ""));
+      return { query, channels: rows(json.data).map((channel) => ({
+        id: str(channel.id) ?? null, login: str(channel.broadcaster_login) ?? null,
+        displayName: str(channel.display_name) ?? null, game: str(channel.game_name) ?? null,
+        title: str(channel.title) ?? null, live: boolOrNull(channel.is_live)
+      })) };
+    });
+  ctool("twitch", "twitch_channel", "Get a Twitch channel's title, category and tags by broadcaster id (from twitch_user).",
+    { broadcasterId: idProp("Numeric broadcaster id.") }, ["broadcasterId"],
+    async (args, credential, options) => {
+      const broadcasterId = textArg(args, "broadcasterId", 32);
+      if (!/^\d+$/.test(broadcasterId)) throw new ToolError("broadcasterId must be numeric");
+      const json = await twitchRequest(credential, options,
+        "/channels?broadcaster_id=" + broadcasterId);
+      const channel = rows(json.data)[0];
+      if (!channel) throw new ToolError("Twitch could not find that channel");
+      return { login: str(channel.broadcaster_login) ?? null,
+        title: str(channel.title) ?? null, game: str(channel.game_name) ?? null,
+        gameId: str(channel.game_id) ?? null,
+        tags: Array.isArray(channel.tags) ? channel.tags.filter((t): t is string => typeof t === "string") : [] };
+    });
+
+  /* Plaid */
+  const plaidAccountSummary = (account: Record<string, unknown>): Record<string, unknown> => {
+    const balances = account.balances as Record<string, unknown> | undefined;
+    return { id: str(account.account_id) ?? null, name: str(account.name) ?? null,
+      mask: str(account.mask) ?? null, type: str(account.type) ?? null,
+      subtype: str(account.subtype) ?? null,
+      available: num(balances?.available), current: num(balances?.current),
+      currency: str(balances?.iso_currency_code) ?? null };
+  };
+  ctool("plaid", "plaid_accounts", "List bank accounts on the linked Plaid Item with cached balances.", {}, [],
+    async (_args, credential, options) => {
+      const json = await plaidRequest(credential, options, "/accounts/get",
+        { access_token: plaidAccessToken(credential) });
+      return { accounts: rows(json.accounts).map(plaidAccountSummary) };
+    });
+  ctool("plaid", "plaid_balance", "Get real-time bank balances via Plaid (per-call fee on production).", {}, [],
+    async (_args, credential, options) => {
+      const json = await plaidRequest(credential, options, "/accounts/balance/get",
+        { access_token: plaidAccessToken(credential) });
+      return { accounts: rows(json.accounts).map(plaidAccountSummary) };
+    });
+  ctool("plaid", "plaid_transactions", "Sync bank transactions via Plaid (added/modified since cursor; amounts positive = money out).",
+    { cursor: { type: "string", description: "Optional sync cursor from a previous call." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const cursor = optionalTextArg(args, "cursor", 2000);
+      const json = await plaidRequest(credential, options, "/transactions/sync", {
+        access_token: plaidAccessToken(credential),
+        count: limitOf(args, 100, 500),
+        ...(cursor ? { cursor } : {})
+      });
+      const summarize = (txn: Record<string, unknown>): Record<string, unknown> => {
+        const category = txn.personal_finance_category as Record<string, unknown> | undefined;
+        return { id: str(txn.transaction_id) ?? null, accountId: str(txn.account_id) ?? null,
+          date: str(txn.date) ?? null, name: str(txn.name) ?? null,
+          merchant: str(txn.merchant_name) ?? null, amount: num(txn.amount),
+          currency: str(txn.iso_currency_code) ?? null, pending: boolOrNull(txn.pending),
+          category: str(category?.primary) ?? null };
+      };
+      return { added: rows(json.added).map(summarize),
+        modified: rows(json.modified).map(summarize),
+        removed: rows(json.removed).map((txn) => str(txn.transaction_id) ?? null),
+        nextCursor: str(json.next_cursor) ?? null, hasMore: json.has_more === true };
+    });
+  ctool("plaid", "plaid_remove_item",
+    "Disconnect the linked bank Item from Plaid (stops billing; irreversible without re-linking). Destructive: needs confirm: true.",
+    { ...CONFIRM_PROP }, ["confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "disconnect that bank from Plaid");
+      await plaidRequest(credential, options, "/item/remove",
+        { access_token: plaidAccessToken(credential) });
+      return { removed: true };
+    });
+
+  /* Shopify */
+  const shopifyGraphql = (
+    credential: DecodedCredential,
+    options: ClientOptions,
+    query: string,
+    variables: Record<string, unknown> = {}
+  ): Promise<Record<string, unknown>> =>
+    graphqlRequest("shopify", options,
+      "https://" + credential.fields.shop + "/admin/api/2026-01/graphql.json",
+      { "x-shopify-access-token": credential.token }, query, variables);
+  ctool("shopify", "shopify_shop", "Show the connected Shopify store's name, domain, currency and plan.", {}, [],
+    async (_args, credential, options) => {
+      const data = await shopifyGraphql(credential, options,
+        "{ shop { name myshopifyDomain currencyCode plan { displayName } } }");
+      const shop = data.shop as Record<string, unknown> | undefined;
+      const plan = shop?.plan as Record<string, unknown> | undefined;
+      return { name: str(shop?.name) ?? null, domain: str(shop?.myshopifyDomain) ?? null,
+        currency: str(shop?.currencyCode) ?? null, plan: str(plan?.displayName) ?? null };
+    });
+  ctool("shopify", "shopify_products", "List/search Shopify products with variants, prices and inventory.",
+    { query: { type: "string", description: "Optional Shopify search query, e.g. title:shirt status:active." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const query = optionalTextArg(args, "query", 500);
+      const data = await shopifyGraphql(credential, options,
+        "query($first:Int!,$q:String){products(first:$first,query:$q){nodes{id title handle status totalInventory variants(first:5){nodes{id sku price inventoryQuantity}}}}}",
+        { first: limitOf(args, 25, 100), ...(query ? { q: query } : {}) });
+      const products = rows((data.products as { nodes?: unknown } | undefined)?.nodes);
+      return { products: products.map((product) => ({
+        id: str(product.id) ?? null, title: str(product.title) ?? null,
+        handle: str(product.handle) ?? null, status: str(product.status) ?? null,
+        totalInventory: num(product.totalInventory),
+        variants: rows((product.variants as { nodes?: unknown } | undefined)?.nodes).map((variant) => ({
+          id: str(variant.id) ?? null, sku: str(variant.sku) ?? null,
+          price: str(variant.price) ?? null, inventory: num(variant.inventoryQuantity)
+        }))
+      })) };
+    });
+  ctool("shopify", "shopify_orders", "List/search Shopify orders (last 60 days without read_all_orders approval).",
+    { query: { type: "string", description: "Optional Shopify search query, e.g. financial_status:paid." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const query = optionalTextArg(args, "query", 500);
+      const data = await shopifyGraphql(credential, options,
+        "query($first:Int!,$q:String){orders(first:$first,query:$q,sortKey:CREATED_AT,reverse:true){nodes{id name createdAt displayFinancialStatus displayFulfillmentStatus totalPriceSet{shopMoney{amount currencyCode}} customer{displayName email}}}}",
+        { first: limitOf(args, 25, 100), ...(query ? { q: query } : {}) });
+      const orders = rows((data.orders as { nodes?: unknown } | undefined)?.nodes);
+      return { orders: orders.map((order) => {
+        const money = (order.totalPriceSet as { shopMoney?: Record<string, unknown> } | undefined)?.shopMoney;
+        const customer = order.customer as Record<string, unknown> | undefined;
+        return { id: str(order.id) ?? null, name: str(order.name) ?? null,
+          createdAt: str(order.createdAt) ?? null,
+          financialStatus: str(order.displayFinancialStatus) ?? null,
+          fulfillmentStatus: str(order.displayFulfillmentStatus) ?? null,
+          total: str(money?.amount) ?? null, currency: str(money?.currencyCode) ?? null,
+          customer: str(customer?.displayName) ?? null, customerEmail: str(customer?.email) ?? null };
+      }) };
+    });
+  ctool("shopify", "shopify_customers", "List/search Shopify customers (contact details may be redacted without protected-data approval).",
+    { query: { type: "string", description: "Optional Shopify search query." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const query = optionalTextArg(args, "query", 500);
+      const data = await shopifyGraphql(credential, options,
+        "query($first:Int!,$q:String){customers(first:$first,query:$q){nodes{id displayName email numberOfOrders amountSpent{amount currencyCode}}}}",
+        { first: limitOf(args, 25, 100), ...(query ? { q: query } : {}) });
+      const customers = rows((data.customers as { nodes?: unknown } | undefined)?.nodes);
+      return { customers: customers.map((customer) => {
+        const spent = customer.amountSpent as Record<string, unknown> | undefined;
+        return { id: str(customer.id) ?? null, name: str(customer.displayName) ?? null,
+          email: str(customer.email) ?? null, orders: num(Number(customer.numberOfOrders)),
+          amountSpent: str(spent?.amount) ?? null, currency: str(spent?.currencyCode) ?? null };
+      }) };
+    });
+  ctool("shopify", "shopify_update_product",
+    "Update a Shopify product's title or status (ACTIVE/DRAFT/ARCHIVED). Archiving needs confirm: true.",
+    { productId: idProp("Product GID from shopify_products."),
+      title: { type: "string", description: "New title." },
+      status: { type: "string", description: "ACTIVE, DRAFT or ARCHIVED." }, ...CONFIRM_PROP },
+    ["productId"],
+    async (args, credential, options) => {
+      const productId = textArg(args, "productId", 128);
+      const title = optionalTextArg(args, "title", 500);
+      const status = optionalTextArg(args, "status", 16)?.toUpperCase();
+      if (status && !["ACTIVE", "DRAFT", "ARCHIVED"].includes(status)) {
+        throw new ToolError("status must be ACTIVE, DRAFT or ARCHIVED");
+      }
+      if (!title && !status) throw new ToolError("Give a title and/or status to update");
+      if (status === "ARCHIVED") requireConfirm(args, "archive that Shopify product");
+      const data = await shopifyGraphql(credential, options,
+        "mutation($input:ProductInput!){productUpdate(input:$input){product{id title status} userErrors{field message}}}",
+        { input: { id: productId, ...(title ? { title } : {}), ...(status ? { status } : {}) } });
+      const payload = data.productUpdate as Record<string, unknown> | undefined;
+      throwOnUserErrors("shopify", payload);
+      const product = payload?.product as Record<string, unknown> | undefined;
+      return { id: str(product?.id) ?? productId, title: str(product?.title) ?? null,
+        status: str(product?.status) ?? null };
+    });
+
+  /* Stripe */
+  const stripeList = async (
+    credential: DecodedCredential,
+    options: ClientOptions,
+    path: string
+  ): Promise<Record<string, unknown>[]> => {
+    const reply = await apiRequest("stripe", options, "GET", "https://api.stripe.com" + path,
+      { headers: bearer(credential.token),
+        permissionHint: "Add Read for that resource to the restricted key, then reconnect." });
+    return rows(reply.json.data);
+  };
+  ctool("stripe", "stripe_balance", "Show Stripe available/pending balances and live/test mode.", {}, [],
+    async (_args, credential, options) => {
+      const reply = await apiRequest("stripe", options, "GET", "https://api.stripe.com/v1/balance",
+        { headers: bearer(credential.token) });
+      const summarize = (value: unknown) => rows(value).map((entry) => ({
+        amount: num(entry.amount), currency: str(entry.currency) ?? null }));
+      return { livemode: reply.json.livemode === true,
+        available: summarize(reply.json.available), pending: summarize(reply.json.pending) };
+    });
+  ctool("stripe", "stripe_charges", "List recent Stripe charges (amounts in minor units, e.g. cents).",
+    { ...limitProp, customer: { type: "string", description: "Optional customer id filter." } }, [],
+    async (args, credential, options) => {
+      const customer = optionalTextArg(args, "customer", 64);
+      const charges = await stripeList(credential, options,
+        "/v1/charges?limit=" + limitOf(args, 25, 100) +
+          (customer ? "&customer=" + encodeURIComponent(customer) : ""));
+      return { charges: charges.map((charge) => ({
+        id: str(charge.id) ?? null, amount: num(charge.amount),
+        amountRefunded: num(charge.amount_refunded), currency: str(charge.currency) ?? null,
+        status: str(charge.status) ?? null, paid: boolOrNull(charge.paid),
+        description: str(charge.description) ?? null, customer: str(charge.customer) ?? null,
+        created: num(charge.created), receiptUrl: str(charge.receipt_url) ?? null })) };
+    });
+  ctool("stripe", "stripe_customers", "List/search Stripe customers by email.",
+    { ...limitProp, email: { type: "string", description: "Optional exact email filter." } }, [],
+    async (args, credential, options) => {
+      const email = optionalTextArg(args, "email", 320);
+      const customers = await stripeList(credential, options,
+        "/v1/customers?limit=" + limitOf(args, 25, 100) +
+          (email ? "&email=" + encodeURIComponent(email) : ""));
+      return { customers: customers.map((customer) => ({
+        id: str(customer.id) ?? null, email: str(customer.email) ?? null,
+        name: str(customer.name) ?? null, created: num(customer.created),
+        delinquent: boolOrNull(customer.delinquent) })) };
+    });
+  ctool("stripe", "stripe_subscriptions", "List Stripe subscriptions.",
+    { ...limitProp, status: { type: "string", description: "active (default), all, canceled, past_due…" } }, [],
+    async (args, credential, options) => {
+      const status = optionalTextArg(args, "status", 32) ?? "active";
+      const subscriptions = await stripeList(credential, options,
+        "/v1/subscriptions?limit=" + limitOf(args, 25, 100) + "&status=" + encodeURIComponent(status));
+      return { subscriptions: subscriptions.map((sub) => {
+        const items = rows((sub.items as { data?: unknown } | undefined)?.data);
+        const price = items[0]?.price as Record<string, unknown> | undefined;
+        const recurring = price?.recurring as Record<string, unknown> | undefined;
+        return { id: str(sub.id) ?? null, status: str(sub.status) ?? null,
+          customer: str(sub.customer) ?? null, currentPeriodEnd: num(sub.current_period_end),
+          amount: num(price?.unit_amount), currency: str(price?.currency) ?? null,
+          interval: str(recurring?.interval) ?? null };
+      }) };
+    });
+  ctool("stripe", "stripe_invoices", "List Stripe invoices.",
+    { ...limitProp, status: { type: "string", description: "Optional status filter (open, paid, void…)." } }, [],
+    async (args, credential, options) => {
+      const status = optionalTextArg(args, "status", 32);
+      const invoices = await stripeList(credential, options,
+        "/v1/invoices?limit=" + limitOf(args, 25, 100) +
+          (status ? "&status=" + encodeURIComponent(status) : ""));
+      return { invoices: invoices.map((invoice) => ({
+        id: str(invoice.id) ?? null, number: str(invoice.number) ?? null,
+        amountDue: num(invoice.amount_due), amountPaid: num(invoice.amount_paid),
+        currency: str(invoice.currency) ?? null, status: str(invoice.status) ?? null,
+        customer: str(invoice.customer) ?? null, created: num(invoice.created),
+        hostedUrl: str(invoice.hosted_invoice_url) ?? null })) };
+    });
+  ctool("stripe", "stripe_payouts", "List Stripe payouts to your bank.",
+    { ...limitProp }, [],
+    async (args, credential, options) => {
+      const payouts = await stripeList(credential, options,
+        "/v1/payouts?limit=" + limitOf(args, 25, 100));
+      return { payouts: payouts.map((payout) => ({
+        id: str(payout.id) ?? null, amount: num(payout.amount),
+        currency: str(payout.currency) ?? null, status: str(payout.status) ?? null,
+        arrivalDate: num(payout.arrival_date), created: num(payout.created) })) };
+    });
+  ctool("stripe", "stripe_create_customer", "Create a Stripe customer. Confirm details with the user first.",
+    { email: { type: "string", description: "Customer email." },
+      name: { type: "string", description: "Customer name." },
+      description: { type: "string", description: "Optional description." } }, [],
+    async (args, credential, options) => {
+      const email = optionalTextArg(args, "email", 320);
+      const name = optionalTextArg(args, "name", 200);
+      const description = optionalTextArg(args, "description", 500);
+      if (!email && !name) throw new ToolError("Give an email and/or name for the customer");
+      const reply = await apiRequest("stripe", options, "POST", "https://api.stripe.com/v1/customers", {
+        headers: { ...bearer(credential.token), "idempotency-key": randomBytes(16).toString("hex") },
+        form: { ...(email ? { email } : {}), ...(name ? { name } : {}),
+          ...(description ? { description } : {}) },
+        permissionHint: "Add Write on Customers to the restricted key, then reconnect."
+      });
+      return { id: str(reply.json.id) ?? null, email: str(reply.json.email) ?? null,
+        name: str(reply.json.name) ?? null };
+    });
+  ctool("stripe", "stripe_refund",
+    "Refund a Stripe charge or payment intent (full unless amount given, in minor units). Money movement: needs confirm: true naming the exact charge/amount.",
+    { chargeId: { type: "string", description: "Charge id ch_… (or use paymentIntentId)." },
+      paymentIntentId: { type: "string", description: "Payment intent id pi_…." },
+      amount: { type: "number", description: "Optional partial amount in minor units (cents)." },
+      ...CONFIRM_PROP }, ["confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "issue that Stripe refund");
+      const chargeId = optionalTextArg(args, "chargeId", 64);
+      const paymentIntentId = optionalTextArg(args, "paymentIntentId", 64);
+      if (!chargeId && !paymentIntentId) throw new ToolError("Give chargeId or paymentIntentId");
+      const amount = typeof args.amount === "number" && args.amount > 0
+        ? String(Math.trunc(args.amount)) : undefined;
+      const reply = await apiRequest("stripe", options, "POST", "https://api.stripe.com/v1/refunds", {
+        headers: { ...bearer(credential.token), "idempotency-key": randomBytes(16).toString("hex") },
+        form: { ...(chargeId ? { charge: chargeId } : {}),
+          ...(paymentIntentId ? { payment_intent: paymentIntentId } : {}),
+          ...(amount ? { amount } : {}), reason: "requested_by_customer" },
+        permissionHint: "Add Write on Refunds to the restricted key, then reconnect."
+      });
+      return { refundId: str(reply.json.id) ?? null, amount: num(reply.json.amount),
+        currency: str(reply.json.currency) ?? null, status: str(reply.json.status) ?? null };
+    });
+  ctool("stripe", "stripe_cancel_subscription",
+    "Cancel a Stripe subscription immediately. Destructive: needs confirm: true after the user agrees.",
+    { subscriptionId: idProp("Subscription id sub_…."), ...CONFIRM_PROP }, ["subscriptionId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "cancel that Stripe subscription");
+      const subscriptionId = textArg(args, "subscriptionId", 64);
+      const reply = await apiRequest("stripe", options, "DELETE",
+        "https://api.stripe.com/v1/subscriptions/" + encodeURIComponent(subscriptionId),
+        { headers: bearer(credential.token),
+          permissionHint: "Add Write on Subscriptions to the restricted key, then reconnect." });
+      return { id: str(reply.json.id) ?? subscriptionId, status: str(reply.json.status) ?? null };
+    });
+
+  /* Linear */
+  const linearGraphql = (
+    credential: DecodedCredential,
+    options: ClientOptions,
+    query: string,
+    variables: Record<string, unknown> = {}
+  ): Promise<Record<string, unknown>> =>
+    graphqlRequest("linear", options, "https://api.linear.app/graphql",
+      { authorization: credential.token }, query, variables);
+  const linearIssueSummary = (issue: Record<string, unknown>): Record<string, unknown> => ({
+    id: str(issue.id) ?? null, identifier: str(issue.identifier) ?? null,
+    title: str(issue.title) ?? null, priority: num(issue.priority),
+    dueDate: str(issue.dueDate) ?? null, url: str(issue.url) ?? null,
+    state: str((issue.state as { name?: unknown } | undefined)?.name) ?? null,
+    assignee: str((issue.assignee as { name?: unknown } | undefined)?.name) ?? null,
+    team: str((issue.team as { key?: unknown } | undefined)?.key) ?? null
+  });
+  const LINEAR_ISSUE_FIELDS =
+    "id identifier title priority dueDate url state{name type} assignee{name} team{key}";
+  ctool("linear", "linear_viewer", "Show the connected Linear user and organization.", {}, [],
+    async (_args, credential, options) => {
+      const data = await linearGraphql(credential, options,
+        "{ viewer { id name email admin } organization { name urlKey } }");
+      const viewer = data.viewer as Record<string, unknown> | undefined;
+      const org = data.organization as Record<string, unknown> | undefined;
+      return { id: str(viewer?.id) ?? null, name: str(viewer?.name) ?? null,
+        email: str(viewer?.email) ?? null, admin: boolOrNull(viewer?.admin),
+        organization: str(org?.name) ?? null };
+    });
+  ctool("linear", "linear_teams", "List Linear teams (ids needed to create issues).", {}, [],
+    async (_args, credential, options) => {
+      const data = await linearGraphql(credential, options, "{ teams(first:50){ nodes{ id key name } } }");
+      return { teams: rows((data.teams as { nodes?: unknown } | undefined)?.nodes).map((team) => ({
+        id: str(team.id) ?? null, key: str(team.key) ?? null, name: str(team.name) ?? null })) };
+    });
+  ctool("linear", "linear_issues", "Search Linear issues, or list your open assigned issues when no query is given.",
+    { query: { type: "string", description: "Optional search text." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const query = optionalTextArg(args, "query", 500);
+      const first = limitOf(args, 25, 100);
+      const data = query
+        ? await linearGraphql(credential, options,
+            "query($q:String!,$first:Int!){searchIssues(term:$q,first:$first){nodes{" + LINEAR_ISSUE_FIELDS + "}}}",
+            { q: query, first })
+        : await linearGraphql(credential, options,
+            "query($first:Int!){issues(first:$first,orderBy:updatedAt,filter:{assignee:{isMe:{eq:true}},state:{type:{nin:[\"completed\",\"canceled\"]}}}){nodes{" +
+              LINEAR_ISSUE_FIELDS + "}}}",
+            { first });
+      const container = (query ? data.searchIssues : data.issues) as { nodes?: unknown } | undefined;
+      return { issues: rows(container?.nodes).map(linearIssueSummary) };
+    });
+  ctool("linear", "linear_projects", "List Linear projects with state and progress.", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const data = await linearGraphql(credential, options,
+        "query($first:Int!){projects(first:$first){nodes{id name state progress targetDate url}}}",
+        { first: limitOf(args, 25, 100) });
+      return { projects: rows((data.projects as { nodes?: unknown } | undefined)?.nodes).map((project) => ({
+        id: str(project.id) ?? null, name: str(project.name) ?? null,
+        state: str(project.state) ?? null, progress: num(project.progress),
+        targetDate: str(project.targetDate) ?? null, url: str(project.url) ?? null })) };
+    });
+  ctool("linear", "linear_create_issue", "Create a Linear issue in a team (team id from linear_teams).",
+    { teamId: idProp("Linear team id."), title: idProp("Issue title."),
+      description: { type: "string", description: "Optional markdown description." },
+      priority: { type: "number", description: "0 none, 1 urgent, 2 high, 3 normal, 4 low." } },
+    ["teamId", "title"],
+    async (args, credential, options) => {
+      const teamId = textArg(args, "teamId", 64);
+      const title = textArg(args, "title", 500);
+      const description = optionalTextArg(args, "description", 20_000);
+      const priority = typeof args.priority === "number"
+        ? Math.min(4, Math.max(0, Math.trunc(args.priority))) : undefined;
+      const data = await linearGraphql(credential, options,
+        "mutation($input:IssueCreateInput!){issueCreate(input:$input){success issue{id identifier title url}}}",
+        { input: { teamId, title, ...(description ? { description } : {}),
+            ...(priority !== undefined ? { priority } : {}) } });
+      const payload = data.issueCreate as Record<string, unknown> | undefined;
+      const issue = payload?.issue as Record<string, unknown> | undefined;
+      return { created: payload?.success === true, id: str(issue?.id) ?? null,
+        identifier: str(issue?.identifier) ?? null, url: str(issue?.url) ?? null };
+    });
+  ctool("linear", "linear_update_issue", "Update a Linear issue's title or description by id.",
+    { issueId: idProp("Linear issue id."), title: { type: "string", description: "New title." },
+      description: { type: "string", description: "New markdown description." } }, ["issueId"],
+    async (args, credential, options) => {
+      const issueId = textArg(args, "issueId", 64);
+      const title = optionalTextArg(args, "title", 500);
+      const description = optionalTextArg(args, "description", 20_000);
+      if (!title && !description) throw new ToolError("Give a title and/or description to update");
+      const data = await linearGraphql(credential, options,
+        "mutation($id:String!,$input:IssueUpdateInput!){issueUpdate(id:$id,input:$input){success issue{id identifier title url}}}",
+        { id: issueId, input: { ...(title ? { title } : {}), ...(description ? { description } : {}) } });
+      const payload = data.issueUpdate as Record<string, unknown> | undefined;
+      const issue = payload?.issue as Record<string, unknown> | undefined;
+      return { updated: payload?.success === true, identifier: str(issue?.identifier) ?? null,
+        url: str(issue?.url) ?? null };
+    });
+  ctool("linear", "linear_comment_issue", "Comment on a Linear issue.",
+    { issueId: idProp("Linear issue id."), body: { type: "string", description: "Markdown comment." } },
+    ["issueId", "body"],
+    async (args, credential, options) => {
+      const issueId = textArg(args, "issueId", 64);
+      const body = textArg(args, "body", 20_000);
+      const data = await linearGraphql(credential, options,
+        "mutation($input:CommentCreateInput!){commentCreate(input:$input){success comment{id url}}}",
+        { input: { issueId, body } });
+      const payload = data.commentCreate as Record<string, unknown> | undefined;
+      const comment = payload?.comment as Record<string, unknown> | undefined;
+      return { commented: payload?.success === true, commentId: str(comment?.id) ?? null,
+        url: str(comment?.url) ?? null };
+    });
+  ctool("linear", "linear_delete_issue",
+    "Delete a Linear issue. Destructive: needs confirm: true after the user agrees.",
+    { issueId: idProp("Linear issue id."), ...CONFIRM_PROP }, ["issueId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Linear issue");
+      const issueId = textArg(args, "issueId", 64);
+      const data = await linearGraphql(credential, options,
+        "mutation($id:String!){issueDelete(id:$id){success}}", { id: issueId });
+      const payload = data.issueDelete as Record<string, unknown> | undefined;
+      return { deleted: payload?.success === true, issueId };
+    });
+
+  /* Vercel */
+  const vercelTeamQuery = (credential: DecodedCredential): string =>
+    credential.fields.teamId ? "teamId=" + encodeURIComponent(credential.fields.teamId) : "";
+  const vercelRequest = async (
+    credential: DecodedCredential,
+    options: ClientOptions,
+    method: "GET" | "POST",
+    path: string,
+    body?: unknown
+  ): Promise<Record<string, unknown>> => {
+    const team = vercelTeamQuery(credential);
+    const url = "https://api.vercel.com" + path +
+      (team ? (path.includes("?") ? "&" : "?") + team : "");
+    const reply = await apiRequest("vercel", options, method, url, {
+      headers: bearer(credential.token),
+      ...(body !== undefined ? { body } : {}),
+      permissionHint: "Check the token scope covers that team/project, then reconnect."
+    });
+    return reply.json;
+  };
+  ctool("vercel", "vercel_user", "Show the connected Vercel user.", {}, [],
+    async (_args, credential, options) => {
+      const json = await vercelRequest(credential, options, "GET", "/v2/user");
+      const user = json.user as Record<string, unknown> | undefined;
+      return { id: str(user?.id) ?? null, username: str(user?.username) ?? null,
+        email: str(user?.email) ?? null, name: str(user?.name) ?? null };
+    });
+  ctool("vercel", "vercel_projects", "List Vercel projects with latest deployment state.",
+    { search: { type: "string", description: "Optional name search." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const search = optionalTextArg(args, "search", 200);
+      const json = await vercelRequest(credential, options, "GET",
+        "/v9/projects?limit=" + limitOf(args, 20, 100) +
+          (search ? "&search=" + encodeURIComponent(search) : ""));
+      return { projects: rows(json.projects).map((project) => {
+        const latest = rows(project.latestDeployments)[0];
+        return { id: str(project.id) ?? null, name: str(project.name) ?? null,
+          framework: str(project.framework) ?? null, updatedAt: num(project.updatedAt),
+          latestDeployment: latest ? { id: str(latest.uid) ?? null,
+            url: str(latest.url) ?? null, state: str(latest.readyState) ?? null,
+            target: str(latest.target) ?? null } : null };
+      }) };
+    });
+  ctool("vercel", "vercel_deployments", "List recent Vercel deployments, optionally for one project.",
+    { projectId: { type: "string", description: "Optional project id." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const projectId = optionalTextArg(args, "projectId", 128);
+      const json = await vercelRequest(credential, options, "GET",
+        "/v6/deployments?limit=" + limitOf(args, 20, 100) +
+          (projectId ? "&projectId=" + encodeURIComponent(projectId) : ""));
+      return { deployments: rows(json.deployments).map((deployment) => ({
+        id: str(deployment.uid) ?? null, name: str(deployment.name) ?? null,
+        url: str(deployment.url) ?? null, state: str(deployment.readyState) ?? str(deployment.state) ?? null,
+        target: str(deployment.target) ?? null, created: num(deployment.created) })) };
+    });
+  ctool("vercel", "vercel_deployment", "Inspect one Vercel deployment by id or URL.",
+    { deploymentId: idProp("Deployment id or URL.") }, ["deploymentId"],
+    async (args, credential, options) => {
+      const deploymentId = textArg(args, "deploymentId", 256);
+      const json = await vercelRequest(credential, options, "GET",
+        "/v13/deployments/" + encodeURIComponent(deploymentId));
+      return { id: str(json.id) ?? null, url: str(json.url) ?? null,
+        state: str(json.readyState) ?? null, target: str(json.target) ?? null,
+        createdAt: num(json.createdAt), readyAt: num(json.ready),
+        error: str(json.errorMessage) ?? null };
+    });
+  ctool("vercel", "vercel_logs", "Read build/deployment event logs for a Vercel deployment.",
+    { deploymentId: idProp("Deployment id."), ...limitProp }, ["deploymentId"],
+    async (args, credential, options) => {
+      const deploymentId = textArg(args, "deploymentId", 128);
+      const team = vercelTeamQuery(credential);
+      const reply = await apiRequest("vercel", options, "GET",
+        "https://api.vercel.com/v3/deployments/" + encodeURIComponent(deploymentId) +
+          "/events?limit=" + limitOf(args, 100, 500) + (team ? "&" + team : ""),
+        { headers: bearer(credential.token) });
+      return { deploymentId, events: rows(reply.data).map((event) => ({
+        type: str(event.type) ?? null, text: (str(event.text) ?? "").slice(0, 1000),
+        created: num(event.created), level: str(event.level) ?? null })) };
+    });
+  ctool("vercel", "vercel_redeploy",
+    "Redeploy a Vercel deployment (ships live if production). Needs confirm: true after the user agrees.",
+    { deploymentId: idProp("Deployment id to redeploy."), name: idProp("Project name."),
+      target: { type: "string", description: "production (default) or preview." }, ...CONFIRM_PROP },
+    ["deploymentId", "name", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "redeploy that Vercel deployment");
+      const deploymentId = textArg(args, "deploymentId", 128);
+      const name = textArg(args, "name", 128);
+      const target = optionalTextArg(args, "target", 32) ?? "production";
+      const json = await vercelRequest(credential, options, "POST", "/v13/deployments",
+        { name, deploymentId, target });
+      return { redeploying: true, id: str(json.id) ?? null, url: str(json.url) ?? null,
+        state: str(json.readyState) ?? null };
+    });
+
+  /* Cloudflare */
+  ctool("cloudflare", "cloudflare_verify", "Verify the Cloudflare token is active.", {}, [],
+    async (_args, credential, options) => {
+      const json = await cloudflareRequest(credential, options, "GET", "/user/tokens/verify");
+      const result = json.result as Record<string, unknown> | undefined;
+      return { status: str(result?.status) ?? null, expiresOn: str(result?.expires_on) ?? null };
+    });
+  ctool("cloudflare", "cloudflare_zones", "List Cloudflare zones (domains) the token can see.",
+    { name: { type: "string", description: "Optional exact domain filter." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const name = optionalTextArg(args, "name", 253);
+      const json = await cloudflareRequest(credential, options, "GET",
+        "/zones?per_page=" + limitOf(args, 50, 50) +
+          (name ? "&name=" + encodeURIComponent(name) : ""));
+      return { zones: rows(json.result).map((zone) => ({
+        id: str(zone.id) ?? null, name: str(zone.name) ?? null,
+        status: str(zone.status) ?? null,
+        plan: str((zone.plan as { name?: unknown } | undefined)?.name) ?? null,
+        nameServers: Array.isArray(zone.name_servers)
+          ? zone.name_servers.filter((ns): ns is string => typeof ns === "string") : [] })) };
+    });
+  ctool("cloudflare", "cloudflare_dns_list", "List DNS records in a Cloudflare zone.",
+    { zoneId: idProp("Zone id from cloudflare_zones."),
+      type: { type: "string", description: "Optional record type filter (A, CNAME, TXT…)." }, ...limitProp },
+    ["zoneId"],
+    async (args, credential, options) => {
+      const zoneId = textArg(args, "zoneId", 64);
+      const type = optionalTextArg(args, "type", 16)?.toUpperCase();
+      const json = await cloudflareRequest(credential, options, "GET",
+        "/zones/" + encodeURIComponent(zoneId) + "/dns_records?per_page=" + limitOf(args, 100, 100) +
+          (type ? "&type=" + encodeURIComponent(type) : ""));
+      return { zoneId, records: rows(json.result).map((record) => ({
+        id: str(record.id) ?? null, type: str(record.type) ?? null,
+        name: str(record.name) ?? null, content: str(record.content) ?? null,
+        ttl: num(record.ttl), proxied: boolOrNull(record.proxied) })) };
+    });
+  ctool("cloudflare", "cloudflare_dns_create",
+    "Create a DNS record in a Cloudflare zone (changes live traffic). Needs confirm: true after the user agrees to the exact record.",
+    { zoneId: idProp("Zone id."), type: idProp("Record type: A, AAAA, CNAME, TXT, MX…"),
+      name: idProp("Record name, e.g. www or @."), content: idProp("Record content (IP, target, text)."),
+      proxied: { type: "boolean", description: "Proxy through Cloudflare (A/AAAA/CNAME only)." },
+      ...CONFIRM_PROP }, ["zoneId", "type", "name", "content", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "create that DNS record");
+      const zoneId = textArg(args, "zoneId", 64);
+      const type = textArg(args, "type", 16).toUpperCase();
+      const name = textArg(args, "name", 253);
+      const content = textArg(args, "content", 2048);
+      const json = await cloudflareRequest(credential, options, "POST",
+        "/zones/" + encodeURIComponent(zoneId) + "/dns_records",
+        { type, name, content, ttl: 1, ...(args.proxied === true ? { proxied: true } : {}) });
+      const record = json.result as Record<string, unknown> | undefined;
+      return { created: true, id: str(record?.id) ?? null, type, name, content };
+    });
+  ctool("cloudflare", "cloudflare_dns_delete",
+    "Delete a DNS record from a Cloudflare zone (changes live traffic). Destructive: needs confirm: true.",
+    { zoneId: idProp("Zone id."), recordId: idProp("Record id from cloudflare_dns_list."), ...CONFIRM_PROP },
+    ["zoneId", "recordId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that DNS record");
+      const zoneId = textArg(args, "zoneId", 64);
+      const recordId = textArg(args, "recordId", 64);
+      await cloudflareRequest(credential, options, "DELETE",
+        "/zones/" + encodeURIComponent(zoneId) + "/dns_records/" + encodeURIComponent(recordId));
+      return { deleted: true, zoneId, recordId };
+    });
+  const cloudflareAccountId = (credential: DecodedCredential, args: Record<string, unknown>): string => {
+    const accountId = optionalTextArg(args, "accountId", 64) ?? credential.fields.accountId;
+    if (!accountId) {
+      throw new ToolError("No Cloudflare account ID stored — reconnect with it filled in, or pass accountId.");
+    }
+    return accountId;
+  };
+  ctool("cloudflare", "cloudflare_workers", "List Cloudflare Workers scripts on the account.",
+    { accountId: { type: "string", description: "Optional account id (defaults to the stored one)." } }, [],
+    async (args, credential, options) => {
+      const accountId = cloudflareAccountId(credential, args);
+      const json = await cloudflareRequest(credential, options, "GET",
+        "/accounts/" + encodeURIComponent(accountId) + "/workers/scripts");
+      return { accountId, workers: rows(json.result).map((worker) => ({
+        id: str(worker.id) ?? null, createdOn: str(worker.created_on) ?? null,
+        modifiedOn: str(worker.modified_on) ?? null })) };
+    });
+  ctool("cloudflare", "cloudflare_pages", "List Cloudflare Pages projects on the account.",
+    { accountId: { type: "string", description: "Optional account id (defaults to the stored one)." } }, [],
+    async (args, credential, options) => {
+      const accountId = cloudflareAccountId(credential, args);
+      const json = await cloudflareRequest(credential, options, "GET",
+        "/accounts/" + encodeURIComponent(accountId) + "/pages/projects");
+      return { accountId, projects: rows(json.result).map((project) => {
+        const latest = project.latest_deployment as Record<string, unknown> | undefined;
+        const stage = latest?.latest_stage as Record<string, unknown> | undefined;
+        return { name: str(project.name) ?? null, subdomain: str(project.subdomain) ?? null,
+          latestStatus: str(stage?.status) ?? null };
+      }) };
+    });
+  ctool("cloudflare", "cloudflare_purge_cache",
+    "Purge a Cloudflare zone's cache (everything, or specific URLs). Needs confirm: true.",
+    { zoneId: idProp("Zone id."),
+      files: { type: "array", items: { type: "string" }, description: "Optional URLs to purge; omit for everything." },
+      ...CONFIRM_PROP }, ["zoneId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "purge that Cloudflare cache");
+      const zoneId = textArg(args, "zoneId", 64);
+      const files = Array.isArray(args.files)
+        ? args.files.filter((value): value is string => typeof value === "string").slice(0, 30)
+        : [];
+      await cloudflareRequest(credential, options, "POST",
+        "/zones/" + encodeURIComponent(zoneId) + "/purge_cache",
+        files.length ? { files } : { purge_everything: true });
+      return { purged: true, zoneId, files: files.length || "everything" };
+    });
+
+  /* Render */
+  const renderList = async (
+    credential: DecodedCredential,
+    options: ClientOptions,
+    path: string,
+    key: string
+  ): Promise<Record<string, unknown>[]> => {
+    const reply = await apiRequest("render", options, "GET", "https://api.render.com/v1" + path,
+      { headers: bearer(credential.token) });
+    return rows(reply.data)
+      .map((wrapper) => wrapper[key] as Record<string, unknown> | undefined)
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry));
+  };
+  const renderServiceSummary = (service: Record<string, unknown>): Record<string, unknown> => {
+    const details = service.serviceDetails as Record<string, unknown> | undefined;
+    return { id: str(service.id) ?? null, name: str(service.name) ?? null,
+      type: str(service.type) ?? null, suspended: str(service.suspended) ?? null,
+      repo: str(service.repo) ?? null, branch: str(service.branch) ?? null,
+      url: str(details?.url) ?? null, region: str(details?.region) ?? null,
+      plan: str(details?.plan) ?? null, updatedAt: str(service.updatedAt) ?? null };
+  };
+  ctool("render", "render_owners", "List Render workspaces/owners the key can reach.", {}, [],
+    async (_args, credential, options) => {
+      const owners = await renderList(credential, options, "/owners?limit=20", "owner");
+      return { owners: owners.map((owner) => ({
+        id: str(owner.id) ?? null, name: str(owner.name) ?? null,
+        email: str(owner.email) ?? null, type: str(owner.type) ?? null })) };
+    });
+  ctool("render", "render_services", "List Render services.",
+    { name: { type: "string", description: "Optional name filter." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const name = optionalTextArg(args, "name", 200);
+      const services = await renderList(credential, options,
+        "/services?limit=" + limitOf(args, 20, 100) +
+          (name ? "&name=" + encodeURIComponent(name) : ""), "service");
+      return { services: services.map(renderServiceSummary) };
+    });
+  ctool("render", "render_service", "Inspect one Render service by id.",
+    { serviceId: idProp("Service id srv-…." ) }, ["serviceId"],
+    async (args, credential, options) => {
+      const serviceId = textArg(args, "serviceId", 64);
+      const reply = await apiRequest("render", options, "GET",
+        "https://api.render.com/v1/services/" + encodeURIComponent(serviceId),
+        { headers: bearer(credential.token) });
+      return renderServiceSummary(reply.json);
+    });
+  ctool("render", "render_deploys", "List recent deploys for a Render service.",
+    { serviceId: idProp("Service id srv-…."), ...limitProp }, ["serviceId"],
+    async (args, credential, options) => {
+      const serviceId = textArg(args, "serviceId", 64);
+      const deploys = await renderList(credential, options,
+        "/services/" + encodeURIComponent(serviceId) + "/deploys?limit=" + limitOf(args, 10, 100),
+        "deploy");
+      return { serviceId, deploys: deploys.map((deploy) => {
+        const commit = deploy.commit as Record<string, unknown> | undefined;
+        return { id: str(deploy.id) ?? null, status: str(deploy.status) ?? null,
+          trigger: str(deploy.trigger) ?? null,
+          commit: str(commit?.id)?.slice(0, 12) ?? null,
+          commitMessage: (str(commit?.message) ?? "").slice(0, 200) || null,
+          createdAt: str(deploy.createdAt) ?? null, finishedAt: str(deploy.finishedAt) ?? null };
+      }) };
+    });
+  ctool("render", "render_events", "List recent events for a Render service.",
+    { serviceId: idProp("Service id srv-…."), ...limitProp }, ["serviceId"],
+    async (args, credential, options) => {
+      const serviceId = textArg(args, "serviceId", 64);
+      const events = await renderList(credential, options,
+        "/services/" + encodeURIComponent(serviceId) + "/events?limit=" + limitOf(args, 20, 100),
+        "event");
+      return { serviceId, events: events.map((event) => ({
+        id: str(event.id) ?? null, type: str(event.type) ?? null,
+        timestamp: str(event.timestamp) ?? null })) };
+    });
+  ctool("render", "render_deploy",
+    "Trigger a deploy of a Render service (affects the live service). Needs confirm: true.",
+    { serviceId: idProp("Service id srv-…."),
+      clearCache: { type: "boolean", description: "Clear build cache first." }, ...CONFIRM_PROP },
+    ["serviceId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "deploy that Render service");
+      const serviceId = textArg(args, "serviceId", 64);
+      const reply = await apiRequest("render", options, "POST",
+        "https://api.render.com/v1/services/" + encodeURIComponent(serviceId) + "/deploys",
+        { headers: bearer(credential.token),
+          body: { clearCache: args.clearCache === true ? "clear" : "do_not_clear" } });
+      return { deploying: true, deployId: str(reply.json.id) ?? null,
+        status: str(reply.json.status) ?? null };
+    });
+  ctool("render", "render_suspend",
+    "Suspend a Render service (takes it offline). Needs confirm: true.",
+    { serviceId: idProp("Service id srv-…."), ...CONFIRM_PROP }, ["serviceId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "suspend that Render service");
+      const serviceId = textArg(args, "serviceId", 64);
+      await apiRequest("render", options, "POST",
+        "https://api.render.com/v1/services/" + encodeURIComponent(serviceId) + "/suspend",
+        { headers: bearer(credential.token), body: {} });
+      return { suspended: true, serviceId };
+    });
+  ctool("render", "render_resume", "Resume a suspended Render service.",
+    { serviceId: idProp("Service id srv-….") }, ["serviceId"],
+    async (args, credential, options) => {
+      const serviceId = textArg(args, "serviceId", 64);
+      await apiRequest("render", options, "POST",
+        "https://api.render.com/v1/services/" + encodeURIComponent(serviceId) + "/resume",
+        { headers: bearer(credential.token), body: {} });
+      return { resumed: true, serviceId };
+    });
+
+  /* GitLab */
+  const gitlabProject = (args: Record<string, unknown>): string =>
+    encodeURIComponent(textArg(args, "project", 256));
+  ctool("gitlab", "gitlab_user", "Show the connected GitLab user.", {}, [],
+    async (_args, credential, options) => {
+      const me = await gitlabRequest(credential, options, "GET", "/user") as Record<string, unknown>;
+      return { id: num(me.id), username: str(me.username) ?? null,
+        name: str(me.name) ?? null, email: str(me.email) ?? null, url: str(me.web_url) ?? null };
+    });
+  ctool("gitlab", "gitlab_projects", "List GitLab projects you are a member of.",
+    { search: { type: "string", description: "Optional search text." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const search = optionalTextArg(args, "search", 200);
+      const projects = await gitlabRequest(credential, options, "GET",
+        "/projects?membership=true&order_by=last_activity_at&per_page=" + limitOf(args, 20, 100) +
+          (search ? "&search=" + encodeURIComponent(search) : "")) as unknown;
+      return { projects: rows(projects).map((project) => ({
+        id: num(project.id), path: str(project.path_with_namespace) ?? null,
+        name: str(project.name) ?? null, visibility: str(project.visibility) ?? null,
+        defaultBranch: str(project.default_branch) ?? null, url: str(project.web_url) ?? null })) };
+    });
+  ctool("gitlab", "gitlab_issues", "List issues in a GitLab project (id or group/project path).",
+    { project: idProp("Project id or group/project path."),
+      state: { type: "string", description: "opened (default), closed or all." }, ...limitProp },
+    ["project"],
+    async (args, credential, options) => {
+      const state = optionalTextArg(args, "state", 16) ?? "opened";
+      const issues = await gitlabRequest(credential, options, "GET",
+        "/projects/" + gitlabProject(args) + "/issues?state=" + encodeURIComponent(state) +
+          "&per_page=" + limitOf(args, 25, 100)) as unknown;
+      return { issues: rows(issues).map((issue) => ({
+        iid: num(issue.iid), title: str(issue.title) ?? null, state: str(issue.state) ?? null,
+        author: str((issue.author as { username?: unknown } | undefined)?.username) ?? null,
+        labels: Array.isArray(issue.labels) ? issue.labels.filter((l): l is string => typeof l === "string") : [],
+        url: str(issue.web_url) ?? null })) };
+    });
+  ctool("gitlab", "gitlab_merge_requests", "List merge requests in a GitLab project.",
+    { project: idProp("Project id or group/project path."),
+      state: { type: "string", description: "opened (default), merged, closed or all." }, ...limitProp },
+    ["project"],
+    async (args, credential, options) => {
+      const state = optionalTextArg(args, "state", 16) ?? "opened";
+      const mrs = await gitlabRequest(credential, options, "GET",
+        "/projects/" + gitlabProject(args) + "/merge_requests?state=" + encodeURIComponent(state) +
+          "&per_page=" + limitOf(args, 25, 100)) as unknown;
+      return { mergeRequests: rows(mrs).map((mr) => ({
+        iid: num(mr.iid), title: str(mr.title) ?? null, state: str(mr.state) ?? null,
+        sourceBranch: str(mr.source_branch) ?? null, targetBranch: str(mr.target_branch) ?? null,
+        author: str((mr.author as { username?: unknown } | undefined)?.username) ?? null,
+        draft: boolOrNull(mr.draft), url: str(mr.web_url) ?? null })) };
+    });
+  ctool("gitlab", "gitlab_pipelines", "List recent CI pipelines in a GitLab project.",
+    { project: idProp("Project id or group/project path."), ...limitProp }, ["project"],
+    async (args, credential, options) => {
+      const pipelines = await gitlabRequest(credential, options, "GET",
+        "/projects/" + gitlabProject(args) + "/pipelines?per_page=" + limitOf(args, 10, 100)) as unknown;
+      return { pipelines: rows(pipelines).map((pipeline) => ({
+        id: num(pipeline.id), iid: num(pipeline.iid), status: str(pipeline.status) ?? null,
+        ref: str(pipeline.ref) ?? null, sha: str(pipeline.sha)?.slice(0, 12) ?? null,
+        url: str(pipeline.web_url) ?? null, createdAt: str(pipeline.created_at) ?? null })) };
+    });
+  ctool("gitlab", "gitlab_create_issue", "Create an issue in a GitLab project (needs api scope).",
+    { project: idProp("Project id or group/project path."), title: idProp("Issue title."),
+      description: { type: "string", description: "Optional markdown description." },
+      labels: { type: "string", description: "Optional comma-separated labels." } },
+    ["project", "title"],
+    async (args, credential, options) => {
+      const title = textArg(args, "title", 500);
+      const description = optionalTextArg(args, "description", 20_000);
+      const labels = optionalTextArg(args, "labels", 500);
+      const issue = await gitlabRequest(credential, options, "POST",
+        "/projects/" + gitlabProject(args) + "/issues",
+        { title, ...(description ? { description } : {}), ...(labels ? { labels } : {}) }
+      ) as Record<string, unknown>;
+      return { created: true, iid: num(issue.iid), url: str(issue.web_url) ?? null };
+    });
+  ctool("gitlab", "gitlab_comment_issue", "Comment on a GitLab issue (needs api scope).",
+    { project: idProp("Project id or group/project path."),
+      issueIid: { type: "number", description: "Issue iid." },
+      body: { type: "string", description: "Markdown comment." } },
+    ["project", "issueIid", "body"],
+    async (args, credential, options) => {
+      const issueIid = Math.trunc(numberArg(args, "issueIid", 0));
+      if (issueIid <= 0) throw new ToolError("issueIid must be a positive number");
+      const body = textArg(args, "body", 20_000);
+      const note = await gitlabRequest(credential, options, "POST",
+        "/projects/" + gitlabProject(args) + "/issues/" + issueIid + "/notes",
+        { body }) as Record<string, unknown>;
+      return { commented: true, noteId: num(note.id) };
+    });
+  ctool("gitlab", "gitlab_merge_mr",
+    "Merge a GitLab merge request. Destructive: needs confirm: true after the user agrees.",
+    { project: idProp("Project id or group/project path."),
+      mrIid: { type: "number", description: "Merge request iid." },
+      squash: { type: "boolean", description: "Squash commits." }, ...CONFIRM_PROP },
+    ["project", "mrIid", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "merge that GitLab merge request");
+      const mrIid = Math.trunc(numberArg(args, "mrIid", 0));
+      if (mrIid <= 0) throw new ToolError("mrIid must be a positive number");
+      const mr = await gitlabRequest(credential, options, "PUT",
+        "/projects/" + gitlabProject(args) + "/merge_requests/" + mrIid + "/merge",
+        { ...(args.squash === true ? { squash: true } : {}) }) as Record<string, unknown>;
+      return { merged: str(mr.state) === "merged", iid: num(mr.iid), state: str(mr.state) ?? null };
+    });
+
+  /* Bitbucket */
+  const bitbucketRequest = async (
+    credential: DecodedCredential,
+    options: ClientOptions,
+    method: "GET" | "POST",
+    path: string,
+    body?: unknown
+  ): Promise<Record<string, unknown>> => {
+    const reply = await apiRequest("bitbucket", options, method,
+      "https://api.bitbucket.org/2.0" + path, {
+        headers: basicAuth(credential.fields.email ?? "", credential.token),
+        ...(body !== undefined ? { body } : {}),
+        permissionHint: "Add the missing Bitbucket scope to the API token, then reconnect."
+      });
+    return reply.json;
+  };
+  const bitbucketWorkspace = (credential: DecodedCredential, args: Record<string, unknown>): string => {
+    const workspace = optionalTextArg(args, "workspace", 128) ?? credential.fields.workspace;
+    if (!workspace) {
+      throw new ToolError("No Bitbucket workspace given — pass workspace or reconnect with it filled in.");
+    }
+    return encodeURIComponent(workspace);
+  };
+  const bitbucketRepoPath = (credential: DecodedCredential, args: Record<string, unknown>): string =>
+    "/repositories/" + bitbucketWorkspace(credential, args) + "/" +
+    encodeURIComponent(textArg(args, "repo", 128));
+  ctool("bitbucket", "bitbucket_user", "Show the connected Bitbucket user.", {}, [],
+    async (_args, credential, options) => {
+      const me = await bitbucketRequest(credential, options, "GET", "/user");
+      return { accountId: str(me.account_id) ?? null, displayName: str(me.display_name) ?? null,
+        username: str(me.username) ?? null };
+    });
+  ctool("bitbucket", "bitbucket_repos", "List repositories in a Bitbucket workspace.",
+    { workspace: { type: "string", description: "Workspace slug (defaults to the stored one)." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const json = await bitbucketRequest(credential, options, "GET",
+        "/repositories/" + bitbucketWorkspace(credential, args) +
+          "?pagelen=" + limitOf(args, 25, 100) + "&sort=-updated_on");
+      return { repos: rows(json.values).map((repo) => ({
+        slug: str(repo.slug) ?? null, name: str(repo.name) ?? null,
+        fullName: str(repo.full_name) ?? null, private: boolOrNull(repo.is_private),
+        mainBranch: str((repo.mainbranch as { name?: unknown } | undefined)?.name) ?? null,
+        updatedOn: str(repo.updated_on) ?? null })) };
+    });
+  ctool("bitbucket", "bitbucket_pull_requests", "List pull requests in a Bitbucket repo.",
+    { repo: idProp("Repo slug."), workspace: { type: "string", description: "Optional workspace slug." },
+      state: { type: "string", description: "OPEN (default), MERGED or DECLINED." }, ...limitProp },
+    ["repo"],
+    async (args, credential, options) => {
+      const state = (optionalTextArg(args, "state", 16) ?? "OPEN").toUpperCase();
+      const json = await bitbucketRequest(credential, options, "GET",
+        bitbucketRepoPath(credential, args) + "/pullrequests?state=" + encodeURIComponent(state) +
+          "&pagelen=" + limitOf(args, 25, 100));
+      return { pullRequests: rows(json.values).map((pr) => ({
+        id: num(pr.id), title: str(pr.title) ?? null, state: str(pr.state) ?? null,
+        author: str((pr.author as { display_name?: unknown } | undefined)?.display_name) ?? null,
+        sourceBranch: str(((pr.source as { branch?: { name?: unknown } } | undefined)?.branch)?.name) ?? null,
+        destinationBranch: str(((pr.destination as { branch?: { name?: unknown } } | undefined)?.branch)?.name) ?? null,
+        createdOn: str(pr.created_on) ?? null })) };
+    });
+  ctool("bitbucket", "bitbucket_commits", "List recent commits in a Bitbucket repo.",
+    { repo: idProp("Repo slug."), workspace: { type: "string", description: "Optional workspace slug." },
+      branch: { type: "string", description: "Optional branch name." }, ...limitProp }, ["repo"],
+    async (args, credential, options) => {
+      const branch = optionalTextArg(args, "branch", 256);
+      const json = await bitbucketRequest(credential, options, "GET",
+        bitbucketRepoPath(credential, args) + "/commits" +
+          (branch ? "/" + encodeURIComponent(branch) : "") +
+          "?pagelen=" + limitOf(args, 10, 100));
+      return { commits: rows(json.values).map((commit) => ({
+        hash: str(commit.hash)?.slice(0, 12) ?? null,
+        message: (str(commit.message) ?? "").split("\n")[0]?.slice(0, 200) ?? null,
+        author: str((commit.author as { raw?: unknown } | undefined)?.raw) ?? null,
+        date: str(commit.date) ?? null })) };
+    });
+  ctool("bitbucket", "bitbucket_pipelines", "List recent Bitbucket Pipelines runs for a repo.",
+    { repo: idProp("Repo slug."), workspace: { type: "string", description: "Optional workspace slug." },
+      ...limitProp }, ["repo"],
+    async (args, credential, options) => {
+      const json = await bitbucketRequest(credential, options, "GET",
+        bitbucketRepoPath(credential, args) + "/pipelines/?pagelen=" + limitOf(args, 10, 100) +
+          "&sort=-created_on");
+      return { pipelines: rows(json.values).map((pipeline) => {
+        const state = pipeline.state as Record<string, unknown> | undefined;
+        const result = state?.result as Record<string, unknown> | undefined;
+        const target = pipeline.target as Record<string, unknown> | undefined;
+        return { uuid: str(pipeline.uuid) ?? null, buildNumber: num(pipeline.build_number),
+          state: str(state?.name) ?? null, result: str(result?.name) ?? null,
+          ref: str(target?.ref_name) ?? null, createdOn: str(pipeline.created_on) ?? null };
+      }) };
+    });
+  ctool("bitbucket", "bitbucket_create_pr", "Create a Bitbucket pull request.",
+    { repo: idProp("Repo slug."), workspace: { type: "string", description: "Optional workspace slug." },
+      title: idProp("PR title."), sourceBranch: idProp("Source branch."),
+      destinationBranch: { type: "string", description: "Destination branch (default main)." },
+      description: { type: "string", description: "Optional description." } },
+    ["repo", "title", "sourceBranch"],
+    async (args, credential, options) => {
+      const title = textArg(args, "title", 500);
+      const sourceBranch = textArg(args, "sourceBranch", 256);
+      const destinationBranch = optionalTextArg(args, "destinationBranch", 256) ?? "main";
+      const description = optionalTextArg(args, "description", 20_000);
+      const pr = await bitbucketRequest(credential, options, "POST",
+        bitbucketRepoPath(credential, args) + "/pullrequests", {
+          title, close_source_branch: true,
+          source: { branch: { name: sourceBranch } },
+          destination: { branch: { name: destinationBranch } },
+          ...(description ? { description } : {})
+        });
+      return { created: true, id: num(pr.id), state: str(pr.state) ?? null };
+    });
+  ctool("bitbucket", "bitbucket_comment_pr", "Comment on a Bitbucket pull request.",
+    { repo: idProp("Repo slug."), workspace: { type: "string", description: "Optional workspace slug." },
+      prId: { type: "number", description: "Pull request id." },
+      text: { type: "string", description: "Markdown comment." } }, ["repo", "prId", "text"],
+    async (args, credential, options) => {
+      const prId = Math.trunc(numberArg(args, "prId", 0));
+      if (prId <= 0) throw new ToolError("prId must be a positive number");
+      const text = textArg(args, "text", 20_000);
+      const comment = await bitbucketRequest(credential, options, "POST",
+        bitbucketRepoPath(credential, args) + "/pullrequests/" + prId + "/comments",
+        { content: { raw: text } });
+      return { commented: true, commentId: num(comment.id) };
+    });
+  ctool("bitbucket", "bitbucket_merge_pr",
+    "Merge a Bitbucket pull request. Destructive: needs confirm: true after the user agrees.",
+    { repo: idProp("Repo slug."), workspace: { type: "string", description: "Optional workspace slug." },
+      prId: { type: "number", description: "Pull request id." },
+      strategy: { type: "string", description: "merge_commit (default), squash or fast_forward." },
+      ...CONFIRM_PROP }, ["repo", "prId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "merge that Bitbucket pull request");
+      const prId = Math.trunc(numberArg(args, "prId", 0));
+      if (prId <= 0) throw new ToolError("prId must be a positive number");
+      const strategy = optionalTextArg(args, "strategy", 32) ?? "merge_commit";
+      if (!["merge_commit", "squash", "fast_forward"].includes(strategy)) {
+        throw new ToolError("strategy must be merge_commit, squash or fast_forward");
+      }
+      const pr = await bitbucketRequest(credential, options, "POST",
+        bitbucketRepoPath(credential, args) + "/pullrequests/" + prId + "/merge",
+        { type: strategy, close_source_branch: true });
+      return { merged: str(pr.state) === "MERGED", id: num(pr.id), state: str(pr.state) ?? null };
+    });
+
+  /* Supabase */
+  const supabaseRequest = async (
+    credential: DecodedCredential,
+    options: ClientOptions,
+    method: "GET" | "POST" | "DELETE",
+    path: string,
+    body?: unknown
+  ): Promise<ProviderReply> =>
+    apiRequest("supabase", options, method, "https://api.supabase.com/v1" + path, {
+      headers: bearer(credential.token),
+      ...(body !== undefined ? { body } : {})
+    });
+  const supabaseProjectSummary = (project: Record<string, unknown>): Record<string, unknown> => ({
+    ref: str(project.id) ?? str(project.ref) ?? null, name: str(project.name) ?? null,
+    organization: str(project.organization_slug) ?? null,
+    region: str(project.region) ?? null, status: str(project.status) ?? null,
+    createdAt: str(project.created_at) ?? null
+  });
+  ctool("supabase", "supabase_projects", "List Supabase projects on the account.", {}, [],
+    async (_args, credential, options) => {
+      const reply = await supabaseRequest(credential, options, "GET", "/projects");
+      return { projects: rows(reply.data).map(supabaseProjectSummary) };
+    });
+  ctool("supabase", "supabase_project", "Inspect one Supabase project by ref.",
+    { ref: idProp("Project ref (20-char id).") }, ["ref"],
+    async (args, credential, options) => {
+      const ref = textArg(args, "ref", 64);
+      const reply = await supabaseRequest(credential, options, "GET",
+        "/projects/" + encodeURIComponent(ref));
+      return supabaseProjectSummary(reply.json);
+    });
+  ctool("supabase", "supabase_sql_readonly",
+    "Run a read-only SQL query against a Supabase project (SELECT; schema-qualify tables, include LIMIT).",
+    { ref: idProp("Project ref."), query: { type: "string", description: "Read-only SQL query." } },
+    ["ref", "query"],
+    async (args, credential, options) => {
+      const ref = textArg(args, "ref", 64);
+      const query = textArg(args, "query", 20_000);
+      const reply = await supabaseRequest(credential, options, "POST",
+        "/projects/" + encodeURIComponent(ref) + "/database/query/read-only", { query });
+      const resultRows = Array.isArray(reply.data) ? reply.data.slice(0, 200) : [];
+      return { ref, rowCount: resultRows.length, rows: resultRows };
+    });
+  ctool("supabase", "supabase_functions", "List Edge Functions on a Supabase project.",
+    { ref: idProp("Project ref.") }, ["ref"],
+    async (args, credential, options) => {
+      const ref = textArg(args, "ref", 64);
+      const reply = await supabaseRequest(credential, options, "GET",
+        "/projects/" + encodeURIComponent(ref) + "/functions");
+      return { ref, functions: rows(reply.data).map((fn) => ({
+        id: str(fn.id) ?? null, slug: str(fn.slug) ?? null, name: str(fn.name) ?? null,
+        status: str(fn.status) ?? null, version: num(fn.version),
+        updatedAt: num(fn.updated_at) })) };
+    });
+  ctool("supabase", "supabase_secrets_list", "List secret names on a Supabase project (values are never returned).",
+    { ref: idProp("Project ref.") }, ["ref"],
+    async (args, credential, options) => {
+      const ref = textArg(args, "ref", 64);
+      const reply = await supabaseRequest(credential, options, "GET",
+        "/projects/" + encodeURIComponent(ref) + "/secrets");
+      return { ref, secrets: rows(reply.data).map((secret) => ({
+        name: str(secret.name) ?? null, updatedAt: str(secret.updated_at) ?? null })) };
+    });
+  ctool("supabase", "supabase_pause_project",
+    "Pause a Supabase project (takes it offline). Needs confirm: true.",
+    { ref: idProp("Project ref."), ...CONFIRM_PROP }, ["ref", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "pause that Supabase project");
+      const ref = textArg(args, "ref", 64);
+      await supabaseRequest(credential, options, "POST",
+        "/projects/" + encodeURIComponent(ref) + "/pause", {});
+      return { pausing: true, ref };
+    });
+  ctool("supabase", "supabase_restore_project", "Restore a paused Supabase project.",
+    { ref: idProp("Project ref.") }, ["ref"],
+    async (args, credential, options) => {
+      const ref = textArg(args, "ref", 64);
+      await supabaseRequest(credential, options, "POST",
+        "/projects/" + encodeURIComponent(ref) + "/restore", {});
+      return { restoring: true, ref };
+    });
+  ctool("supabase", "supabase_delete_project",
+    "Delete a Supabase project permanently. Destructive: needs confirm: true AND confirmRef exactly matching.",
+    { ref: idProp("Project ref."), confirmRef: { type: "string", description: "Must exactly repeat the ref." },
+      ...CONFIRM_PROP }, ["ref", "confirmRef", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Supabase project");
+      const ref = textArg(args, "ref", 64);
+      if (args.confirmRef !== ref) {
+        throw new ToolError("Refusing to delete: confirmRef must exactly repeat the project ref.",
+          { code: "confirmation_required", retryable: false });
+      }
+      await supabaseRequest(credential, options, "DELETE",
+        "/projects/" + encodeURIComponent(ref));
+      return { deleted: true, ref };
+    });
+
+  /* Trello */
+  ctool("trello", "trello_profile", "Show the connected Trello member.", {}, [],
+    async (_args, credential, options) => {
+      const me = await trelloRequest(credential, options, "GET", "/members/me") as Record<string, unknown>;
+      return { id: str(me.id) ?? null, username: str(me.username) ?? null,
+        fullName: str(me.fullName) ?? null, url: str(me.url) ?? null };
+    });
+  ctool("trello", "trello_boards", "List your open Trello boards.", {}, [],
+    async (_args, credential, options) => {
+      const boards = await trelloRequest(credential, options, "GET",
+        "/members/me/boards?filter=open&fields=name,url,closed") as unknown;
+      return { boards: rows(boards).map((board) => ({
+        id: str(board.id) ?? null, name: str(board.name) ?? null,
+        url: str(board.url) ?? null })) };
+    });
+  ctool("trello", "trello_lists", "List lists (columns) on a Trello board.",
+    { boardId: idProp("Board id from trello_boards.") }, ["boardId"],
+    async (args, credential, options) => {
+      const boardId = textArg(args, "boardId", 64);
+      const lists = await trelloRequest(credential, options, "GET",
+        "/boards/" + encodeURIComponent(boardId) + "/lists?filter=open&fields=name,closed") as unknown;
+      return { boardId, lists: rows(lists).map((list) => ({
+        id: str(list.id) ?? null, name: str(list.name) ?? null })) };
+    });
+  ctool("trello", "trello_cards", "List cards in a Trello list.",
+    { listId: idProp("List id from trello_lists.") }, ["listId"],
+    async (args, credential, options) => {
+      const listId = textArg(args, "listId", 64);
+      const cards = await trelloRequest(credential, options, "GET",
+        "/lists/" + encodeURIComponent(listId) +
+          "/cards?fields=name,desc,due,dueComplete,url,idList,labels") as unknown;
+      return { listId, cards: rows(cards).map((card) => ({
+        id: str(card.id) ?? null, name: str(card.name) ?? null,
+        description: (str(card.desc) ?? "").slice(0, 1000) || null,
+        due: str(card.due) ?? null, dueComplete: boolOrNull(card.dueComplete),
+        url: str(card.url) ?? null,
+        labels: rows(card.labels).map((label) => str(label.name) ?? str(label.color) ?? null) })) };
+    });
+  ctool("trello", "trello_search", "Search Trello cards and boards.",
+    { query: idProp("Search text."), ...limitProp }, ["query"],
+    async (args, credential, options) => {
+      const query = textArg(args, "query", 500);
+      const result = await trelloRequest(credential, options, "GET",
+        "/search?query=" + encodeURIComponent(query) +
+          "&modelTypes=cards,boards&cards_limit=" + limitOf(args, 10, 50) + "&boards_limit=10"
+      ) as Record<string, unknown>;
+      return { cards: rows(result.cards).map((card) => ({
+          id: str(card.id) ?? null, name: str(card.name) ?? null,
+          url: str(card.url) ?? null, due: str(card.due) ?? null })),
+        boards: rows(result.boards).map((board) => ({
+          id: str(board.id) ?? null, name: str(board.name) ?? null,
+          url: str(board.url) ?? null })) };
+    });
+  ctool("trello", "trello_create_card", "Create a Trello card in a list.",
+    { listId: idProp("List id."), name: idProp("Card name."),
+      description: { type: "string", description: "Optional description." },
+      due: { type: "string", description: "Optional ISO due date." } }, ["listId", "name"],
+    async (args, credential, options) => {
+      const listId = textArg(args, "listId", 64);
+      const name = textArg(args, "name", 500);
+      const description = optionalTextArg(args, "description", 20_000);
+      const due = optionalTextArg(args, "due", 64);
+      const card = await trelloRequest(credential, options, "POST", "/cards",
+        { idList: listId, name, pos: "bottom",
+          ...(description ? { desc: description } : {}), ...(due ? { due } : {}) }
+      ) as Record<string, unknown>;
+      return { created: true, id: str(card.id) ?? null, url: str(card.url) ?? null };
+    });
+  ctool("trello", "trello_update_card", "Rename, describe, move or archive a Trello card. Archiving needs confirm: true.",
+    { cardId: idProp("Card id."), name: { type: "string", description: "New name." },
+      description: { type: "string", description: "New description." },
+      listId: { type: "string", description: "Move to this list id." },
+      due: { type: "string", description: "ISO due date." },
+      archive: { type: "boolean", description: "Archive the card." }, ...CONFIRM_PROP }, ["cardId"],
+    async (args, credential, options) => {
+      const cardId = textArg(args, "cardId", 64);
+      const name = optionalTextArg(args, "name", 500);
+      const description = optionalTextArg(args, "description", 20_000);
+      const listId = optionalTextArg(args, "listId", 64);
+      const due = optionalTextArg(args, "due", 64);
+      const archive = args.archive === true;
+      if (archive) requireConfirm(args, "archive that Trello card");
+      if (!name && !description && !listId && !due && !archive) {
+        throw new ToolError("Give something to update (name, description, listId, due or archive)");
+      }
+      const card = await trelloRequest(credential, options, "PUT",
+        "/cards/" + encodeURIComponent(cardId),
+        { ...(name ? { name } : {}), ...(description ? { desc: description } : {}),
+          ...(listId ? { idList: listId } : {}), ...(due ? { due } : {}),
+          ...(archive ? { closed: true } : {}) }) as Record<string, unknown>;
+      return { updated: true, id: str(card.id) ?? cardId, name: str(card.name) ?? null,
+        url: str(card.url) ?? null };
+    });
+  ctool("trello", "trello_comment_card", "Comment on a Trello card.",
+    { cardId: idProp("Card id."), text: { type: "string", description: "Comment text." } },
+    ["cardId", "text"],
+    async (args, credential, options) => {
+      const cardId = textArg(args, "cardId", 64);
+      const text = textArg(args, "text", 20_000);
+      const comment = await trelloRequest(credential, options, "POST",
+        "/cards/" + encodeURIComponent(cardId) + "/actions/comments", { text }
+      ) as Record<string, unknown>;
+      return { commented: true, commentId: str(comment.id) ?? null };
+    });
+  ctool("trello", "trello_delete_card",
+    "Delete a Trello card permanently. Destructive: needs confirm: true (archive is usually better).",
+    { cardId: idProp("Card id."), ...CONFIRM_PROP }, ["cardId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Trello card");
+      const cardId = textArg(args, "cardId", 64);
+      await trelloRequest(credential, options, "DELETE", "/cards/" + encodeURIComponent(cardId));
+      return { deleted: true, cardId };
+    });
+
+  /* Airtable */
+  const airtableRequest = async (
+    credential: DecodedCredential,
+    options: ClientOptions,
+    method: "GET" | "POST" | "PATCH" | "DELETE",
+    path: string,
+    body?: unknown
+  ): Promise<Record<string, unknown>> => {
+    const reply = await apiRequest("airtable", options, method,
+      "https://api.airtable.com/v0" + path, {
+        headers: bearer(credential.token),
+        ...(body !== undefined ? { body } : {}),
+        permissionHint: "Check the token scopes and that this base is in the token's Access list, then reconnect."
+      });
+    return reply.json;
+  };
+  const airtableRecordsInput = (args: Record<string, unknown>): Record<string, unknown>[] => {
+    const raw = args.records;
+    if (!Array.isArray(raw) || raw.length === 0 || raw.length > 10) {
+      throw new ToolError("records must be an array of 1-10 objects");
+    }
+    return raw.map((entry) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        throw new ToolError("each record must be an object");
+      }
+      return entry as Record<string, unknown>;
+    });
+  };
+  const airtableRecordSummary = (record: Record<string, unknown>): Record<string, unknown> => ({
+    id: str(record.id) ?? null, createdTime: str(record.createdTime) ?? null,
+    fields: record.fields ?? {}
+  });
+  ctool("airtable", "airtable_bases", "List Airtable bases the token can access.", {}, [],
+    async (_args, credential, options) => {
+      const json = await airtableRequest(credential, options, "GET", "/meta/bases");
+      return { bases: rows(json.bases).map((base) => ({
+        id: str(base.id) ?? null, name: str(base.name) ?? null,
+        permission: str(base.permissionLevel) ?? null })) };
+    });
+  ctool("airtable", "airtable_schema", "Show tables and fields in an Airtable base.",
+    { baseId: idProp("Base id app… from airtable_bases.") }, ["baseId"],
+    async (args, credential, options) => {
+      const baseId = textArg(args, "baseId", 64);
+      const json = await airtableRequest(credential, options, "GET",
+        "/meta/bases/" + encodeURIComponent(baseId) + "/tables");
+      return { baseId, tables: rows(json.tables).map((table) => ({
+        id: str(table.id) ?? null, name: str(table.name) ?? null,
+        fields: rows(table.fields).map((field) => ({
+          id: str(field.id) ?? null, name: str(field.name) ?? null,
+          type: str(field.type) ?? null })) })) };
+    });
+  ctool("airtable", "airtable_list_records", "List records in an Airtable table (optionally filtered by formula).",
+    { baseId: idProp("Base id."), table: idProp("Table name or id."),
+      formula: { type: "string", description: "Optional filterByFormula." },
+      view: { type: "string", description: "Optional view name/id." }, ...limitProp },
+    ["baseId", "table"],
+    async (args, credential, options) => {
+      const baseId = textArg(args, "baseId", 64);
+      const table = textArg(args, "table", 256);
+      const formula = optionalTextArg(args, "formula", 2000);
+      const view = optionalTextArg(args, "view", 256);
+      const json = await airtableRequest(credential, options, "GET",
+        "/" + encodeURIComponent(baseId) + "/" + encodeURIComponent(table) +
+          "?pageSize=" + limitOf(args, 50, 100) +
+          (formula ? "&filterByFormula=" + encodeURIComponent(formula) : "") +
+          (view ? "&view=" + encodeURIComponent(view) : ""));
+      return { baseId, table, records: rows(json.records).map(airtableRecordSummary),
+        offset: str(json.offset) ?? null };
+    });
+  ctool("airtable", "airtable_create_records",
+    "Create 1-10 records in an Airtable table. Each record: { fields: { Column: value } }.",
+    { baseId: idProp("Base id."), table: idProp("Table name or id."),
+      records: { type: "array", items: { type: "object" },
+        description: "Array of { fields: {...} } objects (max 10)." } },
+    ["baseId", "table", "records"],
+    async (args, credential, options) => {
+      const baseId = textArg(args, "baseId", 64);
+      const table = textArg(args, "table", 256);
+      const records = airtableRecordsInput(args);
+      const json = await airtableRequest(credential, options, "POST",
+        "/" + encodeURIComponent(baseId) + "/" + encodeURIComponent(table), { records });
+      return { created: rows(json.records).map(airtableRecordSummary) };
+    });
+  ctool("airtable", "airtable_update_records",
+    "Update 1-10 Airtable records. Each record: { id, fields: {...} } — only named fields change.",
+    { baseId: idProp("Base id."), table: idProp("Table name or id."),
+      records: { type: "array", items: { type: "object" },
+        description: "Array of { id, fields: {...} } objects (max 10)." } },
+    ["baseId", "table", "records"],
+    async (args, credential, options) => {
+      const baseId = textArg(args, "baseId", 64);
+      const table = textArg(args, "table", 256);
+      const records = airtableRecordsInput(args);
+      const json = await airtableRequest(credential, options, "PATCH",
+        "/" + encodeURIComponent(baseId) + "/" + encodeURIComponent(table), { records });
+      return { updated: rows(json.records).map(airtableRecordSummary) };
+    });
+  ctool("airtable", "airtable_delete_records",
+    "Delete 1-10 Airtable records by id. Destructive: needs confirm: true.",
+    { baseId: idProp("Base id."), table: idProp("Table name or id."),
+      recordIds: { type: "array", items: { type: "string" }, description: "Record ids rec… (max 10)." },
+      ...CONFIRM_PROP }, ["baseId", "table", "recordIds", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete those Airtable records");
+      const baseId = textArg(args, "baseId", 64);
+      const table = textArg(args, "table", 256);
+      const recordIds = Array.isArray(args.recordIds)
+        ? args.recordIds.filter((value): value is string => typeof value === "string").slice(0, 10)
+        : [];
+      if (recordIds.length === 0) throw new ToolError("Give at least one record id");
+      const json = await airtableRequest(credential, options, "DELETE",
+        "/" + encodeURIComponent(baseId) + "/" + encodeURIComponent(table) + "?" +
+          recordIds.map((id) => "records[]=" + encodeURIComponent(id)).join("&"));
+      return { deleted: rows(json.records).map((record) => str(record.id) ?? null) };
+    });
+
+  /* Jira */
+  const jiraIssueSummary = (issue: Record<string, unknown>): Record<string, unknown> => {
+    const fields = issue.fields as Record<string, unknown> | undefined;
+    const status = fields?.status as Record<string, unknown> | undefined;
+    const assignee = fields?.assignee as Record<string, unknown> | undefined;
+    const priority = fields?.priority as Record<string, unknown> | undefined;
+    return { key: str(issue.key) ?? null, summary: str(fields?.summary) ?? null,
+      status: str(status?.name) ?? null, assignee: str(assignee?.displayName) ?? null,
+      priority: str(priority?.name) ?? null, updated: str(fields?.updated) ?? null };
+  };
+  ctool("jira", "jira_myself", "Show the connected Jira user.", {}, [],
+    async (_args, credential, options) => {
+      const me = await jiraRequest(credential, options, "GET", "/rest/api/3/myself");
+      return { accountId: str(me.accountId) ?? null, displayName: str(me.displayName) ?? null,
+        email: str(me.emailAddress) ?? null, site: credential.fields.site ?? null };
+    });
+  ctool("jira", "jira_search", "Search Jira issues with JQL (defaults to your open issues).",
+    { jql: { type: "string", description: "Optional JQL query." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const jql = optionalTextArg(args, "jql", 2000) ??
+        "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC";
+      const json = await jiraRequest(credential, options, "POST", "/rest/api/3/search/jql", {
+        jql, maxResults: limitOf(args, 25, 100),
+        fields: ["summary", "status", "assignee", "priority", "updated"]
+      });
+      return { jql, issues: rows(json.issues).map(jiraIssueSummary),
+        nextPageToken: str(json.nextPageToken) ?? null };
+    });
+  ctool("jira", "jira_get_issue", "Read one Jira issue with description and recent comments.",
+    { issueKey: idProp("Issue key, e.g. PROJ-123.") }, ["issueKey"],
+    async (args, credential, options) => {
+      const issueKey = textArg(args, "issueKey", 64);
+      const issue = await jiraRequest(credential, options, "GET",
+        "/rest/api/3/issue/" + encodeURIComponent(issueKey) +
+          "?fields=summary,status,assignee,priority,updated,description,comment");
+      const fields = issue.fields as Record<string, unknown> | undefined;
+      const commentBox = fields?.comment as Record<string, unknown> | undefined;
+      return { ...jiraIssueSummary(issue),
+        description: adfText(fields?.description).slice(0, 5000) || null,
+        comments: rows(commentBox?.comments).slice(-10).map((comment) => ({
+          author: str((comment.author as { displayName?: unknown } | undefined)?.displayName) ?? null,
+          created: str(comment.created) ?? null,
+          body: adfText(comment.body).slice(0, 2000) })) };
+    });
+  ctool("jira", "jira_create_issue", "Create a Jira issue in a project.",
+    { projectKey: idProp("Project key, e.g. PROJ."), summary: idProp("Issue summary."),
+      issueType: { type: "string", description: "Issue type name (default Task)." },
+      description: { type: "string", description: "Optional plain-text description." } },
+    ["projectKey", "summary"],
+    async (args, credential, options) => {
+      const projectKey = textArg(args, "projectKey", 64);
+      const summary = textArg(args, "summary", 500);
+      const issueType = optionalTextArg(args, "issueType", 64) ?? "Task";
+      const description = optionalTextArg(args, "description", 20_000);
+      const created = await jiraRequest(credential, options, "POST", "/rest/api/3/issue", {
+        fields: { project: { key: projectKey }, summary, issuetype: { name: issueType },
+          ...(description ? { description: adf(description) } : {}) }
+      });
+      return { created: true, key: str(created.key) ?? null, id: str(created.id) ?? null };
+    });
+  ctool("jira", "jira_comment_issue", "Comment on a Jira issue.",
+    { issueKey: idProp("Issue key."), text: { type: "string", description: "Comment text." } },
+    ["issueKey", "text"],
+    async (args, credential, options) => {
+      const issueKey = textArg(args, "issueKey", 64);
+      const text = textArg(args, "text", 20_000);
+      const comment = await jiraRequest(credential, options, "POST",
+        "/rest/api/3/issue/" + encodeURIComponent(issueKey) + "/comment", { body: adf(text) });
+      return { commented: true, commentId: str(comment.id) ?? null };
+    });
+  ctool("jira", "jira_transitions", "List available status transitions for a Jira issue.",
+    { issueKey: idProp("Issue key.") }, ["issueKey"],
+    async (args, credential, options) => {
+      const issueKey = textArg(args, "issueKey", 64);
+      const json = await jiraRequest(credential, options, "GET",
+        "/rest/api/3/issue/" + encodeURIComponent(issueKey) + "/transitions");
+      return { issueKey, transitions: rows(json.transitions).map((transition) => ({
+        id: str(transition.id) ?? null, name: str(transition.name) ?? null,
+        to: str((transition.to as { name?: unknown } | undefined)?.name) ?? null })) };
+    });
+  ctool("jira", "jira_transition_issue",
+    "Move a Jira issue through a workflow transition (id from jira_transitions — never guess).",
+    { issueKey: idProp("Issue key."), transitionId: idProp("Transition id.") },
+    ["issueKey", "transitionId"],
+    async (args, credential, options) => {
+      const issueKey = textArg(args, "issueKey", 64);
+      const transitionId = textArg(args, "transitionId", 32);
+      await jiraRequest(credential, options, "POST",
+        "/rest/api/3/issue/" + encodeURIComponent(issueKey) + "/transitions",
+        { transition: { id: transitionId } });
+      return { transitioned: true, issueKey, transitionId };
+    });
+  ctool("jira", "jira_delete_issue",
+    "Delete a Jira issue permanently. Destructive: needs confirm: true.",
+    { issueKey: idProp("Issue key."), ...CONFIRM_PROP }, ["issueKey", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Jira issue");
+      const issueKey = textArg(args, "issueKey", 64);
+      await jiraRequest(credential, options, "DELETE",
+        "/rest/api/3/issue/" + encodeURIComponent(issueKey));
+      return { deleted: true, issueKey };
+    });
+
+  /* Asana */
+  const asanaRequest = async (
+    credential: DecodedCredential,
+    options: ClientOptions,
+    method: "GET" | "POST" | "PUT" | "DELETE",
+    path: string,
+    body?: unknown
+  ): Promise<unknown> => {
+    const reply = await apiRequest("asana", options, method, "https://app.asana.com/api/1.0" + path, {
+      headers: bearer(credential.token),
+      ...(body !== undefined ? { body: { data: body } } : {})
+    });
+    return reply.json.data;
+  };
+  const asanaTaskSummary = (task: Record<string, unknown>): Record<string, unknown> => ({
+    gid: str(task.gid) ?? null, name: str(task.name) ?? null,
+    completed: boolOrNull(task.completed), dueOn: str(task.due_on) ?? null,
+    assignee: str((task.assignee as { name?: unknown } | undefined)?.name) ?? null,
+    permalink: str(task.permalink_url) ?? null
+  });
+  const ASANA_TASK_FIELDS = "name,completed,due_on,assignee.name,permalink_url";
+  ctool("asana", "asana_me", "Show the connected Asana user and workspaces.", {}, [],
+    async (_args, credential, options) => {
+      const me = await asanaRequest(credential, options, "GET",
+        "/users/me?opt_fields=name,email,workspaces.name") as Record<string, unknown>;
+      return { gid: str(me.gid) ?? null, name: str(me.name) ?? null,
+        email: str(me.email) ?? null,
+        workspaces: rows(me.workspaces).map((workspace) => ({
+          gid: str(workspace.gid) ?? null, name: str(workspace.name) ?? null })) };
+    });
+  ctool("asana", "asana_projects", "List Asana projects in a workspace (workspace gid from asana_me).",
+    { workspaceGid: idProp("Workspace gid."), ...limitProp }, ["workspaceGid"],
+    async (args, credential, options) => {
+      const workspaceGid = textArg(args, "workspaceGid", 64);
+      const projects = await asanaRequest(credential, options, "GET",
+        "/projects?workspace=" + encodeURIComponent(workspaceGid) +
+          "&limit=" + limitOf(args, 25, 100) + "&opt_fields=name,archived,permalink_url") as unknown;
+      return { workspaceGid, projects: rows(projects).map((project) => ({
+        gid: str(project.gid) ?? null, name: str(project.name) ?? null,
+        archived: boolOrNull(project.archived), permalink: str(project.permalink_url) ?? null })) };
+    });
+  ctool("asana", "asana_tasks", "List tasks in an Asana project, or your open assigned tasks in a workspace.",
+    { projectGid: { type: "string", description: "Project gid." },
+      workspaceGid: { type: "string", description: "Workspace gid (for my tasks)." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const projectGid = optionalTextArg(args, "projectGid", 64);
+      const workspaceGid = optionalTextArg(args, "workspaceGid", 64);
+      if (!projectGid && !workspaceGid) throw new ToolError("Give projectGid or workspaceGid");
+      const path = projectGid
+        ? "/projects/" + encodeURIComponent(projectGid) + "/tasks"
+        : "/tasks?assignee=me&workspace=" + encodeURIComponent(workspaceGid ?? "") +
+          "&completed_since=now";
+      const tasks = await asanaRequest(credential, options, "GET",
+        path + (path.includes("?") ? "&" : "?") + "limit=" + limitOf(args, 25, 100) +
+          "&opt_fields=" + ASANA_TASK_FIELDS) as unknown;
+      return { tasks: rows(tasks).map(asanaTaskSummary) };
+    });
+  ctool("asana", "asana_create_task", "Create an Asana task in a workspace (optionally in a project).",
+    { workspaceGid: idProp("Workspace gid."), name: idProp("Task name."),
+      projectGid: { type: "string", description: "Optional project gid." },
+      notes: { type: "string", description: "Optional notes." },
+      dueOn: { type: "string", description: "Optional due date YYYY-MM-DD." } },
+    ["workspaceGid", "name"],
+    async (args, credential, options) => {
+      const workspaceGid = textArg(args, "workspaceGid", 64);
+      const name = textArg(args, "name", 500);
+      const projectGid = optionalTextArg(args, "projectGid", 64);
+      const notes = optionalTextArg(args, "notes", 20_000);
+      const dueOn = optionalTextArg(args, "dueOn", 32);
+      const task = await asanaRequest(credential, options, "POST",
+        "/tasks?opt_fields=" + ASANA_TASK_FIELDS, {
+          workspace: workspaceGid, name,
+          ...(projectGid ? { projects: [projectGid] } : {}),
+          ...(notes ? { notes } : {}), ...(dueOn ? { due_on: dueOn } : {})
+        }) as Record<string, unknown>;
+      return { created: true, ...asanaTaskSummary(task) };
+    });
+  ctool("asana", "asana_update_task", "Rename, complete or reschedule an Asana task.",
+    { taskGid: idProp("Task gid."), name: { type: "string", description: "New name." },
+      completed: { type: "boolean", description: "Mark completed or not." },
+      dueOn: { type: "string", description: "Due date YYYY-MM-DD." } }, ["taskGid"],
+    async (args, credential, options) => {
+      const taskGid = textArg(args, "taskGid", 64);
+      const name = optionalTextArg(args, "name", 500);
+      const dueOn = optionalTextArg(args, "dueOn", 32);
+      const completed = typeof args.completed === "boolean" ? args.completed : undefined;
+      if (!name && !dueOn && completed === undefined) {
+        throw new ToolError("Give name, completed and/or dueOn to update");
+      }
+      const task = await asanaRequest(credential, options, "PUT",
+        "/tasks/" + encodeURIComponent(taskGid) + "?opt_fields=" + ASANA_TASK_FIELDS, {
+          ...(name ? { name } : {}), ...(dueOn ? { due_on: dueOn } : {}),
+          ...(completed !== undefined ? { completed } : {})
+        }) as Record<string, unknown>;
+      return { updated: true, ...asanaTaskSummary(task) };
+    });
+  ctool("asana", "asana_comment_task", "Comment on an Asana task.",
+    { taskGid: idProp("Task gid."), text: { type: "string", description: "Comment text." } },
+    ["taskGid", "text"],
+    async (args, credential, options) => {
+      const taskGid = textArg(args, "taskGid", 64);
+      const text = textArg(args, "text", 20_000);
+      const story = await asanaRequest(credential, options, "POST",
+        "/tasks/" + encodeURIComponent(taskGid) + "/stories", { text }) as Record<string, unknown>;
+      return { commented: true, storyGid: str(story.gid) ?? null };
+    });
+  ctool("asana", "asana_delete_task",
+    "Delete an Asana task. Destructive: needs confirm: true.",
+    { taskGid: idProp("Task gid."), ...CONFIRM_PROP }, ["taskGid", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Asana task");
+      const taskGid = textArg(args, "taskGid", 64);
+      await asanaRequest(credential, options, "DELETE", "/tasks/" + encodeURIComponent(taskGid));
+      return { deleted: true, taskGid };
+    });
+
+  /* Todoist */
+  const todoistRequest = async (
+    credential: DecodedCredential,
+    options: ClientOptions,
+    method: "GET" | "POST" | "DELETE",
+    path: string,
+    body?: unknown
+  ): Promise<ProviderReply> =>
+    apiRequest("todoist", options, method, "https://api.todoist.com/api/v1" + path, {
+      headers: { ...bearer(credential.token),
+        ...(method === "POST" ? { "x-request-id": randomBytes(16).toString("hex") } : {}) },
+      ...(body !== undefined ? { body } : {})
+    });
+  const todoistTaskSummary = (task: Record<string, unknown>): Record<string, unknown> => {
+    const due = task.due as Record<string, unknown> | undefined;
+    return { id: str(task.id) ?? null, content: str(task.content) ?? null,
+      description: (str(task.description) ?? "").slice(0, 500) || null,
+      projectId: str(task.project_id) ?? null, priority: num(task.priority),
+      due: str(due?.date) ?? str(due?.datetime) ?? null,
+      labels: Array.isArray(task.labels)
+        ? task.labels.filter((label): label is string => typeof label === "string") : [],
+      url: str(task.url) ?? null };
+  };
+  ctool("todoist", "todoist_projects", "List Todoist projects.", {}, [],
+    async (_args, credential, options) => {
+      const reply = await todoistRequest(credential, options, "GET", "/projects?limit=100");
+      return { projects: rows(reply.json.results).map((project) => ({
+        id: str(project.id) ?? null, name: str(project.name) ?? null,
+        color: str(project.color) ?? null, inbox: boolOrNull(project.inbox_project),
+        favorite: boolOrNull(project.is_favorite) })) };
+    });
+  ctool("todoist", "todoist_tasks", "List active Todoist tasks, optionally in one project.",
+    { projectId: { type: "string", description: "Optional project id." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const projectId = optionalTextArg(args, "projectId", 64);
+      const reply = await todoistRequest(credential, options, "GET",
+        "/tasks?limit=" + limitOf(args, 50, 200) +
+          (projectId ? "&project_id=" + encodeURIComponent(projectId) : ""));
+      return { tasks: rows(reply.json.results).map(todoistTaskSummary) };
+    });
+  ctool("todoist", "todoist_filter_tasks", "Filter Todoist tasks with a filter expression (e.g. \"today & p1\").",
+    { query: idProp("Filter expression."), ...limitProp }, ["query"],
+    async (args, credential, options) => {
+      const query = textArg(args, "query", 500);
+      const reply = await todoistRequest(credential, options, "GET",
+        "/tasks/filter?query=" + encodeURIComponent(query) + "&limit=" + limitOf(args, 50, 200));
+      return { query, tasks: rows(reply.json.results).map(todoistTaskSummary) };
+    });
+  ctool("todoist", "todoist_create_task", "Create a Todoist task (supports natural-language due strings).",
+    { content: idProp("Task content."), projectId: { type: "string", description: "Optional project id." },
+      description: { type: "string", description: "Optional description." },
+      dueString: { type: "string", description: "Natural due string, e.g. tomorrow 9am." },
+      priority: { type: "number", description: "1 (normal) to 4 (urgent)." } }, ["content"],
+    async (args, credential, options) => {
+      const content = textArg(args, "content", 500);
+      const projectId = optionalTextArg(args, "projectId", 64);
+      const description = optionalTextArg(args, "description", 10_000);
+      const dueString = optionalTextArg(args, "dueString", 200);
+      const priority = typeof args.priority === "number"
+        ? Math.min(4, Math.max(1, Math.trunc(args.priority))) : undefined;
+      const reply = await todoistRequest(credential, options, "POST", "/tasks", {
+        content, ...(projectId ? { project_id: projectId } : {}),
+        ...(description ? { description } : {}),
+        ...(dueString ? { due_string: dueString } : {}),
+        ...(priority !== undefined ? { priority } : {})
+      });
+      return { created: true, ...todoistTaskSummary(reply.json) };
+    });
+  ctool("todoist", "todoist_close_task", "Complete (close) a Todoist task.",
+    { taskId: idProp("Task id.") }, ["taskId"],
+    async (args, credential, options) => {
+      const taskId = textArg(args, "taskId", 64);
+      await todoistRequest(credential, options, "POST",
+        "/tasks/" + encodeURIComponent(taskId) + "/close", {});
+      return { closed: true, taskId };
+    });
+  ctool("todoist", "todoist_delete_task",
+    "Delete a Todoist task. Destructive: needs confirm: true.",
+    { taskId: idProp("Task id."), ...CONFIRM_PROP }, ["taskId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Todoist task");
+      const taskId = textArg(args, "taskId", 64);
+      await todoistRequest(credential, options, "DELETE", "/tasks/" + encodeURIComponent(taskId));
+      return { deleted: true, taskId };
+    });
+
+  /* Dropbox */
+  const dropboxEntrySummary = (entry: Record<string, unknown>): Record<string, unknown> => ({
+    type: str(entry[".tag"]) ?? null, name: str(entry.name) ?? null,
+    path: str(entry.path_display) ?? null, id: str(entry.id) ?? null,
+    size: num(entry.size), modified: str(entry.server_modified) ?? null
+  });
+  ctool("dropbox", "dropbox_account", "Show the connected Dropbox account.", {}, [],
+    async (_args, credential, options) => {
+      const account = await dropboxRequest(credential, options, "/users/get_current_account");
+      const name = account.name as Record<string, unknown> | undefined;
+      return { accountId: str(account.account_id) ?? null,
+        name: str(name?.display_name) ?? null, email: str(account.email) ?? null,
+        accountType: str((account.account_type as { ".tag"?: unknown } | undefined)?.[".tag"]) ?? null };
+    });
+  ctool("dropbox", "dropbox_list", "List a Dropbox folder (empty path = root; app-folder apps see only their folder).",
+    { path: { type: "string", description: "Folder path like /Documents (empty = root)." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const path = optionalTextArg(args, "path", 1024) ?? "";
+      const json = await dropboxRequest(credential, options, "/files/list_folder",
+        { path, limit: limitOf(args, 100, 500) });
+      return { path: path || "/", entries: rows(json.entries).map(dropboxEntrySummary),
+        hasMore: json.has_more === true };
+    });
+  ctool("dropbox", "dropbox_search", "Search Dropbox files by name/content.",
+    { query: idProp("Search text."), ...limitProp }, ["query"],
+    async (args, credential, options) => {
+      const query = textArg(args, "query", 500);
+      const json = await dropboxRequest(credential, options, "/files/search_v2", {
+        query, options: { max_results: limitOf(args, 25, 100) }
+      });
+      return { query, matches: rows(json.matches).map((match) => {
+        const metadata = match.metadata as Record<string, unknown> | undefined;
+        const inner = metadata?.metadata as Record<string, unknown> | undefined;
+        return inner ? dropboxEntrySummary(inner) : { type: null, name: null, path: null };
+      }) };
+    });
+  ctool("dropbox", "dropbox_read_file", "Read a text file from Dropbox (up to 512KB; binary files will look garbled).",
+    { path: idProp("File path or id:… .") }, ["path"],
+    async (args, credential, options) => {
+      const path = textArg(args, "path", 1024);
+      const { text } = await dropboxContent(credential, options,
+        "/files/download", { path });
+      return { path, content: text.slice(0, 100_000), truncated: text.length > 100_000 };
+    });
+  ctool("dropbox", "dropbox_upload_file",
+    "Upload a text file to Dropbox (never overwrites silently — auto-renames on conflict).",
+    { path: idProp("Destination path like /notes/todo.txt."),
+      content: { type: "string", description: "Text content (max ~500KB)." } }, ["path", "content"],
+    async (args, credential, options) => {
+      const path = textArg(args, "path", 1024);
+      const content = typeof args.content === "string" ? args.content : "";
+      if (content.length > 500_000) throw new ToolError("content is too large (max ~500KB of text)");
+      const { text } = await dropboxContent(credential, options, "/files/upload",
+        { path, mode: "add", autorename: true, mute: false }, content);
+      let metadata: Record<string, unknown> = {};
+      try { metadata = JSON.parse(text) as Record<string, unknown>; } catch { /* keep empty */ }
+      return { uploaded: true, ...dropboxEntrySummary(metadata) };
+    });
+  ctool("dropbox", "dropbox_delete_file",
+    "Delete a Dropbox file or folder. Destructive: needs confirm: true.",
+    { path: idProp("Path to delete."), ...CONFIRM_PROP }, ["path", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Dropbox path");
+      const path = textArg(args, "path", 1024);
+      const json = await dropboxRequest(credential, options, "/files/delete_v2", { path });
+      const metadata = json.metadata as Record<string, unknown> | undefined;
+      return { deleted: true, ...(metadata ? dropboxEntrySummary(metadata) : { path }) };
+    });
+
+  /* Box */
+  const boxEntrySummary = (entry: Record<string, unknown>): Record<string, unknown> => ({
+    type: str(entry.type) ?? null, id: str(entry.id) ?? null, name: str(entry.name) ?? null,
+    size: num(entry.size), modified: str(entry.modified_at) ?? null
+  });
+  ctool("box", "box_me", "Show the Box service account blud acts as (share folders with its login).", {}, [],
+    async (_args, credential, options) => {
+      const me = await boxRequest(credential, options, "GET", "/2.0/users/me");
+      return { id: str(me.id) ?? null, name: str(me.name) ?? null,
+        login: str(me.login) ?? null, role: str(me.role) ?? null };
+    });
+  ctool("box", "box_list", "List a Box folder (0 = root; empty until folders are shared with the service account).",
+    { folderId: { type: "string", description: "Folder id (default 0 = root)." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const folderId = optionalTextArg(args, "folderId", 64) ?? "0";
+      const json = await boxRequest(credential, options, "GET",
+        "/2.0/folders/" + encodeURIComponent(folderId) + "/items?limit=" + limitOf(args, 100, 1000) +
+          "&fields=id,type,name,size,modified_at");
+      return { folderId, entries: rows(json.entries).map(boxEntrySummary),
+        total: num(json.total_count) };
+    });
+  ctool("box", "box_search", "Search Box content the service account can see.",
+    { query: idProp("Search text."), ...limitProp }, ["query"],
+    async (args, credential, options) => {
+      const query = textArg(args, "query", 500);
+      const json = await boxRequest(credential, options, "GET",
+        "/2.0/search?query=" + encodeURIComponent(query) + "&limit=" + limitOf(args, 25, 100));
+      return { query, entries: rows(json.entries).map(boxEntrySummary) };
+    });
+  ctool("box", "box_read_file", "Read a text file from Box (up to 512KB).",
+    { fileId: idProp("File id.") }, ["fileId"],
+    async (args, credential, options) => {
+      const fileId = textArg(args, "fileId", 64);
+      const token = await boxToken(credential, options);
+      const reply = await providerRequest("box", options.fetchFn ?? defaultFetch,
+        "https://api.box.com/2.0/files/" + encodeURIComponent(fileId) + "/content", {
+          method: "GET", headers: bearer(token), maxBytes: 512 * 1024,
+          ...(options.signal ? { signal: options.signal } : {})
+        });
+      if (reply.status === 401) {
+        throw new ConnectorProblem("box_reconnect",
+          "Box rejected the stored credentials — reconnect Box with a valid Client ID, secret and Enterprise ID.",
+          { authFailure: true });
+      }
+      if (reply.status < 200 || reply.status >= 300) {
+        throw new ConnectorProblem("box_error",
+          "Box could not download that file (HTTP " + reply.status + "). It may not be shared with the service account.",
+          { retryable: reply.status >= 500 });
+      }
+      return { fileId, content: reply.text.slice(0, 100_000),
+        truncated: reply.text.length > 100_000 };
+    });
+  ctool("box", "box_upload_file", "Upload a text file to a Box folder (fails if the name already exists there).",
+    { folderId: { type: "string", description: "Folder id (default 0 = root)." },
+      name: idProp("File name."), content: { type: "string", description: "Text content (max ~500KB)." } },
+    ["name", "content"],
+    async (args, credential, options) => {
+      const folderId = optionalTextArg(args, "folderId", 64) ?? "0";
+      const name = textArg(args, "name", 256);
+      const content = typeof args.content === "string" ? args.content : "";
+      if (content.length > 500_000) throw new ToolError("content is too large (max ~500KB of text)");
+      const boundary = "blud-" + randomBytes(12).toString("hex");
+      const multipart =
+        "--" + boundary + "\r\nContent-Disposition: form-data; name=\"attributes\"\r\n\r\n" +
+        JSON.stringify({ name, parent: { id: folderId } }) +
+        "\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" +
+        name.replace(/"/g, "") + "\"\r\nContent-Type: text/plain\r\n\r\n" +
+        content + "\r\n--" + boundary + "--\r\n";
+      const token = await boxToken(credential, options);
+      const reply = await providerRequest("box", options.fetchFn ?? defaultFetch,
+        "https://upload.box.com/api/2.0/files/content", {
+          method: "POST", headers: bearer(token), body: multipart,
+          contentType: "multipart/form-data; boundary=" + boundary,
+          ...(options.signal ? { signal: options.signal } : {})
+        });
+      if (reply.status === 409) {
+        throw new ConnectorProblem("box_conflict",
+          "A file with that name already exists in that Box folder — pick another name.",
+          { retryable: false });
+      }
+      if (reply.status === 401) {
+        throw new ConnectorProblem("box_reconnect",
+          "Box rejected the stored credentials — reconnect Box.", { authFailure: true });
+      }
+      if (reply.status < 200 || reply.status >= 300) {
+        throw new ConnectorProblem("box_error",
+          "Box upload failed (HTTP " + reply.status + ").", { retryable: reply.status >= 500 });
+      }
+      let parsed: Record<string, unknown> = {};
+      try { parsed = JSON.parse(reply.text) as Record<string, unknown>; } catch { /* keep empty */ }
+      const entry = rows(parsed.entries)[0];
+      return { uploaded: true, ...(entry ? boxEntrySummary(entry) : { name }) };
+    });
+  ctool("box", "box_delete_file",
+    "Delete a Box file (goes to trash). Destructive: needs confirm: true.",
+    { fileId: idProp("File id."), ...CONFIRM_PROP }, ["fileId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Box file");
+      const fileId = textArg(args, "fileId", 64);
+      await boxRequest(credential, options, "DELETE", "/2.0/files/" + encodeURIComponent(fileId));
+      return { deleted: true, fileId };
+    });
+
+  /* Zoom */
+  const zoomMeetingSummary = (meeting: Record<string, unknown>): Record<string, unknown> => ({
+    id: num(meeting.id) ?? str(meeting.id) ?? null, topic: str(meeting.topic) ?? null,
+    type: num(meeting.type), startTime: str(meeting.start_time) ?? null,
+    duration: num(meeting.duration), timezone: str(meeting.timezone) ?? null,
+    joinUrl: str(meeting.join_url) ?? null, status: str(meeting.status) ?? null
+  });
+  ctool("zoom", "zoom_me", "Show the connected Zoom user.", {}, [],
+    async (_args, credential, options) => {
+      const me = await zoomRequest(credential, options, "GET", "/v2/users/me");
+      return { id: str(me.id) ?? null, email: str(me.email) ?? null,
+        name: [str(me.first_name), str(me.last_name)].filter(Boolean).join(" ") || null,
+        type: num(me.type), timezone: str(me.timezone) ?? null };
+    });
+  ctool("zoom", "zoom_list_meetings", "List scheduled Zoom meetings.",
+    { type: { type: "string", description: "scheduled (default), live or upcoming." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const type = optionalTextArg(args, "type", 32) ?? "scheduled";
+      const json = await zoomRequest(credential, options, "GET",
+        "/v2/users/me/meetings?type=" + encodeURIComponent(type) +
+          "&page_size=" + limitOf(args, 30, 300));
+      return { type, meetings: rows(json.meetings).map(zoomMeetingSummary) };
+    });
+  ctool("zoom", "zoom_get_meeting", "Read one Zoom meeting (host start link is never returned).",
+    { meetingId: idProp("Meeting id.") }, ["meetingId"],
+    async (args, credential, options) => {
+      const meetingId = textArg(args, "meetingId", 64);
+      const meeting = await zoomRequest(credential, options, "GET",
+        "/v2/meetings/" + encodeURIComponent(meetingId));
+      return { ...zoomMeetingSummary(meeting), agenda: str(meeting.agenda) ?? null,
+        passwordRequired: Boolean(str(meeting.password)) };
+    });
+  ctool("zoom", "zoom_create_meeting", "Create a scheduled Zoom meeting (type 2).",
+    { topic: idProp("Meeting topic."),
+      startTime: { type: "string", description: "ISO start time (UTC) for a scheduled meeting." },
+      duration: { type: "number", description: "Duration in minutes (default 30)." },
+      timezone: { type: "string", description: "IANA timezone for startTime if not UTC." },
+      agenda: { type: "string", description: "Optional agenda." } }, ["topic"],
+    async (args, credential, options) => {
+      const topic = textArg(args, "topic", 200);
+      const startTime = optionalTextArg(args, "startTime", 64);
+      const timezone = optionalTextArg(args, "timezone", 64);
+      const agenda = optionalTextArg(args, "agenda", 2000);
+      const duration = typeof args.duration === "number"
+        ? Math.min(1440, Math.max(1, Math.trunc(args.duration))) : 30;
+      const meeting = await zoomRequest(credential, options, "POST", "/v2/users/me/meetings", {
+        topic, type: 2, duration,
+        ...(startTime ? { start_time: startTime } : {}),
+        ...(timezone ? { timezone } : {}), ...(agenda ? { agenda } : {}),
+        settings: { join_before_host: false, waiting_room: true }
+      });
+      return { created: true, ...zoomMeetingSummary(meeting) };
+    });
+  ctool("zoom", "zoom_update_meeting", "Update a Zoom meeting's topic, start time or duration (verified by re-reading).",
+    { meetingId: idProp("Meeting id."), topic: { type: "string", description: "New topic." },
+      startTime: { type: "string", description: "New ISO start time (must be in the future)." },
+      duration: { type: "number", description: "New duration in minutes." } }, ["meetingId"],
+    async (args, credential, options) => {
+      const meetingId = textArg(args, "meetingId", 64);
+      const topic = optionalTextArg(args, "topic", 200);
+      const startTime = optionalTextArg(args, "startTime", 64);
+      const duration = typeof args.duration === "number"
+        ? Math.min(1440, Math.max(1, Math.trunc(args.duration))) : undefined;
+      if (!topic && !startTime && duration === undefined) {
+        throw new ToolError("Give topic, startTime and/or duration to update");
+      }
+      await zoomRequest(credential, options, "PATCH",
+        "/v2/meetings/" + encodeURIComponent(meetingId), {
+          ...(topic ? { topic } : {}), ...(startTime ? { start_time: startTime } : {}),
+          ...(duration !== undefined ? { duration } : {})
+        });
+      const meeting = await zoomRequest(credential, options, "GET",
+        "/v2/meetings/" + encodeURIComponent(meetingId));
+      return { updated: true, ...zoomMeetingSummary(meeting) };
+    });
+  ctool("zoom", "zoom_delete_meeting",
+    "Delete a Zoom meeting (attendees are NOT notified). Destructive: needs confirm: true.",
+    { meetingId: idProp("Meeting id."), ...CONFIRM_PROP }, ["meetingId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Zoom meeting");
+      const meetingId = textArg(args, "meetingId", 64);
+      await zoomRequest(credential, options, "DELETE",
+        "/v2/meetings/" + encodeURIComponent(meetingId));
+      return { deleted: true, meetingId };
+    });
+
+  /* Calendly */
+  const calendlyRequest = async (
+    credential: DecodedCredential,
+    options: ClientOptions,
+    method: "GET" | "POST",
+    path: string,
+    body?: unknown
+  ): Promise<Record<string, unknown>> => {
+    const reply = await apiRequest("calendly", options, method,
+      "https://api.calendly.com" + path, {
+        headers: bearer(credential.token),
+        ...(body !== undefined ? { body } : {}),
+        permissionHint: "Recreate the token with the missing Calendly scopes ticked, then reconnect."
+      });
+    return reply.json;
+  };
+  const calendlyResource = (json: Record<string, unknown>): Record<string, unknown> =>
+    (json.resource as Record<string, unknown> | undefined) ?? {};
+  ctool("calendly", "calendly_me", "Show the connected Calendly user.", {}, [],
+    async (_args, credential, options) => {
+      const me = calendlyResource(await calendlyRequest(credential, options, "GET", "/users/me"));
+      return { uri: str(me.uri) ?? null, name: str(me.name) ?? null,
+        email: str(me.email) ?? null, slug: str(me.slug) ?? null,
+        schedulingUrl: str(me.scheduling_url) ?? null, timezone: str(me.timezone) ?? null };
+    });
+  ctool("calendly", "calendly_event_types", "List your Calendly event types (read-only — creation is web-only).",
+    { active: { type: "boolean", description: "Only active event types (default true)." } }, [],
+    async (args, credential, options) => {
+      const me = calendlyResource(await calendlyRequest(credential, options, "GET", "/users/me"));
+      const userUri = str(me.uri);
+      if (!userUri) throw new ToolError("Calendly did not return a user URI");
+      const active = args.active !== false;
+      const json = await calendlyRequest(credential, options, "GET",
+        "/event_types?user=" + encodeURIComponent(userUri) + "&active=" + String(active) + "&count=100");
+      return { eventTypes: rows(json.collection).map((eventType) => ({
+        uri: str(eventType.uri) ?? null, name: str(eventType.name) ?? null,
+        slug: str(eventType.slug) ?? null, duration: num(eventType.duration),
+        active: boolOrNull(eventType.active),
+        schedulingUrl: str(eventType.scheduling_url) ?? null })) };
+    });
+  ctool("calendly", "calendly_events", "List booked Calendly events in a time range.",
+    { minStartTime: { type: "string", description: "ISO range start (default now)." },
+      maxStartTime: { type: "string", description: "ISO range end (default +30 days)." },
+      status: { type: "string", description: "active (default) or canceled." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const me = calendlyResource(await calendlyRequest(credential, options, "GET", "/users/me"));
+      const userUri = str(me.uri);
+      if (!userUri) throw new ToolError("Calendly did not return a user URI");
+      const now = Date.now();
+      const minStartTime = optionalTextArg(args, "minStartTime", 64) ?? new Date(now).toISOString();
+      const maxStartTime = optionalTextArg(args, "maxStartTime", 64) ??
+        new Date(now + 30 * 24 * 3600 * 1000).toISOString();
+      const status = optionalTextArg(args, "status", 16) ?? "active";
+      const json = await calendlyRequest(credential, options, "GET",
+        "/scheduled_events?user=" + encodeURIComponent(userUri) +
+          "&min_start_time=" + encodeURIComponent(minStartTime) +
+          "&max_start_time=" + encodeURIComponent(maxStartTime) +
+          "&status=" + encodeURIComponent(status) + "&count=" + limitOf(args, 20, 100) +
+          "&sort=start_time:asc");
+      return { events: rows(json.collection).map((event) => ({
+        uri: str(event.uri) ?? null, name: str(event.name) ?? null,
+        status: str(event.status) ?? null, startTime: str(event.start_time) ?? null,
+        endTime: str(event.end_time) ?? null, eventType: str(event.event_type) ?? null })) };
+    });
+  ctool("calendly", "calendly_invitees", "List invitees for a Calendly event.",
+    { eventUri: idProp("Scheduled event URI from calendly_events.") }, ["eventUri"],
+    async (args, credential, options) => {
+      const eventUri = textArg(args, "eventUri", 512);
+      const uuid = eventUri.split("/").filter(Boolean).pop() ?? "";
+      if (!uuid) throw new ToolError("eventUri must be a Calendly scheduled-event URI");
+      const json = await calendlyRequest(credential, options, "GET",
+        "/scheduled_events/" + encodeURIComponent(uuid) + "/invitees?count=100");
+      return { invitees: rows(json.collection).map((invitee) => ({
+        uri: str(invitee.uri) ?? null, name: str(invitee.name) ?? null,
+        email: str(invitee.email) ?? null, status: str(invitee.status) ?? null,
+        timezone: str(invitee.timezone) ?? null,
+        cancelUrl: str(invitee.cancel_url) ?? null,
+        rescheduleUrl: str(invitee.reschedule_url) ?? null })) };
+    });
+  ctool("calendly", "calendly_scheduling_link", "Create a single-use Calendly scheduling link for an event type.",
+    { eventTypeUri: idProp("Event type URI from calendly_event_types."),
+      maxEventCount: { type: "number", description: "Uses allowed (default 1)." } }, ["eventTypeUri"],
+    async (args, credential, options) => {
+      const eventTypeUri = textArg(args, "eventTypeUri", 512);
+      const maxEventCount = typeof args.maxEventCount === "number"
+        ? Math.min(100, Math.max(1, Math.trunc(args.maxEventCount))) : 1;
+      const resource = calendlyResource(await calendlyRequest(credential, options, "POST",
+        "/scheduling_links", {
+          max_event_count: maxEventCount, owner: eventTypeUri, owner_type: "EventType"
+        }));
+      return { bookingUrl: str(resource.booking_url) ?? null, owner: str(resource.owner) ?? null };
+    });
+  ctool("calendly", "calendly_cancel_event",
+    "Cancel a Calendly event (the invitee is notified). Destructive: needs confirm: true.",
+    { eventUri: idProp("Scheduled event URI."),
+      reason: { type: "string", description: "Optional cancellation reason shown to the invitee." },
+      ...CONFIRM_PROP }, ["eventUri", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "cancel that Calendly event");
+      const eventUri = textArg(args, "eventUri", 512);
+      const uuid = eventUri.split("/").filter(Boolean).pop() ?? "";
+      if (!uuid) throw new ToolError("eventUri must be a Calendly scheduled-event URI");
+      const reason = optionalTextArg(args, "reason", 1000);
+      const resource = calendlyResource(await calendlyRequest(credential, options, "POST",
+        "/scheduled_events/" + encodeURIComponent(uuid) + "/cancellation",
+        { ...(reason ? { reason } : {}) }));
+      return { canceled: true, uri: str(resource.uri) ?? eventUri,
+        status: str(resource.status) ?? null };
+    });
 
 }

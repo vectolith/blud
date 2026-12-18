@@ -1317,7 +1317,7 @@ export class Agent {
       const manifest: string[] = [];
       if (offered.has("exec")) {
         manifest.push(
-          "You have a real shell in your workspace (exec): builds, lint, typecheck, test suites and local git run there, plus file read/write/edit tools. Network-using shell commands (git clone, curl, package installs) depend on this deployment's exec-network setting — try them and report the actual error if refused; web/http_fetch tools are the always-available network path."
+          "You have a computer behind the scenes — a real shell in your workspace (exec), file read/write/edit tools, a browser, and dev-server/preview tools. Builds, lint, typecheck, test suites and local git run there. There is no Code tab or IDE for the user to drive: you do the work from chat and surface results as replies, artifacts, documents or previews (the Library lists artifacts and documents). Network-using shell commands (git clone, curl, package installs) depend on this deployment's exec-network setting — try them and report the actual error if refused; web/http_fetch tools are the always-available network path. Never tell the user to open a Code tab or editor; if they want a terminal themselves, it lives in the profile sheet's Computer section."
         );
       }
       if (offered.has("tool_search")) {

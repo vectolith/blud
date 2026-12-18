@@ -1,7 +1,8 @@
 /**
  * The runtime endpoints @blud/sdk does not wrap yet: artifacts, memory,
  * goals/todos, projects, account settings (persona / custom
- * instructions), usage, scheduled jobs, and the workspace file tree.
+ * instructions), usage, scheduled jobs, the workspace file tree, and
+ * the workspace terminal stream.
  *
  * Same bearer session token the SDK client carries, same error shape
  * (BludError) so describeError/formatError treat both identically.
@@ -116,12 +117,82 @@ export interface ConnectorEntry {
   /** How it connects: "api-key", "oauth", "device", … as sent. */
   auth?: string;
   setupSteps?: string[];
+  /** Multi-field credential form, when connect needs more than one value. */
+  credentialFields?: {
+    key: string;
+    label: string;
+    secret?: boolean;
+    placeholder?: string;
+    optional?: boolean;
+  }[];
   accountLabel?: string;
   accessLevel?: string;
   accessWarning?: string;
 }
 
 const TIMEOUT_MS = 20_000;
+
+/**
+ * One NDJSON event from POST /v1/workspace/terminal — the same stream
+ * the web Computer terminal consumes. `meta` arrives first and says
+ * honestly whether the command is jailed and whether it has network;
+ * `exit` is last and carries the code/signal/duration.
+ */
+export type TerminalEvent =
+  | { type: "meta"; cwd: string; jailed: boolean; network: boolean }
+  | { type: "stdout" | "stderr"; data: string }
+  | {
+      type: "exit";
+      code: number | null;
+      signal: string | null;
+      timedOut: boolean;
+      truncated: boolean;
+      durationMs: number;
+      cwd: string;
+    };
+
+export interface TerminalHandle {
+  /** Resolves when the stream ends; rejects with BludError on a
+   *  non-200 (e.g. the owner-only 403), an AbortError-named Error
+   *  after abort(), or a plain Error when the request never landed. */
+  promise: Promise<void>;
+  /** Aborts the request; the server kills the whole process group. */
+  abort: () => void;
+}
+
+function parseTerminalEvent(line: string): TerminalEvent | null {
+  let msg: unknown;
+  try {
+    msg = JSON.parse(line) as unknown;
+  } catch {
+    return null;
+  }
+  if (!msg || typeof msg !== "object") return null;
+  const record = msg as Record<string, unknown>;
+  if (record.type === "meta") {
+    return {
+      type: "meta",
+      cwd: typeof record.cwd === "string" ? record.cwd : "",
+      jailed: record.jailed === true,
+      network: record.network === true
+    };
+  }
+  if (record.type === "stdout" || record.type === "stderr") {
+    return { type: record.type, data: typeof record.data === "string" ? record.data : "" };
+  }
+  if (record.type === "exit") {
+    return {
+      type: "exit",
+      code: typeof record.code === "number" ? record.code : null,
+      signal: typeof record.signal === "string" ? record.signal : null,
+      timedOut: record.timedOut === true,
+      truncated: record.truncated === true,
+      durationMs: typeof record.durationMs === "number" ? record.durationMs : 0,
+      cwd: typeof record.cwd === "string" ? record.cwd : ""
+    };
+  }
+  return null;
+}
 
 export class RuntimeApi {
   constructor(
@@ -289,11 +360,13 @@ export class RuntimeApi {
     return body.connectors ?? [];
   }
 
-  /** The token goes straight to the runtime; it is never stored on the phone. */
-  async connectConnector(id: string, token: string): Promise<void> {
+  /** Credentials go straight to the runtime; never stored on the phone. */
+  async connectConnector(id: string, credential: string | Record<string, string>): Promise<void> {
     await this.request("/v1/connectors/" + encodeURIComponent(id) + "/connect", {
       method: "POST",
-      body: JSON.stringify({ token })
+      body: JSON.stringify(
+        typeof credential === "string" ? { token: credential } : { fields: credential }
+      )
     });
   }
 
@@ -313,6 +386,105 @@ export class RuntimeApi {
       truncated?: boolean;
     }>("/v1/workspace/search", { method: "POST", body: JSON.stringify({ query, limit: 100 }) });
     return { matches: body.matches ?? [], truncated: body.truncated ?? false };
+  }
+
+  /**
+   * Run one command in the server workspace, streaming NDJSON events
+   * to onEvent as they arrive — the mobile twin of the web terminal.
+   *
+   * XMLHttpRequest + onprogress rather than fetch: React Native's
+   * fetch cannot reliably stream a response body, while XHR exposes
+   * the partial responseText as chunks land. cwd is workspace-relative
+   * ("" is the root) and is passed on every call, exactly like web;
+   * the caller tracks it (including intercepting `cd`, as web does).
+   * timeoutMs matches web's 120s ask; the XHR timeout sits just above
+   * it so the server's own kill/exit event wins over a client abort.
+   */
+  terminal(command: string, cwd: string, onEvent: (event: TerminalEvent) => void): TerminalHandle {
+    const xhr = new XMLHttpRequest();
+    let settled = false;
+    const promise = new Promise<void>((resolve, reject) => {
+      let consumed = 0;
+      let buffer = "";
+      const drain = (final: boolean) => {
+        const text = xhr.responseText ?? "";
+        if (text.length > consumed) {
+          buffer += text.slice(consumed);
+          consumed = text.length;
+        }
+        let newline = buffer.indexOf("\n");
+        while (newline !== -1) {
+          const line = buffer.slice(0, newline);
+          buffer = buffer.slice(newline + 1);
+          if (line.trim()) {
+            const event = parseTerminalEvent(line);
+            if (event) onEvent(event);
+          }
+          newline = buffer.indexOf("\n");
+        }
+        if (final && buffer.trim()) {
+          const event = parseTerminalEvent(buffer);
+          if (event) onEvent(event);
+          buffer = "";
+        }
+      };
+      const fail = (error: Error) => {
+        if (settled) return;
+        settled = true;
+        reject(error);
+      };
+      xhr.open("POST", this.baseUrl + "/v1/workspace/terminal");
+      xhr.setRequestHeader("authorization", "Bearer " + this.token);
+      xhr.setRequestHeader("content-type", "application/json");
+      xhr.timeout = 130_000;
+      xhr.onprogress = () => {
+        // Only a 200 carries the NDJSON stream; an error body is
+        // parsed whole in onload so it can surface as a BludError.
+        if (xhr.status === 200) drain(false);
+      };
+      xhr.onload = () => {
+        if (settled) return;
+        if (xhr.status === 200) {
+          drain(true);
+          settled = true;
+          resolve();
+          return;
+        }
+        let body: unknown = null;
+        try {
+          body = xhr.responseText ? (JSON.parse(xhr.responseText) as unknown) : null;
+        } catch {
+          body = xhr.responseText;
+        }
+        const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+        const message =
+          typeof record.error === "string"
+            ? record.error
+            : typeof record.message === "string"
+              ? record.message
+              : "Request failed (" + xhr.status + ").";
+        const code = typeof record.code === "string" ? record.code : "http_" + xhr.status;
+        fail(new BludError(xhr.status, code, message, body));
+      };
+      xhr.onerror = () => {
+        fail(new Error("Command failed — check your connection and try again."));
+      };
+      xhr.ontimeout = () => {
+        fail(new Error("That took too long — check your connection and try again."));
+      };
+      xhr.onabort = () => {
+        const error = new Error("Stopped.");
+        error.name = "AbortError";
+        fail(error);
+      };
+      xhr.send(JSON.stringify({ command, cwd, timeoutMs: 120_000 }));
+    });
+    return {
+      promise,
+      abort: () => {
+        if (!settled) xhr.abort();
+      }
+    };
   }
 }
 

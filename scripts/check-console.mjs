@@ -53,7 +53,7 @@ const layoutChecks = [
   // Composer flush: shell anchored at top:0, never offsetTop-shifted.
   [/body\{position:fixed;left:0;right:0;top:0;/, "body anchored top:0"],
   [/--vv-height:100dvh;--vv-top:0px/, "visual-viewport vars for overlays"],
-  [/\.overlayWrap,#view-settings,#confirmWrap,#voiceWrap,#diffWrap\{top:var\(--vv-top\);height:var\(--vv-height\)/, "overlays anchored to visual viewport"],
+  [/\.overlayWrap,#view-settings,#confirmWrap,#voiceWrap\{top:var\(--vv-top\);height:var\(--vv-height\)/, "overlays anchored to visual viewport"],
   // Compact empty state fits a phone viewport: 2-col starters.
   [/\.starters\{/, "compact starters"],
   [/\.starters\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\);gap:7px\}/, "compact 2-column starters"],
@@ -193,7 +193,7 @@ for (const [pattern, label] of [
   [/id="searchEmpty" hidden/, "search empty state outside the listbox"],
   [/id="voiceOrb"[^>]*><svg class="ic" aria-hidden="true"><use href="#i-wave"/, "voice orb carries a waveform icon"],
   [/<span>System<\/span>/, "theme segment is labelled, not icon-only"],
-  [/\.codeBtn\{border-radius:999px/, "code-mode actions are pills like chat"],
+  [/\.termBtn\{[^}]*border-radius:999px/, "computer terminal actions are pills like chat"],
   [/function restoreFocus\(el\)/, "overlay focus restore with drawer fallback"],
   [/li\.className = "task"/, "markdown task lists render checkboxes"],
   [/wrap\.setAttribute\("role", "region"\); wrap\.setAttribute\("aria-label", "Table"\)/, "markdown tables are labelled regions"],
@@ -226,8 +226,11 @@ if (html.indexOf('id="drawerList"') > html.indexOf('id="dProjects"')) {
 
 // Navigation expansion: drawer tabs + bottom tab bar + profile sheet +
 // live status + connectors hub. Every tab maps to a real surface
-// (chat/library/goals/code/memory, connectors/settings under More);
-// no dead tabs, no fake statuses.
+// (chat/library/goals/memory, connectors/settings under More);
+// no dead tabs, no fake statuses. There is no Code tab or IDE: blud's
+// computer works behind the scenes from chat, finished work lands in
+// the Library, and its one direct window is the profile sheet's
+// Computer terminal.
 for (const [pattern, label] of [
   [/class="drawerTitle">blud</, "drawer big blud title"],
   [/>Tabs<\/p>/, "drawer TABS section"],
@@ -235,7 +238,6 @@ for (const [pattern, label] of [
   [/data-tab="chat"[^>]*>[\s\S]*?Main chat/, "drawer Main chat tab"],
   [/data-tab="library"[^>]*>[\s\S]*?Library/, "drawer Library tab"],
   [/data-tab="goals"[^>]*>[\s\S]*?Goals/, "drawer Goals tab"],
-  [/data-tab="code"[^>]*>[\s\S]*?Code/, "drawer Code tab"],
   [/data-tab="memory"[^>]*>[\s\S]*?Memory/, "drawer Memory tab"],
   [/id="dConnections"/, "drawer Connectors row (More)"],
   [/data-tab="settings"[^>]*>[\s\S]*?Settings/, "drawer Settings row (More)"],
@@ -262,6 +264,14 @@ for (const [pattern, label] of [
   [/id="profileWrap" class="overlayWrap" hidden role="dialog" aria-modal="true"/, "profile sheet dialog"],
   [/data-profile-tab="activity"/, "profile Activity tab"],
   [/data-profile-tab="approvals"/, "profile Approvals tab"],
+  [/data-profile-tab="computer"/, "profile Computer tab"],
+  [/function renderProfileComputer\(body\)/, "computer tab renders the terminal"],
+  [/api\("\/v1\/workspace\/terminal"/, "terminal streams from the workspace endpoint"],
+  [/Sandboxed · network /, "jailed sandbox status measured from meta"],
+  [/Not sandboxed on this server \(owner-only\) · network on/, "unjailed sandbox status is honest"],
+  [/terminal is owner-only on this server/, "terminal 403 explains owner-only"],
+  [/works behind the scenes from chat/, "computer copy: behind the scenes from chat"],
+  [/Finished work lands in your Library/, "computer copy: Library holds finished work"],
   [/data-profile-tab="browser"/, "profile Browser tab"],
   [/data-profile-tab="memory"/, "profile Memory tab"],
   [/data-profile-tab="soul"/, "profile Soul tab"],
@@ -280,8 +290,8 @@ for (const [pattern, label] of [
   [/\/v1\/connectors\/" \+ encodeURIComponent\(entry\.id\) \+ "\/test"/, "connector test endpoint"],
   [/method: "DELETE" \}\)/, "connector disconnect endpoint"],
   [/full connectors catalog isn't available on this server yet/, "honest fallback when catalog absent"],
-  [/input\.type = "password"/, "api-key connect uses password input"],
-  [/input\.value = ""; \/\/ clear immediately/, "api key cleared, never stored on device"],
+  [/input\.type = field\.secret \? "password" : "text"/, "api-key connect uses password input for secret fields"],
+  [/if \(field\.secret\) input\.value = ""; \/\/ clear secrets immediately/, "api key cleared, never stored on device"],
   [/setupSteps/, "needs-setup steps from payload"],
   [/Search connectors/, "connectors hub search"],
   // Realness audit guards.
@@ -295,6 +305,8 @@ for (const [pattern, label] of [
   if (!pattern.test(html)) { console.error(`console navigation invariant missing: ${label}`); process.exit(1); }
 }
 for (const [pattern, label] of [
+  [/data-tab="code"|modeToggle|codeView|codeMode|bludSetMode|data-mode-btn/, "no Code tab/mode anywhere (computer lives behind chat)"],
+  [/bludCode|decorateCodeBlock|blud:open-code|blud:show-diff|id="artCode"|id="diffWrap"/, "no IDE hooks, diff overlay or Open-in-Code affordance"],
   [/Searching sources|Synthesizing/, "no theatrical research phases"],
   [/Popular topics/, "no fake popularity claim"],
   [/id="voiceBtn"/, "no permanently hidden voice button"],

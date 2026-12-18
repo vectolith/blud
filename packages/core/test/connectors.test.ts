@@ -102,8 +102,16 @@ test("catalog: every connector has real registered tools, unique ids, honest set
     "google_calendar",
     "google_drive",
     "huggingface",
-    "openai_compatible"
+    "openai_compatible",
+    "instagram", "facebook", "threads", "whatsapp", "messenger", "plaid",
+    "shopify", "stripe", "x", "reddit", "youtube", "twitch", "linear",
+    "trello", "airtable", "supabase", "vercel", "cloudflare", "render",
+    "gitlab", "bitbucket", "jira", "asana", "todoist", "dropbox", "box",
+    "zoom", "calendly"
   ]);
+  // No tool name is claimed by two connectors.
+  const allTools = CONNECTOR_CATALOG.flatMap((definition) => definition.tools);
+  assert.equal(new Set(allTools).size, allTools.length);
   for (const definition of CONNECTOR_CATALOG) {
     assert.ok(definition.name && definition.description && definition.icon, definition.id);
     assert.ok(definition.setupSteps.length >= 1, definition.id + " setup steps");
@@ -1215,4 +1223,861 @@ test("huggingface: whoami verify + access level, hub search/info/write, gating, 
       error instanceof ToolError && error.code === "huggingface_not_connected"
   );
   assert.equal(calls.length, before);
+});
+
+/* ---- long-tail connectors (28 platforms) ---- */
+
+const storedFields = (id: Parameters<typeof encodeConnectorCredential>[0], fields: Record<string, string>) =>
+  encodeConnectorCredential(id, { fields });
+
+test("multi-field credentials: envelope, required fields, shape validation", () => {
+  const stored = storedFields("shopify", { shop: "demo.myshopify.com", token: "shpat_x" });
+  assert.match(stored, /"v":2/);
+  assert.throws(
+    () => storedFields("shopify", { shop: "demo.myshopify.com" }),
+    /Enter .* to connect Shopify/
+  );
+  assert.throws(
+    () => storedFields("shopify", { shop: "evil.example.com", token: "shpat_x" }),
+    /myshopify/
+  );
+  assert.throws(
+    () => encodeConnectorCredential("stripe", { token: "not-a-stripe-key" }),
+    /Stripe/
+  );
+  assert.throws(
+    () => storedFields("whatsapp", { token: "tok", phoneNumberId: "+15551234567" }),
+    /numeric WhatsApp phone number ID/
+  );
+  assert.throws(
+    () => storedFields("trello", { apiKey: "key with spaces", token: "tok" }),
+    /must not contain spaces/
+  );
+  // Jira site normalises a pasted URL to the bare host.
+  const jira = storedFields("jira", {
+    site: "https://demo.atlassian.net/", email: "a@example.com", token: "tok"
+  });
+  assert.match(jira, /demo\.atlassian\.net/);
+  assert.doesNotMatch(jira, /https:\/\//);
+});
+
+test("meta: instagram verify/media/publish, facebook post, whatsapp + messenger send", async () => {
+  const { fetchFn, calls } = mockFetch((call) => {
+    if (call.url.includes("graph.instagram.com") && call.url.includes("/me?")) {
+      return { status: 200, json: { id: "1789", username: "blud", account_type: "BUSINESS" } };
+    }
+    if (call.url.endsWith("/1789/media") && call.method === "POST") {
+      return { status: 200, json: { id: "container1" } };
+    }
+    if (call.url.includes("/container1?")) return { status: 200, json: { status_code: "FINISHED" } };
+    if (call.url.endsWith("/media_publish")) return { status: 200, json: { id: "media9" } };
+    if (call.url.includes("/me/media?")) {
+      return { status: 200, json: { data: [{ id: "m1", caption: "hi", media_type: "IMAGE", like_count: 3 }] } };
+    }
+    if (call.url.includes("/11111/feed")) return { status: 200, json: { id: "11111_222" } };
+    if (call.url.includes("/99999/messages")) return { status: 200, json: { messages: [{ id: "wamid.1" }] } };
+    if (call.url.includes("/11111/messages")) return { status: 200, json: { message_id: "mid.1" } };
+    if (call.url.includes("graph.facebook.com/11111?")) return { status: 200, json: { id: "11111", name: "Blud Page" } };
+    if (call.url.includes("graph.facebook.com/99999?")) {
+      return { status: 200, json: { verified_name: "Blud", display_phone_number: "+1 555" } };
+    }
+    return { status: 404, json: { error: { message: "unexpected " + call.url, code: 100 } } };
+  });
+  const ig = await verifyConnectorCredential("instagram", "ig-token", { fetchFn });
+  assert.equal(ig.accountLabel, "@blud");
+  const tools = registryWith(fetchFn);
+  const ctx = ctxWith({
+    instagram: "ig-token",
+    facebook: storedFields("facebook", { token: "page-token", pageId: "11111" }),
+    whatsapp: storedFields("whatsapp", { token: "wa-token", phoneNumberId: "99999" }),
+    messenger: storedFields("messenger", { token: "page-token", pageId: "11111" })
+  });
+  const media = (await tools.call("instagram_media", {}, ctx)) as { media: { id: string }[] };
+  assert.equal(media.media[0]?.id, "m1");
+  const published = (await tools.call("instagram_publish",
+    { mediaUrl: "https://cdn.example.com/a.jpg", caption: "hello" }, ctx)) as { published: boolean };
+  assert.equal(published.published, true);
+  const post = (await tools.call("facebook_create_post", { message: "hi page" }, ctx)) as { postId: string };
+  assert.equal(post.postId, "11111_222");
+  const wa = (await tools.call("whatsapp_send_text",
+    { to: "+1 (555) 123-4567", text: "hello" }, ctx)) as { messageId: string };
+  assert.equal(wa.messageId, "wamid.1");
+  // No WABA id stored: templates must say so, not fake an empty list.
+  await assert.rejects(tools.call("whatsapp_templates", {}, ctx), /Business account ID/);
+  const msg = (await tools.call("messenger_send",
+    { recipientId: "psid1", text: "reply" }, ctx)) as { messageId: string };
+  assert.equal(msg.messageId, "mid.1");
+  assert.ok(calls.every((call) => !call.url.includes("wa-token") && !call.url.includes("page-token")));
+});
+
+test("meta: dead token (code 190) is a reconnect error and marks stale", async () => {
+  const { fetchFn } = mockFetch(() => ({
+    status: 400,
+    json: { error: { message: "Session expired", code: 190 } }
+  }));
+  await assert.rejects(
+    verifyConnectorCredential("instagram", "dead", { fetchFn }),
+    (error: unknown) => error instanceof ConnectorProblem && error.authFailure
+  );
+  const tools = registryWith(fetchFn);
+  const stale: string[] = [];
+  await assert.rejects(
+    tools.call("instagram_profile", {}, ctxWith({ instagram: "dead" }, stale)),
+    /reconnect/i
+  );
+  assert.deepEqual(stale, ["instagram"]);
+});
+
+test("stripe: verify label, balance, refund gated + idempotent, 401 stale", async () => {
+  let failAuth = false;
+  const { fetchFn, calls } = mockFetch((call) => {
+    if (failAuth) return { status: 401, json: { error: { message: "Invalid API Key" } } };
+    if (call.url.endsWith("/v1/balance")) {
+      return { status: 200, json: { livemode: false, available: [{ amount: 500, currency: "usd" }], pending: [] } };
+    }
+    if (call.url.endsWith("/v1/refunds")) {
+      return { status: 200, json: { id: "re_1", amount: 500, currency: "usd", status: "succeeded" } };
+    }
+    return { status: 404, json: {} };
+  });
+  const stored = encodeConnectorCredential("stripe", { token: "rk_test_123" });
+  const verified = await verifyConnectorCredential("stripe", stored, { fetchFn });
+  assert.equal(verified.accountLabel, "Stripe test account");
+  const tools = registryWith(fetchFn);
+  const stale: string[] = [];
+  const ctx = ctxWith({ stripe: stored }, stale);
+  const balance = (await tools.call("stripe_balance", {}, ctx)) as { available: { amount: number }[] };
+  assert.equal(balance.available[0]?.amount, 500);
+  const before = calls.length;
+  await assert.rejects(tools.call("stripe_refund", { chargeId: "ch_1" }, ctx), /confirm/);
+  assert.equal(calls.length, before, "no provider call without confirm");
+  const refund = (await tools.call("stripe_refund",
+    { chargeId: "ch_1", confirm: true }, ctx)) as { refundId: string };
+  assert.equal(refund.refundId, "re_1");
+  const refundCall = calls.at(-1);
+  assert.ok(refundCall?.headers["idempotency-key"], "idempotency key sent");
+  assert.match(String(refundCall?.body), /charge=ch_1/);
+  failAuth = true;
+  await assert.rejects(tools.call("stripe_balance", {}, ctx), /reconnect/i);
+  assert.deepEqual(stale, ["stripe"]);
+});
+
+test("plaid: no access token is honest; with one, accounts shape", async () => {
+  const { fetchFn } = mockFetch((call) => {
+    if (call.url.endsWith("/link/token/create")) return { status: 200, json: { link_token: "link-1" } };
+    if (call.url.endsWith("/accounts/get")) {
+      return { status: 200, json: { accounts: [{ account_id: "a1", name: "Checking", mask: "1234",
+        type: "depository", subtype: "checking",
+        balances: { available: 100, current: 120, iso_currency_code: "USD" } }] } };
+    }
+    return { status: 404, json: {} };
+  });
+  const noBank = storedFields("plaid", { clientId: "cid", secret: "sec", environment: "sandbox" });
+  const verified = await verifyConnectorCredential("plaid", noBank, { fetchFn });
+  assert.match(verified.accountLabel, /no bank linked/i);
+  const tools = registryWith(fetchFn);
+  await assert.rejects(
+    tools.call("plaid_accounts", {}, ctxWith({ plaid: noBank })),
+    /no bank|Link/i
+  );
+  const withBank = storedFields("plaid",
+    { clientId: "cid", secret: "sec", accessToken: "access-sandbox-x", environment: "sandbox" });
+  const accounts = (await tools.call("plaid_accounts", {}, ctxWith({ plaid: withBank }))) as
+    { accounts: { name: string; current: number }[] };
+  assert.equal(accounts.accounts[0]?.name, "Checking");
+  assert.equal(accounts.accounts[0]?.current, 120);
+});
+
+test("shopify + linear: GraphQL shaping, raw linear auth, archive gate", async () => {
+  const { fetchFn, calls } = mockFetch((call) => {
+    if (call.url.includes("myshopify.com")) {
+      const query = String((call.body as { query?: string })?.query ?? "");
+      if (query.includes("productUpdate")) {
+        return { status: 200, json: { data: { productUpdate: {
+          product: { id: "gid://1", title: "Tee", status: "ARCHIVED" }, userErrors: [] } } } };
+      }
+      if (query.includes("products(")) {
+        return { status: 200, json: { data: { products: { nodes: [{ id: "gid://1", title: "Tee",
+          handle: "tee", status: "ACTIVE", totalInventory: 5,
+          variants: { nodes: [{ id: "v1", sku: "TEE", price: "20.00", inventoryQuantity: 5 }] } }] } } } };
+      }
+      return { status: 200, json: { data: { shop: { name: "Demo", myshopifyDomain: "demo.myshopify.com",
+        currencyCode: "USD", plan: { displayName: "Basic" } } } } };
+    }
+    if (call.url.includes("api.linear.app")) {
+      return { status: 200, json: { data: { viewer: { id: "u1", name: "Ganiyu", email: "g@example.com" },
+        organization: { name: "Blud" },
+        issueCreate: { success: true, issue: { id: "i1", identifier: "BLU-1", title: "T", url: "https://linear.app/x" } } } } };
+    }
+    return { status: 404, json: {} };
+  });
+  const shopify = storedFields("shopify", { shop: "demo.myshopify.com", token: "shpat_x" });
+  const verified = await verifyConnectorCredential("shopify", shopify, { fetchFn });
+  assert.match(verified.accountLabel, /Demo/);
+  const tools = registryWith(fetchFn);
+  const ctx = ctxWith({ shopify, linear: "lin_api_x" });
+  const products = (await tools.call("shopify_products", {}, ctx)) as
+    { products: { title: string; variants: { price: string }[] }[] };
+  assert.equal(products.products[0]?.variants[0]?.price, "20.00");
+  await assert.rejects(
+    tools.call("shopify_update_product", { productId: "gid://1", status: "ARCHIVED" }, ctx),
+    /confirm/
+  );
+  const archived = (await tools.call("shopify_update_product",
+    { productId: "gid://1", status: "ARCHIVED", confirm: true }, ctx)) as { status: string };
+  assert.equal(archived.status, "ARCHIVED");
+  const linearVerified = await verifyConnectorCredential("linear", "lin_api_x", { fetchFn });
+  assert.match(linearVerified.accountLabel, /Ganiyu @ Blud/);
+  const linearCall = calls.find((call) => call.url.includes("api.linear.app"));
+  assert.equal(linearCall?.headers.authorization, "lin_api_x", "raw key, no Bearer");
+});
+
+test("x + reddit + twitch + youtube: signed/minted auth and shaping", async () => {
+  const { fetchFn, calls } = mockFetch((call) => {
+    if (call.url.includes("api.x.com/2/users/me")) {
+      return { status: 200, json: { data: { id: "1", username: "blud", name: "Blud" } } };
+    }
+    if (call.url.includes("api.x.com/2/tweets/search")) {
+      return { status: 200, json: { data: [{ id: "t1", text: "hello", author_id: "1" }] } };
+    }
+    if (call.url.includes("reddit.com/api/v1/access_token")) {
+      return { status: 200, json: { access_token: "reddit-tok", expires_in: 3600 } };
+    }
+    if (call.url.includes("oauth.reddit.com/api/v1/me")) {
+      return { status: 200, json: { name: "bluduser", total_karma: 42 } };
+    }
+    if (call.url.includes("id.twitch.tv/oauth2/token")) {
+      return { status: 200, json: { access_token: "twitch-tok", expires_in: 3600 } };
+    }
+    if (call.url.includes("id.twitch.tv/oauth2/validate")) {
+      return { status: 200, json: { client_id: "twcid" } };
+    }
+    if (call.url.includes("api.twitch.tv/helix/streams")) {
+      return { status: 200, json: { data: [{ user_login: "streamer", user_name: "Streamer", game_name: "Chess", viewer_count: 10, title: "Live" }] } };
+    }
+    if (call.url.includes("youtube/v3/search")) {
+      return { status: 200, json: { items: [{ id: { videoId: "v1" },
+        snippet: { title: "Video", channelTitle: "Chan", publishedAt: "2026-01-01T00:00:00Z" } }] } };
+    }
+    if (call.url.includes("youtube/v3/channels")) return { status: 200, json: { items: [] } };
+    return { status: 404, json: {} };
+  });
+  const x = storedFields("x", { apiKey: "k", apiSecret: "s", accessToken: "at", accessTokenSecret: "ats" });
+  assert.equal((await verifyConnectorCredential("x", x, { fetchFn })).accountLabel, "@blud");
+  const xCall = calls.find((call) => call.url.includes("api.x.com"));
+  assert.match(xCall?.headers.authorization ?? "", /^OAuth .*oauth_signature=/);
+  const reddit = storedFields("reddit",
+    { clientId: "cid", clientSecret: "sec", username: "bluduser", password: "pw" });
+  assert.equal((await verifyConnectorCredential("reddit", reddit, { fetchFn })).accountLabel, "u/bluduser");
+  const twitch = storedFields("twitch", { clientId: "twcid", clientSecret: "sec" });
+  assert.match((await verifyConnectorCredential("twitch", twitch, { fetchFn })).accountLabel, /twcid/);
+  const tools = registryWith(fetchFn);
+  const ctx = ctxWith({ x, twitch, youtube: "yt-key" });
+  const search = (await tools.call("x_search", { query: "blud" }, ctx)) as { posts: { text: string }[] };
+  assert.equal(search.posts[0]?.text, "hello");
+  const streams = (await tools.call("twitch_streams", {}, ctx)) as { streams: { user: string }[] };
+  assert.equal(streams.streams[0]?.user, "streamer");
+  const helix = calls.find((call) => call.url.includes("helix/streams"));
+  assert.equal(helix?.headers["client-id"] ?? helix?.headers["Client-Id"], "twcid");
+  const videos = (await tools.call("youtube_search", { query: "blud" }, ctx)) as
+    { results: { title: string }[] };
+  assert.equal(videos.results[0]?.title, "Video");
+  const ytCall = calls.find((call) => call.url.includes("youtube/v3/search"));
+  assert.equal(ytCall?.headers["x-goog-api-key"], "yt-key");
+  assert.ok(!ytCall?.url.includes("yt-key"), "key never in URL");
+});
+
+test("dev platforms: vercel/cloudflare/render/gitlab/bitbucket/supabase", async () => {
+  const { fetchFn, calls } = mockFetch((call) => {
+    if (call.url.includes("api.vercel.com/v2/user")) {
+      return { status: 200, json: { user: { id: "u1", username: "vectolith", email: "v@example.com" } } };
+    }
+    if (call.url.includes("api.vercel.com/v9/projects")) {
+      return { status: 200, json: { projects: [{ id: "p1", name: "blud", framework: "nextjs",
+        latestDeployments: [{ uid: "d1", url: "blud.vercel.app", readyState: "READY", target: "production" }] }] } };
+    }
+    if (call.url.includes("cloudflare.com/client/v4/user/tokens/verify")) {
+      return { status: 200, json: { success: true, result: { status: "active" } } };
+    }
+    if (call.url.includes("cloudflare.com/client/v4/zones")) {
+      if (call.method === "POST") return { status: 200, json: { success: true, result: { id: "rec1" } } };
+      return { status: 200, json: { success: true, result: [{ id: "z1", name: "example.com", status: "active" }] } };
+    }
+    if (call.url.includes("api.render.com/v1/owners")) {
+      return { status: 200, json: [{ owner: { id: "o1", name: "Ganiyu", email: "g@example.com", type: "user" }, cursor: "c" }] };
+    }
+    if (call.url.includes("api.render.com/v1/services")) {
+      return { status: 200, json: [{ service: { id: "srv-1", name: "blud", type: "web_service",
+        suspended: "not_suspended", serviceDetails: { url: "https://blud.example.com", region: "ohio", plan: "free" } }, cursor: "c" }] };
+    }
+    if (call.url.includes("gitlab.com/api/v4/user")) {
+      return { status: 200, json: { id: 1, username: "vectolith", name: "Ganiyu" } };
+    }
+    if (call.url.includes("gitlab.com/api/v4/projects")) {
+      return { status: 200, json: [{ id: 2, path_with_namespace: "vectolith/blud", name: "blud",
+        visibility: "public", default_branch: "main" }] };
+    }
+    if (call.url.includes("api.bitbucket.org/2.0/user")) {
+      return { status: 200, json: { account_id: "a1", display_name: "Ganiyu", username: "vectolith" } };
+    }
+    if (call.url.includes("api.bitbucket.org/2.0/repositories/")) {
+      return { status: 200, json: { values: [{ slug: "blud", name: "blud", full_name: "ws/blud", is_private: true }] } };
+    }
+    if (call.url.includes("api.supabase.com/v1/projects")) {
+      if (call.method === "DELETE") return { status: 200, json: {} };
+      return { status: 200, json: [{ id: "abcdefghijklmnopqrst", name: "blud", region: "us-east-1", status: "ACTIVE_HEALTHY" }] };
+    }
+    return { status: 404, json: {} };
+  });
+  const tools = registryWith(fetchFn);
+  const vercelStored = storedFields("vercel", { token: "vc-token" });
+  const ctx = ctxWith({
+    vercel: vercelStored,
+    cloudflare: storedFields("cloudflare", { token: "cf-token", accountId: "acct1" }),
+    render: "rnd_key",
+    gitlab: storedFields("gitlab", { token: "glpat-x" }),
+    bitbucket: storedFields("bitbucket", { email: "g@example.com", token: "bb-token", workspace: "ws" }),
+    supabase: "sbp_token"
+  });
+  assert.equal((await verifyConnectorCredential("vercel", vercelStored, { fetchFn })).accountLabel, "vectolith");
+  const projects = (await tools.call("vercel_projects", {}, ctx)) as
+    { projects: { name: string; latestDeployment: { state: string } }[] };
+  assert.equal(projects.projects[0]?.latestDeployment.state, "READY");
+  await assert.rejects(tools.call("vercel_redeploy", { deploymentId: "d1", name: "blud" }, ctx), /confirm/);
+  const zones = (await tools.call("cloudflare_zones", {}, ctx)) as { zones: { name: string }[] };
+  assert.equal(zones.zones[0]?.name, "example.com");
+  await assert.rejects(
+    tools.call("cloudflare_dns_create", { zoneId: "z1", type: "A", name: "www", content: "1.2.3.4" }, ctx),
+    /confirm/
+  );
+  const services = (await tools.call("render_services", {}, ctx)) as { services: { name: string; url: string }[] };
+  assert.equal(services.services[0]?.url, "https://blud.example.com");
+  const glProjects = (await tools.call("gitlab_projects", {}, ctx)) as { projects: { path: string }[] };
+  assert.equal(glProjects.projects[0]?.path, "vectolith/blud");
+  const repos = (await tools.call("bitbucket_repos", {}, ctx)) as { repos: { slug: string }[] };
+  assert.equal(repos.repos[0]?.slug, "blud");
+  const bbCall = calls.find((call) => call.url.includes("bitbucket"));
+  assert.match(bbCall?.headers.authorization ?? "", /^Basic /);
+  const sbProjects = (await tools.call("supabase_projects", {}, ctx)) as { projects: { ref: string }[] };
+  assert.equal(sbProjects.projects[0]?.ref, "abcdefghijklmnopqrst");
+  await assert.rejects(
+    tools.call("supabase_delete_project",
+      { ref: "abcdefghijklmnopqrst", confirmRef: "wrong", confirm: true }, ctx),
+    /confirmRef/
+  );
+});
+
+
+test("productivity: trello/airtable/jira/asana/todoist shaping + gates", async () => {
+  const { fetchFn, calls } = mockFetch((call) => {
+    if (call.url.includes("api.trello.com/1/members/me/boards")) {
+      return { status: 200, json: [{ id: "b1", name: "Roadmap", url: "https://trello.com/b/1" }] };
+    }
+    if (call.url.includes("api.trello.com/1/members/me")) {
+      return { status: 200, json: { id: "m1", username: "ganiyu", fullName: "Ganiyu" } };
+    }
+    if (call.url.includes("api.airtable.com/v0/meta/whoami")) {
+      return { status: 200, json: { id: "usr1", email: "g@example.com" } };
+    }
+    if (call.url.includes("api.airtable.com/v0/meta/bases")) {
+      return { status: 200, json: { bases: [{ id: "app1", name: "CRM", permissionLevel: "create" }] } };
+    }
+    if (call.url.includes("api.airtable.com/v0/app1/")) {
+      return { status: 200, json: { records: [{ id: "rec1", fields: { Name: "Ada" } }] } };
+    }
+    if (call.url.includes("atlassian.net/rest/api/3/myself")) {
+      return { status: 200, json: { accountId: "a1", displayName: "Ganiyu", emailAddress: "g@example.com" } };
+    }
+    if (call.url.includes("atlassian.net/rest/api/3/search/jql")) {
+      return { status: 200, json: { issues: [{ key: "BLU-1", fields: { summary: "Fix it",
+        status: { name: "In Progress" }, assignee: { displayName: "Ganiyu" } } }] } };
+    }
+    if (call.url.includes("atlassian.net/rest/api/3/issue/BLU-1/comment")) {
+      return { status: 201, json: { id: "c1" } };
+    }
+    if (call.url.includes("app.asana.com/api/1.0/users/me")) {
+      return { status: 200, json: { data: { gid: "u1", name: "Ganiyu", email: "g@example.com",
+        workspaces: [{ gid: "w1", name: "Blud" }] } } };
+    }
+    if (call.url.includes("app.asana.com/api/1.0/tasks")) {
+      return { status: 200, json: { data: [{ gid: "t1", name: "Ship", completed: false }] } };
+    }
+    if (call.url.includes("api.todoist.com/api/v1/projects")) {
+      return { status: 200, json: { results: [{ id: "p1", name: "Inbox", inbox_project: true }], next_cursor: null } };
+    }
+    if (call.url.includes("api.todoist.com/api/v1/tasks")) {
+      if (call.method === "POST") return { status: 200, json: { id: "task1", content: "New task", project_id: "p1" } };
+      return { status: 200, json: { results: [{ id: "task1", content: "Do it", priority: 4 }] } };
+    }
+    return { status: 404, json: {} };
+  });
+  const trello = storedFields("trello", { apiKey: "tkey", token: "ttoken" });
+  assert.equal((await verifyConnectorCredential("trello", trello, { fetchFn })).accountLabel, "Ganiyu");
+  const trelloCall = calls.find((call) => call.url.includes("trello"));
+  assert.match(trelloCall?.headers.authorization ?? "", /oauth_consumer_key="tkey"/);
+  assert.ok(!trelloCall?.url.includes("ttoken"), "trello token never in URL");
+  const airtableVerified = await verifyConnectorCredential("airtable", "patX", { fetchFn });
+  assert.match(airtableVerified.accountLabel, /1 base/);
+  const jira = storedFields("jira", { site: "demo.atlassian.net", email: "g@example.com", token: "jtok" });
+  assert.equal((await verifyConnectorCredential("jira", jira, { fetchFn })).accountLabel, "Ganiyu");
+  const tools = registryWith(fetchFn);
+  const ctx = ctxWith({ trello, airtable: "patX", jira, asana: "asana-pat", todoist: "todoist-token" });
+  const boards = (await tools.call("trello_boards", {}, ctx)) as { boards: { name: string }[] };
+  assert.equal(boards.boards[0]?.name, "Roadmap");
+  await assert.rejects(tools.call("trello_delete_card", { cardId: "c1" }, ctx), /confirm/);
+  const records = (await tools.call("airtable_list_records",
+    { baseId: "app1", table: "People" }, ctx)) as { records: { fields: { Name: string } }[] };
+  assert.equal(records.records[0]?.fields.Name, "Ada");
+  await assert.rejects(
+    tools.call("airtable_delete_records", { baseId: "app1", table: "People", recordIds: ["rec1"] }, ctx),
+    /confirm/
+  );
+  const issues = (await tools.call("jira_search", {}, ctx)) as { issues: { key: string; status: string }[] };
+  assert.equal(issues.issues[0]?.status, "In Progress");
+  await tools.call("jira_comment_issue", { issueKey: "BLU-1", text: "on it" }, ctx);
+  const commentCall = calls.find((call) => call.url.includes("/comment"));
+  const adfBody = (commentCall?.body as { body?: { type?: string } })?.body;
+  assert.equal(adfBody?.type, "doc", "jira comment uses ADF");
+  const tasks = (await tools.call("asana_tasks", { workspaceGid: "w1" }, ctx)) as
+    { tasks: { name: string }[] };
+  assert.equal(tasks.tasks[0]?.name, "Ship");
+  const asanaCall = calls.find((call) => call.url.includes("asana.com/api/1.0/tasks"));
+  assert.match(asanaCall?.url ?? "", /opt_fields=/);
+  const todoistVerified = await verifyConnectorCredential("todoist", "todoist-token", { fetchFn });
+  assert.match(todoistVerified.accountLabel, /Todoist/);
+  const created = (await tools.call("todoist_create_task", { content: "New task" }, ctx)) as { id: string };
+  assert.equal(created.id, "task1");
+  const todoistPost = calls.filter((call) => call.url.includes("todoist")).at(-1);
+  assert.ok(todoistPost?.headers["x-request-id"], "todoist idempotency header");
+  await assert.rejects(tools.call("todoist_delete_task", { taskId: "task1" }, ctx), /confirm/);
+});
+
+test("files + meetings: dropbox/box/zoom/calendly minting and honesty", async () => {
+  const { fetchFn, calls } = mockFetch((call) => {
+    if (call.url.includes("api.dropbox.com/oauth2/token")) {
+      return { status: 200, json: { access_token: "dbx-tok", expires_in: 14400 } };
+    }
+    if (call.url.includes("api.dropboxapi.com/2/users/get_current_account")) {
+      return { status: 200, json: { account_id: "dbid:1", name: { display_name: "Ganiyu" }, email: "g@example.com" } };
+    }
+    if (call.url.includes("api.dropboxapi.com/2/files/list_folder")) {
+      return { status: 200, json: { entries: [{ ".tag": "file", name: "notes.txt",
+        path_display: "/notes.txt", id: "id:1", size: 12 }], has_more: false } };
+    }
+    if (call.url.includes("api.box.com/oauth2/token")) {
+      return { status: 200, json: { access_token: "box-tok", expires_in: 3600 } };
+    }
+    if (call.url.includes("api.box.com/2.0/users/me")) {
+      return { status: 200, json: { id: "u1", name: "Blud Service", login: "AutomationUser_1@boxdevedition.com" } };
+    }
+    if (call.url.includes("api.box.com/2.0/folders/0/items")) {
+      return { status: 200, json: { entries: [], total_count: 0 } };
+    }
+    if (call.url.includes("zoom.us/oauth/token")) {
+      return { status: 200, json: { access_token: "zoom-tok", expires_in: 3600 } };
+    }
+    if (call.url.includes("api.zoom.us/v2/users/me/meetings")) {
+      return { status: 200, json: { meetings: [{ id: 123, topic: "Sync", type: 2,
+        start_time: "2026-12-20T15:00:00Z", duration: 30, join_url: "https://zoom.us/j/123" }] } };
+    }
+    if (call.url.includes("api.zoom.us/v2/users/me")) {
+      return { status: 200, json: { id: "z1", email: "g@example.com", first_name: "Ganiyu", last_name: "S" } };
+    }
+    if (call.url.includes("api.zoom.us/v2/meetings/123")) {
+      return { status: 200, json: { id: 123, topic: "Sync", join_url: "https://zoom.us/j/123",
+        start_url: "https://zoom.us/s/secret-host-link" } };
+    }
+    if (call.url.includes("api.calendly.com/users/me")) {
+      return { status: 200, json: { resource: { uri: "https://api.calendly.com/users/U1",
+        name: "Ganiyu", email: "g@example.com", scheduling_url: "https://calendly.com/g" } } };
+    }
+    if (call.url.includes("api.calendly.com/event_types")) {
+      return { status: 200, json: { collection: [{ uri: "https://api.calendly.com/event_types/E1",
+        name: "30 Minute Meeting", duration: 30, active: true,
+        scheduling_url: "https://calendly.com/g/30min" }] } };
+    }
+    return { status: 404, json: {} };
+  });
+  const dropbox = storedFields("dropbox", { appKey: "ak", appSecret: "as", refreshToken: "rt" });
+  assert.equal((await verifyConnectorCredential("dropbox", dropbox, { fetchFn })).accountLabel, "Ganiyu");
+  const box = storedFields("box", { clientId: "cid", clientSecret: "sec", enterpriseId: "ent1" });
+  const boxVerified = await verifyConnectorCredential("box", box, { fetchFn });
+  assert.match(boxVerified.accountLabel, /AutomationUser_1/, "service-account login surfaced");
+  const zoom = storedFields("zoom", { accountId: "acc", clientId: "cid", clientSecret: "sec" });
+  assert.match((await verifyConnectorCredential("zoom", zoom, { fetchFn })).accountLabel, /Ganiyu/);
+  const tools = registryWith(fetchFn);
+  const ctx = ctxWith({ dropbox, box, zoom, calendly: "cal-token" });
+  const listing = (await tools.call("dropbox_list", {}, ctx)) as { entries: { name: string }[] };
+  assert.equal(listing.entries[0]?.name, "notes.txt");
+  await assert.rejects(tools.call("dropbox_delete_file", { path: "/notes.txt" }, ctx), /confirm/);
+  const boxRoot = (await tools.call("box_list", {}, ctx)) as { entries: unknown[] };
+  assert.equal(boxRoot.entries.length, 0, "empty service-account root is honest");
+  const meetings = (await tools.call("zoom_list_meetings", {}, ctx)) as { meetings: { topic: string }[] };
+  assert.equal(meetings.meetings[0]?.topic, "Sync");
+  const meeting = (await tools.call("zoom_get_meeting", { meetingId: "123" }, ctx)) as
+    Record<string, unknown>;
+  assert.ok(!JSON.stringify(meeting).includes("secret-host-link"), "start_url never returned");
+  await assert.rejects(tools.call("zoom_delete_meeting", { meetingId: "123" }, ctx), /confirm/);
+  const eventTypes = (await tools.call("calendly_event_types", {}, ctx)) as
+    { eventTypes: { name: string }[] };
+  assert.equal(eventTypes.eventTypes[0]?.name, "30 Minute Meeting");
+  await assert.rejects(
+    tools.call("calendly_cancel_event",
+      { eventUri: "https://api.calendly.com/scheduled_events/EV1" }, ctx),
+    /confirm/
+  );
+  assert.ok(calls.every((call) => !call.url.includes("cal-token")));
+});
+
+test("threads verify/publish and not-connected refusal for new platforms", async () => {
+  const { fetchFn } = mockFetch((call) => {
+    if (call.url.includes("graph.threads.net") && call.url.includes("/me?")) {
+      return { status: 200, json: { id: "t1", username: "blud" } };
+    }
+    if (call.url.endsWith("/t1/threads") && call.method === "POST") {
+      return { status: 200, json: { id: "container1" } };
+    }
+    if (call.url.includes("/container1?")) return { status: 200, json: { status: "FINISHED" } };
+    if (call.url.endsWith("/threads_publish")) return { status: 200, json: { id: "post1" } };
+    return { status: 404, json: { error: { message: "unexpected", code: 100 } } };
+  });
+  assert.equal(
+    (await verifyConnectorCredential("threads", "th-token", { fetchFn })).accountLabel, "@blud");
+  const tools = registryWith(fetchFn);
+  const published = (await tools.call("threads_publish", { text: "hello threads" },
+    ctxWith({ threads: "th-token" }))) as { published: boolean };
+  assert.equal(published.published, true);
+  await assert.rejects(
+    tools.call("stripe_balance", {}, ctxWith({})),
+    /not connected|connect/i
+  );
+});
+
+test("long-tail sweep: every new tool + verify shapes against a kitchen-sink mock", async () => {
+  const row: Record<string, unknown> = {
+    id: "12345", gid: "g1", key: "BLU-1", name: "Name", title: "Title", username: "user",
+    display_name: "Display", displayName: "Display", email: "g@example.com",
+    status: "active", state: { name: "Open", type: "started", result: { name: "SUCCESSFUL" } },
+    ".tag": "file", type: "file", slug: "slug", full_name: "ws/slug", is_private: true,
+    path_display: "/notes.txt", size: 12, server_modified: "2026-01-01T00:00:00Z",
+    modified_at: "2026-01-01T00:00:00Z", created_at: "2026-01-01T00:00:00Z",
+    created: 1, updated: "2026-01-01T00:00:00Z", updated_at: 1, url: "https://example.com/x",
+    web_url: "https://example.com/x", permalink: "https://example.com/x",
+    permalink_url: "https://example.com/x", handle: "tee", totalInventory: 5,
+    variants: { nodes: [{ id: "v1", sku: "TEE", price: "20.00", inventoryQuantity: 5 }] },
+    totalPriceSet: { shopMoney: { amount: "20.00", currencyCode: "USD" } },
+    customer: { displayName: "Customer", email: "c@example.com" },
+    amountSpent: { amount: "20.00", currencyCode: "USD" }, numberOfOrders: "2",
+    account_id: "a1", mask: "1234", subtype: "checking",
+    balances: { available: 100, current: 120, iso_currency_code: "USD" },
+    transaction_id: "t1", merchant_name: "Shop", amount: 100, currency: "usd",
+    iso_currency_code: "USD", pending: false,
+    personal_finance_category: { primary: "FOOD_AND_DRINK" },
+    fields: { Name: "Ada", summary: "Summary", status: { name: "Open" },
+      assignee: { displayName: "Ganiyu" }, priority: { name: "High" },
+      updated: "2026-01-01T00:00:00Z",
+      description: { type: "doc", content: [{ type: "paragraph",
+        content: [{ type: "text", text: "Description" }] }] },
+      comment: { comments: [{ author: { displayName: "Ganiyu" }, created: "2026-01-01",
+        body: { type: "doc", content: [{ type: "paragraph",
+          content: [{ type: "text", text: "Comment" }] }] } }] } },
+    labels: [], assignee: { name: "Ganiyu" }, team: { key: "BLU" },
+    author: { username: "user", display_name: "Display", raw: "Display <g@example.com>" },
+    source: { branch: { name: "feature" } }, destination: { branch: { name: "main" } },
+    mainbranch: { name: "main" }, updated_on: "2026-01-01T00:00:00Z",
+    hash: "abc123def456", message: "commit message", date: "2026-01-01T00:00:00Z",
+    build_number: 7, target: { ref_name: "main" }, created_on: "2026-01-01T00:00:00Z",
+    plan: { name: "Free", displayName: "Basic" }, name_servers: ["ns1.example.com"],
+    content: "1.2.3.4", ttl: 1, proxied: true,
+    latestDeployments: [{ uid: "d1", url: "app.vercel.app", readyState: "READY", target: "production" }],
+    latest_deployment: { latest_stage: { status: "success" } },
+    subdomain: "app", framework: "nextjs", readyState: "READY",
+    uid: "d1", errorMessage: null, ready: 1, text: "log line", level: "info",
+    serviceDetails: { url: "https://app.example.com", region: "ohio", plan: "free" },
+    suspended: "not_suspended", repo: "https://github.com/x/y", branch: "main",
+    commit: { id: "abc123", message: "deploy" }, trigger: "manual",
+    finishedAt: "2026-01-01T00:00:00Z", timestamp: "2026-01-01T00:00:00Z",
+    path_with_namespace: "group/project", visibility: "public", default_branch: "main",
+    iid: 1, source_branch: "feature", target_branch: "main", draft: false,
+    ref: "main", sha: "abc123def456", webUrl: "https://example.com",
+    identifier: "BLU-1", priority: 1, dueDate: "2026-01-02", progress: 0.5,
+    targetDate: "2026-02-01", color: "red", inbox_project: true, is_favorite: false,
+    permissionLevel: "create", completed: false, due_on: "2026-01-02", archived: false,
+    project_id: "p1", due: { date: "2026-01-02" },
+    amount_refunded: 0, paid: true, description: "Description", receipt_url: "https://example.com/r",
+    delinquent: false, current_period_end: 1, number: "INV-1", amount_due: 100,
+    amount_paid: 0, hosted_invoice_url: "https://example.com/i", arrival_date: 1,
+    items: { data: [{ price: { unit_amount: 100, currency: "usd",
+      recurring: { interval: "month" } } }] },
+    caption: "caption", media_type: "IMAGE", like_count: 3, comments_count: 1,
+    fan_count: 10, followers_count: 10, link: "https://example.com",
+    from: { username: "user", name: "Display", id: "psid1" }, created_time: "2026-01-01T00:00:00Z",
+    participants: { data: [{ name: "Person", id: "psid1" }] },
+    updated_time: "2026-01-01T00:00:00Z", sender: { id: "psid1" },
+    public_metrics: { followers_count: 10, like_count: 1 }, author_id: "1",
+    total_karma: 42, subreddit: "test", score: 5, num_comments: 2, selftext: "body",
+    user_login: "streamer", user_name: "Streamer", game_name: "Chess",
+    viewer_count: 10, language: "en", started_at: "2026-01-01T00:00:00Z",
+    broadcaster_login: "streamer", profile_image_url: "https://example.com/i.png",
+    offline_image_url: "https://example.com/o.png", broadcaster_type: "partner",
+    view_count: 100, topic: "Sync", start_time: "2026-12-20T15:00:00Z", duration: 30,
+    timezone: "America/New_York", join_url: "https://zoom.us/j/123", agenda: "Agenda",
+    password: "", uri: "https://api.calendly.com/scheduled_events/EV1",
+    end_time: "2026-12-20T15:30:00Z",
+    event_type: "https://api.calendly.com/event_types/E1", active: true,
+    scheduling_url: "https://calendly.com/g/30min", cancel_url: "https://example.com/c",
+    reschedule_url: "https://example.com/r", login: "AutomationUser_1@boxdevedition.com",
+    role: "user", region: "us-east-1", organization_slug: "org",
+    snippet: { title: "Video", channelTitle: "Channel", publishedAt: "2026-01-01T00:00:00Z",
+      description: "About", channelId: "UC1" },
+    statistics: { viewCount: "100", likeCount: "5", subscriberCount: "50", videoCount: "3" },
+    contentDetails: { duration: "PT5M", relatedPlaylists: { uploads: "UU1" } }
+  };
+  const kitchen: Record<string, unknown> = {
+    ...row,
+    data: [row], results: [row], collection: [row], values: [row], entries: [row],
+    records: [row], bases: [row], tables: [{ ...row, fields: [{ id: "f1", name: "Name", type: "singleLineText" }] }],
+    projects: [row], deployments: [row], meetings: [row], issues: [row],
+    accounts: [row], added: [row], modified: [], removed: [],
+    next_cursor: "cursor", has_more: false, hasMore: false,
+    success: true, result: { status: "active", id: "r1", name: "x" },
+    resource: { uri: "https://api.calendly.com/users/U1", name: "Ganiyu",
+      email: "g@example.com", slug: "g", scheduling_url: "https://calendly.com/g",
+      timezone: "America/New_York", booking_url: "https://calendly.com/g/30min",
+      owner: "https://api.calendly.com/event_types/E1", status: "canceled" },
+    access_token: "minted-token", expires_in: 3600, link_token: "link-token",
+    messages: [{ id: "wamid.1" }], message_id: "mid.1", recipient_id: "psid1",
+    verified_name: "Blud", display_phone_number: "+1 555 123 4567", quality_rating: "GREEN",
+    status_code: "FINISHED", livemode: false,
+    available: [{ amount: 500, currency: "usd" }], pending: [],
+    items: [{ id: { videoId: "v1", channelId: "UC1" }, snippet: row.snippet,
+      statistics: row.statistics, contentDetails: row.contentDetails }],
+    total_count: 1, offset: null, nextPageToken: null,
+    metadata: { ".tag": "file", name: "notes.txt", path_display: "/notes.txt", id: "id:1", size: 12 },
+    matches: [{ metadata: { metadata: row } }],
+    account_type: { ".tag": "basic" }, account_id: "dbid:1",
+    transitions: [{ id: "31", name: "Done", to: { name: "Done" } }],
+    accountId: "a1", displayName: "Ganiyu", emailAddress: "g@example.com",
+    client_id: "client-id", deleted: true
+  };
+  const graphqlData = {
+    shop: { name: "Demo", myshopifyDomain: "demo.myshopify.com", currencyCode: "USD",
+      plan: { displayName: "Basic" } },
+    products: { nodes: [row] }, orders: { nodes: [row] }, customers: { nodes: [row] },
+    productUpdate: { product: row, userErrors: [] },
+    viewer: { id: "u1", name: "Ganiyu", email: "g@example.com", admin: true },
+    organization: { name: "Blud", urlKey: "blud" },
+    teams: { nodes: [row] }, issues: { nodes: [row] }, searchIssues: { nodes: [row] },
+    projects: { nodes: [row] },
+    issueCreate: { success: true, issue: row },
+    issueUpdate: { success: true, issue: row },
+    commentCreate: { success: true, comment: row },
+    issueDelete: { success: true }
+  };
+  const { fetchFn } = mockFetch((call) => {
+    const url = call.url;
+    if (url.includes("myshopify.com") || url.includes("api.linear.app")) {
+      return { status: 200, json: { data: graphqlData } };
+    }
+    if (url.includes("api.trello.com")) {
+      if (url.includes("/search")) return { status: 200, json: { cards: [row], boards: [row] } };
+      if (call.method === "GET" && /\/(boards|lists|cards)(\?|$)/.test(url)) {
+        return { status: 200, json: [row] };
+      }
+      return { status: 200, json: row };
+    }
+    if (url.includes("gitlab.com")) {
+      if (call.method === "GET" && /\/(projects|issues|merge_requests|pipelines)(\?|$)/.test(url)) {
+        return { status: 200, json: [row] };
+      }
+      return { status: 200, json: { ...row, state: "merged" } };
+    }
+    if (url.includes("api.render.com")) {
+      if (url.includes("/owners")) return { status: 200, json: [{ owner: row, cursor: "c" }] };
+      if (url.includes("/deploys") && call.method === "GET") {
+        return { status: 200, json: [{ deploy: row, cursor: "c" }] };
+      }
+      if (url.includes("/events")) return { status: 200, json: [{ event: row, cursor: "c" }] };
+      if (url.endsWith("/services") || url.includes("/services?")) {
+        return { status: 200, json: [{ service: row, cursor: "c" }] };
+      }
+      return { status: 200, json: row };
+    }
+    if (url.includes("api.supabase.com")) {
+      if (call.method === "GET" && /\/projects(\?|$)/.test(url)) return { status: 200, json: [row] };
+      if (url.includes("/functions") || url.includes("/secrets") || url.includes("/query/")) {
+        return { status: 200, json: [row] };
+      }
+      return { status: 200, json: row };
+    }
+    if (url.includes("cloudflare.com")) {
+      if (url.includes("/tokens/verify")) {
+        return { status: 200, json: { success: true, result: { status: "active" } } };
+      }
+      if (call.method === "GET") return { status: 200, json: { success: true, result: [row] } };
+      return { status: 200, json: { success: true, result: row } };
+    }
+    if (url.includes("api.vercel.com")) {
+      if (url.includes("/events")) return { status: 200, json: [row] };
+      return { status: 200, json: { ...kitchen, user: row } };
+    }
+    if (url.includes("app.asana.com")) {
+      const list = call.method === "GET" && /\/(projects|tasks)(\?|$)/.test(url) &&
+        !url.includes("/users/me");
+      return { status: 200, json: { data: list ? [row] : { ...row, workspaces: [row] } } };
+    }
+    if (url.includes("atlassian.net")) {
+      if (url.includes("/search/jql")) return { status: 200, json: { issues: [row] } };
+      if (url.includes("/transitions") && call.method === "GET") {
+        return { status: 200, json: { transitions: kitchen.transitions } };
+      }
+      return { status: 200, json: row };
+    }
+    if (url.includes("reddit.com")) {
+      if (url.includes("/access_token")) return { status: 200, json: kitchen };
+      if (url.includes("/comments/")) {
+        const listing = { data: { children: [{ kind: "t1", data: row }] } };
+        return { status: 200, json: [listing, listing] };
+      }
+      if (url.includes("/api/submit") || url.includes("/api/comment")) {
+        return { status: 200, json: { json: { errors: [], data: row } } };
+      }
+      return { status: 200, json: { ...row, data: { children: [{ kind: "t3", data: row }] } } };
+    }
+    if (url.includes("api.x.com")) {
+      if (url.includes("/users/me") || url.includes("/tweets/") && call.method !== "GET") {
+        return { status: 200, json: { data: row } };
+      }
+      if (call.method === "POST") return { status: 200, json: { data: row } };
+      if (call.method === "DELETE") return { status: 200, json: { data: { deleted: true } } };
+      return { status: 200, json: { data: [row] } };
+    }
+    if (url.includes("googleapis.com/youtube")) {
+      return { status: 200, json: kitchen };
+    }
+    if (url.includes("graph.threads.net")) {
+      return { status: 200, json: { ...kitchen, status: "FINISHED" } };
+    }
+    if (url.includes("content.dropboxapi.com")) {
+      return { status: 200, json: row };
+    }
+    return { status: 200, json: kitchen };
+  });
+
+  const credentials: Record<string, string> = {
+    instagram: "ig-token", threads: "th-token", youtube: "yt-key", linear: "lin_api_x",
+    airtable: "patX", supabase: "sbp_token", render: "rnd_key", asana: "asana-pat",
+    todoist: "todoist-token", calendly: "cal-token",
+    stripe: encodeConnectorCredential("stripe", { token: "rk_test_123" }),
+    facebook: storedFields("facebook", { token: "page-token", pageId: "11111" }),
+    whatsapp: storedFields("whatsapp", { token: "wa-token", phoneNumberId: "99999", wabaId: "88888" }),
+    messenger: storedFields("messenger", { token: "page-token", pageId: "11111" }),
+    plaid: storedFields("plaid", { clientId: "cid", secret: "sec",
+      accessToken: "access-sandbox-x", environment: "sandbox" }),
+    shopify: storedFields("shopify", { shop: "demo.myshopify.com", token: "shpat_x" }),
+    x: storedFields("x", { apiKey: "k", apiSecret: "s", accessToken: "at", accessTokenSecret: "ats" }),
+    reddit: storedFields("reddit", { clientId: "cid", clientSecret: "sec",
+      username: "user", password: "pw" }),
+    twitch: storedFields("twitch", { clientId: "cid", clientSecret: "sec" }),
+    trello: storedFields("trello", { apiKey: "k", token: "t" }),
+    vercel: storedFields("vercel", { token: "vc", teamId: "team1" }),
+    cloudflare: storedFields("cloudflare", { token: "cf", accountId: "acct1" }),
+    gitlab: storedFields("gitlab", { token: "glpat-x" }),
+    bitbucket: storedFields("bitbucket", { email: "g@example.com", token: "bb", workspace: "ws" }),
+    jira: storedFields("jira", { site: "demo.atlassian.net", email: "g@example.com", token: "jt" }),
+    dropbox: storedFields("dropbox", { appKey: "ak", appSecret: "as", refreshToken: "rt" }),
+    box: storedFields("box", { clientId: "cid", clientSecret: "sec", enterpriseId: "ent1" }),
+    zoom: storedFields("zoom", { accountId: "acc", clientId: "cid", clientSecret: "sec" })
+  };
+
+  // Every verify path accepts the kitchen sink and yields a label.
+  for (const [id, stored] of Object.entries(credentials)) {
+    const verified = await verifyConnectorCredential(
+      id as Parameters<typeof verifyConnectorCredential>[0], stored, { fetchFn });
+    assert.ok(verified.accountLabel.length > 0, id + " verify label");
+  }
+
+  const tools = registryWith(fetchFn);
+  const ctx = ctxWith(credentials);
+  const stringValues: Record<string, string> = {
+    mediaUrl: "https://cdn.example.com/a.jpg", to: "+15551234567", recipientId: "psid1",
+    userId: "123", ref: "abcdefghijklmnopqrst", confirmRef: "abcdefghijklmnopqrst",
+    query: "select 1", path: "/notes.txt", content: "hello", name: "notes.txt",
+    eventUri: "https://api.calendly.com/scheduled_events/EV1",
+    eventTypeUri: "https://api.calendly.com/event_types/E1",
+    startTime: "2026-12-20T15:00:00Z", due: "2026-12-20T15:00:00Z",
+    dueOn: "2026-12-20", dueString: "tomorrow", type: "A",
+    zoneId: "z1", recordId: "rec1", accountId: "acct1", serviceId: "srv-1",
+    deploymentId: "d1", project: "group/project", repo: "blud", workspace: "ws",
+    issueKey: "BLU-1", projectKey: "BLU", transitionId: "31", workspaceGid: "w1",
+    projectGid: "p1", taskGid: "t1", taskId: "task1", projectId: "p1",
+    boardId: "b1", listId: "l1", cardId: "c1", teamId: "team1", issueId: "i1",
+    baseId: "app1", table: "People", folderId: "0", fileId: "f1",
+    meetingId: "123", chargeId: "ch_1", subscriptionId: "sub_1",
+    customer: "cus_1", email: "g@example.com", subreddit: "test",
+    videoId: "v1", channelId: "UC1", login: "streamer", commentId: "cm1",
+    mediaId: "m1", postId: "11111_222", thingId: "t3_abc", parentId: "t3_abc",
+    sourceBranch: "feature", destinationBranch: "main", title: "Title",
+    summary: "Summary", text: "hello", body: "hello", message: "hello",
+    caption: "caption", topic: "Sync", description: "Description",
+    template: "hello_world", cursor: "cursor", formula: "TRUE()", view: "Grid",
+    search: "blud", jql: "assignee = currentUser()", state: "opened",
+    status: "active", strategy: "merge_commit", target: "production",
+    reason: "reschedule", agenda: "Agenda", timezone: "America/New_York",
+    issueType: "Task", labels: "bug", host: "gitlab.com"
+  };
+  const toolOverrides: Record<string, Record<string, unknown>> = {
+    shopify_update_product: { status: "ACTIVE", title: "Tee" },
+    cloudflare_dns_create: { type: "A", name: "www", content: "1.2.3.4" },
+    zoom_list_meetings: { type: "scheduled" },
+    youtube_search: { type: "video" },
+    bitbucket_pull_requests: { state: "OPEN" },
+    calendly_events: { status: "active" },
+    stripe_subscriptions: { status: "active" },
+    gitlab_issues: { state: "opened" },
+    gitlab_merge_requests: { state: "opened" },
+    threads_publish: { text: "hello threads" },
+    instagram_publish: { mediaType: "IMAGE" },
+    airtable_create_records: { records: [{ fields: { Name: "Ada" } }] },
+    airtable_update_records: { records: [{ id: "rec1", fields: { Name: "Ada" } }] },
+    airtable_delete_records: { recordIds: ["rec1"] },
+    cloudflare_purge_cache: { files: ["https://example.com/a"] },
+    supabase_sql_readonly: { query: "select 1 limit 1" },
+    stripe_create_customer: { email: "g@example.com", name: "Customer" },
+    stripe_refund: { chargeId: "ch_1" },
+    twitch_channel: { broadcasterId: "123" },
+    linear_update_issue: { title: "New title" },
+    trello_update_card: { name: "New name" },
+    asana_tasks: { workspaceGid: "w1" },
+    asana_update_task: { completed: true },
+    zoom_update_meeting: { topic: "New topic" }
+  };
+  const failures: string[] = [];
+  for (const definition of CONNECTOR_CATALOG) {
+    if (!(definition.id in credentials)) continue;
+    for (const toolName of definition.tools) {
+      const spec = tools.get(toolName) as unknown as {
+        parameters?: { properties?: Record<string, { type?: string }>; required?: string[] };
+      } | undefined;
+      const properties = spec?.parameters?.properties ?? {};
+      const required = new Set(spec?.parameters?.required ?? []);
+      const args: Record<string, unknown> = { confirm: true };
+      for (const [key, prop] of Object.entries(properties)) {
+        if (!required.has(key) && !(key in (toolOverrides[toolName] ?? {}))) continue;
+        if (prop.type === "number") args[key] = 1;
+        else if (prop.type === "boolean") args[key] = true;
+        else if (prop.type === "array") args[key] = ["rec1"];
+        else if (prop.type === "object") args[key] = {};
+        else args[key] = stringValues[key] ?? "x";
+      }
+      Object.assign(args, toolOverrides[toolName] ?? {});
+      try {
+        const result = await tools.call(toolName, args, ctx);
+        assert.ok(result !== undefined && result !== null, toolName + " result");
+      } catch (error) {
+        failures.push(toolName + ": " + (error instanceof Error ? error.message : String(error)));
+      }
+    }
+  }
+  assert.deepEqual(failures, []);
 });

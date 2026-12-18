@@ -1,7 +1,9 @@
 /**
  * The floating tab pill under the composer: Main chat, Library, Goals,
- * Code, Memory — every tab is a real surface backed by the runtime
- * (artifacts/projects, goals/todos, the workspace tree, memories).
+ * Memory — every tab is a real surface backed by the runtime
+ * (artifacts/projects, goals/todos, memories). There is no Code tab:
+ * blud's computer works behind the scenes from chat, and its terminal
+ * lives in the profile sheet's Computer segment.
  * The shell hides it while the keyboard is open so the composer keeps
  * the bottom edge to itself.
  *
@@ -15,13 +17,12 @@ import { layout, radii, shadows, spacing } from "../theme/tokens";
 import { Icon, type IconName } from "./Icon";
 import { withPressed } from "./pressable";
 
-export type TabId = "main" | "library" | "goals" | "code" | "memory";
+export type TabId = "main" | "library" | "goals" | "memory";
 
 export const TABS: { id: TabId; label: string; icon: IconName }[] = [
   { id: "main", label: "Main chat", icon: "chat" },
   { id: "library", label: "Library", icon: "library" },
   { id: "goals", label: "Goals", icon: "target" },
-  { id: "code", label: "Code", icon: "code" },
   { id: "memory", label: "Memory", icon: "memory" }
 ];
 
