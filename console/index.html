@@ -53,7 +53,8 @@
     // composer up and left a dead gap below the disclaimer). With the
     // keyboard up the shell ends at the visual-viewport bottom; otherwise
     // it fills the layout viewport so no gap opens under the composer.
-    root.setProperty("--app-height", (covered > 80 ? bottom : layoutH) + "px");
+    if (covered > 80) root.setProperty("--app-height", bottom + "px");
+    else root.removeProperty("--app-height"); // CSS 100dvh + bottom:0 fills the screen flush
     root.setProperty("--vv-height", vvH + "px");
     root.setProperty("--vv-top", vvTop + "px");
     // Safe-area inset is already outside the visual viewport when a
@@ -858,6 +859,20 @@ body{position:fixed;left:0;right:0;top:0;height:100vh;height:100dvh;height:var(-
  .u,.btnPrimary,.newChatBtn,.modeToggle button[aria-pressed="true"]{background:ButtonFace;color:ButtonText;border:1px solid ButtonText}
  .working .wVerb{color:CanvasText;background:none}
 }
+
+/* ===== centering fix: [hidden] must beat display:flex =====
+   #empty/#log are display:flex, which overrides the UA [hidden]
+   rule — both shared the scroll region, leaving an invisible void
+   under the home content. Global guard + margin-auto centering
+   (auto margins collapse when content overflows, so no clipping). */
+[hidden]{display:none!important}
+body{bottom:0}
+#empty{justify-content:flex-start}
+#empty>.mascot{margin-top:auto}
+#empty>#topicsWrap{margin-bottom:auto}
+#empty:not(:has(#topicsWrap:not([hidden])))>.starters{margin-bottom:auto}
+#composerHint{margin:3px 0 0}
+#topbar .modeToggle{margin:0 auto}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>

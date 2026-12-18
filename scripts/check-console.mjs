@@ -59,6 +59,9 @@ const layoutChecks = [
   [/\.starters\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\);gap:7px\}/, "compact 2-column starters"],
   [/--tap: 44px/, "44px tap targets"],
   [/forced-colors:active/, "forced-colors support"],
+  [/\[hidden\]\{display:none!important\}/, "[hidden] beats display:flex (empty/log void)"],
+  [/#empty>\.mascot\{margin-top:auto\}/, "empty-state margin-auto centering"],
+  [/removeProperty\("--app-height"\)/, "shell height unpinned when no keyboard (flush bottom)"],
 ];
 for (const [pattern, label] of layoutChecks) {
   if (!pattern.test(html)) {
