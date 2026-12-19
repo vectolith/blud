@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { assertPublicHttpUrl, isBlockedAddress } from "@blud/computer/http.js";
-import { jailHealth } from "@blud/computer/jail.js";
+import { jailHealth, scrubbedPath } from "@blud/computer/jail.js";
 
 import { ToolError } from "./tools.js";
 
@@ -851,7 +851,10 @@ export function scrubbedChromiumEnv(
   userDataDir: string
 ): Record<string, string> {
   const out: Record<string, string> = {
-    PATH: env.PATH ?? "/usr/bin:/bin",
+    // Constructed, never inherited verbatim: a host PATH that omits
+    // /usr/local/bin (service-manager minimal PATH) must not hide
+    // node/npm/npx/corepack from anything the browser spawns.
+    PATH: scrubbedPath(),
     HOME: userDataDir,
     TMPDIR: userDataDir
   };

@@ -108,7 +108,10 @@ test("local Chromium env is scrubbed to an allowlist", () => {
     },
     "/tmp/profile"
   );
-  assert.equal(env.PATH, "/usr/bin");
+  // PATH is constructed (scrubbedPath), never the inherited value:
+  // /usr/local/bin (node/npm/npx/corepack) must always be present.
+  assert.ok(env.PATH.split(":").includes("/usr/local/bin"), env.PATH);
+  assert.ok(env.PATH.split(":").includes("/usr/bin"), env.PATH);
   assert.equal(env.HOME, "/tmp/profile");
   assert.equal(env.BLUD_API_KEY, undefined);
   assert.equal(env.BLUD_MODEL_API_KEY, undefined);

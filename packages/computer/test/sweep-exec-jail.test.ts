@@ -331,7 +331,14 @@ test("buildJailArgs: network, proc, masks, node prefix, extra binds", async () =
       "node under /usr needs no extra prefix bind"
     );
 
+    assert.ok(
+      offline.join(" ").includes("--ro-bind-try /usr/local /usr/local"),
+      "jail binds /usr/local (node/npm/npx/corepack) read-only"
+    );
     const path = scrubbedPath();
+    for (const d of ["/usr/local/bin", "/usr/bin", "/bin"]) {
+      assert.ok(path.split(":").includes(d), path);
+    }
     assert.ok(path.split(":").includes("/usr/bin"));
     assert.equal(new Set(path.split(":")).size, path.split(":").length, "no duplicate dirs");
   });

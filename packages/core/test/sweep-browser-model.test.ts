@@ -183,14 +183,18 @@ test("scrubbedChromiumEnv: allowlist only, profile-scoped HOME/TMPDIR", () => {
     },
     "/tmp/profile"
   );
-  assert.deepEqual(env, {
-    PATH: "/usr/bin",
+  assert.ok(env.PATH.split(":").includes("/usr/local/bin"), env.PATH);
+  assert.deepEqual({ ...env, PATH: "<constructed>" }, {
+    PATH: "<constructed>",
     HOME: "/tmp/profile",
     TMPDIR: "/tmp/profile",
     LANG: "en_US.UTF-8",
     DISPLAY: ":0"
   });
-  assert.equal(scrubbedChromiumEnv({}, "/tmp/p").PATH, "/usr/bin:/bin");
+  const fallback = scrubbedChromiumEnv({}, "/tmp/p").PATH;
+  for (const dir of ["/usr/local/bin", "/usr/bin", "/bin"]) {
+    assert.ok(fallback.split(":").includes(dir), fallback);
+  }
 });
 
 /* --------------------------- fake CDP socket --------------------------- */

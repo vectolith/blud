@@ -32,6 +32,12 @@ RUN rm -rf packages/*/src packages/*/test packages/*/dist/test \
 FROM node:26.0.0-slim@sha256:ccd1c33b2876c07564b3fae7f6a5815aa42f71163faf07d00a9907e398d48bdc
 WORKDIR /app
 ENV NODE_ENV=production
+# Toolchain on PATH for every shell blud spawns (exec/terminal/dev
+# server): node/npm/npx live in /usr/local/bin in this image, and a
+# minimal inherited PATH must never hide them ("npm isn't
+# available"). Child env builders construct this PATH themselves;
+# this is the belt to their braces.
+ENV PATH=/usr/local/bin:/usr/bin:/bin
 # Cap the V8 heap so a 512 MB free-tier container GCs instead of
 # being OOM-killed (heap + native + jailed subprocesses share the
 # limit). Override NODE_OPTIONS in the host env on bigger machines.
@@ -71,6 +77,13 @@ RUN apt-get update \
        apt-get install -y --no-install-recommends chromium fonts-liberation; \
      fi \
   && rm -rf /var/lib/apt/lists/*
+# Node 26 no longer bundles corepack; install it pinned so
+# corepack/pnpm/yarn shims resolve in blud's computer, then assert
+# the whole toolchain is actually on PATH in the shipped image —
+# the build fails here rather than the agent discovering a missing
+# npm at runtime.
+RUN npm install -g --no-audit --no-fund corepack@0.37.0 \
+  && command -v node npm npx corepack python3 git
 # Runtime tree only: built packages + node_modules from the build
 # stage, plus everything main.ts reads at boot relative to the repo
 # root — console/ (web UI + privacy page), skills/ (markdown skills).

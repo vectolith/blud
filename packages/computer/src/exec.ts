@@ -144,6 +144,12 @@ function scrubbedEnv(cwd: string, extra?: Record<string, string | undefined>): R
     if (value === undefined) delete env[name];
     else env[name] = value;
   }
+  // PATH pinned after extras: a caller-supplied PATH must never
+  // hide the toolchain (node/npm/npx/corepack/python3/git). This
+  // was the "npm isn't available" route — extras applied last could
+  // replace or delete the constructed PATH. (HOME/TMPDIR keep
+  // explicit-deletion semantics; only PATH is pinned.)
+  env.PATH = scrubbedPath();
   return env;
 }
 

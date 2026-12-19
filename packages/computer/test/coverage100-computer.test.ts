@@ -923,7 +923,10 @@ test("exec win32: process-tree kill falls pwsh -> taskkill -> direct kill", asyn
       await withEnv(
         {
           ComSpec: comspec,
-          SystemRoot: "/usr",
+          // /usr/bin so the pinned win32 PATH (nodeBin + System32 +
+          // SystemRoot) still resolves the fake shell's `sleep`:
+          // caller extras can no longer override PATH.
+          SystemRoot: "/usr/bin",
           NODE_ENV: "production",
           BLUD_ALLOW_UNJAILED: "1",
           PATH: kase.bin + ":/usr/bin:/bin",
@@ -939,7 +942,7 @@ test("exec win32: process-tree kill falls pwsh -> taskkill -> direct kill", asyn
               maxBytes: 4096,
               operator: true,
               signal: AbortSignal.abort(),
-              env: { FAKE_MODE: "sleep", PATH: "/usr/bin:/bin" }
+              env: { FAKE_MODE: "sleep" }
             });
             assert.equal(result.aborted, true, kase.name);
             assert.equal(result.signal, "SIGKILL", kase.name + ": " + result.stderr);

@@ -117,3 +117,26 @@ test("fs tools refuse symlink escapes but allow internal symlinks", async () => 
     await rm(outside, { recursive: true, force: true });
   }
 });
+
+test("exec PATH resolves the toolchain even if caller extras try to hide it", async () => {
+  await withWorkspace(async (dir) => {
+    const result = await execCommand(
+      "echo PATH=$PATH; for c in node npm npx python3 git; do command -v $c || echo MISSING:$c; done; npm -v",
+      {
+        cwd: dir,
+        timeoutMs: 30000,
+        maxBytes: 8192,
+        // The "npm isn't available" route: extras applied last used
+        // to replace the constructed PATH outright.
+        env: { PATH: "/usr/bin:/bin", HOME: "/nonexistent" }
+      }
+    );
+    assert.equal(result.code, 0, result.stderr);
+    const pathLine = result.stdout.split("\n")[0] ?? "";
+    for (const d of ["/usr/local/bin", "/usr/bin", "/bin"]) {
+      assert.ok(pathLine.replace("PATH=", "").split(":").includes(d), pathLine);
+    }
+    assert.ok(!result.stdout.includes("MISSING:"), result.stdout);
+    assert.match(result.stdout, /^\d+\.\d+\.\d+$/m, "npm -v prints a version");
+  });
+});

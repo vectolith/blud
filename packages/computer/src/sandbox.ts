@@ -7,6 +7,7 @@ import {
   JailUnavailableError,
   jailedCommand,
   logJailModeOnce,
+  scrubbedPath,
   UnjailedOperatorOnlyError
 } from "./jail.js";
 
@@ -136,9 +137,11 @@ export async function runInSandbox(options: SandboxOptions): Promise<SandboxResu
   }
   logJailModeOnce();
 
-  // Empty environment: no inherited secrets, no PATH. HOME/TMPDIR
-  // point at the workspace/tmpfs so anything that insists on them
-  // stays inside the jail, and are pinned after caller extras.
+  // Empty environment: no inherited secrets. PATH is the constructed
+  // scrubbedPath (node/npm/npx/corepack/python3/git resolvable for
+  // anything the runner legitimately spawns); HOME/TMPDIR point at
+  // the workspace/tmpfs so anything that insists on them stays
+  // inside the jail. All three are pinned after caller extras.
   // Extras with secret/proxy/loader names are dropped (jail.ts).
   // Unjailed, the network cannot be withheld, so the egress proxy
   // vars are set for cooperative code; jailed there is no route to
@@ -163,6 +166,7 @@ export async function runInSandbox(options: SandboxOptions): Promise<SandboxResu
       };
     }
   }
+  env.PATH = scrubbedPath();
   env.HOME = wrapped.workspaceDir;
   env.TMPDIR = "/tmp";
 

@@ -441,7 +441,13 @@ export function buildJailArgs(options: JailArgsOptions): string[] {
     "ALL",
     "--ro-bind",
     "/usr",
-    "/usr"
+    "/usr",
+    // Explicit: node/npm/npx/corepack live in /usr/local/bin in the
+    // node:slim image. /usr already covers it, but pinning the bind
+    // keeps the toolchain visible if the layout ever splits.
+    "--ro-bind-try",
+    "/usr/local",
+    "/usr/local"
   ];
 
   args.push(...systemLayoutArgs());
