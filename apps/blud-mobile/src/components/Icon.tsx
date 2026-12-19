@@ -57,7 +57,13 @@ export type IconName =
   | "audio"
   | "video"
   | "users"
-  | "queue";
+  | "queue"
+  | "bell"
+  | "key"
+  | "help"
+  | "smartphone"
+  | "scale"
+  | "user";
 
 export interface IconProps {
   name: IconName;
@@ -446,6 +452,51 @@ export function Icon({ name, size = 22, color }: IconProps) {
           <Circle cx={4} cy={6} r={1} fill={c} />
           <Circle cx={4} cy={12} r={1} fill={c} />
           <Circle cx={4} cy={18} r={1} fill={c} />
+        </Svg>
+      );
+    case "bell":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9z" {...s} />
+          <Path d="M10 20a2.2 2.2 0 0 0 4 0" {...s} />
+        </Svg>
+      );
+    case "key":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Circle cx={8} cy={15.5} r={4.5} {...s} />
+          <Path d="M11.2 12.3L20 3.5M16.5 7l3 3M13.8 9.7l2.2 2.2" {...s} />
+        </Svg>
+      );
+    case "help":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Circle cx={12} cy={12} r={9} {...s} />
+          <Path d="M9.5 9.3A2.6 2.6 0 1 1 12 12v1.5" {...s} />
+          <Line x1={12} y1={17} x2={12.01} y2={17} {...s} />
+        </Svg>
+      );
+    case "smartphone":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Rect x={7} y={2.5} width={10} height={19} rx={2} {...s} />
+          <Line x1={11} y1={18.5} x2={13} y2={18.5} {...s} />
+        </Svg>
+      );
+    case "scale":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Line x1={12} y1={4} x2={12} y2={20} {...s} />
+          <Line x1={5} y1={7} x2={19} y2={7} {...s} />
+          <Path d="M5 7l-2.5 5.5a3.4 3.4 0 0 0 5 0zM19 7l-2.5 5.5a3.4 3.4 0 0 0 5 0z" {...s} />
+          <Line x1={8} y1={20.5} x2={16} y2={20.5} {...s} />
+        </Svg>
+      );
+    case "user":
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Circle cx={12} cy={8} r={4} {...s} />
+          <Path d="M4.5 20.5c1-3.6 3.9-5.5 7.5-5.5s6.5 1.9 7.5 5.5" {...s} />
         </Svg>
       );
     case "sparkle":

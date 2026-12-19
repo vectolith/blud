@@ -112,7 +112,6 @@ export function MascotAvatar({
   /** Preview a variant (Settings picker); defaults to the saved one. */
   variant?: string;
 }) {
-  const { palette } = useTheme();
   const identity = useAssistantIdentity();
   const pulse = useRef(new Animated.Value(1)).current;
   const [reduceMotion, setReduceMotion] = useState(false);
@@ -156,19 +155,16 @@ export function MascotAvatar({
         {
           width: size,
           height: size,
-          borderRadius: size / 2,
-          backgroundColor: palette.surfaceRaised,
-          borderColor: busy ? palette.live : palette.border,
           transform: [{ scale: pulse }]
         }
       ]}
     >
-      {/* The blob art carries transparent padding; oversize it slightly
-          so the face fills the circle instead of floating in it. */}
+      {/* Freeform transparent art: never in a circle, no crop, ring
+          or disc backdrop (Ganiyu, on-device). */}
       <Image
         source={mascotSource(variant ?? identity.mascotVariant)}
-        resizeMode="cover"
-        style={{ width: size * 1.12, height: size * 1.12 }}
+        resizeMode="contain"
+        style={{ width: size, height: size }}
       />
     </Animated.View>
   );
@@ -240,8 +236,6 @@ export function MascotHeader({
 
 const styles = StyleSheet.create({
   avatar: {
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: "hidden",
     alignItems: "center",
     justifyContent: "center"
   },
@@ -253,7 +247,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radii.pill,
-    paddingLeft: 4,
+    paddingLeft: 8,
     paddingRight: 14,
     paddingVertical: 4
   },

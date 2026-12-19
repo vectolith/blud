@@ -15,12 +15,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Image,
+  AppState,
+  Linking,
   KeyboardAvoidingView,
   Platform,
   Pressable,
   RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -28,13 +30,14 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ConnectorLogo } from "../components/ConnectorLogo";
 import { Icon } from "../components/Icon";
 import { withPressed } from "../components/pressable";
 import { useRuntimeApi, type ConnectorEntry } from "../lib/api";
 import { describeError, formatError } from "../lib/errors";
 import { useRuntime } from "../lib/runtime";
 import { useTheme } from "../theme/theme";
-import { layout, radii, shadows, spacing, typography, type Palette } from "../theme/tokens";
+import { layout, radii, shadows, spacing, typography } from "../theme/tokens";
 
 type StatusKind = "connected" | "connect" | "needs-setup" | "reconnect";
 
@@ -63,29 +66,24 @@ function takesToken(entry: ConnectorEntry): boolean {
   return true;
 }
 
-function ConnectorIcon({ entry, palette }: { entry: ConnectorEntry; palette: Palette }) {
-  const icon = (entry.icon ?? "").trim();
-  return (
-    <View
-      style={[
-        styles.iconWell,
-        { backgroundColor: palette.surfaceInset, borderColor: palette.border }
-      ]}
-    >
-      {entry.id === "github" ? (
-        <Icon name="github" size={22} color={palette.onSurface} />
-      ) : entry.id === "huggingface" ? (
-        <Icon name="sparkle" size={22} color={palette.onSurface} />
-      ) : /^https:\/\//.test(icon) ? (
-        <Image source={{ uri: icon }} style={styles.iconImage} resizeMode="contain" />
-      ) : icon.length > 0 && icon.length <= 4 ? (
-        <Text style={styles.iconEmoji}>{icon}</Text>
-      ) : (
-        <Icon name="plug" size={21} color={palette.onSurfaceMuted} />
-      )}
-    </View>
-  );
+/** A real token path exists only when the server sends credential
+ * fields or declares api-key/token auth — never invented for OAuth. */
+function hasTokenPath(entry: ConnectorEntry): boolean {
+  if (typeof entry.tokenPaste === "boolean") return entry.tokenPaste;
+  if (entry.credentialFields && entry.credentialFields.length > 0) return true;
+  const auth = (entry.auth ?? "").toLowerCase();
+  return auth.includes("api") || auth.includes("token") || auth.includes("pat");
 }
+
+function isHttps(url: string | undefined): url is string {
+  if (!url) return false;
+  try {
+    return new URL(url).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 
 export interface ConnectorsScreenProps {
   onBack: () => void;
@@ -106,6 +104,8 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [token, setToken] = useState("");
+  const [shopDomain, setShopDomain] = useState("");
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ id: string; text: string; ok: boolean } | null>(null);
@@ -160,6 +160,15 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  // Returning from an OAuth sign-in in the browser: refetch the
+  // catalog so a just-completed connection shows without a manual pull.
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") void load();
+    });
+    return () => sub.remove();
   }, [load]);
 
   const refresh = useCallback(async () => {
@@ -219,6 +228,36 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
       }
     },
     [api, busyId, fieldValues, load, token]
+  );
+
+  const startOAuth = useCallback(
+    async (entry: ConnectorEntry) => {
+      if (!api || busyId) return;
+      const shop = entry.oauth?.needsShop ? shopDomain.trim() : undefined;
+      if (entry.oauth?.needsShop && !shop) {
+        setNotice({ id: entry.id, text: "Enter your " + entry.name + " shop domain first.", ok: false });
+        return;
+      }
+      setBusyId(entry.id);
+      setNotice(null);
+      try {
+        const { authorizeUrl } = await api.startOAuth(entry.id, shop);
+        if (!isHttps(authorizeUrl)) {
+          throw new Error("The server sent no sign-in link for " + entry.name + ".");
+        }
+        await Linking.openURL(authorizeUrl);
+        setNotice({
+          id: entry.id,
+          text: "Finish signing in to " + entry.name + ", then come back — this list refreshes when you return.",
+          ok: true
+        });
+      } catch (caught) {
+        setNotice({ id: entry.id, text: formatError(describeError(caught)), ok: false });
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [api, busyId, shopDomain]
   );
 
   const test = useCallback(
@@ -315,8 +354,9 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
         }
       >
         <Text style={[typography.body, styles.intro, { color: palette.onSurfaceMuted }]}>
-          Services blud can use in your chats on the server. Keys you paste here go straight to
-          your runtime — they are never stored on this phone.
+          Services blud can use in your chats on the server. Most connect with one tap; where a
+          service only offers a key, it goes straight to your runtime and is never stored on
+          this phone.
         </Text>
 
         <View
@@ -410,6 +450,8 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
                   onPress={() => {
                     setExpandedId(expanded ? null : entry.id);
                     setToken("");
+                    setShopDomain("");
+                    setAdvancedOpen(false);
                     setFieldValues({});
                     setNotice(null);
                   }}
@@ -418,7 +460,7 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
                   accessibilityState={{ expanded }}
                   style={withPressed(styles.cardHead)}
                 >
-                  <ConnectorIcon entry={entry} palette={palette} />
+                  <ConnectorLogo id={entry.id} name={entry.name} />
                   <View style={styles.cardText}>
                     <Text numberOfLines={1} style={[typography.row, { color: palette.onSurface }]}>
                       {entry.name}
@@ -458,45 +500,170 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
 
                 {expanded ? (
                   <View style={styles.cardBody}>
-                    {kind !== "connected" && entry.setupSteps && entry.setupSteps.length > 0 ? (
-                      <View style={styles.steps}>
-                        <Text
-                          style={[typography.eyebrow, styles.eyebrow, { color: palette.onSurfaceMuted }]}
-                        >
-                          SETUP
-                        </Text>
-                        {entry.setupSteps.map((step, index) => (
-                          <View key={index} style={styles.stepRow}>
-                            <View
-                              style={[styles.stepNumber, { backgroundColor: palette.surfaceInset }]}
+                    {kind !== "connected" && entry.connectMethod === "oauth" ? (
+                      <>
+                        {entry.oauth && entry.oauth.ready ? (
+                          <View style={styles.oauthBox}>
+                            {entry.oauth.needsShop ? (
+                              <View style={styles.fieldGroup}>
+                                <Text style={[typography.label, { color: palette.onSurfaceMuted }]}>
+                                  {entry.name + " shop domain"}
+                                </Text>
+                                <TextInput
+                                  value={shopDomain}
+                                  onChangeText={setShopDomain}
+                                  placeholder="your-shop.myshopify.com"
+                                  placeholderTextColor={palette.onSurfaceMuted}
+                                  selectionColor={palette.accent}
+                                  autoCapitalize="none"
+                                  autoCorrect={false}
+                                  autoComplete="off"
+                                  keyboardType="url"
+                                  accessibilityLabel={entry.name + " shop domain"}
+                                  style={[
+                                    typography.body,
+                                    styles.tokenInput,
+                                    {
+                                      color: palette.onSurface,
+                                      backgroundColor: palette.surfaceInset,
+                                      borderColor: palette.border
+                                    }
+                                  ]}
+                                />
+                              </View>
+                            ) : null}
+                            <Pressable
+                              onPress={() => void startOAuth(entry)}
+                              disabled={busy || fallback}
+                              accessibilityRole="button"
+                              accessibilityLabel={"Connect " + entry.name}
+                              accessibilityState={{ disabled: busy || fallback }}
+                              style={withPressed(
+                                [styles.oauthButton, { backgroundColor: palette.accent }],
+                                busy || fallback
+                              )}
                             >
-                              <Text style={[typography.label, { color: palette.onSurface }]}>
-                                {index + 1}
+                              <ConnectorLogo id={entry.id} name={entry.name} size={28} />
+                              <Text style={[typography.label, styles.oauthButtonText, { color: palette.accentContrast }]}>
+                                {busy ? "Opening…" : "Connect " + entry.name}
                               </Text>
-                            </View>
-                            <Text
-                              style={[typography.body, styles.stepText, { color: palette.onSurface }]}
-                            >
-                              {step}
-                            </Text>
+                            </Pressable>
                           </View>
-                        ))}
-                      </View>
-                    ) : null}
-
-                    {notice && notice.id === entry.id ? (
-                      <Text
-                        accessibilityLiveRegion="polite"
-                        style={[
-                          typography.body,
-                          { color: notice.ok ? palette.live : palette.danger }
-                        ]}
-                      >
-                        {notice.text}
-                      </Text>
-                    ) : null}
-
-                    {kind !== "connected" && !fallback && entry.credentialFields && entry.credentialFields.length > 0 ? (
+                        ) : (
+                          <View
+                            style={[
+                              styles.operatorCard,
+                              { backgroundColor: palette.surfaceInset, borderColor: palette.border }
+                            ]}
+                          >
+                            <Text style={[typography.row, { color: palette.onSurface }]}>
+                              One-time setup by the operator
+                            </Text>
+                            <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>
+                              {entry.name +
+                                " signs in with OAuth, but this server doesn't have its app credentials yet. This is a one-time job for whoever runs this server — once it's done, connecting is one tap and nobody needs an API key."}
+                            </Text>
+                            {isHttps(entry.oauth?.appUrl) ? (
+                              <Pressable
+                                onPress={() => void Linking.openURL(entry.oauth?.appUrl as string)}
+                                accessibilityRole="button"
+                                accessibilityLabel={"Create the " + entry.name + " app"}
+                                style={withPressed(styles.operatorLink)}
+                              >
+                                <Text style={[typography.label, { color: palette.accent }]}>
+                                  {"Create the " + entry.name + " app"}
+                                </Text>
+                              </Pressable>
+                            ) : null}
+                            {entry.oauth?.redirectPath && api ? (
+                              <>
+                                <Text style={[typography.label, { color: palette.onSurface }]}>
+                                  Paste this redirect URI into the app
+                                </Text>
+                                <Text
+                                  selectable
+                                  style={[
+                                    typography.caption,
+                                    styles.mono,
+                                    { color: palette.onSurface }
+                                  ]}
+                                >
+                                  {api.origin +
+                                    (entry.oauth.redirectPath.startsWith("/")
+                                      ? entry.oauth.redirectPath
+                                      : "/" + entry.oauth.redirectPath)}
+                                </Text>
+                                <Pressable
+                                  onPress={() =>
+                                    void Share.share({
+                                      message:
+                                        api.origin +
+                                        (entry.oauth && entry.oauth.redirectPath.startsWith("/")
+                                          ? entry.oauth.redirectPath
+                                          : "/" + (entry.oauth?.redirectPath ?? ""))
+                                    })
+                                  }
+                                  accessibilityRole="button"
+                                  accessibilityLabel="Share redirect URI"
+                                  style={withPressed(styles.operatorLink)}
+                                >
+                                  <Text style={[typography.label, { color: palette.accent }]}>
+                                    Share redirect URI
+                                  </Text>
+                                </Pressable>
+                              </>
+                            ) : null}
+                            {entry.oauth && entry.oauth.env.length > 0 ? (
+                              <>
+                                <Text style={[typography.label, { color: palette.onSurface }]}>
+                                  Set these environment variables on the server, then restart it
+                                </Text>
+                                <View style={styles.envRow}>
+                                  {entry.oauth.env.map((name) => (
+                                    <View
+                                      key={name}
+                                      style={[
+                                        styles.envChip,
+                                        {
+                                          backgroundColor: palette.surfaceRaised,
+                                          borderColor: palette.border
+                                        }
+                                      ]}
+                                    >
+                                      <Text
+                                        selectable
+                                        style={[typography.caption, styles.mono, { color: palette.onSurface }]}
+                                      >
+                                        {name}
+                                      </Text>
+                                    </View>
+                                  ))}
+                                </View>
+                                <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>
+                                  The values come from the app you created — they stay on the
+                                  server.
+                                </Text>
+                              </>
+                            ) : null}
+                          </View>
+                        )}
+                        {hasTokenPath(entry) && !fallback ? (
+                          <View style={styles.advancedBox}>
+                            <Pressable
+                              onPress={() => setAdvancedOpen((open) => !open)}
+                              accessibilityRole="button"
+                              accessibilityLabel="Advanced: connect with a token instead"
+                              accessibilityState={{ expanded: advancedOpen }}
+                              style={withPressed(styles.advancedToggle)}
+                            >
+                              <Text style={[typography.label, { color: palette.onSurfaceMuted }]}>
+                                {"Advanced: connect with a token instead " +
+                                  (advancedOpen ? "▾" : "▸")}
+                              </Text>
+                            </Pressable>
+                            {advancedOpen ? (
+                              <>
+                    {!fallback && entry.credentialFields && entry.credentialFields.length > 0 ? (
                       <View style={styles.fieldForm}>
                         {entry.credentialFields.map((field) => (
                           <View key={field.key} style={styles.fieldGroup}>
@@ -546,7 +713,7 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
                       </View>
                     ) : null}
 
-                    {kind !== "connected" && takesToken(entry) && !fallback &&
+                    {(takesToken(entry) || hasTokenPath(entry)) && !fallback &&
                     !(entry.credentialFields && entry.credentialFields.length > 0) ? (
                       <View style={styles.connectRow}>
                         <TextInput
@@ -589,7 +756,288 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
                       </View>
                     ) : null}
 
-                    {kind !== "connected" && !takesToken(entry) ? (
+                              </>
+                            ) : null}
+                          </View>
+                        ) : null}
+                      </>
+                    ) : null}
+
+                    {kind !== "connected" &&
+                    (entry.connectMethod === "key" || entry.connectMethod === "bot") ? (
+                      <>
+                        <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>
+                          {entry.name +
+                            " connects with " +
+                            (entry.connectMethod === "bot" ? "a bot token" : "an API key") +
+                            " — it has no sign-in flow. Follow the steps, then paste it below."}
+                        </Text>
+                    {entry.setupSteps && entry.setupSteps.length > 0 ? (
+                      <View style={styles.steps}>
+                        <Text
+                          style={[typography.eyebrow, styles.eyebrow, { color: palette.onSurfaceMuted }]}
+                        >
+                          SETUP
+                        </Text>
+                        {entry.setupSteps.map((step, index) => (
+                          <View key={index} style={styles.stepRow}>
+                            <View
+                              style={[styles.stepNumber, { backgroundColor: palette.surfaceInset }]}
+                            >
+                              <Text style={[typography.label, { color: palette.onSurface }]}>
+                                {index + 1}
+                              </Text>
+                            </View>
+                            <Text
+                              style={[typography.body, styles.stepText, { color: palette.onSurface }]}
+                            >
+                              {step}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
+
+                        {isHttps(entry.setupUrl) ? (
+                          <Pressable
+                            onPress={() => void Linking.openURL(entry.setupUrl as string)}
+                            accessibilityRole="button"
+                            accessibilityLabel={
+                              entry.connectMethod === "bot"
+                                ? "Get your " + entry.name + " bot token"
+                                : "Get your " + entry.name + " API key"
+                            }
+                            style={withPressed([
+                              styles.actionPill,
+                              styles.setupLink,
+                              { backgroundColor: palette.surfaceInset, borderColor: palette.border }
+                            ])}
+                          >
+                            <Text style={[typography.label, { color: palette.onSurface }]}>
+                              {entry.connectMethod === "bot"
+                                ? "Get your " + entry.name + " bot token"
+                                : "Get your " + entry.name + " API key"}
+                            </Text>
+                          </Pressable>
+                        ) : null}
+                    {!fallback && entry.credentialFields && entry.credentialFields.length > 0 ? (
+                      <View style={styles.fieldForm}>
+                        {entry.credentialFields.map((field) => (
+                          <View key={field.key} style={styles.fieldGroup}>
+                            <Text style={[typography.label, { color: palette.onSurfaceMuted }]}>
+                              {field.label + (field.optional ? " (optional)" : "")}
+                            </Text>
+                            <TextInput
+                              value={fieldValues[field.key] ?? ""}
+                              onChangeText={(value) =>
+                                setFieldValues((prev) => ({ ...prev, [field.key]: value }))
+                              }
+                              placeholder={field.placeholder || field.label}
+                              placeholderTextColor={palette.onSurfaceMuted}
+                              selectionColor={palette.accent}
+                              secureTextEntry={field.secret !== false}
+                              autoCapitalize="none"
+                              autoCorrect={false}
+                              autoComplete="off"
+                              accessibilityLabel={field.label}
+                              style={[
+                                typography.body,
+                                styles.tokenInput,
+                                {
+                                  color: palette.onSurface,
+                                  backgroundColor: palette.surfaceInset,
+                                  borderColor: palette.border
+                                }
+                              ]}
+                            />
+                          </View>
+                        ))}
+                        <Pressable
+                          onPress={() => void connect(entry)}
+                          disabled={busy}
+                          accessibilityRole="button"
+                          accessibilityLabel={"Connect " + entry.name}
+                          accessibilityState={{ disabled: busy }}
+                          style={withPressed(
+                            [styles.primaryPill, { backgroundColor: palette.accent }],
+                            busy
+                          )}
+                        >
+                          <Text style={[typography.label, { color: palette.accentContrast }]}>
+                            {busy ? "Connecting…" : "Connect"}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
+
+                    {(takesToken(entry) || hasTokenPath(entry)) && !fallback &&
+                    !(entry.credentialFields && entry.credentialFields.length > 0) ? (
+                      <View style={styles.connectRow}>
+                        <TextInput
+                          value={token}
+                          onChangeText={setToken}
+                          placeholder={"API key for " + entry.name}
+                          placeholderTextColor={palette.onSurfaceMuted}
+                          selectionColor={palette.accent}
+                          secureTextEntry
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          autoComplete="off"
+                          textContentType="password"
+                          accessibilityLabel={"API key for " + entry.name}
+                          style={[
+                            typography.body,
+                            styles.tokenInput,
+                            {
+                              color: palette.onSurface,
+                              backgroundColor: palette.surfaceInset,
+                              borderColor: palette.border
+                            }
+                          ]}
+                        />
+                        <Pressable
+                          onPress={() => void connect(entry)}
+                          disabled={busy}
+                          accessibilityRole="button"
+                          accessibilityLabel={"Connect " + entry.name}
+                          accessibilityState={{ disabled: busy }}
+                          style={withPressed(
+                            [styles.primaryPill, { backgroundColor: palette.accent }],
+                            busy
+                          )}
+                        >
+                          <Text style={[typography.label, { color: palette.accentContrast }]}>
+                            {busy ? "Connecting…" : "Connect"}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
+
+                      </>
+                    ) : null}
+
+                    {kind !== "connected" && !entry.connectMethod ? (
+                      <>
+                    {entry.setupSteps && entry.setupSteps.length > 0 ? (
+                      <View style={styles.steps}>
+                        <Text
+                          style={[typography.eyebrow, styles.eyebrow, { color: palette.onSurfaceMuted }]}
+                        >
+                          SETUP
+                        </Text>
+                        {entry.setupSteps.map((step, index) => (
+                          <View key={index} style={styles.stepRow}>
+                            <View
+                              style={[styles.stepNumber, { backgroundColor: palette.surfaceInset }]}
+                            >
+                              <Text style={[typography.label, { color: palette.onSurface }]}>
+                                {index + 1}
+                              </Text>
+                            </View>
+                            <Text
+                              style={[typography.body, styles.stepText, { color: palette.onSurface }]}
+                            >
+                              {step}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
+
+                    {!fallback && entry.credentialFields && entry.credentialFields.length > 0 ? (
+                      <View style={styles.fieldForm}>
+                        {entry.credentialFields.map((field) => (
+                          <View key={field.key} style={styles.fieldGroup}>
+                            <Text style={[typography.label, { color: palette.onSurfaceMuted }]}>
+                              {field.label + (field.optional ? " (optional)" : "")}
+                            </Text>
+                            <TextInput
+                              value={fieldValues[field.key] ?? ""}
+                              onChangeText={(value) =>
+                                setFieldValues((prev) => ({ ...prev, [field.key]: value }))
+                              }
+                              placeholder={field.placeholder || field.label}
+                              placeholderTextColor={palette.onSurfaceMuted}
+                              selectionColor={palette.accent}
+                              secureTextEntry={field.secret !== false}
+                              autoCapitalize="none"
+                              autoCorrect={false}
+                              autoComplete="off"
+                              accessibilityLabel={field.label}
+                              style={[
+                                typography.body,
+                                styles.tokenInput,
+                                {
+                                  color: palette.onSurface,
+                                  backgroundColor: palette.surfaceInset,
+                                  borderColor: palette.border
+                                }
+                              ]}
+                            />
+                          </View>
+                        ))}
+                        <Pressable
+                          onPress={() => void connect(entry)}
+                          disabled={busy}
+                          accessibilityRole="button"
+                          accessibilityLabel={"Connect " + entry.name}
+                          accessibilityState={{ disabled: busy }}
+                          style={withPressed(
+                            [styles.primaryPill, { backgroundColor: palette.accent }],
+                            busy
+                          )}
+                        >
+                          <Text style={[typography.label, { color: palette.accentContrast }]}>
+                            {busy ? "Connecting…" : "Connect"}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
+
+                    {(takesToken(entry) || hasTokenPath(entry)) && !fallback &&
+                    !(entry.credentialFields && entry.credentialFields.length > 0) ? (
+                      <View style={styles.connectRow}>
+                        <TextInput
+                          value={token}
+                          onChangeText={setToken}
+                          placeholder={"API key for " + entry.name}
+                          placeholderTextColor={palette.onSurfaceMuted}
+                          selectionColor={palette.accent}
+                          secureTextEntry
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          autoComplete="off"
+                          textContentType="password"
+                          accessibilityLabel={"API key for " + entry.name}
+                          style={[
+                            typography.body,
+                            styles.tokenInput,
+                            {
+                              color: palette.onSurface,
+                              backgroundColor: palette.surfaceInset,
+                              borderColor: palette.border
+                            }
+                          ]}
+                        />
+                        <Pressable
+                          onPress={() => void connect(entry)}
+                          disabled={busy}
+                          accessibilityRole="button"
+                          accessibilityLabel={"Connect " + entry.name}
+                          accessibilityState={{ disabled: busy }}
+                          style={withPressed(
+                            [styles.primaryPill, { backgroundColor: palette.accent }],
+                            busy
+                          )}
+                        >
+                          <Text style={[typography.label, { color: palette.accentContrast }]}>
+                            {busy ? "Connecting…" : "Connect"}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
+
+                    {!takesToken(entry) ? (
                       <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>
                         {entry.id === "github"
                           ? "GitHub connects with a sign-in code on github.com — that flow lives in Settings."
@@ -597,8 +1045,23 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
                       </Text>
                     ) : null}
 
+                      </>
+                    ) : null}
+
+                    {notice && notice.id === entry.id ? (
+                      <Text
+                        accessibilityLiveRegion="polite"
+                        style={[
+                          typography.body,
+                          { color: notice.ok ? palette.live : palette.danger }
+                        ]}
+                      >
+                        {notice.text}
+                      </Text>
+                    ) : null}
+
                     <View style={styles.actions}>
-                      {entry.id === "github" ? (
+                      {entry.id === "github" && (kind === "connected" || !entry.connectMethod) ? (
                         <Pressable
                           onPress={onOpenSettings}
                           accessibilityRole="button"
@@ -728,17 +1191,6 @@ const styles = StyleSheet.create({
     gap: spacing.md
   },
   cardHead: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 48 },
-  iconWell: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: "center",
-    justifyContent: "center",
-    overflow: "hidden"
-  },
-  iconImage: { width: 28, height: 28 },
-  iconEmoji: { fontSize: 19 },
   cardText: { flex: 1, gap: 2 },
   statusPill: {
     flexDirection: "row",
@@ -789,5 +1241,34 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: spacing.lg
-  }
+  },
+  oauthBox: { gap: spacing.sm },
+  oauthButton: {
+    minHeight: 52,
+    borderRadius: radii.pill,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
+    paddingHorizontal: spacing.xl
+  },
+  oauthButtonText: { fontSize: 16 },
+  operatorCard: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radii.md,
+    padding: spacing.md,
+    gap: spacing.sm
+  },
+  operatorLink: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },
+  mono: { fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace" },
+  envRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
+  envChip: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 5
+  },
+  advancedBox: { gap: spacing.sm },
+  advancedToggle: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },
+  setupLink: { alignSelf: "flex-start" }
 });

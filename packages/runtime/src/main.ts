@@ -36,7 +36,8 @@ import { registerBrowserTools } from "@blud/core/tools/browser.js";
 import { browserStatus, closeAllBrowserSessions } from "@blud/core/browser.js";
 import { jailHealth } from "@blud/computer/jail.js";
 import { registerToolSearchTool } from "@blud/core/tools.js";
-import { Connections } from "./connections.js";
+import { Connections, verifyGitHubToken } from "./connections.js";
+import { ConnectorService } from "./connectors.js";
 import { Accounts } from "./accounts.js";
 import { sendMail } from "./smtp.js";
 import {
@@ -317,6 +318,14 @@ async function main(): Promise<void> {
   // One connections store shared with the server, so cron turns resolve
   // the job owner's GitHub token from the same place sign-in writes to.
   const connections = new Connections(join(config.dataDir, "connections.db"));
+  // Token provider for cron/delegate turns: freshToken refreshes an
+  // expiring OAuth grant before the tool runs (see connectors.ts).
+  const connectorService = new ConnectorService({
+    connections,
+    env: config.env,
+    verifyGitHubToken,
+    log
+  });
 
   tools.register({
     name: "schedule_create",
@@ -454,7 +463,8 @@ async function main(): Promise<void> {
     agent,
     log,
     counters,
-    connectionTokenForAccount: (accountId) => async (provider) => connections.token(accountId, provider),
+    connectionTokenForAccount: (accountId) => async (provider) =>
+      connectorService.freshToken(accountId, provider),
     connectionStaleForAccount: (accountId) => (provider) => {
       connections.markStale(accountId, provider);
     },
@@ -594,7 +604,7 @@ async function main(): Promise<void> {
     let finalResult = false;
     let error: string | undefined;
     const connectionToken = ctx.accountId
-      ? async (provider: string) => connections.token(ctx.accountId as string, provider)
+      ? async (provider: string) => connectorService.freshToken(ctx.accountId as string, provider)
       : undefined;
     const connectionStale = ctx.accountId
       ? (provider: string) => {

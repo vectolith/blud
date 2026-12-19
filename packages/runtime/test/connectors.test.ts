@@ -201,6 +201,8 @@ interface CatalogEntry {
   accessWarning?: string;
   tools: string[];
   tokenPaste: boolean;
+  connectMethod: string;
+  oauth: { ready: boolean; appUrl: string; redirectPath: string; env: string[] } | null;
   stale: boolean;
   needsReconnect: boolean;
 }
@@ -229,9 +231,16 @@ test("connectors catalog: shape, needs_setup honesty, auth required", async () =
       assert.equal(entry.accountLabel, undefined, entry.id + " not connected, no label");
       assert.equal(entry.stale, false);
     }
-    // Token/bot platforms are connectable today.
-    for (const id of ["github", "notion", "slack", "telegram", "discord", "huggingface", "openai_compatible"]) {
+    // Key/bot-only platforms are connectable today; OAuth platforms
+    // without operator app env are needs_setup (token fallback stays).
+    for (const id of ["telegram", "openai_compatible"]) {
       assert.equal(byId.get(id)?.status, "available", id);
+    }
+    for (const id of ["github", "notion", "slack", "discord", "huggingface"]) {
+      assert.equal(byId.get(id)?.status, "needs_setup", id);
+      assert.equal(byId.get(id)?.connectMethod, "oauth", id);
+      assert.equal(byId.get(id)?.oauth?.ready, false, id);
+      assert.equal(byId.get(id)?.tokenPaste, true, id);
     }
     // Operator OAuth app not configured: needs_setup, never available/connected.
     for (const id of ["spotify", "google_gmail", "google_calendar", "google_drive"]) {
@@ -289,7 +298,7 @@ test("connect/test/disconnect: verified live, encrypted at rest, per-account iso
     // Isolation: B sees notion available, cannot test A's connection,
     // and B's disconnect does not touch A's row.
     const bEntries = await catalog(h, b.token);
-    assert.equal(bEntries.find((entry) => entry.id === "notion")?.status, "available");
+    assert.equal(bEntries.find((entry) => entry.id === "notion")?.status, "needs_setup");
     const bTest = await fetch(h.base + "/v1/connectors/notion/test", {
       method: "POST",
       headers: auth(b.token),
@@ -335,7 +344,7 @@ test("connect/test/disconnect: verified live, encrypted at rest, per-account iso
     });
     const removedBody = (await removed.json()) as { removed: boolean; connector: CatalogEntry };
     assert.equal(removedBody.removed, true);
-    assert.equal(removedBody.connector.status, "available");
+    assert.equal(removedBody.connector.status, "needs_setup");
     assert.equal(h.connections.token(a.id, "notion"), undefined);
     assert.equal(h.connections.get(a.id, "notion"), undefined);
   } finally {
@@ -530,7 +539,7 @@ test("huggingface: whoami-verified connect, encrypted at rest, isolation, test/d
     const b = await signUp(h, "b@example.com");
 
     const entry = (await catalog(h, a.token)).find((item) => item.id === "huggingface");
-    assert.equal(entry?.status, "available");
+    assert.equal(entry?.status, "needs_setup");
     assert.equal(entry?.auth, "token");
     assert.deepEqual(entry?.tools, [
       "hf_search_models",
@@ -620,7 +629,7 @@ test("huggingface: whoami-verified connect, encrypted at rest, isolation, test/d
 
     // Isolation + tool listing follow the connection, per account.
     const bEntry = (await catalog(h, b.token)).find((item) => item.id === "huggingface");
-    assert.equal(bEntry?.status, "available");
+    assert.equal(bEntry?.status, "needs_setup");
     assert.equal(bEntry?.accountLabel, undefined);
     const toolsA = ((await (await fetch(h.base + "/v1/tools", { headers: auth(a.token) })).json()) as {
       tools: { name: string }[];
@@ -662,7 +671,7 @@ test("huggingface: whoami-verified connect, encrypted at rest, isolation, test/d
     assert.equal(h.connections.token(a.id, "huggingface"), undefined);
     assert.equal(
       (await catalog(h, a.token)).find((item) => item.id === "huggingface")?.status,
-      "available"
+      "needs_setup"
     );
   } finally {
     await h.close();
@@ -681,7 +690,7 @@ test("multi-field connect: shopify fields verified, encrypted, isolated, catalog
       shopify.credentialFields?.map((field) => field.key),
       ["shop", "token"]
     );
-    assert.equal(shopify.status, "available");
+    assert.equal(shopify.status, "needs_setup");
     // Missing a required field stores nothing.
     const missing = await fetch(h.base + "/v1/connectors/shopify/connect", {
       method: "POST",
@@ -715,7 +724,7 @@ test("multi-field connect: shopify fields verified, encrypted, isolated, catalog
     );
     // Per-account isolation: B still sees shopify as available.
     const bEntries = await catalog(h, b.token);
-    assert.equal(bEntries.find((e) => e.id === "shopify")?.status, "available");
+    assert.equal(bEntries.find((e) => e.id === "shopify")?.status, "needs_setup");
     // Test + disconnect lifecycle.
     const tested = await fetch(h.base + "/v1/connectors/shopify/test", {
       method: "POST",

@@ -779,26 +779,27 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
   statusRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 },
   liveDot: { width: 8, height: 8, borderRadius: 4 },
-  eyebrow: { letterSpacing: 1, marginTop: spacing.xl, marginBottom: spacing.sm },
+  eyebrow: { letterSpacing: 1, marginTop: spacing.lg, marginBottom: spacing.xs },
   row: {
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.md,
-    minHeight: 48,
+    minHeight: 44,
     borderRadius: radii.md,
     paddingHorizontal: spacing.md,
-    paddingVertical: 6
+    paddingVertical: 5
   },
   rowText: { flex: 1, gap: 1 },
   sectionHead: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: spacing.xl,
-    marginBottom: spacing.sm
+    marginTop: spacing.lg,
+    marginBottom: spacing.xs,
+    gap: spacing.sm
   },
-  eyebrowInline: { letterSpacing: 1 },
-  textAction: { minHeight: 36, justifyContent: "center", paddingHorizontal: spacing.sm },
+  eyebrowInline: { letterSpacing: 1, flex: 1 },
+  textAction: { minHeight: 36, justifyContent: "center", paddingHorizontal: spacing.sm, flexShrink: 0 },
   renameRow: { flexDirection: "row", alignItems: "center", gap: spacing.xs, paddingHorizontal: spacing.sm },
   renameInput: {
     flex: 1,
@@ -815,7 +816,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     marginTop: spacing.md
   },
-  groupLabel: { marginTop: spacing.md, marginBottom: 2, paddingHorizontal: spacing.md },
+  groupLabel: { marginTop: spacing.sm, marginBottom: 2, paddingHorizontal: spacing.md },
   chatRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -836,8 +837,8 @@ const styles = StyleSheet.create({
     paddingTop: spacing.md
   },
   circle: {
-    width: 48,
-    height: 48,
+    width: 44,
+    height: 44,
     borderRadius: radii.pill,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
@@ -848,7 +849,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
-    minHeight: 48,
+    minHeight: 44,
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radii.pill,
     paddingHorizontal: spacing.lg

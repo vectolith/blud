@@ -310,6 +310,19 @@ for (const [pattern, label] of [
   [/#signin h1,#verify h1,#reset h1\{font-size:26px\}/, "auth headings compact 26px"],
   [/\.btnPrimary,\.btnOutline\{[^}]*min-height:46px[^}]*font-size:14\.5px/, "primary actions compact"],
   [/html \{ -webkit-text-size-adjust: 100%; text-size-adjust: 100%; \}/, "iOS text inflation disabled"],
+  // Drawer geometry + freeform mascot + brand logos (screenshot fixes).
+  [/#drawerBody>\*\{flex:none\}/, "drawer rows never flex-shrink/clip under header"],
+  [/#drawerBody\{flex:1 1 auto;min-height:0;overflow-y:auto/, "drawer body is the only scroller"],
+  [/\.drawerLabelRow\{[^}]*flex-wrap:nowrap/, "drawer section header one nowrap row"],
+  [/\.drawerLabelRow \.sectionLabel\{[^}]*white-space:nowrap/, "drawer section label never wraps"],
+  [/\.srow\{min-height:52px;border-radius:14px/, "chat rows compact 52px, not giant pill cards"],
+  [/\.drawerCircle\{width:44px;height:44px\}/, "drawer footer circles 44px"],
+  [/\.brandAvatarClip,\.drawerMascot,\.profileAvatarClip\{border-radius:0;overflow:visible;background:none;border:0\}/, "mascot never in a circle: no crop ring or disc"],
+  [/\.avatarChoice img\{border-radius:0;object-fit:contain\}/, "mascot picker freeform"],
+  [/const BRAND_LOGOS = \{/, "connector brand logos embedded inline"],
+  [/function connectorLogoEl\(entry\)/, "connector rows render brand logo"],
+  [/row\.append\(connectorLogoEl\(entry\), main, pill\)/, "catalog row uses brand logo not generic icon"],
+  [/const BRAND_MONOGRAMS = \{"plaid": "P", "openai_compatible": "AI"\}/, "honest monogram fallbacks only"],
   // Live status under the header name while working.
   [/id="brandStatus" hidden/, "header live status line"],
   [/function syncLiveStatus\(\)/, "live status sync"],
@@ -325,6 +338,29 @@ for (const [pattern, label] of [
   [/if \(field\.secret\) input\.value = ""; \/\/ clear secrets immediately/, "api key cleared, never stored on device"],
   [/setupSteps/, "needs-setup steps from payload"],
   [/Search connectors/, "connectors hub search"],
+  // One-tap connect: OAuth primary only when the server is ready,
+  // honest operator setup until then, token paste demoted, key/bot
+  // platforms say plainly that no sign-in flow exists.
+  [/\["oauth", "key", "bot"\]\.includes\(raw\.connectMethod\)/, "connectMethod parsed from catalog"],
+  [/entry\.oauth && entry\.oauth\.ready\s*\? connectorOAuthConnect\(entry, ctx\)\s*: connectorOperatorSetup\(entry\)/, "Connect button only when oauth.ready (no fake buttons)"],
+  [/"btnPrimary oauthConnectBtn"/, "oauth Connect is the big primary button"],
+  [/btn\.append\(connectorLogoEl\(entry\), el\("span", "", "Connect " \+ entry\.name\)\)/, "Connect button carries logo + label"],
+  [/encodeURIComponent\(entry\.id\) \+ "\/oauth\/start"/, "oauth start endpoint"],
+  [/entry\.oauth\.needsShop/, "shop-domain field for needsShop flows"],
+  [/window\.open\("about:blank", "_blank"\)/, "authorize opens in a popup (blocker-safe)"],
+  [/function watchConnectorOAuth\(entry, popup, ctx\)/, "popup completion is watched"],
+  [/addEventListener\("visibilitychange", onVisible\)/, "catalog refetch on visibility return"],
+  [/reload\(true\)/, "focus/visibility refetch only re-renders on change"],
+  [/"One-time setup by the operator"/, "operator setup card copy"],
+  [/a\.textContent = "Create the " \+ entry\.name \+ " app"/, "operator card links app creation"],
+  [/a\.target = "_blank"; a\.rel = "noopener"/, "app-creation link opens safely"],
+  [/const redirectUri = location\.origin \+/, "redirect URI is origin + redirectPath"],
+  [/copyText\(redirectUri, copy\)/, "redirect URI copy button"],
+  [/for \(const name of oauth\.env\)/, "operator card lists env var names"],
+  [/el\("details", "advancedToken"\)/, "token paste collapsed for oauth platforms"],
+  [/"Advanced: connect with a token instead"/, "advanced token summary copy"],
+  [/it has no sign-in flow\. Follow the steps, then paste it below\./, "key/bot plain no-sign-in copy"],
+  [/entry\.connectMethod !== "oauth" && entry\.setupSteps\.length/, "oauth platforms never show key setup steps"],
   // Realness audit guards.
   [/if \(researchMode\) return "Researching";/, "research verb is measured, not cycling phases"],
   [/>Try a topic</, "topics are suggestions, not fake popularity"],
@@ -350,6 +386,108 @@ if (!(html.indexOf('data-tab="chat"') < html.indexOf('id="drawerList"') &&
       html.indexOf('id="drawerList"') < html.indexOf('id="dProjects"'))) {
   console.error("console layout invariant broken: drawer must order tabs, chats, projects");
   process.exit(1);
+}
+
+
+// The one-tap OAuth button is constructed in exactly one place and
+// called only from the oauth.ready branch above — no fake Connect
+// button can appear for a platform the server cannot sign in to.
+if ((html.match(/connectorOAuthConnect\(/g) || []).length !== 2) {
+  console.error("console invariant broken: oauth Connect button must have one guarded call site");
+  process.exit(1);
+}
+
+// Every connector catalog entry has a brand logo or named monogram.
+{
+  const core = readFileSync(join(root, "packages", "core", "src", "tools", "connectors.ts"), "utf8");
+  const catalogIds = [...core.matchAll(/^\s+"?id"?:\s*"([a-z_]+)",/gm)].map((m) => m[1]);
+  const logoBlock = html.slice(html.indexOf("const BRAND_LOGOS ="), html.indexOf("const BRAND_MONOGRAMS ="));
+  const monoBlock = html.slice(html.indexOf("const BRAND_MONOGRAMS ="), html.indexOf("function connectorLogoEl"));
+  const missing = catalogIds.filter((id) => !logoBlock.includes(`"${id}":`) && !monoBlock.includes(`"${id}":`));
+  if (catalogIds.length !== 39 || missing.length) {
+    console.error(`console invariant broken: connector logos missing for ${missing.join(",")} (catalog ${catalogIds.length})`);
+    process.exit(1);
+  }
+  const mobileLogo = readFileSync(join(root, "apps", "blud-mobile", "src", "components", "ConnectorLogo.tsx"), "utf8");
+  const mobileMissing = catalogIds.filter((id) => !mobileLogo.includes(`"${id}":`));
+  if (mobileMissing.length) {
+    console.error(`console invariant broken: mobile connector logos missing for ${mobileMissing.join(",")}`);
+    process.exit(1);
+  }
+  if (/\.brandAvatarClip\{[^}]*border-radius:999px[^}]*\}\s*$/.test(html) && !html.includes(".brandAvatarClip,.drawerMascot,.profileAvatarClip{border-radius:0")) {
+    console.error("console invariant broken: circular mascot container returned");
+    process.exit(1);
+  }
+}
+
+// Settings is a grouped-card list (icon + label + chevron rows) with
+// subpages inside the sheet. Every row is real and wired: subpage
+// rows show the moved section blocks, Connectors/Browser/Reminders
+// hand off to the surfaces that own them, Log out is the signOutBtn
+// row itself. No Wallet or App lock rows — blud has neither.
+for (const [pattern, label] of [
+  [/\.setGroup\{background:var\(--raised\);border:1px solid var\(--hairline\);border-radius:20px/, "settings groups are raised 20px-radius cards"],
+  [/\.setRow\{display:flex;align-items:center;gap:12px;width:100%;min-height:56px/, "settings rows are 56px"],
+  [/\.setRow\+\.setRow::before\{content:"";position:absolute;top:0;left:58px;right:0;height:1px;background:var\(--hairline\)\}/, "row separators are hairlines inset past the icon well"],
+  [/\.setIcon\{width:32px;height:32px/, "row icon well is 32px"],
+  [/\.setIcon \.ic\{width:20px;height:20px\}/, "row icon is 20px"],
+  [/\.setChev\{color:var\(--muted\)/, "row chevron is muted"],
+  [/id="i-chevron"/, "chevron symbol shipped"],
+  [/#settingsClose,#settingsPageBack\{width:36px;height:36px;flex:none;background:var\(--raised\);color:var\(--on\);border:1px solid var\(--border\)/, "settings close/back are contrast discs"],
+  [/class="setVersion">blud v<span id="sVersion">/, "version footer carries the dynamic sVersion"],
+  [/\.setVersion\{text-align:center;color:var\(--muted\)/, "version footer muted and centered"],
+  [/\.setRowDanger\{color:var\(--danger\)\}/, "log out row is red"],
+  [/id="signOutBtn" class="setRow setRowDanger"[^>]*data-settings-page="logout"/, "log out row is the signOutBtn itself"],
+  [/\$\("signOutBtn"\)\.onclick = async/, "log out keeps the existing sign-out flow"],
+  [/if \(row\.id === "signOutBtn"\) continue;/, "row wiring never overwrites the sign-out handler"],
+  [/page === "connectors"\) openConnectorsPanel\(\)/, "Connectors row opens the connectors hub"],
+  [/page === "browser"\) openProfileSheet\("browser"\)/, "Browser row opens the profile Browser tab"],
+  [/page === "reminders"\) openGoalsPanel\(\)/, "Reminders row opens the goals panel"],
+  [/else showSettingsPage\(page\)/, "subpage rows show their subpage"],
+  [/apiJson\("\/v1\/channels"\)/, "Messaging channels reads the real channels endpoint"],
+  [/channel\.configured === false \? "Not set up"/, "channels status is honest about unconfigured adapters"],
+  [/github\.com\/vectolith\/blud\/issues/, "Report an issue links the real GitHub issues"],
+  [/href="\/privacy\.html">Privacy policy/, "Legal info links the privacy policy"],
+  [/open source under the MIT License/, "Legal info states the MIT license"],
+  [/if \(settingsPage\) showSettingsPage\(null\); else closeSettings\(\);/, "Escape/back returns home before closing settings"],
+]) {
+  if (!pattern.test(html)) { console.error(`console settings invariant missing: ${label}`); process.exit(1); }
+}
+{
+  const settingsRegion = html.slice(html.indexOf('id="view-settings"'), html.indexOf('id="tabBar"'));
+  const rows = [...settingsRegion.matchAll(/data-settings-page="([a-z-]+)"/g)].map((m) => m[1]);
+  const expectedRows = ["account", "devices", "credentials", "connectors", "permissions",
+    "channels", "notifications", "appearance", "browser", "voice", "reminders",
+    "data", "report", "help", "legal", "logout"];
+  if (JSON.stringify(rows) !== JSON.stringify(expectedRows)) {
+    console.error(`console settings invariant broken: home rows are ${rows.join(",")}`);
+    process.exit(1);
+  }
+  if (/wallet|app lock/i.test(settingsRegion)) {
+    console.error("console settings invariant broken: no Wallet/App lock rows (not real in blud)");
+    process.exit(1);
+  }
+  // Every subpage row has exactly one matching view, and every view
+  // is reachable from a row; external rows have no dead view.
+  const views = [...settingsRegion.matchAll(/data-settings-view="([a-z-]+)"/g)].map((m) => m[1]);
+  const external = new Set(["connectors", "browser", "reminders", "logout"]);
+  const subpages = expectedRows.filter((r) => !external.has(r));
+  if (JSON.stringify(views) !== JSON.stringify(subpages)) {
+    console.error(`console settings invariant broken: subpage views are ${views.join(",")}`);
+    process.exit(1);
+  }
+  // Moved section blocks keep their ids exactly once in the sheet.
+  for (const id of ["acctEmail", "shareChats", "changePwBtn", "acctSessions", "revokeOthersBtn",
+    "exportBtn", "deleteAcctBtn", "assistantName", "mascotSeg", "proactivitySeg", "cautionSeg",
+    "morningBriefing", "savePersonalBtn", "settingsMemoryBtn", "pushBtn", "usageBox", "themeSeg",
+    "shortcutsBtn", "sVersion", "sOrigin", "ghStatus", "ghConnectBtn", "ghTokenBtn",
+    "ghDisconnectBtn", "signOutBtn", "settingsClose"]) {
+    const count = (settingsRegion.match(new RegExp(`id="${id}"`, "g")) || []).length;
+    if (count !== 1) {
+      console.error(`console settings invariant broken: #${id} appears ${count} times in settings`);
+      process.exit(1);
+    }
+  }
 }
 
 // Service-worker version embeds the shell content hash.

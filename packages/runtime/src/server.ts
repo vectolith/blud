@@ -923,6 +923,27 @@ function cookieCsrfBlocked(req: IncomingMessage): boolean {
   try { return new URL(origin).host !== (req.headers.host ?? ""); } catch { return true; }
 }
 
+/**
+ * The OAuth callback landing page: the provider redirects the user's
+ * browser here, so the answer is a small self-contained HTML page
+ * (no scripts, no external assets, nothing secret) that sends them
+ * back to the console. Inline style only, under a default-src 'none'
+ * CSP set by the route.
+ */
+function oauthCallbackPage(heading: string, message: string): string {
+  const escape = (value: string): string =>
+    value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return (
+    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">" +
+    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+    "<title>" + escape(heading) + " — blud</title>" +
+    "<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#111;color:#eee}" +
+    "main{max-width:26rem;padding:2rem;text-align:center}h1{font-size:1.4rem}p{color:#bbb;line-height:1.5}" +
+    "a{color:#7ab8ff}</style></head><body><main><h1>" + escape(heading) + "</h1><p>" +
+    escape(message) + "</p><p><a href=\"/\">Back to blud</a></p></main></body></html>"
+  );
+}
+
 /** The runtime server, plus drain/ready hooks for tests and shutdown. */
 export interface RuntimeServer extends Server {
   /** Resolve when every queued webhook turn has finished. For tests/shutdown. */
@@ -949,12 +970,32 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   // looked up here when a tool runs for a turn that account owns.
   const connections = deps.connections ?? new Connections(join(config.dataDir, "connections.db"));
   const counters = deps.counters ?? createMetricsCounters();
+  const githubClientId = (config.env.GITHUB_CLIENT_ID ?? "").trim();
+  const githubScope = (config.env.GITHUB_OAUTH_SCOPE ?? "").trim() || GITHUB_DEFAULT_SCOPE;
+  const github = deps.github ?? {
+    startDeviceFlow: startGitHubDeviceFlow,
+    pollDeviceFlow: pollGitHubDeviceFlow,
+    verifyToken: verifyGitHubToken
+  };
+  const deviceFlows = new DeviceFlowStore();
+  // Connectors catalog/API logic: per-account status derived from the
+  // encrypted connections store + operator OAuth env; credentials are
+  // verified live before they are stored (see connectors.ts).
+  const connectorService = new ConnectorService({
+    connections,
+    env: config.env,
+    ...(deps.connectorFetch ? { fetchFn: deps.connectorFetch } : {}),
+    verifyGitHubToken: (token) => github.verifyToken(token),
+    log: deps.log
+  });
   const cronDeps: CronJobDeps = {
     store,
     agent,
     log: deps.log,
     counters,
-    connectionTokenForAccount: (accountId) => async (provider) => connections.token(accountId, provider),
+    // freshToken refreshes an expiring OAuth grant before the tool runs.
+    connectionTokenForAccount: (accountId) => async (provider) =>
+      connectorService.freshToken(accountId, provider),
     connectionStaleForAccount: (accountId) => (provider) => {
       connections.markStale(accountId, provider);
     },
@@ -989,24 +1030,6 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       );
     }
   };
-  const githubClientId = (config.env.GITHUB_CLIENT_ID ?? "").trim();
-  const githubScope = (config.env.GITHUB_OAUTH_SCOPE ?? "").trim() || GITHUB_DEFAULT_SCOPE;
-  const github = deps.github ?? {
-    startDeviceFlow: startGitHubDeviceFlow,
-    pollDeviceFlow: pollGitHubDeviceFlow,
-    verifyToken: verifyGitHubToken
-  };
-  const deviceFlows = new DeviceFlowStore();
-  // Connectors catalog/API logic: per-account status derived from the
-  // encrypted connections store + operator OAuth env; credentials are
-  // verified live before they are stored (see connectors.ts).
-  const connectorService = new ConnectorService({
-    connections,
-    env: config.env,
-    ...(deps.connectorFetch ? { fetchFn: deps.connectorFetch } : {}),
-    verifyGitHubToken: (token) => github.verifyToken(token),
-    log: deps.log
-  });
   const channelAllowlist = deps.channelAllowlist ?? parseChannelAllowlist(config.env);
 
   // ---- workspace coding environment (workspace.ts) ----
@@ -1363,7 +1386,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     const account = accounts.authenticate(authToken(req));
     if (!account || !session.accountId || session.accountId !== account.id) return {};
     return {
-      connectionToken: async (provider: string) => connections.token(account.id, provider),
+      connectionToken: async (provider: string) => connectorService.freshToken(account.id, provider),
       connectionStale: (provider: string) => {
         connections.markStale(account.id, provider);
       },
@@ -2894,22 +2917,59 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           /* ---- connectors catalog: every platform, real status ---- */
 
           const connectorMatch =
-            /^\/v1\/connectors(?:\/([a-z0-9_]+)(?:\/(connect|test))?)?$/.exec(path);
+            /^\/v1\/connectors(?:\/([a-z0-9_]+)(?:\/(connect|test|oauth\/start|oauth\/callback))?)?$/.exec(path);
           if (connectorMatch) {
+            const connectorId = connectorMatch[1];
+            const connectorAction = connectorMatch[2];
+            // The OAuth callback arrives as a provider redirect in the
+            // user's browser: no auth header rides along. The
+            // single-use state minted at start binds the grant to the
+            // account, so this one GET is answered without a session
+            // and renders a small HTML landing page.
+            if (connectorId && connectorAction === "oauth/callback" && method === "GET") {
+              const sendPage = (status: number, heading: string, message: string): void => {
+                res.writeHead(status, {
+                  "content-type": "text/html; charset=utf-8",
+                  "cache-control": "no-store",
+                  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'",
+                  "x-content-type-options": "nosniff",
+                  "referrer-policy": "no-referrer"
+                });
+                res.end(oauthCallbackPage(heading, message));
+              };
+              try {
+                const entry = await connectorService.handleOAuthCallback(connectorId, {
+                  ...(url.searchParams.get("code") ? { code: url.searchParams.get("code") as string } : {}),
+                  ...(url.searchParams.get("state") ? { state: url.searchParams.get("state") as string } : {}),
+                  ...(url.searchParams.get("error") ? { error: url.searchParams.get("error") as string } : {}),
+                  redirectUri: webhookUrl(req, path, "")
+                });
+                sendPage(
+                  200,
+                  "Connected",
+                  entry.name + " is connected" +
+                    (entry.accountLabel ? " as " + entry.accountLabel : "") +
+                    ". You can close this tab and return to blud."
+                );
+              } catch (error) {
+                if (!(error instanceof ConnectorServiceError)) throw error;
+                if (error.detail) deps.log("connector " + connectorId + ": " + error.detail);
+                sendPage(error.status, "Connection not completed", error.message);
+              }
+              return;
+            }
             const account = accounts.authenticate(authToken(req));
             if (!account) {
               json(res, 401, { error: "sign in first" });
               return;
             }
-            const connectorId = connectorMatch[1];
-            const connectorAction = connectorMatch[2];
             try {
               if (!connectorId && method === "GET") {
                 json(res, 200, { connectors: connectorService.catalog(account.id) });
                 return;
               }
               if (connectorId && !connectorAction && method === "DELETE") {
-                json(res, 200, connectorService.disconnect(account.id, connectorId));
+                json(res, 200, await connectorService.disconnectAsync(account.id, connectorId));
                 return;
               }
               if (connectorId && connectorAction && method === "POST") {
@@ -2924,6 +2984,41 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                 }
                 if (connectorAction === "test") {
                   json(res, 200, await connectorService.test(account.id, connectorId));
+                  return;
+                }
+                if (connectorAction === "oauth/start") {
+                  let startBody: { shop?: unknown };
+                  try {
+                    startBody = (await readJson(req)) as typeof startBody;
+                  } catch {
+                    json(res, 400, { error: "invalid JSON body" });
+                    return;
+                  }
+                  // The redirect URI is this server's own public origin
+                  // (BLUD_PUBLIC_URL, else trusted-proxy headers, else
+                  // the Host) + the callback path — the exact value the
+                  // operator registers on the provider app. OAuth codes
+                  // must never land on a plaintext non-local origin.
+                  const redirectUri = webhookUrl(
+                    req,
+                    "/v1/connectors/" + connectorId + "/oauth/callback",
+                    ""
+                  );
+                  const redirect = new URL(redirectUri);
+                  const localHost = ["localhost", "127.0.0.1", "[::1]"].includes(redirect.hostname);
+                  if (redirect.protocol !== "https:" && !localHost) {
+                    json(res, 400, {
+                      error:
+                        "OAuth sign-in needs this server on an https origin (set BLUD_PUBLIC_URL to its public https URL), or localhost for development.",
+                      code: "oauth_redirect_insecure"
+                    });
+                    return;
+                  }
+                  const started = connectorService.startOAuth(account.id, connectorId, {
+                    ...(typeof startBody.shop === "string" ? { shop: startBody.shop } : {}),
+                    redirectUri
+                  });
+                  json(res, 200, { authorizeUrl: started.authorizeUrl, redirectUri });
                   return;
                 }
                 let body: { token?: unknown; apiKey?: unknown; baseUrl?: unknown; fields?: unknown };
@@ -2969,6 +3064,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                   message: error.message,
                   code: error.code,
                   ...(error.action ? { action: error.action } : {}),
+                  ...(error.appUrl ? { appUrl: error.appUrl } : {}),
+                  ...(error.env ? { env: error.env } : {}),
                   retryable: error.retryable
                 });
                 return;

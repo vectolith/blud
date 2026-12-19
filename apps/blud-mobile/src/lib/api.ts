@@ -222,7 +222,28 @@ export interface ConnectorEntry {
   status: string;
   /** How it connects: "api-key", "oauth", "device", … as sent. */
   auth?: string;
+  /**
+   * Primary connect path: one-tap OAuth, an API key, or a bot token.
+   * Absent on older runtimes — the UI then keeps its legacy behavior.
+   */
+  connectMethod?: "oauth" | "key" | "bot";
+  /**
+   * OAuth readiness for connectMethod "oauth": ready means the server
+   * holds the app credentials and Connect is one tap; not ready means
+   * the operator still owes the one-time app setup described here.
+   */
+  oauth?: {
+    ready: boolean;
+    appUrl: string;
+    redirectPath: string;
+    env: string[];
+    needsShop?: boolean;
+  } | null;
+  /** A pasted token/key can connect this today (server-verified). */
+  tokenPaste?: boolean;
   setupSteps?: string[];
+  /** Deep link to where a key/bot token is created, when sent. */
+  setupUrl?: string;
   /** Multi-field credential form, when connect needs more than one value. */
   credentialFields?: {
     key: string;
@@ -466,6 +487,11 @@ export class RuntimeApi {
     private readonly baseUrl: string,
     private readonly token: string
   ) {}
+
+  /** Server origin, for showing the exact OAuth redirect URI to paste. */
+  get origin(): string {
+    return this.baseUrl.replace(/\/+$/, "");
+  }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const controller = new AbortController();
@@ -922,6 +948,19 @@ export class RuntimeApi {
       body: JSON.stringify(
         typeof credential === "string" ? { token: credential } : { fields: credential }
       )
+    });
+  }
+
+  /**
+   * Start one-tap OAuth: the runtime returns the provider authorize
+   * URL to open in the browser; the server callback completes the
+   * connection, and the catalog is refetched when the app foregrounds.
+   * Shopify-style flows pass the shop domain.
+   */
+  async startOAuth(id: string, shop?: string): Promise<{ authorizeUrl: string }> {
+    return this.request("/v1/connectors/" + encodeURIComponent(id) + "/oauth/start", {
+      method: "POST",
+      body: JSON.stringify(shop ? { shop } : {})
     });
   }
 

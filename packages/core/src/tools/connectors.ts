@@ -213,10 +213,10 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     auth: "oauth",
     tools: ["spotify_me", "spotify_top_tracks", "spotify_search"],
     setupSteps: [
-      "Durable sign-in needs an operator-registered Spotify app: create one at developer.spotify.com/dashboard and set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET on the server.",
+      "Durable sign-in needs an operator-registered Spotify app: create one at developer.spotify.com/dashboard and set SPOTIFY_OAUTH_CLIENT_ID and SPOTIFY_OAUTH_CLIENT_SECRET on the server.",
       "You can connect today by pasting a Spotify user access token with the user-read-private and user-top-read scopes. It is verified live and stored encrypted, but Spotify access tokens expire after about an hour, after which you reconnect with a fresh one."
     ],
-    operatorEnv: ["SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET"],
+    operatorEnv: ["SPOTIFY_OAUTH_CLIENT_ID", "SPOTIFY_OAUTH_CLIENT_SECRET"],
     tokenPaste: true
   },
   {
@@ -1325,6 +1325,28 @@ export interface DecodedCredential {
 }
 
 export function decodeConnectorCredential(id: ConnectorId, stored: string): DecodedCredential {
+  // OAuth envelope (tools/oauth.ts encodeOAuthCredential): the access
+  // token is the credential; stored fields ride along, with whitelisted
+  // token-response extras (shop, workspace_id, …) merged over them.
+  try {
+    const parsed = JSON.parse(stored) as {
+      v?: unknown;
+      oauth?: { accessToken?: unknown; extra?: Record<string, unknown> };
+      fields?: Record<string, unknown>;
+    } | null;
+    if (parsed?.v === 3 && typeof parsed.oauth?.accessToken === "string" && parsed.oauth.accessToken) {
+      const fields: Record<string, string> = {};
+      for (const [key, value] of Object.entries(parsed.fields ?? {})) {
+        if (typeof value === "string") fields[key] = value;
+      }
+      for (const [key, value] of Object.entries(parsed.oauth.extra ?? {})) {
+        if (typeof value === "string") fields[key] = value;
+      }
+      return { token: parsed.oauth.accessToken, fields };
+    }
+  } catch {
+    /* not JSON: a plain token, decoded below */
+  }
   const definition = connectorDefinition(id);
   // OpenAI-compatible declares credentialFields for the form, but stores
   // its own v1 envelope (baseUrl + apiKey) — decode that shape below.
