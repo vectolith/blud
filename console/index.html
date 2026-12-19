@@ -1396,6 +1396,25 @@ body.isBusy #composerHint{display:none}
 .connLogo{flex:none;width:36px;height:36px;border-radius:10px;background:var(--inset);border:1px solid var(--hairline);display:inline-flex;align-items:center;justify-content:center;color:var(--on)}
 .connLogoSvg{width:20px;height:20px;display:block}
 .connMonogram{font-size:13px;font-weight:750;letter-spacing:.02em;color:var(--muted)}
+
+/* ===== shell width geometry (on-device screenshot fix) =====
+   #tabBar must be a direct child of #main (a column), never of
+   #body (a row): inside the row it stretched full-height and stole
+   ~55% of the width from the chat column. These locks keep every
+   shell region inside the viewport at iPhone widths regardless. */
+#main{width:100%;max-width:100%;min-width:0;overflow:hidden}
+#body{width:100%;max-width:100%;min-width:0}
+#view{flex:1 1 auto;min-width:0;width:auto;max-width:100%}
+#log,#empty{width:100%;max-width:min(740px,100%)}
+#composerWrap{width:100%;max-width:min(740px,100%)}
+#composer{width:100%;max-width:100%}
+#q{flex:1 1 auto;min-width:0;white-space:pre-wrap}
+#q::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tabBar{flex:none;align-self:stretch;width:100%;max-width:100%;height:auto;max-height:64px}
+.tabBarPill{flex:none;height:48px;max-height:48px;max-width:calc(100vw - 24px)}
+.tabBtn{flex:none}
+.m,.uWrap{max-width:92%}
+img,video,table,pre{max-width:100%}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -1782,6 +1801,7 @@ body.isBusy #composerHint{display:none}
           </section>
           </div>
     </div>
+  </div>
   <nav id="tabBar" aria-label="Main tabs"><div class="tabBarPill">
     <button class="tabBtn" type="button" data-tab="chat" aria-current="page" aria-label="Main chat" title="Main chat"><svg class="ic"><use href="#i-chat"/></svg></button>
     <button class="tabBtn" type="button" data-tab="library" aria-label="Library" title="Library"><svg class="ic"><use href="#i-layers"/></svg></button>

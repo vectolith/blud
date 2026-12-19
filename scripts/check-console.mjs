@@ -490,6 +490,35 @@ for (const [pattern, label] of [
   }
 }
 
+// Shell width geometry: #tabBar is a direct child of #main (column),
+// never of #body (row) — inside the row it stretched full-height and
+// squeezed the chat column to ~35% on iPhone (on-device screenshot).
+{
+  const bodyOpen = html.indexOf('<div id="body">');
+  const tabBarAt = html.indexOf('<nav id="tabBar"');
+  const mainClose = html.indexOf("</section>", tabBarAt);
+  const between = html.slice(bodyOpen, tabBarAt);
+  // #body's closing tag is the last </div> before the tab bar, at the
+  // same two-space indent as its opening tag.
+  if (!/\n {2}<\/div>\n {2}$/.test(between) || tabBarAt < bodyOpen || mainClose < tabBarAt) {
+    console.error("console shell invariant broken: #tabBar must close #body first and sit directly under #main");
+    process.exit(1);
+  }
+  for (const [pattern, label] of [
+    [/#tabBar\{flex:none;align-self:stretch;width:100%;max-width:100%;height:auto;max-height:64px\}/, "tab bar slim, never full-height"],
+    [/\.tabBarPill\{flex:none;height:48px;max-height:48px;max-width:calc\(100vw - 24px\)\}/, "tab pill locked 48px inside viewport"],
+    [/#view\{flex:1 1 auto;min-width:0;width:auto;max-width:100%\}/, "chat view takes full remaining width"],
+    [/#log,#empty\{width:100%;max-width:min\(740px,100%\)\}/, "chat column full width, max 740 centered"],
+    [/#composerWrap\{width:100%;max-width:min\(740px,100%\)\}/, "composer wrap full width, max 740"],
+    [/#q::placeholder\{white-space:nowrap/, "composer placeholder never wraps"]
+  ]) {
+    if (!pattern.test(html)) {
+      console.error(`console shell invariant missing: ${label}`);
+      process.exit(1);
+    }
+  }
+}
+
 // Service-worker version embeds the shell content hash.
 const shellHash = createHash("sha256").update(html).digest("hex").slice(0, 12);
 const sw = readFileSync(join(root, "console", "sw.js"), "utf8");
