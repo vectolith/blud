@@ -419,7 +419,7 @@ export function AuthScreen() {
         keyboardDismissMode="interactive"
       >
         <View style={styles.mascot}>
-          <MascotHeader size={88} />
+          <MascotHeader size={72} />
         </View>
         <Text style={[typography.body, styles.subtitle, { color: palette.onSurfaceMuted }]}>
           {stage === "verify" || stage === "reset-confirm"
@@ -770,7 +770,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.md,
     marginTop: spacing.md,
-    minHeight: 52
+    minHeight: 48
   },
   forgot: {
     minHeight: 44,
@@ -810,7 +810,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md
   },
   secondaryButton: {
-    minHeight: 52,
+    minHeight: 48,
     borderRadius: radii.pill,
     borderWidth: 1,
     flexDirection: "row",
@@ -819,7 +819,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm
   },
   primaryButton: {
-    minHeight: 52,
+    minHeight: 48,
     borderRadius: radii.pill,
     flexDirection: "row",
     alignItems: "center",

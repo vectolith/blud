@@ -303,7 +303,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
-    minHeight: 56,
+    minHeight: 48,
     borderWidth: 1,
     borderRadius: radii.pill,
     paddingHorizontal: spacing.md,

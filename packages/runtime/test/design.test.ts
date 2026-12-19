@@ -329,7 +329,14 @@ test("design: approval target redacts secrets, why per category", () => {
 
 test("design: approvals approve/reject/expire, scoping, idempotent decide", async () => {
   const { store } = fakeStore();
-  const approvals = new Approvals(store, 40);
+  // Approve/reject must never race the expiry timer: with a short shared
+  // timeout, scheduling delays under load let the record expire before
+  // decide() lands and the outcome flips nondeterministically. Give the
+  // decided paths a deadline far beyond any scheduling delay (decide
+  // resolves immediately; the timer is unref'd), and exercise expiry on
+  // a separate short-timeout instance over the same store, where the
+  // outcome is deterministic however late the timer fires.
+  const approvals = new Approvals(store, 60_000);
   const input = {
     accountId: "acct-a",
     sessionId: "sess_1",
@@ -339,13 +346,18 @@ test("design: approvals approve/reject/expire, scoping, idempotent decide", asyn
   };
   // Approve path.
   let createdId = "";
+  let announceCreated!: () => void;
+  const created = new Promise<void>((resolve) => {
+    announceCreated = resolve;
+  });
   const approvePromise = approvals.request(input, (approval) => {
     createdId = approval.id;
     assert.equal(approval.status, "pending");
     assert.equal(approval.target, "path: a.txt");
     assert.doesNotMatch(JSON.stringify(approval), /hunter2/);
+    announceCreated();
   });
-  await waitFor(async () => (createdId ? createdId : undefined), "approval created");
+  await created;
   const decided = await approvals.decide("acct-a", createdId, "approve");
   assert.equal(decided?.status, "approved");
   assert.equal(await approvePromise, "approve");
@@ -357,20 +369,36 @@ test("design: approvals approve/reject/expire, scoping, idempotent decide", asyn
   assert.deepEqual((await approvals.list("acct-b")).length, 0);
   // Reject path (operator scope).
   let rejectId = "";
+  let announceReject!: () => void;
+  const rejectCreated = new Promise<void>((resolve) => {
+    announceReject = resolve;
+  });
   const rejectPromise = approvals.request(
     { ...input, accountId: undefined },
     (approval) => {
       rejectId = approval.id;
+      announceReject();
     }
   );
-  await waitFor(async () => (rejectId ? rejectId : undefined), "approval created");
+  await rejectCreated;
   assert.equal((await approvals.decide(undefined, rejectId, "reject"))?.status, "rejected");
   assert.equal(await rejectPromise, "reject");
-  // Expire path: nobody decides within the timeout.
-  const expirePromise = approvals.request(input);
+  // Expire path: nobody decides within the timeout. Short-timeout
+  // instance over the same store; awaiting the request promise is the
+  // synchronization (it resolves only after the record is marked
+  // expired), so load can delay but never change the outcome. Assert
+  // by id, not list position: records created in the same millisecond
+  // tie on createdAt, so newest-first ordering is not guaranteed here.
+  const expiring = new Approvals(store, 5);
+  let expireId = "";
+  const expirePromise = expiring.request(input, (approval) => {
+    expireId = approval.id;
+  });
   assert.equal(await expirePromise, "expire");
   const listed = await approvals.list("acct-a");
-  assert.equal(listed[0]?.status, "expired");
+  assert.equal(listed.find((row) => row.id === expireId)?.status, "expired");
+  // Deciding after expiry is idempotent: still expired, never approved.
+  assert.equal((await approvals.decide("acct-a", expireId, "approve"))?.status, "expired");
   // Stale pending row (restart: no waiter) reads expired and decide marks it.
   await store.put("approvals", {
     id: "appr_stale",

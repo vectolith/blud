@@ -318,7 +318,7 @@ export function ProfileSheet({
           <View style={[styles.grabber, { backgroundColor: palette.border }]} />
           <View style={styles.hero}>
             <View>
-              <MascotAvatar size={96} />
+              <MascotAvatar size={84} />
               <Pressable
                 onPress={() => setSegment("soul")}
                 hitSlop={8}
@@ -331,7 +331,7 @@ export function ProfileSheet({
                   { backgroundColor: palette.surfaceRaised, borderColor: palette.border }
                 ])}
               >
-                <Icon name="pencil" size={15} color={palette.onSurface} />
+                <Icon name="pencil" size={13} color={palette.onSurface} />
               </Pressable>
             </View>
             <Text style={[typography.wordmark, styles.name, { color: palette.onSurface }]}>
@@ -732,10 +732,8 @@ export function ProfileSheet({
                 a running command — survive peeking at another panel. */}
             <View style={segment === "computer" ? styles.panel : styles.hiddenPanel}>
               <Text style={[typography.body, styles.note, { color: palette.onSurfaceMuted }]}>
-                blud has a computer on the server — a terminal, files and a browser — and uses
-                it behind the scenes when you ask in chat on the web. Documents, apps and
-                charts it builds land in your Library; you don't need to drive the computer
-                yourself. This terminal is here only if you want to look under the hood.
+                blud's computer works behind the scenes from chat; finished work lands in
+                your Library. This terminal is a direct window onto it.
               </Text>
               {api ? (
                 <TerminalPanel api={api} />
@@ -838,7 +836,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    height: "92%",
+    height: "88%",
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
@@ -852,19 +850,19 @@ const styles = StyleSheet.create({
     alignSelf: "center",
     marginTop: spacing.sm
   },
-  hero: { alignItems: "center", paddingTop: spacing.md, paddingHorizontal: layout.gutter },
+  hero: { alignItems: "center", paddingTop: spacing.sm, paddingHorizontal: layout.gutter },
   pencil: {
     position: "absolute",
-    right: -4,
-    bottom: -4,
-    width: 32,
-    height: 32,
+    right: 0,
+    bottom: 0,
+    width: 28,
+    height: 28,
     borderRadius: radii.pill,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center"
   },
-  name: { marginTop: spacing.sm },
+  name: { marginTop: spacing.sm, fontSize: 24, lineHeight: 28 },
   statusPill: {
     flexDirection: "row",
     alignItems: "center",
@@ -880,7 +878,7 @@ const styles = StyleSheet.create({
     alignSelf: "center",
     maxWidth: "100%",
     borderRadius: radii.pill,
-    marginTop: spacing.lg,
+    marginTop: spacing.md,
     marginHorizontal: layout.gutter
   },
   segments: { flexDirection: "row", padding: 4, gap: 2 },
@@ -890,7 +888,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     paddingHorizontal: spacing.md
   },
-  body: { flex: 1, marginTop: spacing.md },
+  body: { flex: 1, marginTop: spacing.sm },
   bodyContent: {
     width: "100%",
     maxWidth: layout.maxWidth,
@@ -924,7 +922,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.md
   },
   listTitle: { flex: 1 },
-  note: { paddingVertical: 2 },
+  note: { paddingVertical: 2, fontSize: 13.5, lineHeight: 19 },
   emptyIcon: { alignItems: "center", paddingTop: spacing.md },
   emptyTitle: { textAlign: "center" },
   actionPill: {
@@ -933,7 +931,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 4,
     alignSelf: "flex-start",
-    minHeight: 42,
+    minHeight: 44,
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radii.pill,
     paddingHorizontal: spacing.lg,

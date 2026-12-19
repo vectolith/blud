@@ -96,16 +96,16 @@ export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as cons
 export const radii = { sm: 12, md: 20, lg: 28, pill: 999 } as const;
 
 export const typography = {
-  display: { fontSize: 28, lineHeight: 34, fontWeight: "600" },
+  display: { fontSize: 24, lineHeight: 30, fontWeight: "600" },
   title: { fontSize: 17, lineHeight: 23, fontWeight: "600" },
-  body: { fontSize: 16, lineHeight: 24, fontWeight: "400" },
+  body: { fontSize: 15, lineHeight: 22, fontWeight: "400" },
   /** Compact controls: starter pills, topic pills, button labels. */
   label: { fontSize: 13, lineHeight: 18, fontWeight: "600" },
   caption: { fontSize: 12, lineHeight: 16, fontWeight: "500" },
   /** Drawer wordmark / sheet name. */
-  wordmark: { fontSize: 32, lineHeight: 38, fontWeight: "700" },
+  wordmark: { fontSize: 26, lineHeight: 31, fontWeight: "700" },
   /** Screen titles on the tab screens. */
-  headline: { fontSize: 22, lineHeight: 28, fontWeight: "700" },
+  headline: { fontSize: 20, lineHeight: 25, fontWeight: "700" },
   /** Dense list rows: drawer chats, library, goals, memory. */
   row: { fontSize: 15, lineHeight: 20, fontWeight: "500" },
   /** Section eyebrows (TABS / MORE / CHATS). */

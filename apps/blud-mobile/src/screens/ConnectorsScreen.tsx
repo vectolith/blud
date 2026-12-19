@@ -727,7 +727,7 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     gap: spacing.md
   },
-  cardHead: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 52 },
+  cardHead: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 48 },
   iconWell: {
     width: 46,
     height: 46,
@@ -738,7 +738,7 @@ const styles = StyleSheet.create({
     overflow: "hidden"
   },
   iconImage: { width: 28, height: 28 },
-  iconEmoji: { fontSize: 22 },
+  iconEmoji: { fontSize: 19 },
   cardText: { flex: 1, gap: 2 },
   statusPill: {
     flexDirection: "row",

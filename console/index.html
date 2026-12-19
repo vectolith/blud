@@ -276,7 +276,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 /* auth card */
 #signin,#verify,#reset{justify-content:center}
 #signin form,#verify form,#reset form{background:color-mix(in srgb,var(--raised) 88%,transparent);border:1px solid var(--hairline);border-radius:24px;padding:18px;box-shadow:var(--shadow);backdrop-filter:blur(10px)}
-.btnPrimary,.btnOutline{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:48px;border-radius:14px;font-weight:600;font-size:15px;border:0;transition:filter .15s,transform .12s,opacity .15s}
+.btnPrimary,.btnOutline{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:46px;border-radius:14px;font-weight:600;font-size:14.5px;border:0;transition:filter .15s,transform .12s,opacity .15s}
 .btnPrimary{background:var(--grad);color:#fff}
 .btnPrimary:active,.btnOutline:active{transform:scale(.985)}
 .btnPrimary:disabled,.btnOutline:disabled{opacity:.65}
@@ -380,7 +380,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .toast{background:var(--raised);color:var(--on);border:1px solid var(--border);box-shadow:var(--shadow);border-radius:14px;padding:11px 16px;font-size:14px;font-weight:500;animation:rise .25s var(--ease);text-align:center}
 #confirmWrap{position:fixed;inset:0;z-index:95;background:rgba(0,0,0,.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:20px}
 #confirmCard{background:var(--raised);border:1px solid var(--hairline);border-radius:22px;padding:20px;max-width:380px;width:100%;box-shadow:var(--shadow);animation:rise .25s var(--ease)}
-#confirmText{margin:0 0 16px;font-size:15px;line-height:1.5}
+#confirmText{margin:0 0 14px;font-size:14.5px;line-height:1.5}
 .confirmBtns{display:flex;gap:10px;justify-content:flex-end}
 /* settings sheet on mobile */
 @media(max-width:660px){
@@ -482,7 +482,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .listRow .lrSub{color:var(--muted);font-size:12.5px;margin-top:2px;overflow-wrap:anywhere}
 .listRow .iconbtn{width:36px;height:36px;color:var(--muted);flex:none}
 .listRow .iconbtn .ic{width:16px;height:16px}
-.emptyState{text-align:center;color:var(--muted);padding:26px 16px;font-size:14px;line-height:1.5}
+.emptyState{text-align:center;color:var(--muted);padding:20px 14px;font-size:13.5px;line-height:1.5}
 .emptyState .btnOutline{width:auto;margin:12px auto 0;padding:0 18px}
 /* artifacts panel */
 #artifactPanel{position:fixed;z-index:70;background:var(--surface);display:flex;flex-direction:column;box-shadow:var(--shadow);animation:rise .25s var(--ease)}
@@ -507,7 +507,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .searchCard{max-width:560px}
 .searchInputRow{display:flex;align-items:center;gap:9px;padding:12px 14px;border-bottom:1px solid var(--hairline)}
 .searchInputRow .ic{width:18px;height:18px;color:var(--muted);flex:none}
-.searchInputRow input{flex:1;min-width:0;border:0;background:none;color:var(--on);font:inherit;font-size:17px}
+.searchInputRow input{flex:1;min-width:0;border:0;background:none;color:var(--on);font:inherit;font-size:16px}
 .searchInputRow input:focus{outline:none;box-shadow:none}
 .kbd{font-family:ui-monospace,Menlo,monospace;font-size:11px;border:1px solid var(--border);border-bottom-width:2px;border-radius:6px;padding:1px 6px;color:var(--muted);background:var(--inset)}
 .searchResults{overflow-y:auto;max-height:56dvh;padding:8px}
@@ -523,12 +523,12 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .voiceOrb.speaking{animation:orbSpeak .7s ease-in-out infinite}
 @keyframes orbPulse{50%{transform:scale(1.07)}}
 @keyframes orbSpeak{50%{transform:scale(1.04)}}
-#voiceStatus{margin:26px 0 6px;font-size:19px;font-weight:700;letter-spacing:-.02em}
+#voiceStatus{margin:20px 0 6px;font-size:17px;font-weight:700;letter-spacing:-.02em}
 #voiceText{color:var(--muted);font-size:15px;line-height:1.55;max-width:520px;overflow-y:auto;min-height:48px}
 #voiceHint{margin-top:auto;color:var(--muted);font-size:13px}
 /* onboarding */
 .onboardCard{max-width:420px;text-align:center;padding:8px 6px 4px}
-.onboardCard h2{margin:8px 0 6px;font-size:21px;letter-spacing:-.02em}
+.onboardCard h2{margin:8px 0 6px;font-size:19px;letter-spacing:-.02em}
 .onboardCard p{color:var(--muted);font-size:14.5px;line-height:1.55;margin:0 8px 14px}
 .onboardDots{display:flex;gap:7px;justify-content:center;margin:6px 0 16px}
 .onboardDots i{width:8px;height:8px;border-radius:99px;background:var(--border)}
@@ -774,10 +774,10 @@ body{background:var(--surface);line-height:1.55}
 .working{font-size:14px;padding:2px 0}
 .errCard{border-radius:16px}
 /* markdown */
-.md p{margin:0 0 14px}
+.md p{margin:0 0 12px}
 .md ul,.md ol{margin:0 0 14px}
 .md li{margin:6px 0}
-.md h1{font-size:22px}.md h2{font-size:19px}.md h3{font-size:17px}.md h4{font-size:16px}
+.md h1{font-size:20px}.md h2{font-size:17px}.md h3{font-size:15.5px}.md h4{font-size:15px}
 .md h1,.md h2,.md h3,.md h4{margin:22px 0 10px;font-weight:650}
 .md blockquote{border-left:3px solid var(--border);color:var(--muted);padding-left:14px}
 .md code{background:var(--inset);border-color:transparent;border-radius:6px}
@@ -789,7 +789,7 @@ body{background:var(--surface);line-height:1.55}
 .followUp:hover,.artifactBtn:hover{background:var(--hover);border-color:var(--border)}
 /* home / empty state */
 #empty{padding:16px 20px 10px}
-#empty h2{font-size:30px;font-weight:600;letter-spacing:-.025em;margin:2px 0 8px}
+#empty h2{font-size:26px;font-weight:600;letter-spacing:-.025em;margin:2px 0 8px}
 #empty .lede{font-size:14.5px;line-height:1.55;color:var(--muted);margin:0 0 22px;max-width:500px}
 .starters{gap:8px;max-width:600px}
 .starter{min-height:42px;padding:6px 14px 6px 8px;gap:9px;border-radius:999px;background:transparent;border:1px solid var(--border);box-shadow:none}
@@ -930,8 +930,8 @@ button:disabled{cursor:default}
 .attachChip{border-radius:16px;background:var(--raised);border-color:var(--hairline)}
 .attachChip .aFile{border-radius:10px}
 .box,.listRow{padding:13px 15px}
-#confirmCard{border-radius:22px;padding:22px}
-.toast{font-size:14px;padding:11px 20px}
+#confirmCard{border-radius:20px;padding:18px}
+.toast{font-size:13.5px;padding:10px 16px}
 /* depth: borders + shadows tuned per theme */
 :root{--shadow:0 16px 48px rgba(0,0,0,.42)}
 :root[data-theme="light"]{--shadow:0 16px 44px rgba(31,30,27,.14)}
@@ -943,8 +943,8 @@ input:focus,textarea:focus{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 
 .drawerSearch:focus-within,.searchInputRow:focus-within{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 28%,transparent)}
 #composer.dragOver{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 25%,transparent)}
 /* auth + home refinement */
-#signin h1,#verify h1,#reset h1{font-size:30px}
-#signin form,#verify form,#reset form{padding:22px;border-radius:26px}
+#signin h1,#verify h1,#reset h1{font-size:26px}
+#signin form,#verify form,#reset form{padding:18px;border-radius:22px}
 .fieldLabel{color:var(--muted);font-weight:550}
 input[type=email],input[type=password],input[type=text]{border-radius:14px}
 .starter,.topic{transition:background .18s ease,border-color .18s ease,transform .18s ease}
@@ -1005,8 +1005,8 @@ input[type=email],input[type=password],input[type=text]{border-radius:14px}
   #topbar{display:none}
 }
 /* sign-in + home mascot */
-.authMascot{align-self:center;width:84px;height:84px;object-fit:contain;margin-bottom:-2px}
-#homeMascot{width:82px;height:82px;object-fit:contain;align-self:center;flex:none}
+.authMascot{align-self:center;width:72px;height:72px;object-fit:contain;margin-bottom:-2px}
+#homeMascot{width:68px;height:68px;object-fit:contain;align-self:center;flex:none}
 #empty h2{margin-top:6px}
 /* home void: greeting + starters + topics + composer are one group,
    centered vertically; in-chat the composer stays flush at the bottom.
@@ -1025,9 +1025,9 @@ body.homeMode #composerWrap{margin-bottom:auto;padding-top:14px}
 /* bubbles: assistant soft gray, user soft blue, consistent geometry */
 #log{gap:20px}
 .bRow{align-self:stretch}
-.b{background:var(--bubble-b);color:var(--on);border-radius:20px;padding:10px 15px;width:fit-content;max-width:85%;line-height:1.6}
+.b{background:var(--bubble-b);color:var(--on);border-radius:18px;padding:9px 14px;width:fit-content;max-width:85%;line-height:1.6}
 .uWrap{max-width:85%}
-.u{background:var(--bubble-u);color:var(--bubble-u-on);border-radius:20px;padding:10px 15px;line-height:1.55;box-shadow:none}
+.u{background:var(--bubble-u);color:var(--bubble-u-on);border-radius:18px;padding:9px 14px;line-height:1.55;box-shadow:none}
 .u .note{color:color-mix(in srgb,var(--bubble-u-on) 72%,transparent)}
 @media(min-width:900px){.b{max-width:80%}.uWrap{max-width:75%}}
 /* markdown inside bubbles */
@@ -1043,8 +1043,8 @@ body.homeMode #composerWrap{margin-bottom:auto;padding-top:14px}
 .uWrap .msgActions{margin:3px 2px 0 0}
 /* working indicator: the mascot (blinking), single instance, in a
    soft gray pill; replaced by the reply bubble once text streams */
-.working{display:inline-flex;align-items:center;gap:9px;background:var(--bubble-b);border-radius:999px;padding:5px 15px 5px 6px;color:var(--muted);font-size:14px}
-.wMascot{width:36px;height:36px;object-fit:contain;flex:none}
+.working{display:inline-flex;align-items:center;gap:8px;background:var(--bubble-b);border-radius:999px;padding:4px 13px 4px 5px;color:var(--muted);font-size:13.5px}
+.wMascot{width:32px;height:32px;object-fit:contain;flex:none}
 /* error presentation: one calm inline card, actions grouped */
 .errCard{align-self:flex-start;max-width:85%;background:color-mix(in srgb,var(--danger) 8%,var(--surface));border:1px solid color-mix(in srgb,var(--danger) 32%,transparent);border-radius:18px;padding:11px 14px;line-height:1.5}
 .errActions{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}
@@ -1076,35 +1076,35 @@ body.homeMode #composerWrap{margin-bottom:auto;padding-top:14px}
 #drawer{width:min(340px,88vw);border-right:0;border-radius:0 28px 28px 0;box-shadow:none}
 #drawer.open{box-shadow:var(--sheet-shadow)}
 #scrim{background:rgba(10,10,9,.44);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px)}
-#drawerHead{padding:calc(14px + env(safe-area-inset-top)) 12px 6px 20px}
+#drawerHead{padding:calc(10px + env(safe-area-inset-top)) 12px 4px 16px}
 .drawerBrand{display:inline-flex;align-items:center;gap:11px;background:none;border:0;padding:4px 6px 4px 0;color:var(--on);border-radius:999px;text-align:left}
-.drawerTitle{font-size:30px;font-weight:700;letter-spacing:-.035em;line-height:1}
-.drawerMascot{width:38px;height:38px}
+.drawerTitle{font-size:24px;font-weight:700;letter-spacing:-.035em;line-height:1}
+.drawerMascot{width:34px;height:34px}
 #drawerBody{padding:4px 12px 16px;gap:2px}
-#drawerBody .sectionLabel{font-size:12px;letter-spacing:.09em;margin:20px 0 7px;padding:0 12px}
+#drawerBody .sectionLabel{font-size:11px;letter-spacing:.09em;margin:16px 0 5px;padding:0 12px}
 #drawerBody .sectionLabel:first-child{margin-top:8px}
-.navRow{display:flex;align-items:center;gap:13px;width:100%;min-height:52px;padding:8px 14px;border:0;border-radius:999px;background:none;color:var(--on);font:inherit;font-size:16.5px;font-weight:550;text-align:left;transition:background .16s ease,transform .12s ease}
-.navRow .ic{width:22px;height:22px;color:var(--muted);flex:none}
+.navRow{display:flex;align-items:center;gap:11px;width:100%;min-height:48px;padding:7px 12px;border:0;border-radius:999px;background:none;color:var(--on);font:inherit;font-size:15px;font-weight:550;text-align:left;transition:background .16s ease,transform .12s ease}
+.navRow .ic{width:20px;height:20px;color:var(--muted);flex:none}
 .navRow .dName{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.navRow .dMeta{font-size:13px;color:var(--muted);white-space:nowrap}
+.navRow .dMeta{font-size:12.5px;color:var(--muted);white-space:nowrap}
 .navRow[aria-current="page"]{background:var(--nav-sel);box-shadow:0 3px 14px rgba(0,0,0,.13)}
 .navRow[aria-current="page"] .ic{color:var(--on)}
 @media(hover:hover){.navRow:hover{background:var(--hover)}.navRow[aria-current="page"]:hover{background:var(--nav-sel)}}
 .navRow:active{transform:scale(.985)}
 #libArtifacts .artBadge{margin-left:auto;position:static}
-.drawerLabelRow{padding:0 12px;margin:20px 0 7px}
+.drawerLabelRow{padding:0 12px;margin:16px 0 5px}
 .drawerLabelRow .sectionLabel{margin:0;padding:0}
 .srow{border-radius:999px}
 .srow.active{background:var(--nav-sel);box-shadow:0 3px 14px rgba(0,0,0,.10)}
-.sopen{padding:9px 14px;min-height:52px}
-.sopen .t{font-size:15.5px}
-.sopen .m{font-size:12.5px}
+.sopen{padding:8px 12px;min-height:48px}
+.sopen .t{font-size:14.5px}
+.sopen .m{font-size:12px}
 .projRow.activeProj{background:var(--nav-sel)}
-#drawerFoot{display:flex;align-items:center;gap:10px;padding:10px max(14px,env(safe-area-inset-right)) calc(10px + var(--safe-bottom)) max(14px,env(safe-area-inset-left));border-top:0}
-.drawerCircle{width:50px;height:50px;flex:none;border-radius:999px;border:1px solid var(--hairline);background:var(--raised);color:var(--on);display:inline-flex;align-items:center;justify-content:center;box-shadow:0 4px 16px rgba(0,0,0,.12)}
-.drawerCircle .ic{width:21px;height:21px}
-.drawerSearchPill{flex:1;min-width:0;min-height:50px;border-radius:999px;border:1px solid var(--hairline);background:var(--raised);color:var(--muted);display:flex;align-items:center;justify-content:center;gap:8px;font:inherit;font-size:16px;font-weight:550;box-shadow:0 4px 16px rgba(0,0,0,.12)}
-.drawerSearchPill .ic{width:19px;height:19px}
+#drawerFoot{display:flex;align-items:center;gap:8px;padding:8px max(14px,env(safe-area-inset-right)) calc(10px + var(--safe-bottom)) max(14px,env(safe-area-inset-left));border-top:0}
+.drawerCircle{width:44px;height:44px;flex:none;border-radius:999px;border:1px solid var(--hairline);background:var(--raised);color:var(--on);display:inline-flex;align-items:center;justify-content:center;box-shadow:0 4px 16px rgba(0,0,0,.12)}
+.drawerCircle .ic{width:19px;height:19px}
+.drawerSearchPill{flex:1;min-width:0;min-height:44px;border-radius:999px;border:1px solid var(--hairline);background:var(--raised);color:var(--muted);display:flex;align-items:center;justify-content:center;gap:8px;font:inherit;font-size:14.5px;font-weight:550;box-shadow:0 4px 16px rgba(0,0,0,.12)}
+.drawerSearchPill .ic{width:17px;height:17px}
 @media(min-width:900px){
   #drawer{width:304px;border-radius:0;border-right:1px solid var(--hairline)}
   #drawer.open{box-shadow:none}
@@ -1113,8 +1113,8 @@ body.homeMode #composerWrap{margin-bottom:auto;padding-top:14px}
    In-flow (never covers composer/content); hidden for keyboard/drawer. */
 #tabBar{flex:none;display:flex;justify-content:center;padding:2px 12px calc(8px + var(--safe-bottom))}
 .tabBarPill{display:flex;align-items:center;gap:2px;padding:5px;border-radius:999px;background:var(--raised);border:1px solid var(--hairline);box-shadow:0 10px 34px rgba(0,0,0,.20)}
-.tabBtn{width:54px;height:46px;border:0;border-radius:999px;background:none;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;transition:background .16s ease,color .16s ease,transform .12s ease}
-.tabBtn .ic{width:23px;height:23px}
+.tabBtn{width:50px;height:44px;border:0;border-radius:999px;background:none;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;transition:background .16s ease,color .16s ease,transform .12s ease}
+.tabBtn .ic{width:21px;height:21px}
 .tabBtn[aria-current="page"]{background:var(--inset);color:var(--on)}
 .tabBtn:active{transform:scale(.94)}
 html.kbOpen #tabBar,body.qFocus #tabBar,body.drawerOpen #tabBar{display:none}
@@ -1131,46 +1131,47 @@ body.isBusy .profileAvatar img{animation:profileBob 1.15s ease-in-out infinite}
 @keyframes profileBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
 /* profile / status sheet */
 #profileWrap{align-items:flex-end;padding:0}
-.profileCard{position:relative;width:100%;max-width:560px;max-height:calc(var(--vv-height) - 18px);display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--hairline);border-radius:30px 30px 0 0;box-shadow:var(--sheet-shadow);animation:sheet .3s var(--ease);padding:10px 20px calc(16px + var(--safe-bottom))}
-.profileGrab{width:44px;height:5px;border-radius:999px;background:var(--border);margin:2px auto 8px;flex:none;touch-action:none}
-#profileClose{position:absolute;top:14px;right:14px;background:var(--inset);color:var(--muted)}
+.profileCard{position:relative;width:100%;max-width:560px;max-height:calc(var(--vv-height) - 18px);display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--hairline);border-radius:26px 26px 0 0;box-shadow:var(--sheet-shadow);animation:sheet .3s var(--ease);padding:8px 16px calc(12px + var(--safe-bottom))}
+.profileGrab{width:40px;height:4px;border-radius:999px;background:var(--border);margin:2px auto 6px;flex:none;touch-action:none}
+#profileClose{position:absolute;top:12px;right:12px;width:36px;height:36px;background:var(--raised);color:var(--on);border:1px solid var(--border);box-shadow:0 2px 10px rgba(0,0,0,.14);z-index:2}
 .profileHead{display:flex;flex-direction:column;align-items:center;text-align:center;flex:none}
-.profileAvatar{position:relative;width:104px;height:104px}
-.profileAvatarClip{display:block;width:104px;height:104px;border-radius:999px;overflow:hidden;background:var(--inset);border:1px solid var(--hairline)}
-.profileAvatarClip img{display:block;width:100%;height:100%;object-fit:cover;transform:scale(1.18)}
-#profileEdit{position:absolute;right:-2px;bottom:2px;width:36px;height:36px;border-radius:999px;border:2px solid var(--surface);background:var(--raised);color:var(--on);display:inline-flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.20)}
-#profileEdit .ic{width:16px;height:16px}
-#profileName{margin:12px 0 2px;font-size:27px;font-weight:700;letter-spacing:-.03em;line-height:1.1}
-#profileStatus{margin:0;color:var(--muted);font-size:14.5px;font-variant-numeric:tabular-nums}
+.profileAvatar{position:relative;width:84px;height:84px}
+.profileAvatarClip{display:block;width:84px;height:84px;border-radius:999px;overflow:hidden;background:var(--inset);border:1px solid var(--hairline)}
+.profileAvatarClip img{display:block;width:100%;height:100%;object-fit:cover;transform:scale(1.06)}
+#profileEdit{position:absolute;right:0;bottom:0;width:28px;height:28px;border-radius:999px;border:2px solid var(--surface);background:var(--raised);color:var(--on);display:inline-flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.20)}
+#profileEdit .ic{width:13px;height:13px}
+#profileName{margin:10px 0 1px;font-size:22px;font-weight:700;letter-spacing:-.03em;line-height:1.1}
+#profileStatus{margin:0;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
 #avatarPicker{display:flex;gap:10px;margin-top:14px}
 .avatarChoice{display:flex;flex-direction:column;align-items:center;gap:5px;border:1px solid var(--hairline);background:var(--raised);color:var(--on);border-radius:18px;padding:9px 14px;font:inherit;font-size:13px;font-weight:550}
-.avatarChoice img{width:46px;height:46px;border-radius:999px;object-fit:cover}
+.avatarChoice img{width:40px;height:40px;border-radius:999px;object-fit:cover}
 .avatarChoice[aria-pressed="true"]{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 35%,transparent)}
-.profileTabs{display:flex;gap:3px;margin:18px 0 4px;padding:4px;border-radius:999px;background:var(--inset);flex:none}
-.profileTab{flex:1;min-height:46px;border:0;border-radius:999px;background:none;color:var(--muted);display:inline-flex;align-items:center;justify-content:center}
-.profileTab .ic{width:21px;height:21px}
+.profileTabs{display:flex;gap:2px;margin:14px 0 2px;padding:3px;border-radius:999px;background:var(--inset);flex:none}
+.profileTab{flex:1;min-width:0;min-height:44px;padding:4px 1px;border:0;border-radius:999px;background:none;color:var(--muted);display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}
+.profileTab .ic{width:18px;height:18px}
+.profileTab .ptLabel{font-size:10px;font-weight:600;line-height:1.15;letter-spacing:0;white-space:nowrap}
 .profileTab[aria-selected="true"]{background:var(--raised);color:var(--on);box-shadow:0 3px 12px rgba(0,0,0,.16)}
-#profileBody{overflow-y:auto;min-height:180px;padding:10px 2px 4px;overscroll-behavior:contain}
-#profileBody h3{margin:8px 2px 10px;font-size:18px;font-weight:650;letter-spacing:-.015em}
-#profileBody .sectionLabel{margin:18px 2px 8px}
-.sheetRow{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:10px 14px;border:1px solid var(--hairline);border-radius:18px;background:var(--raised);color:var(--on);text-align:left;font:inherit;margin-bottom:9px}
-.sheetRow .ic{width:20px;height:20px;color:var(--muted);flex:none}
+#profileBody{overflow-y:auto;min-height:0;flex:0 1 auto;padding:8px 2px 2px;overscroll-behavior:contain}
+#profileBody h3{margin:6px 2px 8px;font-size:16px;font-weight:650;letter-spacing:-.015em}
+#profileBody .sectionLabel{margin:14px 2px 6px}
+.sheetRow{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:8px 12px;border:1px solid var(--hairline);border-radius:14px;background:var(--raised);color:var(--on);text-align:left;font:inherit;margin-bottom:7px}
+.sheetRow .ic{width:18px;height:18px;color:var(--muted);flex:none}
 .sheetRowMain{flex:1;min-width:0}
-.sheetRowTitle{font-size:15.5px;font-weight:600;overflow-wrap:anywhere}
-.sheetRowSub{font-size:13px;color:var(--muted);margin-top:2px;line-height:1.45;overflow-wrap:anywhere}
-.sheetNote{color:var(--muted);font-size:14.5px;line-height:1.6;margin:6px 2px 14px}
-.sheetEmpty{color:var(--muted);font-size:15px;line-height:1.6;text-align:center;padding:26px 16px}
-#profileBody textarea,#profileBody input[type=text]{width:100%;border:1px solid var(--border);border-radius:16px;background:var(--raised);color:var(--on);font:inherit;font-size:16px;padding:12px 14px;resize:vertical}
+.sheetRowTitle{font-size:14.5px;font-weight:600;overflow-wrap:anywhere}
+.sheetRowSub{font-size:12.5px;color:var(--muted);margin-top:1px;line-height:1.4;overflow-wrap:anywhere}
+.sheetNote{color:var(--muted);font-size:13.5px;line-height:1.5;margin:4px 2px 10px}
+.sheetEmpty{color:var(--muted);font-size:13.5px;line-height:1.5;text-align:center;padding:18px 14px}
+#profileBody textarea,#profileBody input[type=text]{width:100%;border:1px solid var(--border);border-radius:12px;background:var(--raised);color:var(--on);font:inherit;font-size:16px;padding:10px 12px;resize:vertical}
 /* Computer terminal: the one direct window onto blud's workspace */
-.termStatus{margin:0 2px 10px;color:var(--muted);font-size:13.5px;font-weight:600}
-.termOut{min-height:170px;max-height:min(320px,42dvh);overflow:auto;padding:12px 14px;border-radius:16px;background:var(--code-bg);color:#E6F0F8;font-family:var(--mono);font-size:12.5px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.termStatus{margin:0 2px 8px;color:var(--muted);font-size:12.5px;font-weight:500;line-height:1.4}
+.termOut{min-height:104px;max-height:min(300px,38dvh);overflow:auto;padding:10px 12px;border-radius:14px;background:var(--code-bg);color:#E6F0F8;font-family:var(--mono);font-size:12.5px;line-height:1.5;letter-spacing:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .termOut .tErr{color:#FF9D97}.termOut .tCmd{color:#8ECBFF;font-weight:700}.termOut .tMeta{color:#9fb3c8}
-.termEmpty{color:#9fb3c8;white-space:normal}
-.termBar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px}
-.termPrompt{font-family:var(--mono);font-weight:700;color:var(--accent)}
+.termEmpty{color:#9fb3c8;white-space:normal;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;font-size:13px;line-height:1.45;letter-spacing:0}
+.termBar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px}
+.termPrompt{font-family:var(--mono);font-size:13px;font-weight:700;color:var(--accent)}
 .termCwd{font-family:var(--mono);font-size:12.5px;color:var(--muted);white-space:nowrap;max-width:32%;overflow:hidden;text-overflow:ellipsis}
-#profileBody input.termInput{flex:1 1 140px;min-width:0;width:auto;font-family:var(--mono);font-size:16px;padding:10px 12px;border-radius:12px}
-.termBtn{min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--border);background:var(--raised);color:var(--on);font-weight:600;font-size:13.5px;display:inline-flex;align-items:center;gap:6px;flex:none}
+#profileBody input.termInput{flex:1 1 120px;min-width:0;width:auto;height:44px;min-height:44px;font-family:var(--mono);font-size:16px;letter-spacing:0;padding:0 12px;border-radius:12px}
+.termBtn{height:44px;min-height:44px;padding:0 14px;border-radius:999px;border:1px solid var(--border);background:var(--raised);color:var(--on);font-weight:600;font-size:13.5px;display:inline-flex;align-items:center;gap:6px;flex:none}
 .termBtn.primary{background:var(--accent);color:var(--accentContrast);border-color:transparent}
 .termBtn.danger{color:var(--danger)}
 .termBtn:disabled{opacity:.5}
@@ -1182,29 +1183,30 @@ body.isBusy .profileAvatar img{animation:profileBob 1.15s ease-in-out infinite}
 }
 /* density: larger type, generous rows, soft sheets/menus everywhere */
 .panelCard{border-radius:28px;box-shadow:var(--sheet-shadow)}
-.panelHead{padding:18px 20px 8px}
-.panelHead h2{font-size:21px}
-.panelBody{padding:8px 20px calc(22px + var(--safe-bottom));display:flex;flex-direction:column;gap:9px}
-@media(max-width:899px){.panelCard{border-radius:28px 28px 0 0}}
-.listRow{padding:14px 16px;border-radius:18px}
-.listRow .lrTitle{font-size:15.5px;line-height:1.45}
+.panelHead{padding:14px 18px 6px}
+.panelHead h2{font-size:18px}
+.panelBody{padding:6px 18px calc(16px + var(--safe-bottom));display:flex;flex-direction:column;gap:8px}
+@media(max-width:899px){.panelCard{border-radius:26px 26px 0 0}}
+@media(max-width:660px){.b{font-size:15px;line-height:1.6}#log{gap:24px;padding:20px 16px 12px}#empty h2{font-size:26px}#empty .lede{font-size:14px;line-height:1.5}}
+.listRow{padding:11px 14px;border-radius:16px}
+.listRow .lrTitle{font-size:14.5px;line-height:1.4}
 .listRow .lrSub{font-size:13px;line-height:1.45}
-.artListRow{min-height:60px;padding:11px 16px;border-radius:18px}
-.artListRow .alName{font-size:15.5px}
+.artListRow{min-height:52px;padding:9px 14px;border-radius:16px}
+.artListRow .alName{font-size:14.5px}
 .artListRow .alSub{font-size:13px}
 #artifactPanel{border-radius:28px 28px 0 0;box-shadow:var(--sheet-shadow)}
 @media(min-width:900px){#artifactPanel{border-radius:0}}
-#settingsScroll{border-radius:28px;box-shadow:var(--sheet-shadow);padding:20px 20px 24px}
-.settingsHead h2{font-size:23px}
-.box{border-radius:18px;padding:15px 17px;font-size:15px;line-height:1.55}
+#settingsScroll{border-radius:26px;box-shadow:var(--sheet-shadow);padding:16px 18px 18px}
+.settingsHead h2{font-size:20px}
+.box{border-radius:16px;padding:12px 14px;font-size:14px;line-height:1.5}
 .seg{padding:5px}
-.seg button{min-height:48px;font-size:14.5px}
+.seg button{min-height:44px;font-size:14px}
 #ctxMenu{border-radius:20px;padding:6px;box-shadow:var(--sheet-shadow)}
-.ctxItem{min-height:48px;font-size:15.5px;border-radius:14px;padding:10px 14px}
+.ctxItem{min-height:44px;font-size:14.5px;border-radius:12px;padding:8px 12px}
 #slashMenu{border-radius:20px}
-.slashItem{min-height:50px;font-size:15.5px;border-radius:14px}
+.slashItem{min-height:44px;font-size:14.5px;border-radius:12px}
 .searchCard{border-radius:26px;box-shadow:var(--sheet-shadow)}
-.searchRow{min-height:56px;font-size:15.5px;border-radius:16px}
+.searchRow{min-height:48px;font-size:14.5px;border-radius:14px}
 #confirmCard{border-radius:26px;box-shadow:var(--sheet-shadow)}
 @media(forced-colors:active){
   .navRow[aria-current="page"],.tabBtn[aria-current="page"],.profileTab[aria-selected="true"],.srow.active{border:1px solid ButtonText}
@@ -1597,7 +1599,7 @@ body.isBusy .profileAvatar img{animation:profileBob 1.15s ease-in-out infinite}
     <div class="profileGrab" id="profileGrab" aria-hidden="true"></div>
     <button id="profileClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic"><use href="#i-close"/></svg></button>
     <div class="profileHead">
-      <div class="profileAvatar"><span class="profileAvatarClip"><img id="profileMascot" src="/mascot.png" data-mascot alt="" width="104" height="104"></span><button id="profileEdit" type="button" aria-label="Change mascot" title="Change mascot" aria-expanded="false"><svg class="ic"><use href="#i-pencil"/></svg></button></div>
+      <div class="profileAvatar"><span class="profileAvatarClip"><img id="profileMascot" src="/mascot.png" data-mascot alt="" width="84" height="84"></span><button id="profileEdit" type="button" aria-label="Change mascot" title="Change mascot" aria-expanded="false"><svg class="ic"><use href="#i-pencil"/></svg></button></div>
       <h2 id="profileName">blud</h2>
       <p id="profileStatus" role="status">Checking…</p>
       <div id="avatarPicker" hidden role="group" aria-label="Mascot style">
@@ -1606,12 +1608,12 @@ body.isBusy .profileAvatar img{animation:profileBob 1.15s ease-in-out infinite}
       </div>
     </div>
     <div class="profileTabs" role="tablist" aria-label="blud status sections">
-      <button class="profileTab" type="button" role="tab" data-profile-tab="activity" aria-selected="true" aria-label="Activity" title="Activity"><svg class="ic"><use href="#i-activity"/></svg></button>
-      <button class="profileTab" type="button" role="tab" data-profile-tab="approvals" aria-selected="false" aria-label="Approvals and permissions" title="Approvals"><svg class="ic"><use href="#i-shield"/></svg></button>
-      <button class="profileTab" type="button" role="tab" data-profile-tab="computer" aria-selected="false" aria-label="Computer" title="Computer"><svg class="ic"><use href="#i-monitor"/></svg></button>
-      <button class="profileTab" type="button" role="tab" data-profile-tab="browser" aria-selected="false" aria-label="Browser" title="Browser"><svg class="ic"><use href="#i-globe"/></svg></button>
-      <button class="profileTab" type="button" role="tab" data-profile-tab="memory" aria-selected="false" aria-label="Memory" title="Memory"><svg class="ic"><use href="#i-book"/></svg></button>
-      <button class="profileTab" type="button" role="tab" data-profile-tab="soul" aria-selected="false" aria-label="Soul and persona" title="Soul"><svg class="ic"><use href="#i-sparkle"/></svg></button>
+      <button class="profileTab" type="button" role="tab" data-profile-tab="activity" aria-selected="true" aria-label="Activity" title="Activity"><svg class="ic"><use href="#i-activity"/></svg><span class="ptLabel">Activity</span></button>
+      <button class="profileTab" type="button" role="tab" data-profile-tab="approvals" aria-selected="false" aria-label="Approvals and permissions" title="Approvals"><svg class="ic"><use href="#i-shield"/></svg><span class="ptLabel">Approvals</span></button>
+      <button class="profileTab" type="button" role="tab" data-profile-tab="computer" aria-selected="false" aria-label="Computer" title="Computer"><svg class="ic"><use href="#i-monitor"/></svg><span class="ptLabel">Computer</span></button>
+      <button class="profileTab" type="button" role="tab" data-profile-tab="browser" aria-selected="false" aria-label="Browser" title="Browser"><svg class="ic"><use href="#i-globe"/></svg><span class="ptLabel">Browser</span></button>
+      <button class="profileTab" type="button" role="tab" data-profile-tab="memory" aria-selected="false" aria-label="Memory" title="Memory"><svg class="ic"><use href="#i-book"/></svg><span class="ptLabel">Memory</span></button>
+      <button class="profileTab" type="button" role="tab" data-profile-tab="soul" aria-selected="false" aria-label="Soul and persona" title="Soul"><svg class="ic"><use href="#i-sparkle"/></svg><span class="ptLabel">Soul</span></button>
     </div>
     <div id="profileBody" role="tabpanel"></div>
   </div>
@@ -7229,7 +7231,7 @@ function paintTermChrome() {
 }
 function termEmptyEl() {
   return el("div", "termEmpty",
-    "Nothing run yet. This terminal runs in blud's server workspace — the same computer blud uses from chat. Try ls or pwd.");
+    "Nothing run yet — try ls or pwd.");
 }
 function termPrint(text, cls) {
   let clean = String(text).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07]*\x07/g, "");
@@ -7378,7 +7380,7 @@ function resetComputerTerminal() {
 function renderProfileComputer(body) {
   body.appendChild(el("h3", "", "Computer"));
   body.appendChild(el("p", "sheetNote",
-    "blud's computer — files, terminal and browser — works behind the scenes from chat: ask for a document, chart or small app and it builds it there. Finished work lands in your Library. This terminal is a direct window onto that same workspace."));
+    "blud's computer works behind the scenes from chat; finished work lands in your Library. This terminal is a direct window onto it."));
   termStatusEl = el("p", "termStatus", termStatusText());
   termStatusEl.setAttribute("role", "status");
   body.appendChild(termStatusEl);

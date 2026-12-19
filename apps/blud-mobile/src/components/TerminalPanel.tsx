@@ -396,9 +396,9 @@ const styles = StyleSheet.create({
   },
   // The terminal well is dark in both themes, like the web terminal.
   termWell: { backgroundColor: "#14161A", borderRadius: radii.lg, overflow: "hidden" },
-  termScroll: { height: 340 },
+  termScroll: { height: 220 },
   termContent: { padding: spacing.md },
-  termText: { fontFamily: MONO, fontSize: 12.5, lineHeight: 19, color: "#E6F0F8" },
+  termText: { fontFamily: MONO, fontSize: 12.5, lineHeight: 18, color: "#E6F0F8" },
   termTextCmd: { color: "#8ECBFF", fontWeight: "700" },
   termTextErr: { color: "#FF9D97" },
   termTextMeta: {
@@ -437,7 +437,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.md,
     backgroundColor: "#1E7B45"
   },
   termStopButton: {
@@ -446,7 +446,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.md,
     backgroundColor: "#B3261E"
   },
   termButtonText: { fontSize: 14, fontWeight: "600", color: "#FFFFFF" },
