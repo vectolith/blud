@@ -3,13 +3,13 @@
  * edit pencil (it opens the Soul editor — the real way to change how
  * blud acts), live status, and segmented panels.
  *
- * Activity, Memory and Soul are backed by the runtime (usage, jobs,
- * recent chats, memories/projects, persona + custom instructions).
- * Computer holds the workspace terminal: blud's computer works
- * behind the scenes from chat, so there is no Code tab — the
- * terminal is here only for looking under the hood. Approvals and
- * Browser have no live backing in blud today, so those panels say
- * exactly that instead of pretending.
+ * Activity, Approvals, Goals, Memory and Soul are backed by the
+ * runtime (activity feed, approval queue + caution dial, goals CRUD,
+ * memories/projects, personality settings). Computer holds the
+ * workspace terminal: blud's computer works behind the scenes from
+ * chat, so there is no Code tab — the terminal is here only for
+ * looking under the hood. Browser has no live session to show, so
+ * that panel says exactly that instead of pretending.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
@@ -24,12 +24,20 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useRuntimeApi, type JobEntry, type MemoryEntry, type UsageEntry } from "../lib/api";
+import {
+  useRuntimeApi,
+  type ActivityEntry,
+  type ApprovalEntry,
+  type Caution,
+  type JobEntry,
+  type MemoryEntry,
+  type SessionKind,
+  type UsageEntry
+} from "../lib/api";
 import { loadChats } from "../lib/chats";
 import { describeError, formatError } from "../lib/errors";
 import { useRuntime } from "../lib/runtime";
@@ -37,17 +45,21 @@ import { elapsedLabel, useNow, type ConnectionState, type WorkingState } from ".
 import { relativeTime } from "../lib/time";
 import { useTheme } from "../theme/theme";
 import { layout, radii, shadows, spacing, typography } from "../theme/tokens";
+import { Segmented } from "./controls";
+import { GoalsPanel } from "./GoalsPanel";
 import { Icon } from "./Icon";
-import { MascotAvatar } from "./Mascot";
+import { MascotAvatar, useAssistantIdentity } from "./Mascot";
+import { CAUTION_OPTIONS, PersonalityEditor } from "./PersonalityEditor";
 import { TerminalPanel } from "./TerminalPanel";
 import { withPressed } from "./pressable";
 import type { TabId } from "./TabBar";
 
-type Segment = "activity" | "approvals" | "browser" | "computer" | "memory" | "soul";
+type Segment = "activity" | "approvals" | "goals" | "browser" | "computer" | "memory" | "soul";
 
 const SEGMENTS: { id: Segment; label: string }[] = [
   { id: "activity", label: "Activity" },
   { id: "approvals", label: "Approvals" },
+  { id: "goals", label: "Goals" },
   { id: "browser", label: "Browser" },
   { id: "computer", label: "Computer" },
   { id: "memory", label: "Memory" },
@@ -60,7 +72,7 @@ export interface ProfileSheetProps {
   connection: ConnectionState;
   onClose: () => void;
   onOpenTab: (tab: TabId) => void;
-  onOpenChat: (sessionId: string) => void;
+  onOpenChat: (sessionId: string, kind?: SessionKind, title?: string) => void;
   onOpenSettings: () => void;
 }
 
@@ -69,9 +81,14 @@ interface PanelData {
   jobs: JobEntry[] | null;
   memories: MemoryEntry[] | null;
   projectCount: number | null;
-  recentChats: { id: string; title: string; updatedAt: string }[] | null;
+  recentChats: { id: string; title: string; updatedAt: string; kind: SessionKind }[] | null;
   github: string | null;
   failed: boolean;
+  activity: ActivityEntry[] | null;
+  activityError: string | null;
+  approvals: ApprovalEntry[] | null;
+  approvalsError: string | null;
+  caution: Caution | null;
 }
 
 const EMPTY: PanelData = {
@@ -81,7 +98,12 @@ const EMPTY: PanelData = {
   projectCount: null,
   recentChats: null,
   github: null,
-  failed: false
+  failed: false,
+  activity: null,
+  activityError: null,
+  approvals: null,
+  approvalsError: null,
+  caution: null
 };
 
 export function ProfileSheet({
@@ -98,6 +120,7 @@ export function ProfileSheet({
   const { client, session } = useRuntime();
   const api = useRuntimeApi();
   const email = session?.email ?? "";
+  const identity = useAssistantIdentity();
   const now = useNow(open && working !== null);
 
   const progress = useRef(new Animated.Value(0)).current;
@@ -106,13 +129,9 @@ export function ProfileSheet({
   const [data, setData] = useState<PanelData>(EMPTY);
   const [loading, setLoading] = useState(false);
 
-  // Soul editor state.
-  const [persona, setPersona] = useState("");
-  const [instructions, setInstructions] = useState("");
-  const [soulLoaded, setSoulLoaded] = useState(false);
-  const [soulError, setSoulError] = useState<string | null>(null);
-  const [soulSaving, setSoulSaving] = useState(false);
-  const [soulSaved, setSoulSaved] = useState(false);
+  const [approvalBusy, setApprovalBusy] = useState<string | null>(null);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
+  const [cautionBusy, setCautionBusy] = useState(false);
 
   useEffect(() => {
     if (open) setMounted(true);
@@ -146,15 +165,28 @@ export function ProfileSheet({
     const settle = <T,>(promise: Promise<T> | undefined): Promise<T | null> =>
       promise ? promise.catch(() => null) : Promise.resolve(null);
     void (async () => {
-      const [usage, jobs, memories, projects, chats, connections, settings] = await Promise.all([
-        settle(api?.usage()),
-        settle(api?.jobs()),
-        settle(api?.memories()),
-        settle(api?.projects()),
-        loadChats(client, email).catch(() => null),
-        settle(client?.listConnections()),
-        settle(api?.accountSettings())
-      ]);
+      const attempt = async <T,>(
+        promise: Promise<T> | undefined
+      ): Promise<{ value: T | null; error: string | null }> => {
+        if (!promise) return { value: null, error: null };
+        try {
+          return { value: await promise, error: null };
+        } catch (caught) {
+          return { value: null, error: formatError(describeError(caught)) };
+        }
+      };
+      const [usage, jobs, memories, projects, chats, connections, settings, activity, approvals] =
+        await Promise.all([
+          settle(api?.usage()),
+          settle(api?.jobs()),
+          settle(api?.memories()),
+          settle(api?.projects()),
+          loadChats(client, email, api).catch(() => null),
+          settle(client?.listConnections()),
+          settle(api?.accountSettings()),
+          attempt(api?.activity()),
+          attempt(api?.approvals())
+        ]);
       if (cancelled) return;
       const github = connections?.providers.find((provider) => provider.provider === "github");
       setData({
@@ -162,7 +194,9 @@ export function ProfileSheet({
         jobs,
         memories,
         projectCount: projects ? projects.length : null,
-        recentChats: chats ? chats.chats.slice(0, 5) : null,
+        recentChats: chats
+          ? chats.chats.filter((chat) => !chat.archived).slice(0, 5)
+          : null,
         github: github
           ? github.connected
             ? github.stale || github.needsReconnect
@@ -170,16 +204,13 @@ export function ProfileSheet({
               : "GitHub connected" + (github.login ? " as " + github.login : "")
             : "GitHub not connected"
           : null,
-        failed: !api
+        failed: !api,
+        activity: activity.value,
+        activityError: activity.error,
+        approvals: approvals.value,
+        approvalsError: approvals.error,
+        caution: settings?.caution ?? null
       });
-      if (settings) {
-        setPersona(settings.persona ?? "");
-        setInstructions(settings.customInstructions);
-        setSoulLoaded(true);
-        setSoulError(null);
-      } else if (api) {
-        setSoulError("Couldn't load your persona and instructions.");
-      }
       setLoading(false);
     })();
     return () => {
@@ -187,25 +218,44 @@ export function ProfileSheet({
     };
   }, [api, client, email, open]);
 
-  const saveSoul = useCallback(async () => {
-    if (!api || soulSaving) return;
-    setSoulSaving(true);
-    setSoulSaved(false);
-    setSoulError(null);
-    try {
-      const saved = await api.saveAccountSettings({
-        persona: persona.trim() ? persona.trim() : null,
-        customInstructions: instructions
-      });
-      setPersona(saved.persona ?? "");
-      setInstructions(saved.customInstructions);
-      setSoulSaved(true);
-    } catch (caught) {
-      setSoulError(formatError(describeError(caught)));
-    } finally {
-      setSoulSaving(false);
-    }
-  }, [api, instructions, persona, soulSaving]);
+  const decideApproval = useCallback(
+    async (approval: ApprovalEntry, decision: "approve" | "reject") => {
+      if (!api || approvalBusy) return;
+      setApprovalBusy(approval.id);
+      setApprovalError(null);
+      try {
+        await api.decideApproval(approval.id, decision);
+        setData((current) => ({
+          ...current,
+          approvals: (current.approvals ?? []).filter((item) => item.id !== approval.id)
+        }));
+      } catch (caught) {
+        setApprovalError(formatError(describeError(caught)));
+      } finally {
+        setApprovalBusy(null);
+      }
+    },
+    [api, approvalBusy]
+  );
+
+  const saveCaution = useCallback(
+    async (caution: Caution) => {
+      if (!api || cautionBusy) return;
+      const previous = data.caution;
+      setData((current) => ({ ...current, caution }));
+      setCautionBusy(true);
+      setApprovalError(null);
+      try {
+        await api.saveAccountSettings({ caution });
+      } catch (caught) {
+        setData((current) => ({ ...current, caution: previous }));
+        setApprovalError("Couldn't save caution: " + formatError(describeError(caught)));
+      } finally {
+        setCautionBusy(false);
+      }
+    },
+    [api, cautionBusy, data.caution]
+  );
 
   if (!mounted) return null;
 
@@ -273,7 +323,7 @@ export function ProfileSheet({
                 onPress={() => setSegment("soul")}
                 hitSlop={8}
                 accessibilityRole="button"
-                accessibilityLabel="Edit how blud acts"
+                accessibilityLabel={"Edit how " + identity.name + " acts"}
                 accessibilityHint="Opens the Soul editor"
                 style={withPressed([
                   styles.pencil,
@@ -285,7 +335,7 @@ export function ProfileSheet({
               </Pressable>
             </View>
             <Text style={[typography.wordmark, styles.name, { color: palette.onSurface }]}>
-              blud
+              {identity.name}
             </Text>
             {email ? (
               <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>{email}</Text>
@@ -356,7 +406,7 @@ export function ProfileSheet({
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
-            {loading && segment !== "approvals" && segment !== "browser" && segment !== "computer" ? (
+            {loading && segment !== "browser" && segment !== "computer" && segment !== "goals" && segment !== "soul" ? (
               <View style={styles.loadingRow} accessibilityLiveRegion="polite">
                 <ActivityIndicator color={palette.onSurfaceMuted} />
                 <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>Loading…</Text>
@@ -389,6 +439,51 @@ export function ProfileSheet({
                 ) : !loading ? (
                   unavailable("your activity")
                 ) : null}
+                <Text style={[typography.eyebrow, styles.eyebrow, { color: palette.onSurfaceMuted }]}>
+                  RECENT ACTIVITY
+                </Text>
+                {data.activity === null ? (
+                  !loading ? (
+                    <Text style={[typography.body, styles.note, { color: palette.onSurfaceMuted }]}>
+                      {api
+                        ? "Couldn't load activity" +
+                          (data.activityError ? ": " + data.activityError : ".")
+                        : "No runtime is configured, so activity can't load."}
+                    </Text>
+                  ) : null
+                ) : data.activity.length === 0 ? (
+                  <Text style={[typography.body, styles.note, { color: palette.onSurfaceMuted }]}>
+                    Nothing yet. Work {identity.name} does on the server shows up here.
+                  </Text>
+                ) : (
+                  data.activity.slice(0, 20).map((entry) => (
+                    <View
+                      key={entry.id}
+                      style={[
+                        styles.card,
+                        { backgroundColor: palette.surfaceRaised, borderColor: palette.border }
+                      ]}
+                    >
+                      <Text style={[typography.row, { color: palette.onSurface }]}>
+                        {entry.title}
+                      </Text>
+                      {entry.detail && entry.detail !== entry.title ? (
+                        <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                          {entry.detail}
+                        </Text>
+                      ) : null}
+                      <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                        {[
+                          entry.kind,
+                          entry.status,
+                          entry.at ? relativeTime(entry.at) : null
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </Text>
+                    </View>
+                  ))
+                )}
                 <Text style={[typography.eyebrow, styles.eyebrow, { color: palette.onSurfaceMuted }]}>
                   SCHEDULED
                 </Text>
@@ -431,7 +526,7 @@ export function ProfileSheet({
                   data.recentChats.map((chat) => (
                     <Pressable
                       key={chat.id}
-                      onPress={() => onOpenChat(chat.id)}
+                      onPress={() => onOpenChat(chat.id, chat.kind, chat.title)}
                       accessibilityRole="button"
                       accessibilityLabel={"Open chat: " + chat.title}
                       style={withPressed(styles.listRow)}
@@ -444,6 +539,7 @@ export function ProfileSheet({
                         {chat.title}
                       </Text>
                       <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                        {chat.kind === "main" ? "Main · " : "Side · "}
                         {relativeTime(chat.updatedAt)}
                       </Text>
                     </Pressable>
@@ -454,28 +550,146 @@ export function ProfileSheet({
 
             {segment === "approvals" ? (
               <View style={styles.panel}>
-                <View style={styles.emptyIcon}>
-                  <Icon name="shield" size={30} color={palette.onSurfaceMuted} />
-                </View>
-                <Text style={[typography.title, styles.emptyTitle, { color: palette.onSurface }]}>
-                  Nothing waiting on you
+                <Text style={[typography.eyebrow, styles.eyebrow, { color: palette.onSurfaceMuted }]}>
+                  CAUTION
                 </Text>
-                <Text style={[typography.body, styles.note, { color: palette.onSurfaceMuted }]}>
-                  blud has no approval queue: work you ask for in chat runs as asked, and the
-                  account-changing actions (password, sharing, deleting your account) confirm
-                  with you in Settings before they happen. If blud ever needs a yes from you
-                  mid-task, it will ask in the chat itself.
+                {data.caution ? (
+                  <>
+                    <Segmented
+                      label="Caution"
+                      options={CAUTION_OPTIONS}
+                      value={data.caution}
+                      onChange={(caution) => void saveCaution(caution)}
+                      disabled={cautionBusy}
+                    />
+                    <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                      How much {identity.name} asks before acting. Saved to your account.
+                    </Text>
+                  </>
+                ) : (
+                  <Text style={[typography.body, styles.note, { color: palette.onSurfaceMuted }]}>
+                    {api
+                      ? "Couldn't load your caution setting."
+                      : "No runtime is configured, so caution can't load."}
+                  </Text>
+                )}
+                <Text style={[typography.eyebrow, styles.eyebrow, { color: palette.onSurfaceMuted }]}>
+                  WAITING ON YOU
                 </Text>
+                {approvalError ? (
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    style={[typography.body, styles.note, { color: palette.danger }]}
+                  >
+                    {approvalError}
+                  </Text>
+                ) : null}
+                {data.approvals === null ? (
+                  !loading ? (
+                    <Text style={[typography.body, styles.note, { color: palette.onSurfaceMuted }]}>
+                      {api
+                        ? "Couldn't load approvals" +
+                          (data.approvalsError ? ": " + data.approvalsError : ".")
+                        : "No runtime is configured, so approvals can't load."}
+                    </Text>
+                  ) : null
+                ) : data.approvals.length === 0 ? (
+                  <>
+                    <View style={styles.emptyIcon}>
+                      <Icon name="shield" size={30} color={palette.onSurfaceMuted} />
+                    </View>
+                    <Text style={[typography.title, styles.emptyTitle, { color: palette.onSurface }]}>
+                      Nothing waiting on you
+                    </Text>
+                    <Text style={[typography.body, styles.note, { color: palette.onSurfaceMuted }]}>
+                      When {identity.name} needs a yes before a consequential action, the
+                      request lands here to approve or reject.
+                    </Text>
+                  </>
+                ) : (
+                  data.approvals.map((approval) => (
+                    <View
+                      key={approval.id}
+                      style={[
+                        styles.card,
+                        { backgroundColor: palette.surfaceRaised, borderColor: palette.border }
+                      ]}
+                    >
+                      <Text style={[typography.row, { color: palette.onSurface }]}>
+                        {approval.title}
+                      </Text>
+                      {approval.detail ? (
+                        <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>
+                          {approval.detail}
+                        </Text>
+                      ) : null}
+                      <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                        {[
+                          approval.action,
+                          approval.risk ? "risk: " + approval.risk : null,
+                          approval.createdAt ? relativeTime(approval.createdAt) : null
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </Text>
+                      <View style={styles.approvalActions}>
+                        <Pressable
+                          onPress={() => void decideApproval(approval, "approve")}
+                          disabled={approvalBusy !== null}
+                          accessibilityRole="button"
+                          accessibilityLabel={"Approve: " + approval.title}
+                          accessibilityState={{ disabled: approvalBusy !== null }}
+                          style={withPressed(
+                            [styles.savePill, { backgroundColor: palette.accent }],
+                            approvalBusy !== null
+                          )}
+                        >
+                          <Text style={[typography.label, { color: palette.accentContrast }]}>
+                            {approvalBusy === approval.id ? "Working…" : "Approve"}
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => void decideApproval(approval, "reject")}
+                          disabled={approvalBusy !== null}
+                          accessibilityRole="button"
+                          accessibilityLabel={"Reject: " + approval.title}
+                          accessibilityState={{ disabled: approvalBusy !== null }}
+                          style={withPressed(
+                            [
+                              styles.rejectPill,
+                              {
+                                backgroundColor: palette.surfaceInset,
+                                borderColor: palette.border
+                              }
+                            ],
+                            approvalBusy !== null
+                          )}
+                        >
+                          <Text style={[typography.label, { color: palette.danger }]}>Reject</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ))
+                )}
+              </View>
+            ) : null}
+
+            {segment === "goals" ? (
+              <View style={styles.panel}>
+                <GoalsPanel />
                 <Pressable
-                  onPress={onOpenSettings}
+                  onPress={() => onOpenTab("goals")}
                   accessibilityRole="button"
-                  accessibilityLabel="Open settings"
+                  accessibilityLabel="Open the Goals tab"
                   style={withPressed([
                     styles.actionPill,
                     { backgroundColor: palette.surfaceRaised, borderColor: palette.border }
                   ])}
                 >
-                  <Text style={[typography.label, { color: palette.onSurface }]}>Open Settings</Text>
+                  <Text style={[typography.label, { color: palette.onSurface }]}>
+                    Open Goals tab
+                  </Text>
+                  <Icon name="chevron" size={15} color={palette.onSurfaceMuted} />
                 </Pressable>
               </View>
             ) : null}
@@ -601,94 +815,11 @@ export function ProfileSheet({
             {segment === "soul" ? (
               <View style={styles.panel}>
                 <Text style={[typography.body, styles.note, { color: palette.onSurfaceMuted }]}>
-                  How blud presents itself and what it should always keep in mind. This shapes
-                  chats with blud on the server (the web console); replies generated on this
-                  phone don't use it yet.
+                  Name, mascot, dials and standing instructions — saved to your account and
+                  used by server chats. Replies generated on this phone use the name and
+                  mascot; persona and instructions shape server chats.
                 </Text>
-                <Text style={[typography.eyebrow, styles.eyebrow, { color: palette.onSurfaceMuted }]}>
-                  PERSONA
-                </Text>
-                <TextInput
-                  value={persona}
-                  onChangeText={(next) => {
-                    setPersona(next);
-                    setSoulSaved(false);
-                  }}
-                  placeholder="e.g. Warm, direct, a little dry. Short answers unless I ask for depth."
-                  placeholderTextColor={palette.onSurfaceMuted}
-                  selectionColor={palette.accent}
-                  multiline
-                  editable={soulLoaded && !soulSaving}
-                  accessibilityLabel="Persona"
-                  style={[
-                    typography.body,
-                    styles.editor,
-                    {
-                      color: palette.onSurface,
-                      backgroundColor: palette.surfaceInset,
-                      borderColor: palette.border
-                    }
-                  ]}
-                />
-                <Text style={[typography.eyebrow, styles.eyebrow, { color: palette.onSurfaceMuted }]}>
-                  CUSTOM INSTRUCTIONS
-                </Text>
-                <TextInput
-                  value={instructions}
-                  onChangeText={(next) => {
-                    setInstructions(next);
-                    setSoulSaved(false);
-                  }}
-                  placeholder="Standing instructions blud should follow in every server chat."
-                  placeholderTextColor={palette.onSurfaceMuted}
-                  selectionColor={palette.accent}
-                  multiline
-                  editable={soulLoaded && !soulSaving}
-                  accessibilityLabel="Custom instructions"
-                  style={[
-                    typography.body,
-                    styles.editor,
-                    styles.editorTall,
-                    {
-                      color: palette.onSurface,
-                      backgroundColor: palette.surfaceInset,
-                      borderColor: palette.border
-                    }
-                  ]}
-                />
-                {soulError ? (
-                  <Text
-                    accessibilityLiveRegion="polite"
-                    style={[typography.body, styles.note, { color: palette.danger }]}
-                  >
-                    {soulError}
-                  </Text>
-                ) : null}
-                <View style={styles.soulActions}>
-                  <Pressable
-                    onPress={() => void saveSoul()}
-                    disabled={!api || !soulLoaded || soulSaving}
-                    accessibilityRole="button"
-                    accessibilityLabel="Save persona and instructions"
-                    accessibilityState={{ disabled: !api || !soulLoaded || soulSaving }}
-                    style={withPressed(
-                      [styles.savePill, { backgroundColor: palette.accent }],
-                      !api || !soulLoaded || soulSaving
-                    )}
-                  >
-                    <Text style={[typography.label, { color: palette.accentContrast }]}>
-                      {soulSaving ? "Saving…" : "Save"}
-                    </Text>
-                  </Pressable>
-                  {soulSaved ? (
-                    <Text
-                      accessibilityLiveRegion="polite"
-                      style={[typography.label, { color: palette.live }]}
-                    >
-                      Saved
-                    </Text>
-                  ) : null}
-                </View>
+                <PersonalityEditor compact />
               </View>
             ) : null}
           </ScrollView>
@@ -816,6 +947,16 @@ const styles = StyleSheet.create({
     textAlignVertical: "top"
   },
   editorTall: { minHeight: 120 },
+  approvalActions: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.xs },
+  rejectPill: {
+    minHeight: 44,
+    minWidth: 96,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.xl
+  },
   soulActions: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginTop: spacing.sm },
   savePill: {
     minHeight: 44,

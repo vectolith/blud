@@ -8,7 +8,6 @@
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import type { HomeSession } from "@blud/sdk";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -24,7 +23,10 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { groupChatsByDate, loadChats } from "../lib/chats";
+import { useRuntimeApi, type SessionKind } from "../lib/api";
+import { groupChatsByDate, loadChats, type ChatEntry } from "../lib/chats";
+import { setChatMeta } from "../lib/chatMeta";
+import { describeError, formatError } from "../lib/errors";
 import { removeCachedSession } from "../lib/cache";
 import { deleteLocalSession } from "../lib/localSessions";
 import { useRuntime } from "../lib/runtime";
@@ -33,6 +35,7 @@ import { relativeTime } from "../lib/time";
 import { useTheme } from "../theme/theme";
 import { radii, shadows, spacing, typography } from "../theme/tokens";
 import { Icon, type IconName } from "./Icon";
+import { MascotAvatar, useAssistantIdentity } from "./Mascot";
 import { withPressed } from "./pressable";
 import { TABS, type TabId } from "./TabBar";
 
@@ -45,7 +48,8 @@ export interface DrawerProps {
   connection: ConnectionState;
   onClose: () => void;
   onSelectTab: (tab: TabId) => void;
-  onOpenChat: (sessionId: string) => void;
+  onOpenChat: (sessionId: string, kind?: SessionKind, title?: string) => void;
+  /** Start a new side chat (the main chat is the pinned row above). */
   onNewChat: () => void;
   onOpenSettings: () => void;
   onOpenConnectors: () => void;
@@ -74,13 +78,21 @@ export function Drawer({
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
   const { client, session } = useRuntime();
+  const api = useRuntimeApi();
+  const identity = useAssistantIdentity();
   const email = session?.email ?? "";
   const now = useNow(open && working !== null);
 
   const width = Math.min(Dimensions.get("window").width * 0.86, 348);
   const progress = useRef(new Animated.Value(0)).current;
   const [mounted, setMounted] = useState(false);
-  const [chats, setChats] = useState<HomeSession[] | null>(null);
+  const [chats, setChats] = useState<ChatEntry[] | null>(null);
+  const [mainError, setMainError] = useState<string | null>(null);
+  const [ensuredMain, setEnsuredMain] = useState<ChatEntry | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
   const [connector, setConnector] = useState<ConnectorStatus>({ state: "loading" });
   const [searching, setSearching] = useState(false);
@@ -117,11 +129,38 @@ export function Drawer({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    void loadChats(client, email).then((result) => {
+    void (async () => {
+      // Get-or-create the pinned main chat so it always has a row;
+      // failure is shown on that row, side chats still list.
+      if (api) {
+        try {
+          const main = await api.ensureMainSession();
+          if (!cancelled) {
+            setMainError(null);
+            // The session list hides empty sessions, so a brand-new
+            // main chat may not be in it yet — keep the ensured row.
+            if (main) {
+              setEnsuredMain({
+                id: main.id,
+                serverId: main.id,
+                title: main.title ?? "Main chat",
+                updatedAt: main.updatedAt,
+                messages: main.messages,
+                source: "server",
+                kind: "main",
+                archived: false
+              });
+            }
+          }
+        } catch (caught) {
+          if (!cancelled) setMainError(formatError(describeError(caught)));
+        }
+      }
+      const result = await loadChats(client, email, api);
       if (cancelled) return;
       setChats(result.chats);
       setOffline(result.offline);
-    });
+    })();
     if (client) {
       setConnector({ state: "loading" });
       void client
@@ -142,17 +181,19 @@ export function Drawer({
     return () => {
       cancelled = true;
     };
-  }, [client, email, open]);
+  }, [api, client, email, open]);
 
   useEffect(() => {
     if (!open) {
+      setRenamingId(null);
       setSearching(false);
       setQuery("");
     }
   }, [open]);
 
   const removeChat = useCallback(
-    (entry: HomeSession) => {
+    (entry: ChatEntry) => {
+      if (entry.kind === "main") return; // The main chat is protected.
       Alert.alert(
         "Delete conversation?",
         "This removes it from this phone" + (entry.serverId ? " and from the server." : "."),
@@ -191,12 +232,95 @@ export function Drawer({
     [client, email]
   );
 
+
+  const reloadChats = useCallback(async () => {
+    const result = await loadChats(client, email, api);
+    setChats(result.chats);
+    setOffline(result.offline);
+  }, [api, client, email]);
+
+  const renameChat = useCallback(
+    async (entry: ChatEntry) => {
+      const title = renameDraft.trim();
+      if (!title || entry.kind === "main") return;
+      setChatError(null);
+      try {
+        if (entry.serverId && api) await api.renameSession(entry.serverId, title);
+        if (email) {
+          await setChatMeta(email, entry.id, { title });
+          if (entry.serverId && entry.serverId !== entry.id) {
+            await setChatMeta(email, entry.serverId, { title });
+          }
+        }
+        setRenamingId(null);
+        await reloadChats();
+      } catch (caught) {
+        setChatError("Couldn't rename: " + formatError(describeError(caught)));
+      }
+    },
+    [api, email, reloadChats, renameDraft]
+  );
+
+  const archiveChat = useCallback(
+    async (entry: ChatEntry, archived: boolean) => {
+      if (entry.kind === "main") return;
+      setChatError(null);
+      try {
+        if (entry.serverId && api) await api.archiveSession(entry.serverId, archived);
+        if (email) {
+          await setChatMeta(email, entry.id, { archived });
+          if (entry.serverId && entry.serverId !== entry.id) {
+            await setChatMeta(email, entry.serverId, { archived });
+          }
+        }
+        await reloadChats();
+      } catch (caught) {
+        setChatError(
+          "Couldn't " + (archived ? "archive" : "unarchive") + ": " +
+            formatError(describeError(caught))
+        );
+      }
+    },
+    [api, email, reloadChats]
+  );
+
+  const chatMenu = useCallback(
+    (entry: ChatEntry) => {
+      if (entry.kind === "main") return;
+      Alert.alert(entry.title, undefined, [
+        {
+          text: "Rename",
+          onPress: () => {
+            setRenamingId(entry.id);
+            setRenameDraft(entry.title);
+          }
+        },
+        entry.archived
+          ? { text: "Unarchive", onPress: () => void archiveChat(entry, false) }
+          : { text: "Archive", onPress: () => void archiveChat(entry, true) },
+        { text: "Delete", style: "destructive", onPress: () => removeChat(entry) },
+        { text: "Cancel", style: "cancel" }
+      ]);
+    },
+    [archiveChat, removeChat]
+  );
+
+  const mainChat = useMemo(
+    () => (chats ?? []).find((chat) => chat.kind === "main") ?? ensuredMain,
+    [chats, ensuredMain]
+  );
+  const archivedChats = useMemo(
+    () => (chats ?? []).filter((chat) => chat.kind === "side" && chat.archived),
+    [chats]
+  );
+
   const groups = useMemo(() => {
     if (!chats) return [];
     const needle = query.trim().toLowerCase();
+    const side = chats.filter((chat) => chat.kind === "side" && !chat.archived);
     const visible = needle
-      ? chats.filter((chat) => chat.title.toLowerCase().includes(needle))
-      : chats;
+      ? side.filter((chat) => chat.title.toLowerCase().includes(needle))
+      : side;
     return groupChatsByDate(visible.slice(0, 80));
   }, [chats, query]);
 
@@ -302,7 +426,7 @@ export function Drawer({
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          <Text style={[typography.wordmark, { color: palette.onSurface }]}>blud</Text>
+          <Text style={[typography.wordmark, { color: palette.onSurface }]}>{identity.name}</Text>
           <View style={styles.statusRow} accessibilityLiveRegion="polite">
             <View
               style={[
@@ -341,17 +465,86 @@ export function Drawer({
           {row("settings", "settings", "Settings", null, false, onOpenSettings)}
 
           <Text style={[typography.eyebrow, styles.eyebrow, { color: palette.onSurfaceMuted }]}>
-            {offline ? "CHATS · OFFLINE" : "CHATS"}
+            MAIN CHAT
           </Text>
           {chats === null ? (
             <Text style={[typography.body, styles.empty, { color: palette.onSurfaceMuted }]}>
               Loading chats…
             </Text>
-          ) : groups.length === 0 ? (
+          ) : mainChat ? (
+            <Pressable
+              onPress={() => onOpenChat(mainChat.id, "main", mainChat.title)}
+              accessibilityRole="button"
+              accessibilityLabel={"Open main chat: " + mainChat.title}
+              accessibilityHint="Pinned. The main chat can't be renamed, archived or deleted"
+              accessibilityState={{ selected: mainChat.id === activeChatId }}
+              style={withPressed([
+                styles.chatRow,
+                mainChat.id === activeChatId
+                  ? { backgroundColor: palette.selectedPill }
+                  : null
+              ])}
+            >
+              <MascotAvatar size={32} />
+              <View style={styles.rowText}>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    typography.row,
+                    {
+                      color: palette.onSurface,
+                      fontWeight: mainChat.id === activeChatId ? "700" : "600"
+                    }
+                  ]}
+                >
+                  Main chat
+                </Text>
+                <Text numberOfLines={1} style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                  {mainChat.title !== "Main chat" ? mainChat.title + " · " : ""}
+                  {relativeTime(mainChat.updatedAt)}
+                </Text>
+              </View>
+              <Icon name="pin" size={16} color={palette.onSurfaceMuted} />
+            </Pressable>
+          ) : (
+            <Text style={[typography.body, styles.empty, { color: palette.onSurfaceMuted }]}>
+              {!api
+                ? "No runtime is configured, so there's no main chat yet. Side chats on this phone still work."
+                : mainError
+                  ? "Couldn't load the main chat: " + mainError
+                  : "Main chat unavailable right now. Reopen the menu to retry."}
+            </Text>
+          )}
+
+          <View style={styles.sectionHead}>
+            <Text
+              style={[typography.eyebrow, styles.eyebrowInline, { color: palette.onSurfaceMuted }]}
+            >
+              {offline ? "SIDE CHATS · OFFLINE" : "SIDE CHATS"}
+            </Text>
+            <Pressable
+              onPress={onNewChat}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="New side chat"
+              style={withPressed(styles.textAction)}
+            >
+              <Text style={[typography.label, { color: palette.accent }]}>New side chat</Text>
+            </Pressable>
+          </View>
+          {chatError ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[typography.body, styles.empty, { color: palette.danger }]}
+            >
+              {chatError}
+            </Text>
+          ) : null}
+          {chats === null ? null : groups.length === 0 ? (
             <Text style={[typography.body, styles.empty, { color: palette.onSurfaceMuted }]}>
               {query.trim()
-                ? "No chats match “" + query.trim() + "”."
-                : "No chats yet. Start one with the + below."}
+                ? "No side chats match “" + query.trim() + "”."
+                : "No side chats yet. Start one with New side chat."}
             </Text>
           ) : (
             groups.map((group) => (
@@ -363,14 +556,58 @@ export function Drawer({
                 </Text>
                 {group.chats.map((chat) => {
                   const selected = chat.id === activeChatId;
+                  if (renamingId === chat.id) {
+                    return (
+                      <View key={chat.id} style={styles.renameRow}>
+                        <TextInput
+                          value={renameDraft}
+                          onChangeText={setRenameDraft}
+                          autoFocus
+                          returnKeyType="done"
+                          onSubmitEditing={() => void renameChat(chat)}
+                          accessibilityLabel={"Rename side chat " + chat.title}
+                          selectionColor={palette.accent}
+                          style={[
+                            typography.body,
+                            styles.renameInput,
+                            {
+                              color: palette.onSurface,
+                              backgroundColor: palette.surfaceInset,
+                              borderColor: palette.border
+                            }
+                          ]}
+                        />
+                        <Pressable
+                          onPress={() => void renameChat(chat)}
+                          hitSlop={6}
+                          accessibilityRole="button"
+                          accessibilityLabel="Save chat name"
+                          style={withPressed(styles.textAction)}
+                        >
+                          <Text style={[typography.label, { color: palette.accent }]}>Save</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => setRenamingId(null)}
+                          hitSlop={6}
+                          accessibilityRole="button"
+                          accessibilityLabel="Cancel renaming"
+                          style={withPressed(styles.textAction)}
+                        >
+                          <Text style={[typography.label, { color: palette.onSurfaceMuted }]}>
+                            Cancel
+                          </Text>
+                        </Pressable>
+                      </View>
+                    );
+                  }
                   return (
                     <Pressable
                       key={chat.id}
-                      onPress={() => onOpenChat(chat.id)}
-                      onLongPress={() => removeChat(chat)}
+                      onPress={() => onOpenChat(chat.id, "side", chat.title)}
+                      onLongPress={() => chatMenu(chat)}
                       accessibilityRole="button"
-                      accessibilityLabel={"Open chat: " + chat.title}
-                      accessibilityHint="Long press to delete"
+                      accessibilityLabel={"Open side chat: " + chat.title}
+                      accessibilityHint="Long press to rename, archive or delete"
                       accessibilityState={{ selected }}
                       style={withPressed([
                         styles.chatRow,
@@ -396,6 +633,49 @@ export function Drawer({
               </View>
             ))
           )}
+
+          {archivedChats.length > 0 ? (
+            <>
+              <Pressable
+                onPress={() => setShowArchived((current) => !current)}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  (showArchived ? "Hide" : "Show") + " archived side chats (" + archivedChats.length + ")"
+                }
+                accessibilityState={{ expanded: showArchived }}
+                style={withPressed(styles.archivedHead)}
+              >
+                <Icon name="archive" size={16} color={palette.onSurfaceMuted} />
+                <Text style={[typography.label, { color: palette.onSurfaceMuted }]}>
+                  Archived ({archivedChats.length})
+                </Text>
+                <Icon name="chevron" size={14} color={palette.onSurfaceMuted} />
+              </Pressable>
+              {showArchived
+                ? archivedChats.map((chat) => (
+                    <Pressable
+                      key={chat.id}
+                      onPress={() => onOpenChat(chat.id, "side", chat.title)}
+                      onLongPress={() => chatMenu(chat)}
+                      accessibilityRole="button"
+                      accessibilityLabel={"Open archived side chat: " + chat.title}
+                      accessibilityHint="Long press to rename, unarchive or delete"
+                      style={withPressed(styles.chatRow)}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[typography.row, styles.chatTitle, { color: palette.onSurfaceMuted }]}
+                      >
+                        {chat.title}
+                      </Text>
+                      <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                        {relativeTime(chat.updatedAt)}
+                      </Text>
+                    </Pressable>
+                  ))
+                : null}
+            </>
+          ) : null}
         </ScrollView>
 
         <View
@@ -470,7 +750,7 @@ export function Drawer({
           <Pressable
             onPress={onNewChat}
             accessibilityRole="button"
-            accessibilityLabel="New chat"
+            accessibilityLabel="New side chat"
             style={withPressed([styles.circle, { backgroundColor: palette.accent }])}
           >
             <Icon name="plus" size={21} color={palette.accentContrast} />
@@ -510,6 +790,31 @@ const styles = StyleSheet.create({
     paddingVertical: 6
   },
   rowText: { flex: 1, gap: 1 },
+  sectionHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: spacing.xl,
+    marginBottom: spacing.sm
+  },
+  eyebrowInline: { letterSpacing: 1 },
+  textAction: { minHeight: 36, justifyContent: "center", paddingHorizontal: spacing.sm },
+  renameRow: { flexDirection: "row", alignItems: "center", gap: spacing.xs, paddingHorizontal: spacing.sm },
+  renameInput: {
+    flex: 1,
+    minHeight: 44,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md
+  },
+  archivedHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    marginTop: spacing.md
+  },
   groupLabel: { marginTop: spacing.md, marginBottom: 2, paddingHorizontal: spacing.md },
   chatRow: {
     flexDirection: "row",

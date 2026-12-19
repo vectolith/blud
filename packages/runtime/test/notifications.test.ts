@@ -270,6 +270,11 @@ test("heartbeat: due items notify once per scope, dedupe, re-arm on reschedule",
       updatedAt: "2026-12-01T00:00:00Z"
     });
 
+    // Due-soon (not overdue) items notify on the proactive dial.
+    await store.put("account_settings", {
+      id: "acct_a", accountId: "acct_a", customInstructions: "",
+      proactivity: "proactive", updatedAt: "2026-12-01T00:00:00Z"
+    });
     const sent: { accountId?: string; title: string; body: string }[] = [];
     const deps = {
       store,

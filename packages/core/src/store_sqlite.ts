@@ -229,6 +229,7 @@ export class SqliteStore implements Store {
           "json_extract(value, '$.pinned') as pinned, " +
           "json_extract(value, '$.archived') as archived, " +
           "json_extract(value, '$.projectId') as project_id, " +
+          "json_extract(value, '$.kind') as kind, " +
           "json_array_length(" + messages + ") as message_count, " +
           "(select substr(json_extract(m.value, '$.content'), 1, 4000) " +
           "from json_each(" + messages + ") m " +
@@ -272,6 +273,7 @@ export class SqliteStore implements Store {
         ...(typeof row.project_id === "string" && row.project_id
           ? { projectId: row.project_id }
           : {}),
+        ...(row.kind === "main" || row.kind === "side" ? { kind: row.kind } : {}),
         messageCount: typeof row.message_count === "number" ? row.message_count : 0,
         preview: sessionPreview(
           typeof row.first_user === "string" ? row.first_user : undefined

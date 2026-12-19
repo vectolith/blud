@@ -111,7 +111,7 @@ const layoutChecks = [
   [/#composer:not\(\.hasText\):not\(\.isBusy\) #send\{display:none\}/, "send hidden while empty (mic shows)"],
   [/#composer\.hasText #mic\{display:inline-flex\}/, "mic and send both visible with text"],
   [/#composer\.isBusy #mic\{display:none\}/, "mic hidden while responding (stop shows)"],
-  [/#composer #send\{width:36px;height:36px;margin:2px 2px 2px 0;background:var\(--accent\)/, "36px inset accent send disc"],
+  [/#composer #send\{width:36px;height:36px;min-width:36px;min-height:36px;max-width:36px;max-height:36px;aspect-ratio:1\/1;flex:0 0 36px;padding:0;border:0;border-radius:50%/, "send disc is a locked perfect circle (no .primary padding/min-height oval)"],
   [/#composer #send\.isStop\{background:var\(--accent\)/, "stop morph keeps the accent color"],
   [/placeholder="Message"/, "Message placeholder"],
   [/aria-label="Attach, research or voice"[^>]*><svg class="ic"><use href="#i-plus"/, "plus attach button"],

@@ -11,7 +11,7 @@
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import { mergeHomeSessions, type HomeSession, type SessionSummary } from "@blud/sdk";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -32,10 +32,12 @@ import { Composer, type ComposerHandle } from "../components/Composer";
 import { Icon, type IconName } from "../components/Icon";
 import { MascotHeader } from "../components/Mascot";
 import { withPressed } from "../components/pressable";
-import { readCachedSessions, removeCachedSession, writeCachedSessions } from "../lib/cache";
+import { useRuntimeApi, type IdeaEntry, type SessionKind } from "../lib/api";
+import { removeCachedSession } from "../lib/cache";
+import { loadChats, type ChatEntry } from "../lib/chats";
 import { readDraft, writeDraft } from "../lib/drafts";
-import { describeError, formatError, isGitHubReconnect, isOffline, type DescribedError } from "../lib/errors";
-import { deleteLocalSession, loadLocalIndex } from "../lib/localSessions";
+import { describeError, formatError, isGitHubReconnect, type DescribedError } from "../lib/errors";
+import { deleteLocalSession } from "../lib/localSessions";
 import { useRuntime } from "../lib/runtime";
 import { relativeTime } from "../lib/time";
 import { layout, radii, spacing, typography } from "../theme/tokens";
@@ -62,8 +64,10 @@ const SEARCH_THRESHOLD = 6;
 
 export interface HomeScreenProps {
   onOpenSettings: () => void;
-  onOpenSession: (sessionId: string) => void;
+  onOpenSession: (sessionId: string, kind?: SessionKind, title?: string) => void;
   onStartConversation: (draft: string) => void;
+  /** Run an idea: opens a side chat with its prompt sent. */
+  onRunIdea: (prompt: string) => void;
   onOpenDrawer: () => void;
   onOpenProfile: () => void;
   onNewChat: () => void;
@@ -76,6 +80,7 @@ export function HomeScreen({
   onOpenSettings,
   onOpenSession,
   onStartConversation,
+  onRunIdea,
   onOpenDrawer,
   onOpenProfile,
   onNewChat,
@@ -84,10 +89,14 @@ export function HomeScreen({
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
   const { client, session } = useRuntime();
+  const api = useRuntimeApi();
   const email = session?.email ?? "";
   const composerRef = useRef<ComposerHandle>(null);
 
-  const [sessions, setSessions] = useState<HomeSession[] | null>(null);
+  const [sessions, setSessions] = useState<ChatEntry[] | null>(null);
+  const [ideas, setIdeas] = useState<IdeaEntry[] | null>(null);
+  const [ideasError, setIdeasError] = useState<string | null>(null);
+  const [ideaBusy, setIdeaBusy] = useState<string | null>(null);
   const [error, setError] = useState<DescribedError | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -124,29 +133,40 @@ export function HomeScreen({
   const load = useCallback(async () => {
     setError(null);
     // Local-first: on-device conversations are always listed, online or
-    // not; the server list merges in when reachable.
-    const local = email ? await loadLocalIndex(email) : [];
-    if (!client) {
-      setOffline(true);
-      setSessions(mergeHomeSessions([], local));
-      return;
-    }
-    try {
-      const nextSessions: SessionSummary[] = await client.listSessions();
-      setSessions(mergeHomeSessions(nextSessions, local));
-      setOffline(false);
-      if (email) void writeCachedSessions(email, nextSessions);
-    } catch (caught) {
-      if (isOffline(caught)) {
-        const cached = email ? await readCachedSessions(email) : null;
-        setOffline(true);
-        setSessions(mergeHomeSessions(cached ?? [], local));
-      } else {
-        setError(describeError(caught));
-        setSessions(mergeHomeSessions([], local));
+    // not; the server list merges in when reachable. Archived side
+    // chats live in the drawer, not Recent.
+    const result = await loadChats(client, email, api);
+    setOffline(result.offline);
+    setSessions(result.chats.filter((chat) => !chat.archived));
+    if (api) {
+      try {
+        setIdeas(await api.ideas());
+        setIdeasError(null);
+      } catch (caught) {
+        setIdeas((current) => current ?? []);
+        setIdeasError(formatError(describeError(caught)));
       }
+    } else {
+      setIdeas([]);
+      setIdeasError(null);
     }
-  }, [client, email]);
+  }, [api, client, email]);
+
+  const dismissIdea = useCallback(
+    async (idea: IdeaEntry) => {
+      if (!api || ideaBusy) return;
+      setIdeaBusy(idea.id);
+      try {
+        await api.dismissIdea(idea.id);
+        setIdeas((current) => (current ?? []).filter((item) => item.id !== idea.id));
+      } catch (caught) {
+        setIdeasError(formatError(describeError(caught)));
+      } finally {
+        setIdeaBusy(null);
+      }
+    },
+    [api, ideaBusy]
+  );
 
   useEffect(() => {
     void load();
@@ -159,7 +179,8 @@ export function HomeScreen({
   }, [load]);
 
   const remove = useCallback(
-    (entry: HomeSession) => {
+    (entry: ChatEntry) => {
+      if (entry.kind === "main") return; // The main chat is protected.
       Alert.alert(
         "Delete conversation?",
         "This removes it from this phone" + (entry.serverId ? " and from the server." : "."),
@@ -235,7 +256,7 @@ export function HomeScreen({
         <Pressable
           onPress={onNewChat}
           accessibilityRole="button"
-          accessibilityLabel="New chat"
+          accessibilityLabel="New side chat"
           style={withPressed(styles.headerButton)}
         >
           <Icon name="plus" size={22} color={palette.onSurface} />
@@ -328,6 +349,83 @@ export function HomeScreen({
           </View>
 
           <Text style={[typography.caption, styles.section, { color: palette.onSurfaceMuted }]}>
+            IDEAS
+          </Text>
+          {ideas === null ? (
+            <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>Loading ideas…</Text>
+          ) : ideasError && ideas.length === 0 ? (
+            <View style={styles.inlineError}>
+              <Text style={[typography.body, styles.inlineErrorText, { color: palette.onSurface }]}>
+                Couldn't load ideas: {ideasError}
+              </Text>
+              <Pressable
+                onPress={() => void load()}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading ideas"
+                style={withPressed(styles.inlineAction)}
+              >
+                <Text style={[typography.label, { color: palette.accent }]}>Try again</Text>
+              </Pressable>
+            </View>
+          ) : ideas.length === 0 ? (
+            <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>
+              {api
+                ? "No ideas right now. When blud spots something worth doing, it lands here."
+                : "Ideas need a runtime — add one in Settings. Chats on this phone still work."}
+            </Text>
+          ) : (
+            ideas.map((idea) => (
+              <View
+                key={idea.id}
+                style={[
+                  styles.ideaCard,
+                  { backgroundColor: palette.surfaceRaised, borderColor: palette.border }
+                ]}
+              >
+                <View style={styles.ideaHead}>
+                  <Icon name="lightbulb" size={17} color={palette.accent} />
+                  <Text style={[typography.row, styles.ideaTitle, { color: palette.onSurface }]}>
+                    {idea.title}
+                  </Text>
+                </View>
+                {idea.why ? (
+                  <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>
+                    {idea.why}
+                  </Text>
+                ) : null}
+                {idea.source ? (
+                  <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                    Source: {idea.source}
+                  </Text>
+                ) : null}
+                <View style={styles.ideaActions}>
+                  <Pressable
+                    onPress={() => onRunIdea(idea.prompt)}
+                    accessibilityRole="button"
+                    accessibilityLabel={"Run idea: " + idea.title}
+                    style={withPressed([styles.ideaRun, { backgroundColor: palette.accent }])}
+                  >
+                    <Text style={[typography.label, { color: palette.accentContrast }]}>Run</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void dismissIdea(idea)}
+                    disabled={ideaBusy === idea.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={"Dismiss idea: " + idea.title}
+                    accessibilityState={{ disabled: ideaBusy === idea.id }}
+                    style={withPressed(styles.inlineAction, ideaBusy === idea.id)}
+                  >
+                    <Text style={[typography.label, { color: palette.onSurfaceMuted }]}>
+                      {ideaBusy === idea.id ? "Dismissing…" : "Dismiss"}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ))
+          )}
+
+          <Text style={[typography.caption, styles.section, { color: palette.onSurfaceMuted }]}>
             TOPICS
           </Text>
           <View style={styles.topics}>
@@ -398,16 +496,18 @@ export function HomeScreen({
             visible.map((entry) => (
               <View key={entry.id} style={[styles.row, { borderColor: palette.border }]}>
                 <Pressable
-                  onPress={() => onOpenSession(entry.id)}
+                  onPress={() => onOpenSession(entry.id, entry.kind, entry.title)}
                   accessibilityRole="button"
                   accessibilityLabel={"Open conversation: " + entry.title}
                   style={withPressed(styles.rowMain)}
                 >
                   <Text numberOfLines={1} style={[typography.body, { color: palette.onSurface }]}>
+                    {entry.kind === "main" ? "Main chat · " : ""}
                     {entry.title}
                   </Text>
                   <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
-                    {entry.messages +
+                    {(entry.kind === "main" ? "Pinned · " : "Side chat · ") +
+                      entry.messages +
                       (entry.messages === 1 ? " message" : " messages") +
                       (entry.source === "server" ? " · on server" : " · on this phone")}
                   </Text>
@@ -415,14 +515,20 @@ export function HomeScreen({
                 <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
                   {relativeTime(entry.updatedAt)}
                 </Text>
-                <Pressable
-                  onPress={() => remove(entry)}
-                  accessibilityRole="button"
-                  accessibilityLabel={"Delete conversation: " + entry.title}
-                  style={withPressed(styles.headerButton)}
-                >
-                  <Icon name="trash" size={18} color={palette.onSurfaceMuted} />
-                </Pressable>
+                {entry.kind === "main" ? (
+                  <View style={styles.headerButton}>
+                    <Icon name="pin" size={16} color={palette.onSurfaceMuted} />
+                  </View>
+                ) : (
+                  <Pressable
+                    onPress={() => remove(entry)}
+                    accessibilityRole="button"
+                    accessibilityLabel={"Delete conversation: " + entry.title}
+                    style={withPressed(styles.headerButton)}
+                  >
+                    <Icon name="trash" size={18} color={palette.onSurfaceMuted} />
+                  </Pressable>
+                )}
               </View>
             ))
           )}
@@ -536,6 +642,24 @@ const styles = StyleSheet.create({
   },
   inlineErrorText: { flexShrink: 1 },
   inlineAction: { minHeight: 36, justifyContent: "center", paddingHorizontal: spacing.sm },
+  ideaCard: {
+    borderWidth: 1,
+    borderRadius: 20,
+    padding: spacing.md,
+    gap: spacing.xs,
+    marginBottom: spacing.sm
+  },
+  ideaHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  ideaTitle: { flex: 1 },
+  ideaActions: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.xs },
+  ideaRun: {
+    minHeight: 40,
+    minWidth: 84,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 999,
+    paddingHorizontal: spacing.lg
+  },
   footer: {
     width: "100%",
     maxWidth: layout.maxWidth,

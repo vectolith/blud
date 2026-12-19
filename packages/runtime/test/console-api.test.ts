@@ -262,11 +262,19 @@ test("console api: chat attachments/mode/project, settings, projects CRUD", asyn
     const aSettings = (await (await fetch(h.base + "/v1/account/settings", { headers: bearer(a.token) })).json()) as {
       settings: { customInstructions: string; persona: string; showTools: boolean };
     };
-    assert.deepEqual(aSettings.settings, { customInstructions: "be terse", persona: "pirate", showTools: false });
+    assert.deepEqual(aSettings.settings, {
+      customInstructions: "be terse", persona: "pirate", showTools: false,
+      assistantName: null, mascotVariant: "classic", proactivity: "quiet",
+      caution: "balanced", morningBriefing: false
+    });
     const bSettings = (await (await fetch(h.base + "/v1/account/settings", { headers: bearer(b.token) })).json()) as {
       settings: { customInstructions: string; persona: null; showTools: boolean };
     };
-    assert.deepEqual(bSettings.settings, { customInstructions: "", persona: null, showTools: true });
+    assert.deepEqual(bSettings.settings, {
+      customInstructions: "", persona: null, showTools: true,
+      assistantName: null, mascotVariant: "classic", proactivity: "quiet",
+      caution: "balanced", morningBriefing: false
+    });
 
     // Projects CRUD + isolation + session assignment + delete unassigns.
     const created = await fetch(h.base + "/v1/projects", {

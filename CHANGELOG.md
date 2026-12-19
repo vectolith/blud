@@ -7,6 +7,16 @@ and the mobile app.
 
 ## Unreleased
 
+### Added
+- Muse-design backend: assistant name/mascot/proactivity/caution/
+  morning-briefing settings, one persistent main chat plus side chats,
+  steer/task queue with deterministic drain, approval cards for gated
+  tool calls (caution dial, redacted targets, expiry), activity log,
+  goals/people/memory CRUD with memory export, heartbeat proactivity
+  dial with opt-in morning briefing, artifact labels/kinds and text
+  editing, and deterministic Ideas from real goals/todos/tracking/
+  memory/artifacts with per-account dismissal.
+
 ### Changed
 - Polish pass on user-visible text: chat, scheduled-task, browser,
   terminal/dev-server, upload and GitHub-connection errors are now

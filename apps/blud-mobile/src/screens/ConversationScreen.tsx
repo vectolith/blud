@@ -32,11 +32,14 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Composer } from "../components/Composer";
+import { Segmented } from "../components/controls";
 import { DownloadProgress } from "../components/DownloadProgress";
 import { Icon } from "../components/Icon";
 import { withPressed } from "../components/pressable";
 import { MascotHeader } from "../components/Mascot";
 import { MascotBlink } from "../components/MascotBlink";
+import { useRuntimeApi, type QueueKind, type SessionKind } from "../lib/api";
+import { setChatMeta } from "../lib/chatMeta";
 import { API_CHANNEL, cancelStream, currentStreamGeneration } from "../lib/client";
 import { readDraft, writeDraft } from "../lib/drafts";
 import { describeError, formatError, isAbort, isGitHubReconnect, type DescribedError } from "../lib/errors";
@@ -344,6 +347,9 @@ const TurnRow = memo(function TurnRow({ item, palette }: { item: Turn; palette: 
 export interface ConversationScreenProps {
   sessionId?: string;
   draft?: string;
+  /** Main chats are pinned/protected; everything else is a side chat. */
+  kind?: SessionKind;
+  title?: string;
   onOpenSettings: () => void;
   onOpenDrawer: () => void;
   onOpenProfile: () => void;
@@ -355,9 +361,22 @@ export interface ConversationScreenProps {
   onWorkingChange: (activity: string | null) => void;
 }
 
+interface QueuedChip {
+  localId: string;
+  serverId?: string;
+  text: string;
+  kind: QueueKind;
+  /** True while the server enqueue is still in flight. */
+  pendingServer: boolean;
+  /** True when it lives only on this phone (no runtime / enqueue failed). */
+  localOnly: boolean;
+}
+
 export function ConversationScreen({
   sessionId,
   draft,
+  kind = "side",
+  title: routeTitle,
   onOpenSettings,
   onOpenDrawer,
   onOpenProfile,
@@ -369,6 +388,7 @@ export function ConversationScreen({
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
   const { client, session } = useRuntime();
+  const api = useRuntimeApi();
   const email = session?.email ?? "";
 
   const [id] = useState<string>(
@@ -390,6 +410,30 @@ export function ConversationScreen({
   const stickBottomRef = useRef(true);
   const [localPhase, setLocalPhase] = useState<LocalPhase>({ phase: "idle" });
   const [partialBytes, setPartialBytes] = useState<number | null>(null);
+  const [queue, setQueue] = useState<QueuedChip[]>([]);
+  const [queueKind, setQueueKind] = useState<QueueKind>("task");
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const turnsRef = useRef<Turn[]>([]);
+  const busyRef = useRef(false);
+  const queueRef = useRef<QueuedChip[]>([]);
+  const serverIdRef = useRef<string | null>(
+    sessionId && !sessionId.startsWith("local_") ? sessionId : null
+  );
+  const stopReasonRef = useRef<"user" | "steer">("user");
+  const processingQueueRef = useRef(false);
+  const queueLoadedForRef = useRef<string | null>(null);
+  const propSessionIdRef = useRef(sessionId);
+  propSessionIdRef.current = sessionId;
+  const initialSessionIdRef = useRef(sessionId);
+
+  const applyTurns = useCallback((next: Turn[]) => {
+    turnsRef.current = next;
+    setTurns(next);
+  }, []);
+  const applyQueue = useCallback((next: QueuedChip[]) => {
+    queueRef.current = next;
+    setQueue(next);
+  }, []);
 
   // The phone's own GPU is the model: download (first launch) and load it as
   // soon as a conversation opens, and follow its progress.
@@ -423,7 +467,14 @@ export function ConversationScreen({
     };
     load()
       .then((loaded) => {
-        if (!cancelled) setTurns(loaded);
+        if (cancelled) return;
+        // A server id that arrives after mount (new side chat
+        // registering) must not wipe a transcript already started.
+        if (sessionId !== initialSessionIdRef.current && turnsRef.current.length > 0) {
+          serverIdRef.current = sessionId;
+          return;
+        }
+        applyTurns(loaded);
       })
       .catch(() => undefined)
       .finally(() => {
@@ -432,7 +483,7 @@ export function ConversationScreen({
     return () => {
       cancelled = true;
     };
-  }, [client, email, sessionId]);
+  }, [applyTurns, client, email, sessionId]);
 
   // An unsent follow-up survives leaving and relaunching.
   useEffect(() => {
@@ -454,14 +505,106 @@ export function ConversationScreen({
     [email, sessionId]
   );
 
+  /**
+   * The server session this conversation is associated with, creating
+   * it (main via its pinned endpoint, side chats as kind:"side") when
+   * needed. Null when no runtime is reachable — the chat still works
+   * on-device and queued messages stay local, labelled as such.
+   */
+  const ensureServerSession = useCallback(
+    async (titleHint?: string): Promise<string | null> => {
+      if (serverIdRef.current) return serverIdRef.current;
+      const fromProp = propSessionIdRef.current;
+      if (fromProp && !fromProp.startsWith("local_")) {
+        serverIdRef.current = fromProp;
+        return fromProp;
+      }
+      if (email) {
+        const entries = await loadLocalIndex(email).catch(() => []);
+        const known = entries.find((entry) => entry.id === id)?.serverId;
+        if (known) {
+          serverIdRef.current = known;
+          return known;
+        }
+      }
+      try {
+        let createdId: string | null = null;
+        if (api) {
+          const created =
+            kind === "main"
+              ? await api.ensureMainSession()
+              : await api.createSession({ channel: API_CHANNEL, kind, title: titleHint });
+          createdId = created?.id ?? null;
+        }
+        if (!createdId && client) {
+          createdId = (await client.createSession({ channel: API_CHANNEL })).id;
+        }
+        if (createdId) {
+          serverIdRef.current = createdId;
+          if (email) {
+            await setLocalServerId(email, id, createdId);
+            void setChatMeta(email, id, { kind });
+            if (createdId !== id) void setChatMeta(email, createdId, { kind });
+          }
+        }
+        return createdId;
+      } catch {
+        return null;
+      }
+    },
+    [api, client, email, id, kind]
+  );
+
+  // Queued messages the server already holds for this session (queued
+  // from the web, or before a relaunch) show as chips here too.
+  useEffect(() => {
+    if (!api) return;
+    void (async () => {
+      const serverId =
+        serverIdRef.current ??
+        (sessionId && !sessionId.startsWith("local_") ? sessionId : undefined) ??
+        (email
+          ? (await loadLocalIndex(email).catch(() => [])).find((entry) => entry.id === id)
+              ?.serverId
+          : undefined);
+      if (!serverId || queueLoadedForRef.current === serverId) return;
+      queueLoadedForRef.current = serverId;
+      serverIdRef.current = serverId;
+      try {
+        const items = await api.listQueue(serverId);
+        const known = new Set(queueRef.current.map((chip) => chip.serverId));
+        const fresh = items
+          .filter((item) => !known.has(item.id))
+          .map(
+            (item): QueuedChip => ({
+              localId: "server-" + item.id,
+              serverId: item.id,
+              text: item.text,
+              kind: item.kind,
+              pendingServer: false,
+              localOnly: false
+            })
+          );
+        if (fresh.length > 0) applyQueue([...queueRef.current, ...fresh]);
+      } catch {
+        // Queue unreadable right now: local chips still work, and the
+        // next enqueue surfaces any real error.
+      }
+    })();
+  }, [api, applyQueue, email, id, sessionId]);
+
+  const processQueueRef = useRef<() => Promise<void>>(async () => undefined);
+
   /** Generate a reply to `history` (whose last turn is the user's). */
   const generate = useCallback(
     async (history: Turn[]) => {
+      busyRef.current = true;
       setBusy(true);
       setError(null);
       setStopped(false);
       setStreamText("");
       stickBottomRef.current = true;
+      let outcome: "done" | "stopped" | "error" | "consent" = "done";
 
       let buffer = "";
       partialRef.current = "";
@@ -485,19 +628,22 @@ export function ConversationScreen({
             ...history,
             { id: "assistant-" + history.length, role: "assistant", text: buffer }
           ];
-          setTurns(finished);
+          applyTurns(finished);
           if (email) await saveLocalTurns(email, id, finished);
         } else {
           // An empty reply is a failure the user can retry, not silence.
+          outcome = "error";
           setError({ message: "blud didn't produce a reply. Try again." });
         }
       } catch (caught) {
         if (caught instanceof Error && caught.name === "NeedsConsent") {
           // First run: keep the message, show the download card, and let
           // the ready-phase effect answer it when the download lands.
+          outcome = "consent";
           pendingRef.current = history;
           setConsentDismissed(false);
         } else if (isAbort(caught)) {
+          outcome = "stopped";
           // A stopped reply keeps what already streamed and is not an error.
           const partial = buffer.length > 0 ? buffer : partialRef.current;
           if (partial.length > 0) {
@@ -505,19 +651,29 @@ export function ConversationScreen({
               ...history,
               { id: "assistant-" + history.length, role: "assistant", text: partial }
             ];
-            setTurns(kept);
+            applyTurns(kept);
             if (email) void saveLocalTurns(email, id, kept);
           }
           setStopped(true);
         } else {
+          outcome = "error";
           setError(describeError(caught));
         }
       } finally {
         setStreamText("");
+        busyRef.current = false;
         setBusy(false);
+        // Queued follow-ups run next on a normal finish, and a steer
+        // runs right after the reply it interrupted. A manual stop or
+        // an error leaves the chips in place to run or cancel by hand.
+        const steerRun = outcome === "stopped" && stopReasonRef.current === "steer";
+        stopReasonRef.current = "user";
+        if ((outcome === "done" || steerRun) && !processingQueueRef.current) {
+          void processQueueRef.current();
+        }
       }
     },
-    [email, id]
+    [applyTurns, email, id]
   );
 
   // The download finished with a message waiting: answer it now.
@@ -530,40 +686,170 @@ export function ConversationScreen({
 
   const send = useCallback(
     async (text: string) => {
+      const current = turnsRef.current;
       const history: Turn[] = [
-        ...turns,
-        { id: "user-" + Date.now().toString(36) + "-" + turns.length, role: "user", text }
+        ...current,
+        { id: "user-" + Date.now().toString(36) + "-" + current.length, role: "user", text }
       ];
-      setTurns(history);
+      applyTurns(history);
       // The user's message is saved before generation starts, so it is in
       // history even if generation fails, is stopped, or the app dies.
       if (email) void saveLocalTurns(email, id, history);
       // Register a server session lazily for account association.
       // Best-effort and never blocking; no transcript content is sent.
-      if (client && email) {
-        void (async () => {
-          const entries = await loadLocalIndex(email);
-          if (!entries.find((entry) => entry.id === id)?.serverId) {
-            const created = await client.createSession({ channel: API_CHANNEL });
-            await setLocalServerId(email, id, created.id);
-          }
-        })().catch(() => undefined);
-      }
+      void ensureServerSession(text.slice(0, 80));
       await generate(history);
     },
-    [client, email, generate, id, turns]
+    [applyTurns, email, ensureServerSession, generate, id]
+  );
+
+  /**
+   * Drain the queue one message at a time. A server-backed item is
+   * deleted from the server queue before it runs here, so the runtime
+   * cannot also run it; if that delete fails the chip stays and
+   * nothing runs twice.
+   */
+  const processQueue = useCallback(async () => {
+    if (processingQueueRef.current || busyRef.current) return;
+    processingQueueRef.current = true;
+    try {
+      while (queueRef.current.length > 0 && !busyRef.current) {
+        let chip = queueRef.current[0] as QueuedChip;
+        // Wait briefly for an in-flight enqueue to settle so a
+        // server item is never run locally and left queued remotely.
+        for (let attempt = 0; chip.pendingServer && attempt < 25; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          chip = queueRef.current.find((item) => item.localId === chip.localId) ?? chip;
+          if (!queueRef.current.some((item) => item.localId === chip.localId)) break;
+        }
+        if (!queueRef.current.some((item) => item.localId === chip.localId)) continue;
+        if (chip.serverId && api) {
+          const serverId = serverIdRef.current ?? (await ensureServerSession());
+          if (!serverId) {
+            setQueueError("Couldn't reach the server queue — the message stays queued.");
+            return;
+          }
+          try {
+            const removed = await api.deleteQueueItem(serverId, chip.serverId);
+            if (!removed) {
+              // Already drained (e.g. by a web turn) or cancelled
+              // elsewhere: drop the chip instead of running it twice.
+              applyQueue(queueRef.current.filter((item) => item.localId !== chip.localId));
+              continue;
+            }
+          } catch (caught) {
+            setQueueError(
+              "Couldn't clear the queued message on the server, so it hasn't run: " +
+                formatError(describeError(caught))
+            );
+            return;
+          }
+        }
+        applyQueue(queueRef.current.filter((item) => item.localId !== chip.localId));
+        setQueueError(null);
+        await send(chip.text);
+      }
+    } finally {
+      processingQueueRef.current = false;
+    }
+  }, [api, applyQueue, ensureServerSession, send]);
+  processQueueRef.current = processQueue;
+
+  /** Queue a follow-up while a reply is running (steer or next task). */
+  const enqueue = useCallback(
+    async (text: string, chipKind: QueueKind) => {
+      const chip: QueuedChip = {
+        localId: "q-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+        text,
+        kind: chipKind,
+        pendingServer: Boolean(api),
+        localOnly: !api
+      };
+      // A steer jumps the queue; tasks run in the order they were sent.
+      applyQueue(
+        chipKind === "steer" ? [chip, ...queueRef.current] : [...queueRef.current, chip]
+      );
+      setQueueError(null);
+      if (api) {
+        try {
+          const serverId = await ensureServerSession(text.slice(0, 80));
+          if (!serverId) throw new Error("No server session");
+          const saved = await api.enqueue(serverId, text, chipKind);
+          applyQueue(
+            queueRef.current.map((item) =>
+              item.localId === chip.localId
+                ? {
+                    ...item,
+                    serverId: saved?.id,
+                    pendingServer: false,
+                    localOnly: !saved
+                  }
+                : item
+            )
+          );
+          if (!saved) {
+            setQueueError("Queued on this phone — the server didn't confirm it.");
+          }
+        } catch {
+          applyQueue(
+            queueRef.current.map((item) =>
+              item.localId === chip.localId
+                ? { ...item, pendingServer: false, localOnly: true }
+                : item
+            )
+          );
+          setQueueError("Queued on this phone — the server queue couldn't be reached.");
+        }
+      }
+      if (chipKind === "steer" && busyRef.current) {
+        // Steering interrupts the current reply; the steer message
+        // runs immediately after, with the partial kept above.
+        stopReasonRef.current = "steer";
+        cancelLocalReply();
+        cancelStream(currentStreamGeneration());
+      } else if (!busyRef.current) {
+        void processQueue();
+      }
+    },
+    [api, applyQueue, ensureServerSession, processQueue]
+  );
+
+  const cancelChip = useCallback(
+    async (chip: QueuedChip) => {
+      if (chip.pendingServer) return;
+      if (chip.serverId && api) {
+        const serverId = serverIdRef.current;
+        if (!serverId) {
+          setQueueError("Couldn't reach the server queue to cancel that message.");
+          return;
+        }
+        try {
+          await api.deleteQueueItem(serverId, chip.serverId);
+        } catch (caught) {
+          setQueueError(
+            "Couldn't cancel the queued message on the server: " +
+              formatError(describeError(caught))
+          );
+          return;
+        }
+      }
+      applyQueue(queueRef.current.filter((item) => item.localId !== chip.localId));
+      setQueueError(null);
+    },
+    [api, applyQueue]
   );
 
   /** Re-answer the last user message, replacing the reply after it. */
   const regenerate = useCallback(() => {
-    if (busy) return;
-    const lastUser = turns.map((turn) => turn.role).lastIndexOf("user");
+    if (busyRef.current) return;
+    const current = turnsRef.current;
+    const lastUser = current.map((turn) => turn.role).lastIndexOf("user");
     if (lastUser < 0) return;
-    const history = turns.slice(0, lastUser + 1);
-    setTurns(history);
+    const history = current.slice(0, lastUser + 1);
+    applyTurns(history);
     if (email) void saveLocalTurns(email, id, history);
     void generate(history);
-  }, [busy, email, generate, id, turns]);
+  }, [applyTurns, email, generate, id]);
 
   // A conversation opened from the home composer carries its first message.
   useEffect(() => {
@@ -576,10 +862,14 @@ export function ConversationScreen({
 
   const submit = useCallback(() => {
     const text = input.trim();
-    if (text.length === 0 || busy) return;
+    if (text.length === 0) return;
     updateInput("");
+    if (busyRef.current) {
+      void enqueue(text, queueKind);
+      return;
+    }
     void send(text);
-  }, [busy, input, send, updateInput]);
+  }, [enqueue, input, queueKind, send, updateInput]);
 
   // Backgrounding mid-generation: stop cleanly and keep the partial reply
   // rather than letting the OS kill the process mid-token.
@@ -613,7 +903,7 @@ export function ConversationScreen({
 
   // Report live activity to the shell: the header status pill, drawer
   // and profile sheet all read the same measured state.
-  const activity = busy
+  const baseActivity = busy
     ? streamText.length > 0
       ? "Replying"
       : "Thinking"
@@ -624,6 +914,10 @@ export function ConversationScreen({
         : localPhase.phase === "loading"
           ? "Loading"
           : null;
+  const activity =
+    baseActivity && queue.length > 0
+      ? baseActivity + " · " + queue.length + " queued"
+      : baseActivity;
   useEffect(() => {
     onWorkingChange(activity);
   }, [activity, onWorkingChange]);
@@ -639,13 +933,15 @@ export function ConversationScreen({
   const phaseNote = needsDownload || error ? null : describePhase(localPhase);
   const lastTurn = turns[turns.length - 1];
   const firstUser = turns.find((turn) => turn.role === "user");
-  const title = firstUser
-    ? firstUser.text.length > 42
-      ? firstUser.text.slice(0, 42).trimEnd() + "…"
-      : firstUser.text
-    : sessionId
-      ? "Conversation"
-      : "New conversation";
+  const title =
+    routeTitle?.trim() ||
+    (firstUser
+      ? firstUser.text.length > 42
+        ? firstUser.text.slice(0, 42).trimEnd() + "…"
+        : firstUser.text
+      : sessionId
+        ? "Conversation"
+        : "New conversation");
 
   return (
     <KeyboardAvoidingView
@@ -664,7 +960,7 @@ export function ConversationScreen({
         <Pressable
           onPress={onOpenProfile}
           accessibilityRole="button"
-          accessibilityLabel={"blud profile and status. " + title}
+          accessibilityLabel={"Profile and status. " + (kind === "main" ? "Main chat. " : "Side chat. ") + title}
           style={withPressed(styles.headerCenter)}
         >
           <MascotHeader busy={activity !== null} status={workingStatus} />
@@ -672,12 +968,20 @@ export function ConversationScreen({
         <Pressable
           onPress={onNewChat}
           accessibilityRole="button"
-          accessibilityLabel="New chat"
+          accessibilityLabel="New side chat"
           style={withPressed(styles.headerButton)}
         >
           <Icon name="plus" size={22} color={palette.onSurface} />
         </Pressable>
       </View>
+
+      <Text
+        style={[typography.caption, styles.kindLabel, { color: palette.onSurfaceMuted }]}
+        accessibilityLabel={kind === "main" ? "Main chat, pinned" : "Side chat"}
+      >
+        {kind === "main" ? "Main chat · pinned" : "Side chat"}
+        {queue.length > 0 ? " · " + queue.length + " queued" : ""}
+      </Text>
 
       {phaseNote ? (
         <View style={styles.noteWrap} accessibilityLiveRegion="polite">
@@ -890,13 +1194,94 @@ export function ConversationScreen({
       ) : null}
 
       <View style={[styles.footer, { paddingBottom: bottomPad }]}>
+        {busy ? (
+          <View style={styles.queueToggle}>
+            <Segmented
+              label="Send while responding as"
+              options={[
+                { id: "task", label: "Queue next" },
+                { id: "steer", label: "Steer" }
+              ]}
+              value={queueKind}
+              onChange={setQueueKind}
+            />
+          </View>
+        ) : null}
+        {queue.length > 0 ? (
+          <View style={styles.queueChips} accessibilityLiveRegion="polite">
+            {queue.map((chip) => (
+              <View
+                key={chip.localId}
+                style={[
+                  styles.queueChip,
+                  { backgroundColor: palette.surfaceInset, borderColor: palette.border }
+                ]}
+              >
+                <Icon
+                  name={chip.kind === "steer" ? "sparkle" : "queue"}
+                  size={14}
+                  color={palette.onSurfaceMuted}
+                />
+                <Pressable
+                  onPress={() => {
+                    if (!busy) void processQueue();
+                  }}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    (chip.kind === "steer" ? "Steering: " : "Queued: ") +
+                    chip.text +
+                    (busy ? "" : ". Tap to run now")
+                  }
+                  style={withPressed(styles.queueChipText)}
+                >
+                  <Text numberOfLines={1} style={[typography.label, { color: palette.onSurface }]}>
+                    {chip.kind === "steer" ? "Steer · " : "Queued · "}
+                    {chip.text}
+                    {chip.pendingServer
+                      ? " · queueing…"
+                      : chip.localOnly
+                        ? " · on this phone"
+                        : ""}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => void cancelChip(chip)}
+                  disabled={chip.pendingServer}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={"Cancel queued message: " + chip.text}
+                  accessibilityState={{ disabled: chip.pendingServer }}
+                  style={withPressed(styles.queueChipCancel, chip.pendingServer)}
+                >
+                  <Icon name="close" size={14} color={palette.onSurfaceMuted} />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {queueError ? (
+          <Text
+            accessibilityLiveRegion="polite"
+            style={[typography.caption, styles.queueError, { color: palette.danger }]}
+          >
+            {queueError}
+          </Text>
+        ) : null}
         <Composer
           value={input}
           onChangeText={updateInput}
           onSend={submit}
-          placeholder="Message"
+          placeholder={
+            busy
+              ? queueKind === "steer"
+                ? "Steer this reply…"
+                : "Queue a follow-up…"
+              : "Message"
+          }
           busy={busy}
           onStop={() => {
+            stopReasonRef.current = "user";
             cancelLocalReply();
             cancelStream(currentStreamGeneration());
           }}
@@ -1007,6 +1392,29 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: spacing.sm
   },
+  kindLabel: { textAlign: "center", paddingBottom: spacing.xs },
+  queueToggle: { paddingBottom: spacing.sm },
+  queueChips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs, paddingBottom: spacing.sm },
+  queueChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    maxWidth: "100%",
+    minHeight: 36,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radii.pill,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.xs
+  },
+  queueChipText: { flexShrink: 1, justifyContent: "center", minHeight: 36 },
+  queueChipCancel: {
+    width: 28,
+    height: 28,
+    borderRadius: radii.pill,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  queueError: { paddingBottom: spacing.sm },
   footer: {
     width: "100%",
     maxWidth: layout.maxWidth,

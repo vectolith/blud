@@ -59,6 +59,8 @@ export interface SessionRecord {
   archived?: boolean;
   /** Project this session belongs to (opaque id owned by the runtime). */
   projectId?: string;
+  /** "main" = the one persistent main chat per scope; absent/"side" = side chat. */
+  kind?: "main" | "side";
 }
 
 /** Session metadata patch; null clears title/projectId. */
@@ -67,7 +69,40 @@ export interface SessionMetaPatch {
   pinned?: boolean;
   archived?: boolean;
   projectId?: string | null;
+  kind?: "main" | "side";
 }
+
+/** How much the agent may do without asking first (per-scope setting). */
+export type Caution = "cautious" | "balanced" | "autonomous";
+
+/** What a tool call would do, for approval gating. */
+export type ToolCallCategory =
+  | "read"
+  | "write"
+  | "external"
+  | "external-send"
+  | "destructive"
+  | "money"
+  | "irreversible-delete";
+
+export interface ToolCallClassification {
+  category: ToolCallCategory;
+  /** True when this caution level requires approval before running. */
+  gated: boolean;
+  /** Short human action label, e.g. "delete file". */
+  action: string;
+}
+
+/** One approval request handed to AgentRunOptions.approvalGate. */
+export interface ApprovalGateRequest {
+  tool: string;
+  args: Record<string, unknown>;
+  sessionId: string;
+  accountId?: string;
+  classification: ToolCallClassification;
+}
+
+export type ApprovalDecision = "approve" | "reject" | "expire";
 
 export type AgentMode = "chat" | "research";
 
@@ -101,6 +136,17 @@ export interface AgentRunOptions {
   projectInstructions?: string;
   /** Set false to skip memory auto-injection for this turn. Default on. */
   injectMemories?: boolean;
+  /** Approval dial for this turn. Default "balanced". */
+  caution?: Caution;
+  /**
+   * Approval gate: called before a gated tool call (per caution) that
+   * does not already carry confirm:true. "approve" runs it with
+   * confirm:true injected; "reject"/"expire" refuse it with a
+   * non-retryable approval_rejected/approval_expired tool error.
+   * Absent = no gate (cron/channel turns; confirm-gated tools still
+   * refuse on their own without confirm:true).
+   */
+  approvalGate?: (request: ApprovalGateRequest) => Promise<ApprovalDecision>;
 }
 
 /** Bounds for prompt-injected instruction blocks and memories. */
@@ -248,6 +294,80 @@ const READ_ONLY_TOOLS = new Set([
   "git_log",
   "diagnostics"
 ]);
+
+/**
+ * Classify one tool call for approval gating. Reads (including
+ * browser reads) are never gated. Money movement and irreversible
+ * deletes gate at every caution level; destructive and external-send
+ * also gate when balanced; cautious gates every non-read (writes and
+ * other external actions too); autonomous lets the rest run.
+ * Classification is by tool name, the call's action/operation/method
+ * argument, a delete:true argument, and the tool description's own
+ * confirm/money wording — deterministic, no model judgment.
+ */
+export function classifyToolCall(
+  name: string,
+  args: Record<string, unknown> = {},
+  caution: Caution = "balanced",
+  description = ""
+): ToolCallClassification {
+  const actionArg = [args.action, args.operation, args.method]
+    .filter((value): value is string => typeof value === "string")
+    .join(" ")
+    .toLocaleLowerCase();
+  const hay = (name + " " + actionArg).trim().toLocaleLowerCase();
+  const desc = description.toLocaleLowerCase();
+  const action = name.replace(/_/g, " ");
+  let category: ToolCallCategory;
+  if (
+    READ_ONLY_TOOLS.has(name) ||
+    /(^|_)(list|get|search|read|info|status|history|whoami|snapshot|view|show|count)(_|$)/.test(name) ||
+    name === "browser_open" ||
+    name === "browser_screenshot" ||
+    (name === "http_fetch" && !/^(post|put|patch|delete)$/.test(actionArg))
+  ) {
+    category = "read";
+  } else if (
+    /(refund|payout|purchase|checkout|place_order|create_charge|create_payment|pay_invoice|transfer_money)/.test(hay) ||
+    desc.includes("money movement")
+  ) {
+    category = "money";
+  } else if (
+    args.delete === true ||
+    /(^|_)(delete|destroy|purge|drop|wipe|erase)(_|$)/.test(hay) ||
+    actionArg === "delete"
+  ) {
+    category = "irreversible-delete";
+  } else if (
+    /(cancel|archive|suspend|merge|redeploy|deploy|disconnect|revoke|reset|truncate|overwrite|terminate|unsubscribe|remove)/.test(hay) ||
+    desc.includes("destructive") ||
+    desc.includes("needs confirm") ||
+    desc.includes("confirm: true")
+  ) {
+    category = "destructive";
+  } else if (
+    /(^|_)(send|publish|reply|tweet)(_|$)/.test(hay) ||
+    /(post_message|post_comment|add_comment|send_message|send_email)/.test(hay) ||
+    (name === "http_fetch" && /^(post|put|patch)$/.test(actionArg))
+  ) {
+    category = "external-send";
+  } else if (
+    name.startsWith("browser_") ||
+    name === "http_fetch" ||
+    CONNECTOR_TOOL_PROVIDERS.has(name) ||
+    /^(github|notion|slack|discord|telegram|spotify|gmail|google)_/.test(name)
+  ) {
+    category = "external";
+  } else {
+    category = "write";
+  }
+  const gated =
+    category === "money" ||
+    category === "irreversible-delete" ||
+    (caution === "balanced" && (category === "destructive" || category === "external-send")) ||
+    (caution === "cautious" && category !== "read");
+  return { category, gated, action };
+}
 
 /**
  * Tools offered in every skill-scoped session, whatever the active
@@ -1030,7 +1150,7 @@ export class Agent {
     externalId?: string,
     skills: string[] = [],
     accountId?: string,
-    meta: { title?: string; projectId?: string } = {}
+    meta: { title?: string; projectId?: string; kind?: "main" | "side" } = {}
   ): Promise<SessionRecord> {
     const session: SessionRecord = {
       id: newId("sess"),
@@ -1044,6 +1164,7 @@ export class Agent {
     if (accountId) session.accountId = accountId;
     if (meta.title?.trim()) session.title = meta.title.trim().slice(0, 200);
     if (meta.projectId?.trim()) session.projectId = meta.projectId.trim().slice(0, 128);
+    if (meta.kind) session.kind = meta.kind;
     return this.deps.store.put(SESSIONS, session);
   }
 
@@ -1077,6 +1198,7 @@ export class Agent {
         if (projectId) session.projectId = projectId;
         else delete session.projectId;
       }
+      if (patch.kind !== undefined) session.kind = patch.kind;
       session.updatedAt = nowIso();
       return this.deps.store.put(SESSIONS, session);
     });
@@ -1317,7 +1439,17 @@ export class Agent {
       const manifest: string[] = [];
       if (offered.has("exec")) {
         manifest.push(
-          "You have a computer behind the scenes — a real shell in your workspace (exec), file read/write/edit tools, a browser, and dev-server/preview tools. Builds, lint, typecheck, test suites and local git run there. There is no Code tab or IDE for the user to drive: you do the work from chat and surface results as replies, artifacts, documents or previews (the Library lists artifacts and documents). Network-using shell commands (git clone, curl, package installs) depend on this deployment's exec-network setting — try them and report the actual error if refused; web/http_fetch tools are the always-available network path. Never tell the user to open a Code tab or editor; if they want a terminal themselves, it lives in the profile sheet's Computer section."
+          "You have a computer behind the scenes — a real shell in your workspace (exec), file read/write/edit tools, a browser, and dev-server/preview tools. Builds, lint, typecheck, test suites and local git run there. There is no Code tab or IDE for the user to drive: you do the work from chat and surface results as replies, artifacts, documents or previews (the Library lists artifacts and documents). Network-using shell commands (git clone, curl, package installs) depend on this deployment's exec-network setting — try them and report the actual error if refused; web/http_fetch tools are the always-available network path. Never tell the user to open a Code tab or editor; if they want a terminal themselves, it lives in the profile sheet's Computer section. Deliver task-shaped work as real artifacts in the Library: a document for reports/letters/plans, a spreadsheet for tables/trackers/budgets, a chart for data, a page/app for interactive things — create the artifact, then summarize it in chat instead of dumping the whole thing as chat text."
+        );
+      }
+      if (
+        !offered.has("exec") &&
+        ["document_create", "spreadsheet_create", "chart_create", "app_create"].some((name) =>
+          offered.has(name)
+        )
+      ) {
+        manifest.push(
+          "Deliver task-shaped work as real artifacts in the Library: a document for reports/letters/plans, a spreadsheet for tables/trackers/budgets, a chart for data, a page/app for interactive things — create the artifact, then summarize it in chat instead of dumping the whole thing as chat text."
         );
       }
       if (offered.has("tool_search")) {
@@ -2168,7 +2300,7 @@ export class Agent {
                 ? { ok: false, text: "tool " + call.name + " is not available in this conversation" }
                 : deadCredential
                   ? { ok: false, text: toolFailureText(deadCredential), error: deadCredential }
-                  : await this.invokeTool(call, ctx);
+                  : await this.invokeTool(call, ctx, options);
             if (!outcome.ok && outcome.error) {
               pendingToolError = outcome.error;
               const failedProvider = CONNECTOR_TOOL_PROVIDERS.get(call.name);
@@ -2333,7 +2465,8 @@ export class Agent {
 
   private async invokeTool(
     call: ToolCall,
-    ctx: ToolContext
+    ctx: ToolContext,
+    options: AgentRunOptions = {}
   ): Promise<{ ok: boolean; text: string; error?: ToolErrorInfo }> {
     let args: Record<string, unknown> = {};
     const rawArgs = typeof call.arguments === "string" ? call.arguments : "";
@@ -2350,6 +2483,41 @@ export class Agent {
         }
       } catch (error) {
         return { ok: false, text: "invalid tool arguments JSON: " + (error as Error).message };
+      }
+    }
+
+    // Approval gate: a gated call without confirm:true waits for the
+    // user's decision (runtime approval record + card). Approval runs
+    // it with confirm:true injected, so confirm-gated tools accept;
+    // reject/expire refuse without running anything.
+    if (options.approvalGate && args.confirm !== true) {
+      const classification = classifyToolCall(
+        call.name,
+        args,
+        options.caution ?? "balanced",
+        this.deps.tools.get(call.name)?.description ?? ""
+      );
+      if (classification.gated) {
+        const decision = await options.approvalGate({
+          tool: call.name,
+          args,
+          sessionId: ctx.sessionId ?? "",
+          ...(ctx.accountId ? { accountId: ctx.accountId } : {}),
+          classification
+        });
+        if (decision !== "approve") {
+          const code = decision === "expire" ? "approval_expired" : "approval_rejected";
+          const message =
+            decision === "expire"
+              ? "Approval for " + classification.action + " expired before it was decided, so it did not run."
+              : "The user rejected " + classification.action + ", so it did not run.";
+          return {
+            ok: false,
+            text: toolFailureText({ code, message: message + " [" + code + "]", retryable: false }),
+            error: { code, message, retryable: false }
+          };
+        }
+        args = { ...args, confirm: true };
       }
     }
 

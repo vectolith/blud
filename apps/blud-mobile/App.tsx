@@ -36,10 +36,12 @@ import {
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Drawer } from "./src/components/Drawer";
+import { AssistantIdentityProvider } from "./src/components/Mascot";
 import { ProfileSheet } from "./src/components/ProfileSheet";
 import { withPressed } from "./src/components/pressable";
 import { TabBar, type TabId } from "./src/components/TabBar";
-import { useRuntimeApi } from "./src/lib/api";
+import { useRuntimeApi, type SessionKind } from "./src/lib/api";
+import { setChatMeta } from "./src/lib/chatMeta";
 import { RuntimeProvider, useRuntime } from "./src/lib/runtime";
 import {
   elapsedLabel,
@@ -58,7 +60,14 @@ import { palettes, radii, spacing, typography } from "./src/theme/tokens";
 
 export type Route =
   | { name: "home" }
-  | { name: "conversation"; sessionId?: string; draft?: string; nonce: number };
+  | {
+      name: "conversation";
+      sessionId?: string;
+      draft?: string;
+      kind: SessionKind;
+      title?: string;
+      nonce: number;
+    };
 
 /**
  * A short settle-in for each screen: conversation slides in from the
@@ -98,6 +107,7 @@ function Shell() {
   const { palette, scheme } = useTheme();
   const insets = useSafeAreaInsets();
   const api = useRuntimeApi();
+  const { session } = useRuntime();
   const [route, setRoute] = useState<Route>({ name: "home" });
   const [tab, setTab] = useState<TabId>("main");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -147,28 +157,45 @@ function Shell() {
   );
 
   const openChat = useCallback(
-    (sessionId: string) => {
+    (sessionId: string, kind: SessionKind = "side", title?: string) => {
       setDrawerOpen(false);
       setProfileOpen(false);
       setConnectorsOpen(false);
       setTab("main");
-      setRoute({ name: "conversation", sessionId, nonce: nextNonce() });
+      setRoute({ name: "conversation", sessionId, kind, title, nonce: nextNonce() });
     },
     [nextNonce]
   );
 
+  /** New side chat: registered on the server when reachable, local
+      (and registered on first send) when not. Never the main chat. */
   const newChat = useCallback(() => {
     setDrawerOpen(false);
     setProfileOpen(false);
     setConnectorsOpen(false);
     setTab("main");
-    setRoute({ name: "conversation", nonce: nextNonce() });
-  }, [nextNonce]);
+    const nonce = nextNonce();
+    setRoute({ name: "conversation", kind: "side", nonce });
+    if (api) {
+      void api
+        .createSession({ channel: "api", kind: "side" })
+        .then(async (created) => {
+          if (!created) return;
+          if (session?.email) void setChatMeta(session.email, created.id, { kind: "side" });
+          setRoute((current) =>
+            current.name === "conversation" && current.nonce === nonce && !current.sessionId
+              ? { ...current, sessionId: created.id }
+              : current
+          );
+        })
+        .catch(() => undefined);
+    }
+  }, [api, nextNonce, session?.email]);
 
   const startConversation = useCallback(
     (draft: string) => {
       setTab("main");
-      setRoute({ name: "conversation", draft, nonce: nextNonce() });
+      setRoute({ name: "conversation", draft, kind: "side", nonce: nextNonce() });
     },
     [nextNonce]
   );
@@ -246,6 +273,7 @@ function Shell() {
   const tabProps = { onOpenDrawer: openDrawer, onOpenProfile: openProfile };
 
   return (
+    <AssistantIdentityProvider load={() => (api ? api.accountSettings() : null)}>
     <View style={[styles.root, { backgroundColor: palette.surface }]}>
       <StatusBar barStyle={scheme === "dark" ? "light-content" : "dark-content"} />
       <View style={styles.root}>
@@ -258,6 +286,7 @@ function Shell() {
               onOpenDrawer={openDrawer}
               onOpenProfile={openProfile}
               onNewChat={newChat}
+              onRunIdea={startConversation}
               bottomPad={bottomPad}
             />
           </ScreenTransition>
@@ -266,6 +295,8 @@ function Shell() {
             <ConversationScreen
               sessionId={route.sessionId}
               draft={route.draft}
+              kind={route.kind}
+              title={route.title}
               onOpenSettings={openSettings}
               onOpenDrawer={openDrawer}
               onOpenProfile={openProfile}
@@ -342,6 +373,7 @@ function Shell() {
         </View>
       ) : null}
     </View>
+    </AssistantIdentityProvider>
   );
 }
 

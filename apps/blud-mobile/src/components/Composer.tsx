@@ -2,8 +2,10 @@
  * The composer: a slim single-line pill (48px) pinned to the bottom.
  * "+" on the left only when an attach handler exists; on the right the
  * mic (when a dictation handler exists) sits beside the 36px send disc
- * once there is text, and that disc morphs to stop in the same spot
- * while responding. No handler, no button — nothing dead renders. It
+ * once there is text. While responding the composer stays usable:
+ * typing and sending queues a follow-up (the caller decides steer vs
+ * task), and the stop disc sits beside send in the same spot it
+ * always occupies. No handler, no button — nothing dead renders. It
  * grows line by line up to 5 lines, then scrolls inside; the radius
  * relaxes from full pill to 24px when multiline.
  *
@@ -51,7 +53,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [focused, setFocused] = useState(false);
   const [contentHeight, setContentHeight] = useState(0);
   const hasText = value.trim().length > 0;
-  const canSend = !disabled && !busy && hasText;
+  const canSend = !disabled && hasText;
   // Derived from the measured height alone: a restored multiline draft is
   // multiline on first paint, with no single-line baseline to wait for.
   const multiline = contentHeight > SINGLE_LINE_HEIGHT + 4;
@@ -122,6 +124,29 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           <Icon name="mic" size={21} color={palette.onSurface} />
         </Pressable>
       ) : null}
+      {hasText ? (
+        <Pressable
+          onPress={onSend}
+          disabled={!canSend}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={busy ? "Queue message" : "Send"}
+          accessibilityHint={
+            busy ? "Queues this message for after the current reply" : undefined
+          }
+          accessibilityState={{ disabled: !canSend }}
+          style={withPressed(
+            [styles.send, { backgroundColor: canSend ? palette.accent : palette.surfaceInset }],
+            !canSend
+          )}
+        >
+          <Icon
+            name={busy ? "queue" : "send"}
+            size={17}
+            color={canSend ? palette.accentContrast : palette.onSurfaceMuted}
+          />
+        </Pressable>
+      ) : null}
       {busy && onStop ? (
         <Pressable
           onPress={onStop}
@@ -131,25 +156,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           style={withPressed([styles.send, { backgroundColor: palette.onSurface }])}
         >
           <Icon name="stop" size={16} color={palette.surface} />
-        </Pressable>
-      ) : hasText ? (
-        <Pressable
-          onPress={onSend}
-          disabled={!canSend}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="Send"
-          accessibilityState={{ disabled: !canSend }}
-          style={withPressed(
-            [styles.send, { backgroundColor: canSend ? palette.accent : palette.surfaceInset }],
-            !canSend
-          )}
-        >
-          <Icon
-            name="send"
-            size={17}
-            color={canSend ? palette.accentContrast : palette.onSurfaceMuted}
-          />
         </Pressable>
       ) : null}
     </View>
@@ -180,14 +186,26 @@ const styles = StyleSheet.create({
   sideBtn: {
     width: 36,
     height: 36,
-    borderRadius: radii.pill,
+    minWidth: 36,
+    minHeight: 36,
+    aspectRatio: 1,
+    flexShrink: 0,
+    flexGrow: 0,
+    padding: 0,
+    borderRadius: 18,
     alignItems: "center",
     justifyContent: "center"
   },
   send: {
     width: 36,
     height: 36,
-    borderRadius: radii.pill,
+    minWidth: 36,
+    minHeight: 36,
+    aspectRatio: 1,
+    flexShrink: 0,
+    flexGrow: 0,
+    padding: 0,
+    borderRadius: 18,
     alignItems: "center",
     justifyContent: "center"
   }

@@ -19,6 +19,7 @@ import {
 
 import appConfig from "../../app.json";
 import { clearCache } from "./cache";
+import { clearChatMeta } from "./chatMeta";
 import { clearLocalData } from "./localSessions";
 import { baseUrlProblem, createClient, type RuntimeConfig } from "./client";
 import { clearSession, readSession, writeSession, type StoredSession } from "./session";
@@ -161,6 +162,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     }
     if (current) {
       await clearCache(current.email);
+      await clearChatMeta(current.email);
       await clearLocalData(current.email);
     }
     if (authGenRef.current === gen) {

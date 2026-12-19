@@ -1055,7 +1055,10 @@ body.homeMode #composerWrap{margin-bottom:auto;padding-top:14px}
    color in every state (send, disabled, stop morph) */
 #composer.hasText #mic{display:inline-flex}
 #composer.isBusy #mic{display:none}
-#composer #send{width:36px;height:36px;margin:2px 2px 2px 0;background:var(--accent);color:var(--accentContrast)}
+/* perfect circle: .primary sets padding/min-height:44px which made
+   this an oval (36 wide x 44 tall) — lock every geometry input */
+#composer #send{width:36px;height:36px;min-width:36px;min-height:36px;max-width:36px;max-height:36px;aspect-ratio:1/1;flex:0 0 36px;padding:0;border:0;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;margin:2px 2px 2px 0;background:var(--accent);color:var(--accentContrast)}
+#composer #send .ic{flex:none;display:block;margin:auto}
 #composer #send:disabled{background:var(--accent);color:var(--accentContrast);opacity:.45}
 #composer #send.isStop{background:var(--accent);color:var(--accentContrast)}
 #composer #mic{width:40px;height:40px}
@@ -1220,6 +1223,43 @@ body.isBusy .profileAvatar img{animation:profileBob 1.15s ease-in-out infinite}
 .connectorKeyForm{display:flex;flex-direction:column;gap:8px}
 .connectorKeyForm input{width:100%;border:1px solid var(--border);border-radius:14px;background:var(--raised);color:var(--on);font:inherit;font-size:16px;padding:12px 14px}
 @media(forced-colors:active){.statusPill{border:1px solid ButtonText}}
+
+/* Muse-design gaps: queue chips, approvals, goals, ideas, settings dials */
+#queueChips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px 4px 2px}
+#queueChips:empty{display:none}
+.queueStatus{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:3px 11px;border-radius:999px;background:var(--inset);color:var(--muted);font-size:12.5px;font-weight:650}
+.queueStatus .qDot{width:7px;height:7px;border-radius:99px;background:var(--accent);flex:none}
+.queueChip{display:inline-flex;align-items:center;gap:7px;max-width:100%;min-height:34px;padding:4px 6px 4px 11px;border-radius:999px;border:1px solid var(--border);background:var(--raised);color:var(--on);font-size:13px}
+.queueChip .qKind{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--accent);flex:none}
+.queueChip .qText{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
+.queueChip .qCancel{width:28px;height:28px;border:0;border-radius:99px;background:none;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;flex:none}
+.queueChip .qCancel .ic{width:13px;height:13px}
+#queueSend{display:none;align-items:center;gap:5px;min-height:36px;padding:4px 13px;margin:2px 0;border-radius:999px;border:1px solid var(--border);background:var(--raised);color:var(--on);font:inherit;font-size:13px;font-weight:650;flex:none}
+#composer.isBusy.hasText #queueSend{display:inline-flex}
+#queueSend:disabled{opacity:.5}
+.approvalBadge{position:absolute;top:-4px;right:-6px;min-width:19px;height:19px;padding:0 5px;border-radius:99px;background:var(--danger);color:var(--surface);font-size:11px;font-weight:750;display:inline-flex;align-items:center;justify-content:center;z-index:2}
+.brandAvatar{position:relative}
+.approvalCard{border:1px solid var(--hairline);border-radius:18px;background:var(--raised);padding:14px 16px;margin-bottom:9px;text-align:left}
+.approvalCard .aWhat{font-weight:650;font-size:15.5px;overflow-wrap:anywhere}
+.approvalCard .aWhy{color:var(--muted);font-size:13.5px;line-height:1.5;margin-top:3px;overflow-wrap:anywhere}
+.approvalCard .aMeta{color:var(--muted);font-size:12.5px;margin-top:7px;overflow-wrap:anywhere}
+.approvalBtns{display:flex;gap:8px;margin-top:11px}
+.approvalBtns .btnPrimary,.approvalBtns .btnOutline{flex:1;width:auto;min-height:44px}
+.seg.compact button{min-height:42px;font-size:13px;padding:0 6px}
+.dialHint{color:var(--muted);font-size:12.5px;line-height:1.45;margin:6px 2px 2px}
+.goalBar{height:7px;border-radius:99px;background:var(--inset);overflow:hidden;margin-top:8px}
+.goalBar i{display:block;height:100%;border-radius:99px;background:var(--accent)}
+.panelBtnRow{display:flex;flex-wrap:wrap;gap:8px}
+.panelBtnRow .btnOutline{flex:1;width:auto;min-height:44px;padding:0 14px}
+.inlineForm{display:flex;flex-direction:column;gap:4px;border:1px solid var(--hairline);border-radius:18px;background:var(--raised);padding:12px 14px}
+.inlineForm input[type=text],.inlineForm input[type=email],.inlineForm input[type=number],.inlineForm textarea{width:100%;border:1px solid var(--border);border-radius:14px;background:var(--surface);color:var(--on);font:inherit;font-size:16px;padding:10px 12px;resize:vertical}
+.inlineForm .editBtns{margin-top:8px}
+.ideaWhy{color:var(--muted);font-size:13.5px;line-height:1.5;margin-top:3px;overflow-wrap:anywhere}
+.ideaSource{color:var(--muted);font-size:12px;font-weight:650;letter-spacing:.03em;text-transform:uppercase;margin-top:7px}
+#artEditText{width:100%;min-height:320px;border:1px solid var(--border);border-radius:16px;background:var(--raised);color:var(--on);font:inherit;font-size:15px;line-height:1.55;padding:13px 15px;resize:vertical}
+.ctxItem:disabled{opacity:.55;cursor:default}
+.kindBadge{flex:none;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--accent);border:1px solid var(--border);border-radius:999px;padding:2px 8px}
+@media(forced-colors:active){.queueChip,.queueStatus,.approvalCard,.inlineForm{border:1px solid ButtonText}}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -1341,7 +1381,7 @@ body.isBusy .profileAvatar img{animation:profileBob 1.15s ease-in-out infinite}
       <button id="menuBtn" class="iconbtn" type="button" aria-label="Conversations" title="Conversations" aria-expanded="false" aria-controls="drawer"><svg class="ic"><use href="#i-menu"/></svg></button>
       <button id="settingsBack" class="iconbtn" type="button" hidden aria-label="Back" title="Back"><svg class="ic"><use href="#i-back"/></svg></button>
     </div>
-    <h1 id="brand"><button id="brandBtn" type="button" aria-label="blud status and profile" aria-haspopup="dialog"><span class="brandAvatar"><span class="brandAvatarClip"><img src="/mascot.png" data-mascot alt="" width="44" height="44"></span><span id="statusDot" class="statusDot" role="img" title="Connection status: checking" aria-label="Connection status: checking"></span></span><span class="brandName"><span>blud</span><span id="brandStatus" hidden></span></span></button></h1>
+    <h1 id="brand"><button id="brandBtn" type="button" aria-label="blud status and profile" aria-haspopup="dialog"><span class="brandAvatar"><span class="brandAvatarClip"><img src="/mascot.png" data-mascot alt="" width="44" height="44"></span><span id="approvalBadge" class="approvalBadge" hidden></span><span id="statusDot" class="statusDot" role="img" title="Connection status: checking" aria-label="Connection status: checking"></span></span><span class="brandName"><span id="brandNameText">blud</span><span id="brandStatus" hidden></span></span></button></h1>
     <div class="tbSide tbRight">
       <button id="newChatTop" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-compose"/></svg></button>
     </div>
@@ -1363,8 +1403,9 @@ body.isBusy .profileAvatar img{animation:profileBob 1.15s ease-in-out infinite}
           <code id="dGhCode"></code>
           <button id="dGhOpenBtn" class="iconbtn outlineBtn" type="button" aria-label="Open GitHub to authorize" title="Open GitHub to authorize"><svg class="ic"><use href="#i-login"/></svg></button>
         </div>
+        <button class="navRow" type="button" data-tab="ideas"><svg class="ic"><use href="#i-sparkle"/></svg><span class="dName">Ideas</span></button>
         <button class="navRow" type="button" data-tab="settings"><svg class="ic"><use href="#i-settings"/></svg><span class="dName">Settings</span></button>
-        <div class="drawerLabelRow"><p class="sectionLabel" id="drawerListLabel">Chats</p><button id="archivedToggle" class="miniBtn" type="button">Archived</button></div>
+        <div class="drawerLabelRow"><p class="sectionLabel" id="drawerListLabel">Chats</p><span style="display:inline-flex;gap:2px"><button id="newSideChatBtn" class="miniBtn" type="button"><svg class="ic"><use href="#i-plus"/></svg>New side chat</button><button id="archivedToggle" class="miniBtn" type="button">Archived</button></span></div>
         <div id="drawerList"></div>
         <div class="drawerLabelRow"><p class="sectionLabel">Projects</p><button id="newProjectBtn" class="miniBtn" type="button"><svg class="ic"><use href="#i-plus"/></svg>New</button></div>
         <div id="dProjects"></div>
@@ -1395,12 +1436,14 @@ body.isBusy .profileAvatar img{animation:profileBob 1.15s ease-in-out infinite}
       <div id="composerWrap">
       <form id="composer">
         <div id="slashMenu" hidden role="listbox" aria-label="Slash commands"></div>
+        <div id="queueChips" aria-live="polite"></div>
         <div id="attachChips"></div>
         <div id="composerBar"></div>
         <div class="composerRow">
         <button id="attachBtn" class="iconbtn outlineBtn" type="button" aria-label="Attach, research or voice" title="Attach, research or voice" aria-haspopup="menu" aria-expanded="false"><svg class="ic"><use href="#i-plus"/></svg></button>
         <label class="srOnly" for="q">Message blud</label>
         <textarea id="q" rows="1" placeholder="Message" autocomplete="off" autocapitalize="sentences" role="combobox" aria-expanded="false" aria-controls="slashMenu" aria-autocomplete="list"></textarea>
+        <button id="queueSend" type="button" aria-label="Queue this message" title="Queue this message">Queue</button>
         <button id="mic" class="iconbtn outlineBtn" type="button" hidden aria-label="Dictate" title="Dictate" aria-pressed="false"><svg class="ic"><use href="#i-mic"/></svg></button>
         <button id="send" class="iconbtn primary" type="submit" aria-label="Send" title="Send" disabled><svg class="ic sendIcon"><use href="#i-send"/></svg><svg class="ic stopIcon" hidden><use href="#i-stop"/></svg></button>
         </div>
@@ -1450,13 +1493,38 @@ body.isBusy .profileAvatar img{animation:profileBob 1.15s ease-in-out infinite}
               <p id="acctMsg" role="status" aria-live="polite"></p>
             </div>
 
-        <p class="sectionLabel">Personalization</p>
+        <p class="sectionLabel">Personality</p>
         <div class="box">
+          <label class="fieldLabel" for="assistantName">Assistant name</label>
+          <input id="assistantName" type="text" placeholder="blud" autocomplete="off" maxlength="40">
+          <label class="fieldLabel">Mascot</label>
+          <div class="seg compact" id="mascotSeg" role="group" aria-label="Mascot style">
+            <button type="button" data-mascot-variant="classic" aria-pressed="true">Classic</button>
+            <button type="button" data-mascot-variant="blob" aria-pressed="false">Blob</button>
+          </div>
+          <label class="fieldLabel" for="persona">Persona (soul)</label>
+          <input id="persona" type="text" placeholder="e.g. Warm, direct, a bit playful" autocomplete="off">
           <label class="fieldLabel" for="customInstructions">Custom instructions</label>
           <textarea id="customInstructions" class="setTextarea" rows="3" placeholder="e.g. Keep answers short. I prefer metric units."></textarea>
-          <label class="fieldLabel" for="persona">Persona</label>
-          <input id="persona" type="text" placeholder="e.g. Warm, direct, a bit playful" autocomplete="off">
-          <button id="savePersonalBtn" type="button" class="btnOutline small">Save personalization</button>
+          <label class="fieldLabel">Proactivity</label>
+          <div class="seg compact" id="proactivitySeg" role="group" aria-label="Proactivity">
+            <button type="button" data-value="off" aria-pressed="false">Off</button>
+            <button type="button" data-value="quiet" aria-pressed="false">Quiet</button>
+            <button type="button" data-value="proactive" aria-pressed="false">Proactive</button>
+          </div>
+          <p class="dialHint" id="proactivityHint"></p>
+          <div class="toggleRow" style="padding:8px 0">
+            <span class="tLabel">Morning briefing<span class="tHint">A short start-of-day summary from blud. Off unless you turn it on.</span></span>
+            <input id="morningBriefing" type="checkbox" style="width:22px;height:22px;flex:none;accent-color:var(--accent);cursor:pointer" aria-label="Morning briefing">
+          </div>
+          <label class="fieldLabel">Caution</label>
+          <div class="seg compact" id="cautionSeg" data-caution-seg role="group" aria-label="Caution">
+            <button type="button" data-value="cautious" aria-pressed="false">Cautious</button>
+            <button type="button" data-value="balanced" aria-pressed="false">Balanced</button>
+            <button type="button" data-value="autonomous" aria-pressed="false">Autonomous</button>
+          </div>
+          <p class="dialHint" id="cautionHint"></p>
+          <button id="savePersonalBtn" type="button" class="btnOutline small">Save personality</button>
           <p id="personalMsg" role="status" aria-live="polite"></p>
           <div class="toggleRow" style="padding:6px 0">
             <span class="tLabel">Memory<span class="tHint">What blud remembers about you.</span></span>
@@ -1557,6 +1625,7 @@ body.isBusy .profileAvatar img{animation:profileBob 1.15s ease-in-out infinite}
       <div class="aTitle" id="artTitle">Library</div>
       <div class="aKind" id="artKind"></div>
     </div>
+    <button id="artEdit" class="iconbtn" type="button" hidden aria-label="Edit" title="Edit"><svg class="ic"><use href="#i-pencil"/></svg></button>
     <button id="artCopy" class="iconbtn" type="button" hidden aria-label="Copy" title="Copy"><svg class="ic"><use href="#i-copy"/></svg></button>
     <button id="artDownload" class="iconbtn" type="button" hidden aria-label="Download" title="Download"><svg class="ic"><use href="#i-download"/></svg></button>
     <button id="artFull" class="iconbtn" type="button" aria-label="Fullscreen" title="Fullscreen"><svg class="ic"><use href="#i-expand"/></svg></button>
@@ -1873,6 +1942,15 @@ let projects = [];
 let activeProjectId = null;
 let archivedView = false;
 let sendQueue = []; // offline-queued sends {text, opts, turn, sessionId}
+let queueItems = []; // server queue for the open chat {id,text,kind,local}
+let queueRunning = false; // server says a queued task is running
+let queueKindChoice = "task"; // "task" queues next, "steer" guides the current reply
+let queuePollTimer = null;
+let queuePollTries = 0;
+let pendingSessionKind = null; // "side" when the next send creates the chat
+let mainSessionId = null;
+let assistantSettings = null; // cached /v1/account/settings
+let pendingApprovalIds = new Set();
 let chatEpoch = 0; // bumped whenever the visible conversation changes
 let sessionLoadSeq = 0;
 let sessionsLoadSeq = 0;
@@ -2213,7 +2291,7 @@ function setMode(next) {
 
     function clearSensitiveInputs() {
       for (const id of ["pw", "code", "rpw", "rcode", "curPw", "newPw", "delPw",
-                        "ghToken", "customInstructions", "persona", "envValue", "q", "soulInstructions", "soulPersona"]) {
+                        "ghToken", "customInstructions", "persona", "assistantName", "envValue", "q", "soulInstructions", "soulPersona"]) {
         const n = $(id); if (n) n.value = "";
       }
       const fi = $("fileInput"); if (fi) fi.value = "";
@@ -2261,6 +2339,10 @@ function setMode(next) {
       if (!keepCache) clearCache();
       sessionId = null;
       setActiveSession(null);
+      queueItems = []; queueRunning = false; pendingSessionKind = null; mainSessionId = null;
+      clearTimeout(queuePollTimer);
+      pendingApprovalIds = new Set();
+      assistantSettings = null;
       sessions = []; projects = []; activeProjectId = null;
       researchMode = false; archivedView = false; sessionQuery = "";
       sessionsOffline = false; sessionsError = "";
@@ -2288,6 +2370,7 @@ function setMode(next) {
       closePanel(); closeSearch(); closeVoice(); closeArtifactPanel(); hideCtxMenu(); closeProfileSheet(true); setActiveTab("chat");
       $("onboardWrap").hidden = true;
       resetComputerTerminal();
+      renderQueueChips(); applyAssistantIdentity();
       renderAttachChips(); renderComposerBar(); renderProjects(); renderSessions();
       renderDrawerConnections();
       setView("chat");
@@ -2599,11 +2682,12 @@ function sessionRow(s) {
   open.className = "sopen";
   const t = document.createElement("span");
   t.className = "t";
-  t.textContent = s.title || s.preview || (s.channel === "api" || !s.channel ? "Chat" : s.channel);
+  t.textContent = s.title || s.preview || (s.kind === "main" ? "Main chat" : (s.channel === "api" || !s.channel ? "Chat" : s.channel));
   const m = document.createElement("span");
   m.className = "m";
   const proj = projects.find((p) => p.id === s.projectId);
   m.textContent = [
+    s.kind === "main" ? "Main · always here" : "",
     (s.messages || 0) + (s.messages === 1 ? " message" : " messages"),
     relativeTime(s.updatedAt),
     proj ? proj.name : ""
@@ -2626,7 +2710,52 @@ function sessionRow(s) {
 function syncDocTitle() {
   const meta = sessions.find((x) => x.id === sessionId);
   const name = meta && (meta.title || meta.preview);
-  document.title = name ? name.slice(0, 60) + " · blud" : "blud";
+  document.title = name ? name.slice(0, 60) + " · " + assistantDisplayName() : assistantDisplayName();
+}
+function mainChatRow() {
+  // No main chat in the list yet (new account or older server): the row
+  // still opens/creates it through POST /v1/sessions/main.
+  const row = document.createElement("div");
+  row.className = "srow" + (sessionId && sessionId === mainSessionId ? " active" : "");
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "sopen";
+  const t = document.createElement("span"); t.className = "t"; t.textContent = "Main chat";
+  const m = document.createElement("span"); m.className = "m";
+  m.textContent = "Your always-on conversation";
+  open.append(t, m);
+  open.onclick = () => { openMainChat(); closeDrawer(); };
+  const badge = el("span", "kindBadge", "Main");
+  row.append(open, badge);
+  return row;
+}
+async function openMainChat() {
+  closeOverlaysForTab();
+  setActiveTab("chat");
+  if (sessionId && sessionId === mainSessionId) return;
+  const known = sessions.find((s) => s.kind === "main");
+  if (known) { mainSessionId = known.id; openSession(known.id); return; }
+  const epoch = accountEpoch;
+  const res = await apiJson("/v1/sessions/main", jsonOpts("POST", {}));
+  if (staleAccount(epoch)) return;
+  const created = res.ok && (res.body.session || res.body);
+  if (created && created.id) {
+    mainSessionId = created.id;
+    await loadSessions(true);
+    openSession(created.id);
+  } else if (res.status === 404 || res.status === 405) {
+    toast("Main chat isn't available on this server yet");
+    if (!sessionId) newChat();
+  } else {
+    toast(friendlyError(res.body.error, "Couldn't open your main chat.", res.status));
+  }
+}
+function newSideChat() {
+  newChat();
+  pendingSessionKind = "side";
+  closeDrawer();
+  if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) $("q").focus();
+  toast("New side chat — say what it's about");
 }
 function renderSessions() {
   syncDocTitle(); // also on error/empty/query early returns below
@@ -2634,7 +2763,7 @@ function renderSessions() {
   const scrollKeep = $("drawerBody") ? $("drawerBody").scrollTop : 0;
   box.replaceChildren();
   const head = $("drawerListLabel");
-  if (head && !archivedView) head.textContent = sessionsOffline ? "Chats · offline" : "Chats";
+  if (head) head.textContent = archivedView ? "Archived" : sessionsOffline ? "Side chats · offline" : "Side chats";
   if (sessionsError) {
     const err = el("div", "dim", sessionsError);
     err.setAttribute("role", "alert");
@@ -2651,7 +2780,8 @@ function renderSessions() {
     p.textContent = archivedView ? "No archived chats."
       : sessionsOffline ? "No saved conversations on this device yet."
       : sessionQuery ? "No chats match \u201c" + sessionQuery + "\u201d."
-      : "No conversations yet.";
+      : "No side chats yet.";
+    if (!archivedView && !sessionQuery) box.appendChild(mainChatRow(null));
     box.appendChild(p);
     if ($("drawerBody")) $("drawerBody").scrollTop = scrollKeep;
     return;
@@ -2660,8 +2790,11 @@ function renderSessions() {
   if (sessionQuery && sessionsOffline) {
     visible = sessions.filter((x) => ((x.title || "") + " " + (x.preview || "")).toLowerCase().includes(sessionQuery));
   }
-  const pinned = visible.filter((s) => s.pinned);
-  const rest = visible.filter((s) => !s.pinned);
+  const main = !archivedView && !sessionQuery ? visible.find((s) => s.kind === "main") : null;
+  if (main) mainSessionId = main.id;
+  const side = visible.filter((s) => s !== main);
+  const pinned = side.filter((s) => s.pinned);
+  const rest = side.filter((s) => !s.pinned);
   const section = (label, list) => {
     if (!list.length) return;
     const lab = el("p", "sectionLabel", label);
@@ -2672,6 +2805,12 @@ function renderSessions() {
   if (sessionQuery) {
     for (const s of visible) box.appendChild(sessionRow(s));
     return;
+  }
+  if (!archivedView && !sessionQuery) {
+    const lab = el("p", "sectionLabel", "Main chat");
+    lab.style.padding = "0 8px";
+    box.appendChild(lab);
+    box.appendChild(main ? sessionRow(main) : mainChatRow(null));
   }
   if (pinned.length && !archivedView) section("Pinned", pinned);
   // Date-grouped recents, like top-tier chat sidebars.
@@ -2686,6 +2825,9 @@ function renderSessions() {
   };
   for (const label of ["Today", "Yesterday", "Previous 7 days", "Older"]) {
     section(label, (archivedView ? visible : rest).filter((s) => bucketOf(s) === label));
+  }
+  if (!archivedView && !sessionQuery && !side.length) {
+    box.appendChild(el("div", "dim", "No side chats yet — start one for a focused topic."));
   }
   if ($("drawerBody")) $("drawerBody").scrollTop = scrollKeep;
 }
@@ -2738,7 +2880,15 @@ function autoGrow() {
   composer.classList.toggle("isBusy", !!busy);
   const uploading = attachments.some((a) => a.status === "uploading");
   $("send").disabled = !busy && (uploading || (!q.value.trim() && !readyAttachments().length));
-  $("send").title = busy ? "Stop" : uploading ? "Waiting for upload…" : "Send";
+  $("send").title = busy ? "Stop current reply" : uploading ? "Waiting for upload…" : "Send";
+  const qs = $("queueSend");
+  if (qs) {
+    qs.disabled = uploading || !q.value.trim();
+    qs.textContent = queueKindChoice === "steer" ? "Steer" : "Queue";
+    qs.setAttribute("aria-label", queueKindChoice === "steer"
+      ? "Steer the current reply with this message" : "Queue this message as the next task");
+    qs.title = qs.getAttribute("aria-label");
+  }
   updateScrollBtn();
 }
 $("q").addEventListener("input", () => { autoGrow(); scheduleSaveDraft(); });
@@ -3235,6 +3385,10 @@ function newChat() {
   streamOut = ""; liveTools = []; stickBottom = true;
   researchMode = false;
   sessionId = null;
+  pendingSessionKind = null;
+  queueItems = []; queueRunning = false; queuePollTries = 0;
+  clearTimeout(queuePollTimer);
+  renderQueueChips();
   activeProjectId = null;
   for (const a of [...attachments]) removeAttachment(a);
   attachments = [];
@@ -3260,6 +3414,11 @@ async function openSession(id) {
   setBusy(false);
   streamOut = ""; liveTools = [];
   sessionId = id;
+  pendingSessionKind = null;
+  queueItems = queueItems.filter((it) => it.local && it.sessionId === id);
+  queueRunning = false; queuePollTries = 0;
+  clearTimeout(queuePollTimer);
+  renderQueueChips();
   setActiveSession(id);
   const meta = sessions.find((s) => s.id === id);
   activeProjectId = meta && meta.projectId ? meta.projectId : null;
@@ -3284,8 +3443,10 @@ async function openSession(id) {
     if (!body.session) return;
     turns = turnsOfSession(body.session);
     writeCachedSession(body.session);
+    if (body.session.kind === "main") mainSessionId = id;
     renderTurns();
     syncOnline();
+    loadQueue();
   } catch (e) {
     if (seq !== sessionLoadSeq || sessionId !== id || staleAccount(epoch)) return;
     if (String(e.message) === "unauthorized") return;
@@ -3309,7 +3470,10 @@ function setBusy(next) {
   sendBtn.title = next ? "Stop" : "Send";
   sendBtn.querySelector(".sendIcon").hidden = next;
   sendBtn.querySelector(".stopIcon").hidden = !next;
+  $("q").placeholder = next ? "Queue a follow-up…" : "Message";
   autoGrow();
+  renderQueueChips();
+  renderComposerBar();
   syncLiveStatus();
 }
 
@@ -3393,6 +3557,12 @@ async function streamChat(url, payload, ctl, epoch, idempotencyKey) {
         }
         else if (ev.type === "delta" && typeof ev.text === "string" && ev.text) { out = ev.text; if (live()) { streamOut = out; updateStream(out); } }
         else if (ev.type === "message" && ev.message && ev.message.role === "assistant" && ev.message.content) { out = ev.message.content; if (live()) { streamOut = out; updateStream(out); } }
+        else if (eventName === "queue" || ev.type === "queue") {
+          if (live()) applyQueueEvent(ev);
+        }
+        else if (eventName === "approval_required" || ev.type === "approval_required") {
+          noteApprovalRequired(ev.approval || ev);
+        }
         else if (ev.type === "artifact" && (ev.path || ev.artifact)) {
           if (live()) noteArtifactsReady(1, ev.path || (ev.artifact && ev.artifact.path) || "");
         }
@@ -3466,6 +3636,21 @@ async function send(text, opts) {
   renderTurns("");
   setBusy(true);
   $("streamStatus").textContent = "blud is thinking…";
+  if (!sessionId && pendingSessionKind && epoch === chatEpoch) {
+    // A new side chat is created for real before its first message;
+    // older servers without kinds just fall through to the chat path.
+    const kind = pendingSessionKind;
+    pendingSessionKind = null;
+    try {
+      const cr = await apiJson("/v1/sessions", jsonOpts("POST", { channel: "api", kind }));
+      const created = cr.ok && (cr.body.session || cr.body);
+      if (created && created.id && epoch === chatEpoch) {
+        sessionId = created.id;
+        setActiveSession(sessionId);
+        loadSessions(true);
+      }
+    } catch { /* chat path below still works */ }
+  }
   const ctl = new AbortController();
   abortCtl = ctl;
   streamOut = "";
@@ -3571,6 +3756,7 @@ function finishTurn(res, userTurn, opts, epoch) {
     voiceStatus(errored ? "Something went wrong" : "Tap the orb to talk", errored || "");
   }
   loadSessions(true);
+  loadQueue();
   if (!res.offline && navigator.onLine && sendQueue.length) syncOnline();
 }
 
@@ -3767,8 +3953,31 @@ function editTurn(idx) {
 })();
 $("composer").onsubmit = (e) => {
   e.preventDefault();
-  if (busy) { if (abortCtl) abortCtl.abort(); return; } // send button is the stop button while responding
+  if (busy) {
+    // The composer stays usable while blud responds: Enter (or the
+    // Queue pill) queues the text; tapping the morphed stop button
+    // always stops the current reply and keeps any typed text.
+    if (e.submitter && e.submitter.id === "send") { if (abortCtl) abortCtl.abort(); return; }
+    const queuedText = $("q").value.trim();
+    if (!queuedText) { if (abortCtl) abortCtl.abort(); return; }
+    if (attachments.some((a) => a.status === "uploading")) { toast("Still uploading…"); return; }
+    if (readyAttachments().length) { toast("Attachments can't queue — send them when this reply finishes."); return; }
+    $("q").value = "";
+    clearDraft();
+    $("slashMenu").hidden = true;
+    autoGrow();
+    queueMessage(queuedText, queueKindChoice);
+    return;
+  }
   const text = $("q").value.trim();
+  if (queueRunning && sessionId && text && !text.startsWith("/") && !readyAttachments().length &&
+      !attachments.some((a) => a.status === "uploading")) {
+    $("q").value = "";
+    clearDraft();
+    autoGrow();
+    queueMessage(text, "task");
+    return;
+  }
   const typed = text.toLowerCase();
   const slash = SLASH.find((s) => s.cmd === (SLASH_ALIASES[typed] || typed));
   if (slash) { runSlash(slash); return; }
@@ -4130,6 +4339,8 @@ $("settingsBack").onclick = () => closeSettings();
         setBusy(false);
         turns = []; sessionId = null; sessions = []; projects = [];
         sendQueue = []; attachments = [];
+        queueItems = []; queueRunning = false; mainSessionId = null;
+        pendingApprovalIds = new Set(); assistantSettings = null;
         stopGhPoll();
         revokeTurnObjectUrls();
       } else {
@@ -4147,6 +4358,8 @@ $("settingsBack").onclick = () => closeSettings();
   syncDrawerA11y();
       loadHealth();
       loadTopics();
+      loadAssistantSettings();
+      loadApprovalsBadge();
       loadSessions(true);
       loadProjects();
       renderComposerBar();
@@ -4179,6 +4392,7 @@ $("settingsBack").onclick = () => closeSettings();
         }
         if (sendQueue.length) renderTurns(busy ? streamOut : undefined);
         syncOnline();
+        loadQueue();
       });
       if (launch.has("search")) {
         history.replaceState(null, "", location.pathname);
@@ -4402,6 +4616,11 @@ async function addFiles(fileList) {
 }
 $("attachBtn").onclick = () => {
   showCtxMenu($("attachBtn"), [
+    ...(busy ? [{ icon: "send",
+      label: queueKindChoice === "steer" ? "Queue as next task instead" : "Steer current reply instead",
+      fn: () => { queueKindChoice = queueKindChoice === "steer" ? "task" : "steer";
+        renderComposerBar(); autoGrow(); $("q").focus();
+        toast(queueKindChoice === "steer" ? "Next message will steer this reply" : "Next message will queue as a task"); } }] : []),
     { icon: "attach", label: "Attach files", fn: () => $("fileInput").click() },
     { icon: "telescope", label: researchMode ? "Turn Research off" : "Deep research", fn: () => {
         researchMode = !researchMode; renderComposerBar(); $("q").focus();
@@ -4482,10 +4701,25 @@ function attachmentEls(list) {
 
 /* ---------- composer bar: research toggle + project chip ---------- */
 function renderComposerBar() {
-  // Collapsed by default: the row only exists while Research is on or a
-  // project is active. Research is toggled from the + menu or /research.
+  // Collapsed by default: the row only exists while Research is on, a
+  // project is active, or blud is responding (queue/steer choice).
   const bar = $("composerBar");
   bar.replaceChildren();
+  if (busy) {
+    const chip = el("button", "modeChip");
+    chip.type = "button";
+    chip.setAttribute("aria-pressed", String(queueKindChoice === "steer"));
+    chip.title = queueKindChoice === "steer"
+      ? "Your next message steers this reply — tap to queue it as a task instead"
+      : "Your next message queues as the next task — tap to steer this reply instead";
+    chip.append(iconEl("send"), el("span", "",
+      queueKindChoice === "steer" ? "Steer reply" : "Queue next"));
+    chip.onclick = () => {
+      queueKindChoice = queueKindChoice === "steer" ? "task" : "steer";
+      renderComposerBar(); autoGrow(); $("q").focus();
+    };
+    bar.appendChild(chip);
+  }
   if (researchMode) {
     const research = el("button", "modeChip");
     research.type = "button";
@@ -4508,6 +4742,236 @@ function renderComposerBar() {
     chip.onclick = () => { activeProjectId = null; renderComposerBar(); renderProjects(); toast("Left project — new chats are ungrouped"); };
     bar.appendChild(chip);
   }
+}
+
+
+/* ---------- server queue: steer / next-task while responding ----------
+   POST/GET /v1/sessions/:id/queue, DELETE .../queue/:itemId, plus
+   "queue" SSE events. Older servers (404) fall back to the existing
+   on-device send queue for tasks, honestly labelled; steering needs
+   the server, so the text goes back to the composer instead. */
+function normalizeQueueItem(raw, fallbackText, fallbackKind) {
+  if (!raw || typeof raw !== "object") return null;
+  const id = raw.id || raw.itemId || raw.queueId;
+  if (!id) return null;
+  return { id: String(id), text: raw.text || fallbackText || "",
+    kind: raw.kind === "steer" ? "steer" : (fallbackKind === "steer" ? "steer" : "task"),
+    position: typeof raw.position === "number" ? raw.position : undefined,
+    sessionId: raw.sessionId || sessionId };
+}
+function renderQueueChips() {
+  const box = $("queueChips");
+  if (!box) return;
+  box.replaceChildren();
+  const items = queueItems.filter((it) => !it.sessionId || it.sessionId === sessionId);
+  if (!busy && !queueRunning && !items.length) return;
+  const pill = el("span", "queueStatus");
+  pill.appendChild(el("span", "qDot"));
+  pill.appendChild(el("span", "",
+    (busy || queueRunning ? "Running" : "Idle") +
+    (items.length ? " · Queued " + items.length : "")));
+  box.appendChild(pill);
+  for (const item of items) {
+    const chip = el("span", "queueChip");
+    chip.appendChild(el("span", "qKind", item.kind === "steer" ? "Steer" : "Queued"));
+    const t = el("span", "qText", item.text);
+    t.title = item.text;
+    chip.appendChild(t);
+    const cancel = el("button", "qCancel");
+    cancel.type = "button";
+    cancel.setAttribute("aria-label", "Cancel queued message: " + item.text.slice(0, 60));
+    cancel.title = "Cancel";
+    cancel.appendChild(iconEl("close"));
+    cancel.onclick = () => cancelQueueItem(item);
+    chip.appendChild(cancel);
+    box.appendChild(chip);
+  }
+}
+async function queueMessage(text, kind) {
+  const targetSession = sessionId;
+  if (!targetSession) {
+    // First reply still starting: no session to queue against yet.
+    if (!$("q").value) { $("q").value = text; autoGrow(); }
+    toast("Still starting this chat — queue again in a moment.");
+    return;
+  }
+  const epoch = accountEpoch;
+  const res = await apiJson("/v1/sessions/" + encodeURIComponent(targetSession) + "/queue",
+    jsonOpts("POST", { text, kind }));
+  if (staleAccount(epoch)) return;
+  if (res.ok) {
+    queuePollTries = 0;
+    const item = normalizeQueueItem(res.body.item || res.body, text, kind);
+    if (item) {
+      if (!queueItems.some((it) => it.id === item.id)) queueItems.push(item);
+      const pos = typeof res.body.position === "number" ? res.body.position : item.position;
+      toast(kind === "steer" ? "Steering this reply"
+        : "Queued" + (pos ? " · position " + pos : ""));
+    } else {
+      toast(kind === "steer" ? "Steering this reply" : "Queued");
+      loadQueue();
+    }
+    renderQueueChips();
+    return;
+  }
+  if ((res.status === 404 || res.status === 405) && kind === "task") {
+    // Older server: the on-device queue really does send this next.
+    const turn = { role: "user", text, ts: Date.now(), queued: true, _idem: newIdempotencyKey() };
+    turns.push(turn);
+    sendQueue.push({ text, opts: {}, turn, sessionId: targetSession, idempotencyKey: turn._idem });
+    persistQueue();
+    queueItems.push({ id: "local-" + turn._idem, text, kind, local: true, sessionId: targetSession });
+    renderTurns(busy ? streamOut : undefined);
+    renderQueueChips();
+    toast("Queued on this device — sends when this reply finishes");
+    return;
+  }
+  if (!$("q").value) { $("q").value = text; autoGrow(); }
+  toast(res.status === 404 || res.status === 405
+    ? "Steering isn't available on this server yet — message kept in the composer."
+    : friendlyError(res.body.error, "Couldn't queue that — message kept in the composer.", res.status));
+}
+async function cancelQueueItem(item) {
+  if (item.local) {
+    queueItems = queueItems.filter((it) => it !== item);
+    const idx = sendQueue.findIndex((q) => "local-" + q.idempotencyKey === item.id);
+    if (idx !== -1) {
+      const [gone] = sendQueue.splice(idx, 1);
+      turns = turns.filter((t) => t !== gone.turn);
+      persistQueue();
+      renderTurns(busy ? streamOut : undefined);
+    }
+    renderQueueChips();
+    toast("Queued message cancelled");
+    return;
+  }
+  const res = await apiJson("/v1/sessions/" + encodeURIComponent(item.sessionId || sessionId) +
+    "/queue/" + encodeURIComponent(item.id), { method: "DELETE" });
+  if (res.ok && res.body.removed !== false) {
+    queueItems = queueItems.filter((it) => it.id !== item.id);
+    renderQueueChips();
+    toast("Queued message cancelled");
+  } else if (res.ok || res.status === 404) {
+    queueItems = queueItems.filter((it) => it.id !== item.id);
+    renderQueueChips();
+    toast("That queued message already started or finished.");
+    loadQueue();
+  } else {
+    toast("Couldn't cancel that queued message");
+  }
+}
+function applyQueueEvent(ev) {
+  const list = ev.items || ev.queue || (ev.item ? [ev.item] : null);
+  if (Array.isArray(list)) {
+    const serverItems = list.map((raw) => normalizeQueueItem(raw)).filter(Boolean);
+    const localItems = queueItems.filter((it) => it.local);
+    queueItems = ev.item && !ev.items && !ev.queue && serverItems.length
+      ? [...queueItems.filter((it) => it.id !== serverItems[0].id), ...serverItems]
+      : [...serverItems, ...localItems];
+  }
+  if (typeof ev.running === "boolean") queueRunning = ev.running;
+  queuePollTries = 0;
+  renderQueueChips();
+  scheduleQueuePoll();
+}
+async function loadQueue() {
+  if (!sessionId || !token) { renderQueueChips(); return; }
+  const target = sessionId;
+  const epoch = accountEpoch;
+  const wasRunning = queueRunning;
+  const res = await apiJson("/v1/sessions/" + encodeURIComponent(target) + "/queue");
+  if (staleAccount(epoch) || sessionId !== target) return;
+  if (!res.ok) { renderQueueChips(); return; } // older server: local chips only
+  const list = Array.isArray(res.body) ? res.body : (res.body.items || res.body.queue || []);
+  const serverItems = list.map((raw) => normalizeQueueItem(raw)).filter(Boolean);
+  queueItems = [...serverItems, ...queueItems.filter((it) => it.local && it.sessionId === target)];
+  queueRunning = res.body.running === true;
+  renderQueueChips();
+  if (wasRunning && !queueRunning && !busy && !queueItems.length) {
+    // A queued task ran on the server and finished: pull its reply in.
+    queuePollTries = 0;
+    openSession(target);
+    loadSessions(true);
+    return;
+  }
+  scheduleQueuePoll();
+}
+function scheduleQueuePoll() {
+  clearTimeout(queuePollTimer);
+  if (!sessionId || busy) return;
+  if (!queueRunning && !queueItems.some((it) => !it.local)) return;
+  if (queuePollTries >= 60) return; // ~4 minutes, then leave it to a manual refresh
+  queuePollTimer = setTimeout(() => { queuePollTries += 1; loadQueue(); }, 4000);
+}
+$("queueSend").onclick = () => { $("composer").requestSubmit(); };
+
+/* ---------- approvals badge (SSE + GET /v1/approvals) ---------- */
+function renderApprovalBadge() {
+  const badge = $("approvalBadge");
+  if (!badge) return;
+  const n = pendingApprovalIds.size;
+  badge.textContent = n > 9 ? "9+" : String(n);
+  badge.hidden = n === 0;
+  $("brandBtn").setAttribute("aria-label",
+    assistantDisplayName() + " status and profile" +
+    (n ? " — " + n + " approval" + (n === 1 ? "" : "s") + " waiting" : ""));
+}
+function noteApprovalRequired(approval) {
+  const id = approval && (approval.id || approval.approvalId);
+  if (id) pendingApprovalIds.add(String(id));
+  else pendingApprovalIds.add("pending-" + Date.now());
+  renderApprovalBadge();
+  if (!$("profileWrap").hidden && profileTab === "approvals") selectProfileTab("approvals");
+  else toast("Approval needed — tap " + assistantDisplayName() + "'s name to review.");
+}
+async function loadApprovalsBadge() {
+  const epoch = accountEpoch;
+  const res = await apiJson("/v1/approvals");
+  if (staleAccount(epoch) || !res.ok) return;
+  const list = res.body.approvals || res.body.items || [];
+  pendingApprovalIds = new Set(list.map((a) => String(a.id || a.approvalId)).filter(Boolean));
+  renderApprovalBadge();
+}
+
+/* ---------- assistant identity from account settings ---------- */
+function assistantDisplayName() {
+  const name = assistantSettings && typeof assistantSettings.assistantName === "string"
+    ? assistantSettings.assistantName.trim() : "";
+  return name || "blud";
+}
+function applyAssistantIdentity() {
+  const name = assistantDisplayName();
+  $("brandNameText").textContent = name;
+  $("profileName").textContent = name;
+  const drawerTitle = document.querySelector(".drawerTitle");
+  if (drawerTitle) drawerTitle.textContent = name;
+  syncDocTitle();
+  renderApprovalBadge();
+  applyMascotChoice();
+}
+async function saveAssistantSettings(payload) {
+  const res = await apiJson("/v1/account/settings", jsonOpts("PUT", payload));
+  if (res.ok) {
+    const saved = res.body.settings || res.body;
+    assistantSettings = { ...(assistantSettings || {}), ...payload,
+      ...(saved && typeof saved === "object" ? saved : {}) };
+    applyAssistantIdentity();
+  }
+  return res;
+}
+async function loadAssistantSettings() {
+  const epoch = accountEpoch;
+  const res = await apiJson("/v1/account/settings");
+  if (staleAccount(epoch) || !res.ok) return null;
+  const s = res.body.settings || res.body;
+  assistantSettings = s && typeof s === "object" ? s : {};
+  applyAssistantIdentity();
+  // Migrate a device-local mascot choice to the account once.
+  if (!normalizeMascotVariant(assistantSettings.mascotVariant) &&
+      storeGet(MASCOT_STORE) === "/mascot-blob.png") {
+    saveAssistantSettings({ mascotVariant: "blob" });
+  }
+  return assistantSettings;
 }
 
 /* ---------- artifacts ---------- */
@@ -4533,16 +4997,41 @@ function decodeURIComponentSafe(s) { try { return decodeURIComponent(s); } catch
 function kindOf(path, mime) {
   const ext = extOf(path);
   if (ext === "html" || ext === "htm" || mime === "text/html") return "app";
-  if (ext === "md" || ext === "markdown") return "document";
-  if (ext === "csv") return "table";
+  if (["md", "markdown", "txt", "pdf", "docx", "doc", "rtf"].includes(ext)) return "document";
+  if (["csv", "xlsx", "xls", "tsv"].includes(ext)) return "spreadsheet";
   if (ext === "svg") return "chart";
   if (["png", "jpg", "jpeg", "gif", "webp"].includes(ext) || (mime || "").startsWith("image/")) return "image";
   if (["js", "ts", "py", "css", "json", "xml", "yaml", "yml"].includes(ext)) return "code";
   return "file";
 }
+function normalizeArtifactKind(item) {
+  const raw = String((item && item.kind) || "").toLowerCase();
+  const synonyms = { table: "spreadsheet", sheet: "spreadsheet", doc: "document",
+    web: "page", site: "page", webpage: "page", interactive: "app",
+    graph: "chart", plot: "chart" };
+  if (synonyms[raw]) return synonyms[raw];
+  if (["document", "spreadsheet", "page", "chart", "app", "image", "code", "file"].includes(raw)) return raw;
+  return kindOf(item && (item.path || item.name), item && item.mime);
+}
+function artifactKindLabel(item, kind) {
+  if (item && typeof item.label === "string" && item.label.trim()) return item.label.trim();
+  return { document: "Document", spreadsheet: "Spreadsheet", page: "Page",
+    chart: "Chart", app: "Interactive app", image: "Image", code: "Code",
+    file: "File" }[kind] || "File";
+}
 function artifactIcon(kind) {
-  return kind === "app" ? "monitor" : kind === "chart" ? "chart" : kind === "image" ? "image" :
-    kind === "code" ? "code" : kind === "table" ? "layers" : "file";
+  return kind === "app" ? "monitor" : kind === "page" ? "globe" :
+    kind === "chart" ? "chart" : kind === "image" ? "image" :
+    kind === "code" ? "code" : kind === "spreadsheet" ? "layers" :
+    kind === "document" ? "book" : "file";
+}
+function artifactEditable(art) {
+  if (!art || art.content == null) return false;
+  const ext = extOf(art.path || art.name);
+  if (["png", "jpg", "jpeg", "gif", "webp", "pdf", "docx", "doc", "xlsx", "xls"].includes(ext)) return false;
+  return ["md", "markdown", "txt", "csv", "tsv", "json", "html", "htm", "css", "js", "ts",
+    "py", "xml", "yaml", "yml", "svg"].includes(ext) ||
+    (art.mime || "").startsWith("text/") || art.mime === "application/json";
 }
 let currentArtifact = null;
 let artifactSeq = 0; // {path,name,kind,content,mime,updatedAt}
@@ -4605,6 +5094,40 @@ $("artDownload").onclick = async () => {
     } else toast("Download failed");
   }
 };
+$("artEdit").onclick = () => {
+  if (!currentArtifact || !artifactEditable(currentArtifact)) return;
+  const art = currentArtifact;
+  const body = $("artifactBody");
+  const ta = document.createElement("textarea");
+  ta.id = "artEditText";
+  ta.value = art.content;
+  ta.setAttribute("aria-label", "Edit " + art.name);
+  ta.spellcheck = false;
+  const msg = el("p", "dialHint", "");
+  const btns = el("div", "editBtns");
+  const cancel = el("button", "btnOutline small", "Cancel"); cancel.type = "button";
+  cancel.onclick = () => renderArtifactContent(body, art);
+  const save = el("button", "btnPrimary small", "Save"); save.type = "button";
+  save.onclick = async () => {
+    save.disabled = true;
+    const res = await apiJson("/v1/artifacts/content",
+      jsonOpts("PUT", { path: art.path, content: ta.value }));
+    save.disabled = false;
+    if (res.ok) {
+      art.content = ta.value;
+      $("artCopy").hidden = !art.content;
+      renderArtifactContent(body, art);
+      toast("Saved to your Library");
+    } else {
+      msg.textContent = res.status === 404 || res.status === 405
+        ? "Editing artifacts isn't available on this server yet — your changes are still in the editor."
+        : friendlyError(res.body.error, "Couldn't save — your changes are still in the editor.", res.status);
+    }
+  };
+  btns.append(cancel, save);
+  body.replaceChildren(ta, msg, btns);
+  ta.focus();
+};
 function triggerDownload(href, name, revoke) {
   const a = document.createElement("a");
   a.href = href; a.download = name || "download";
@@ -4627,6 +5150,7 @@ async function showArtifactList() {
   $("artTitle").textContent = "Library";
   $("artKind").textContent = "Everything blud made for you";
   $("artBack").hidden = true;
+  $("artEdit").hidden = true;
   $("artCopy").hidden = true;
   $("artDownload").hidden = true;
   $("artNote").hidden = true;
@@ -4647,10 +5171,10 @@ async function showArtifactList() {
   for (const item of items) {
     const row = el("button", "artListRow");
     row.type = "button";
-    const kind = item.kind || kindOf(item.path || item.name, item.mime);
+    const kind = normalizeArtifactKind(item);
     const main = el("span", "alMain");
     main.append(el("div", "alName", item.name || baseName(item.path)),
-      el("div", "alSub", [kind, fmtSize(item.size), item.updatedAt ? relativeTime(item.updatedAt) : ""].filter(Boolean).join(" · ")));
+      el("div", "alSub", [artifactKindLabel(item, kind), fmtSize(item.size), item.updatedAt ? relativeTime(item.updatedAt) : ""].filter(Boolean).join(" · ")));
     row.append(iconEl(artifactIcon(kind)), main);
     row.onclick = () => openArtifact(item);
     body.appendChild(row);
@@ -4670,11 +5194,13 @@ async function openArtifact(item) {
   const seq = ++artifactSeq;
   openArtifactPanel();
   const name = item.name || baseName(item.path);
-  const kind = item.kind || kindOf(item.path || name, item.mime);
-  currentArtifact = { path: item.path, name, kind, content: null, mime: item.mime || "", updatedAt: item.updatedAt || "" };
+  const kind = normalizeArtifactKind(item);
+  currentArtifact = { path: item.path, name, kind, label: item.label || "",
+    content: null, mime: item.mime || "", updatedAt: item.updatedAt || "" };
   $("artTitle").textContent = name;
-  $("artKind").textContent = kind === "app" ? "Interactive app" : kind.charAt(0).toUpperCase() + kind.slice(1);
+  $("artKind").textContent = artifactKindLabel(item, kind);
   $("artBack").hidden = false;
+  $("artEdit").hidden = true;
   $("artCopy").hidden = true;
   $("artDownload").hidden = false;
   const body = $("artifactBody");
@@ -4701,12 +5227,13 @@ async function openArtifact(item) {
   currentArtifact.content = content;
   currentArtifact.mime = mime;
   $("artCopy").hidden = !content;
+  $("artEdit").hidden = !artifactEditable(currentArtifact);
   renderArtifactContent(body, { ...currentArtifact, content, mime });
 }
 function renderArtifactContent(body, art) {
   body.replaceChildren();
   const ext = extOf(art.path || art.name);
-  if (art.kind === "app" || ext === "html" || ext === "htm" || art.mime === "text/html") {
+  if (art.kind === "app" || art.kind === "page" || ext === "html" || ext === "htm" || art.mime === "text/html") {
     body.appendChild(el("div", "interactiveNote",
       "Interactive content made by blud. It runs sandboxed here and cannot access your account or files."));
     const frame = document.createElement("iframe");
@@ -4732,7 +5259,7 @@ function renderArtifactContent(body, art) {
     body.appendChild(img);
     return;
   }
-  if (ext === "csv" || art.mime === "text/csv") {
+  if (ext === "csv" || ext === "tsv" || art.mime === "text/csv") {
     body.appendChild(csvTable(art.content));
     return;
   }
@@ -4927,26 +5454,104 @@ function editProject(proj, returnTo) {
 $("newProjectBtn").onclick = () => editProject(null);
 
 /* ---------- memory + personal panels ---------- */
+
+/* ---------- inline forms (memory / people / goals) ---------- */
+function formField(labelText, input) {
+  const wrap = el("div", "");
+  const label = el("label", "fieldLabel", labelText);
+  if (input.id) label.htmlFor = input.id;
+  wrap.append(label, input);
+  return wrap;
+}
+function textInput(id, value, placeholder, type) {
+  const input = document.createElement("input");
+  input.id = id;
+  input.type = type || "text";
+  input.value = value || "";
+  if (placeholder) input.placeholder = placeholder;
+  input.autocomplete = "off";
+  return input;
+}
+function formButtons(saveLabel, onSave, onCancel) {
+  const btns = el("div", "editBtns");
+  const cancel = el("button", "btnOutline small", "Cancel"); cancel.type = "button";
+  cancel.onclick = onCancel;
+  const save = el("button", "btnPrimary small", saveLabel); save.type = "button";
+  save.onclick = () => onSave(save);
+  btns.append(cancel, save);
+  return btns;
+}
+async function exportMemory() {
+  try {
+    const r = await api("/v1/memory/export");
+    if (!r.ok) {
+      toast(r.status === 404 ? "Memory export isn't available yet" : "Export failed");
+      return;
+    }
+    const type = r.headers.get("content-type") || "";
+    const ext = type.includes("json") ? "json" : type.includes("markdown") ? "md" : "txt";
+    triggerDownload(URL.createObjectURL(await r.blob()), "blud-memory." + ext, true);
+    toast("Memory export downloaded");
+  } catch { toast("Export failed"); }
+}
+function memoryCreateForm(onDone) {
+  const form = el("div", "inlineForm");
+  const ta = document.createElement("textarea");
+  ta.id = "newMemoryText";
+  ta.rows = 3;
+  ta.placeholder = "e.g. Prefers window seats and morning flights";
+  ta.setAttribute("aria-label", "New memory");
+  const msg = el("p", "dialHint", "");
+  form.append(formField("Remember this", ta), msg,
+    formButtons("Save memory", async (save) => {
+      const text = ta.value.trim();
+      if (!text) { msg.textContent = "Write what blud should remember."; ta.focus(); return; }
+      save.disabled = true;
+      const res = await apiJson("/v1/memory", jsonOpts("POST", { text }));
+      save.disabled = false;
+      if (res.ok) { toast("Remembered"); onDone(); }
+      else msg.textContent = res.status === 404
+        ? "Adding memory isn't available yet."
+        : friendlyError(res.body.error, "Couldn't save that memory.", res.status);
+    }, onDone));
+  return form;
+}
+function memoryActionRow(reload) {
+  const row = el("div", "panelBtnRow");
+  const add = el("button", "btnOutline small", "Add memory"); add.type = "button";
+  const exp = el("button", "btnOutline small", "Export"); exp.type = "button";
+  exp.onclick = exportMemory;
+  add.onclick = () => {
+    const form = memoryCreateForm(reload);
+    row.replaceWith(form);
+    form.querySelector("textarea").focus();
+  };
+  row.append(add, exp);
+  return row;
+}
+
 async function openMemoryPanel() {
   openPanel("Memory", (body, seq) => {
-    body.appendChild(el("div", "dim", "Loading…"));
+    body.appendChild(memoryActionRow(() => openMemoryPanel()));
+    const box = el("div", ""); box.style.display = "contents";
+    box.appendChild(el("div", "dim", "Loading…"));
+    body.appendChild(box);
     (async () => {
       const res = await apiJson("/v1/memory");
       if (panelStale(seq)) return;
-      body.replaceChildren();
+      box.replaceChildren();
       if (!res.ok) {
-        body.appendChild(emptyState(res.status === 404
+        box.appendChild(emptyState(res.status === 404
           ? "Memory isn't available yet."
           : "Couldn't load memory. Check your connection."));
         return;
       }
       const items = Array.isArray(res.body) ? res.body : (res.body.memories || res.body.items || []);
       if (!items.length) {
-        body.appendChild(emptyState("Nothing remembered yet. Tell blud “remember that…” in chat and it will show up here.",
-          "Try it", () => { closePanel(); setInput("Remember that "); }));
+        box.appendChild(emptyState("Nothing remembered yet. Add one above, or tell blud “remember that…” in chat."));
         return;
       }
-      for (const item of items) body.appendChild(memoryRow(item, body));
+      for (const item of items) box.appendChild(memoryRow(item, box));
     })();
   });
 }
@@ -4996,6 +5601,7 @@ const PERSONAL = {
   people: { title: "People", empty: "No people saved yet. Mention someone important and blud can remember them.", prompt: "Remember this person: ", icon: "people" }
 };
 async function openPersonalPanel(kind) {
+  if (kind === "people") { openPeoplePanel(); return; }
   const cfg = PERSONAL[kind];
   openPanel(cfg.title, (body, seq) => {
     body.appendChild(el("div", "dim", "Loading…"));
@@ -5019,7 +5625,6 @@ async function openPersonalPanel(kind) {
   });
 }
 
-
 function personalRow(item, kind) {
   const cfg = PERSONAL[kind];
   const row = el("div", "listRow");
@@ -5041,7 +5646,183 @@ async function fetchPersonal(kind) {
   return { ok: true, status: res.status,
     items: Array.isArray(res.body) ? res.body : (res.body[kind] || res.body.items || []) };
 }
-/* Goals tab: todos + goals from the real /v1/personal API. */
+
+/* People: create / edit / delete against /v1/personal/people. */
+function personForm(person, onDone) {
+  const form = el("div", "inlineForm");
+  const name = textInput("personName", person && person.name, "Name");
+  const rel = textInput("personRel", person && person.relationship, "e.g. Sister, manager, neighbour");
+  const notes = document.createElement("textarea");
+  notes.id = "personNotes"; notes.rows = 3;
+  notes.value = (person && (person.notes || person.description || person.detail)) || "";
+  notes.placeholder = "What blud should know about them";
+  const msg = el("p", "dialHint", "");
+  form.append(formField("Name", name), formField("Relationship", rel),
+    formField("Notes", notes), msg,
+    formButtons(person ? "Save person" : "Add person", async (save) => {
+      const payload = { name: name.value.trim(), relationship: rel.value.trim(),
+        notes: notes.value.trim() };
+      if (!payload.name) { msg.textContent = "Give them a name."; name.focus(); return; }
+      save.disabled = true;
+      const res = person
+        ? await apiJson("/v1/personal/people/" + encodeURIComponent(person.id), jsonOpts("PATCH", payload))
+        : await apiJson("/v1/personal/people", jsonOpts("POST", payload));
+      save.disabled = false;
+      if (res.ok) { toast(person ? "Person saved" : "Person added"); onDone(); }
+      else msg.textContent = res.status === 404
+        ? "People aren't available yet."
+        : friendlyError(res.body.error, "Couldn't save that person.", res.status);
+    }, onDone));
+  return form;
+}
+function personRow(person, reload) {
+  const row = el("div", "listRow");
+  const main = el("div", "lrMain");
+  main.appendChild(el("div", "lrTitle", person.name || "Untitled"));
+  const sub = [person.relationship, person.notes || person.description || person.detail,
+    Array.isArray(person.aliases) && person.aliases.length ? "Also: " + person.aliases.join(", ") : ""]
+    .filter(Boolean).join(" · ");
+  if (sub) main.appendChild(el("div", "lrSub", sub));
+  const edit = el("button", "iconbtn"); edit.type = "button";
+  edit.setAttribute("aria-label", "Edit " + (person.name || "person"));
+  edit.appendChild(iconEl("pencil"));
+  edit.onclick = () => row.replaceWith(personForm(person, reload));
+  const del = el("button", "iconbtn"); del.type = "button";
+  del.setAttribute("aria-label", "Delete " + (person.name || "person"));
+  del.appendChild(iconEl("trash"));
+  del.onclick = async () => {
+    if (!(await confirmDialog("Delete " + (person.name || "this person") + " from people blud knows?", "Delete", true))) return;
+    const res = await apiJson("/v1/personal/people/" + encodeURIComponent(person.id), { method: "DELETE" });
+    if (res.ok || res.status === 404) { row.remove(); toast("Person deleted"); }
+    else toast("Couldn't delete that person");
+  };
+  row.append(iconEl("people"), main, edit, del);
+  return row;
+}
+function openPeoplePanel() {
+  openPanel("People", (body, seq) => {
+    const reload = () => openPeoplePanel();
+    const addRow = el("div", "panelBtnRow");
+    const add = el("button", "btnOutline small", "Add person"); add.type = "button";
+    add.onclick = () => {
+      const form = personForm(null, reload);
+      addRow.replaceWith(form);
+      form.querySelector("input").focus();
+    };
+    addRow.appendChild(add);
+    body.appendChild(addRow);
+    const box = el("div", ""); box.style.display = "contents";
+    box.appendChild(el("div", "dim", "Loading…"));
+    body.appendChild(box);
+    (async () => {
+      const data = await fetchPersonal("people");
+      if (panelStale(seq)) return;
+      box.replaceChildren();
+      if (!data.ok) {
+        box.appendChild(emptyState(data.status === 404
+          ? "People aren't available yet."
+          : "Couldn't load people. Check your connection."));
+        return;
+      }
+      if (!data.items.length) {
+        box.appendChild(emptyState("No people saved yet. Add someone blud should know about."));
+        return;
+      }
+      for (const person of data.items) box.appendChild(personRow(person, reload));
+    })();
+  });
+}
+
+/* Goals: create / edit / progress / delete against
+   /v1/personal/goals, with todos alongside from the same API. */
+function goalProgressNotes(goal) {
+  return Array.isArray(goal.progress) ? goal.progress.filter((n) => n && n.note) : [];
+}
+function goalForm(goal, onDone) {
+  const form = el("div", "inlineForm");
+  const title = textInput("goalTitle", goal && (goal.title || goal.name), "e.g. Run a 10k by spring");
+  const why = document.createElement("textarea");
+  why.id = "goalWhy"; why.rows = 3;
+  why.value = (goal && (goal.why || goal.notes || goal.description)) || "";
+  why.placeholder = "Why it matters and what blud should keep in mind";
+  const target = textInput("goalTarget",
+    goal && goal.targetDate ? String(goal.targetDate).slice(0, 10) : "", "", "date");
+  const statusSeg = el("div", "seg compact");
+  statusSeg.setAttribute("role", "group");
+  statusSeg.setAttribute("aria-label", "Goal status");
+  let status = goal && ["active", "paused", "done"].includes(goal.status) ? goal.status : "active";
+  for (const value of ["active", "paused", "done"]) {
+    const b = el("button", "", value.replace(/^./, (c) => c.toUpperCase()));
+    b.type = "button";
+    b.dataset.value = value;
+    b.setAttribute("aria-pressed", String(value === status));
+    b.onclick = () => {
+      status = value;
+      for (const x of statusSeg.querySelectorAll("button")) {
+        x.setAttribute("aria-pressed", String(x === b));
+      }
+    };
+    statusSeg.appendChild(b);
+  }
+  const note = textInput("goalProgressNote", "", goal ? "Add a progress update (optional)" : "");
+  const msg = el("p", "dialHint", "");
+  const fields = [formField("Goal", title), formField("Why", why),
+    formField("Target date (optional)", target),
+    formField("Status", statusSeg)];
+  if (goal) fields.push(formField("Progress update", note));
+  form.append(...fields, msg,
+    formButtons(goal ? "Save goal" : "Add goal", async (save) => {
+      const payload = { title: title.value.trim(), why: why.value.trim() || null,
+        targetDate: target.value || null, status };
+      if (goal && note.value.trim()) payload.progressNote = note.value.trim();
+      if (!payload.title) { msg.textContent = "Give the goal a title."; title.focus(); return; }
+      save.disabled = true;
+      const res = goal
+        ? await apiJson("/v1/personal/goals/" + encodeURIComponent(goal.id), jsonOpts("PATCH", payload))
+        : await apiJson("/v1/personal/goals", jsonOpts("POST",
+            { title: payload.title, why: payload.why || undefined,
+              targetDate: payload.targetDate || undefined, status }));
+      save.disabled = false;
+      if (res.ok) { toast(goal ? "Goal saved" : "Goal added"); onDone(); }
+      else msg.textContent = res.status === 404
+        ? "Goals aren't available yet."
+        : friendlyError(res.body.error, "Couldn't save that goal.", res.status);
+    }, onDone));
+  return form;
+}
+function goalRow(goal, reload) {
+  const row = el("div", "listRow");
+  const main = el("div", "lrMain");
+  const notes = goalProgressNotes(goal);
+  const latest = notes[notes.length - 1];
+  const done = goal.status === "done" || goal.done || goal.completed;
+  main.appendChild(el("div", "lrTitle", (done ? "✓ " : "") + (goal.title || goal.name || "Untitled goal")));
+  const sub = [goal.why || goal.notes || goal.description,
+    goal.targetDate ? "By " + new Date(goal.targetDate).toLocaleDateString() : "",
+    goal.status && goal.status !== "active" ? goal.status : ""].filter(Boolean).join(" · ");
+  if (sub) main.appendChild(el("div", "lrSub", sub));
+  if (latest) {
+    main.appendChild(el("div", "lrSub",
+      "Latest progress: " + latest.note +
+      (latest.at ? " · " + relativeTime(latest.at) : "") +
+      (notes.length > 1 ? " · " + notes.length + " updates" : "")));
+  }
+  const edit = el("button", "iconbtn"); edit.type = "button";
+  edit.setAttribute("aria-label", "Edit goal and add progress");
+  edit.appendChild(iconEl("pencil"));
+  edit.onclick = () => row.replaceWith(goalForm(goal, reload));
+  const del = el("button", "iconbtn"); del.type = "button";
+  del.setAttribute("aria-label", "Delete goal");
+  del.appendChild(iconEl("trash"));
+  del.onclick = async () => {
+    if (!(await confirmDialog("Delete this goal?", "Delete", true))) return;
+    const res = await apiJson("/v1/personal/goals/" + encodeURIComponent(goal.id), { method: "DELETE" });
+    if (res.ok || res.status === 404) { row.remove(); toast("Goal deleted"); }
+    else toast("Couldn't delete that goal");
+  };
+  row.append(iconEl("target"), main, edit, del);
+  return row;
+}
 function openGoalsPanel() {
   openPanel("Goals", (body, seq) => {
     body.appendChild(el("div", "dim", "Loading…"));
@@ -5049,24 +5830,37 @@ function openGoalsPanel() {
       const [todos, goals] = await Promise.all([fetchPersonal("todos"), fetchPersonal("goals")]);
       if (panelStale(seq)) return;
       body.replaceChildren();
-      const section = (kind, data) => {
-        const cfg = PERSONAL[kind];
-        body.appendChild(el("p", "sectionLabel", cfg.title));
-        if (!data.ok) {
-          body.appendChild(emptyState(data.status === 404
-            ? cfg.title + " aren't available yet."
-            : "Couldn't load " + cfg.title.toLowerCase() + ". Check your connection."));
-          return;
-        }
-        if (!data.items.length) {
-          body.appendChild(emptyState(cfg.empty, "Ask blud",
-            () => { panelOnClose = null; closePanel(); setInput(cfg.prompt); }));
-          return;
-        }
-        for (const item of data.items) body.appendChild(personalRow(item, kind));
+      const reload = () => openGoalsPanel();
+      body.appendChild(el("p", "sectionLabel", "Goals"));
+      const addRow = el("div", "panelBtnRow");
+      const add = el("button", "btnOutline small", "New goal"); add.type = "button";
+      add.onclick = () => {
+        const form = goalForm(null, reload);
+        addRow.replaceWith(form);
+        form.querySelector("input").focus();
       };
-      section("goals", goals);
-      section("todos", todos);
+      addRow.appendChild(add);
+      body.appendChild(addRow);
+      if (!goals.ok) {
+        body.appendChild(emptyState(goals.status === 404
+          ? "Goals aren't available yet."
+          : "Couldn't load goals. Check your connection."));
+      } else if (!goals.items.length) {
+        body.appendChild(emptyState("No goals yet. Add one above, or tell blud what you're working towards."));
+      } else {
+        for (const goal of goals.items) body.appendChild(goalRow(goal, reload));
+      }
+      body.appendChild(el("p", "sectionLabel", "Todos"));
+      if (!todos.ok) {
+        body.appendChild(emptyState(todos.status === 404
+          ? "Todos aren't available yet."
+          : "Couldn't load todos. Check your connection."));
+      } else if (!todos.items.length) {
+        body.appendChild(emptyState(PERSONAL.todos.empty, "Ask blud",
+          () => { panelOnClose = null; closePanel(); setInput(PERSONAL.todos.prompt); }));
+      } else {
+        for (const item of todos.items) body.appendChild(personalRow(item, "todos"));
+      }
     })();
   });
 }
@@ -5098,10 +5892,23 @@ function openMemoryHomePanel() {
       edit.setAttribute("aria-label", "Edit project " + proj.name);
       edit.appendChild(iconEl("pencil"));
       edit.onclick = () => editProject(proj, () => openMemoryHomePanel());
-      row.append(iconEl("folder"), main, open, edit);
+      const del = el("button", "iconbtn"); del.type = "button";
+      del.setAttribute("aria-label", "Delete project " + proj.name);
+      del.appendChild(iconEl("trash"));
+      del.onclick = async () => {
+        if (!(await confirmDialog("Delete project “" + proj.name + "”? Its chats are kept, just ungrouped.", "Delete", true))) return;
+        const res = await apiJson("/v1/projects/" + encodeURIComponent(proj.id), { method: "DELETE" });
+        if (res.ok || res.status === 404) {
+          if (activeProjectId === proj.id) activeProjectId = null;
+          await loadProjects(); loadSessions(true);
+          openMemoryHomePanel();
+        } else toast("Couldn't delete the project");
+      };
+      row.append(iconEl("folder"), main, open, edit, del);
       body.appendChild(row);
     }
     body.appendChild(el("p", "sectionLabel", "What blud remembers"));
+    body.appendChild(memoryActionRow(() => openMemoryHomePanel()));
     const memBox = el("div", ""); memBox.style.display = "contents";
     memBox.appendChild(el("div", "dim", "Loading…"));
     body.appendChild(memBox);
@@ -5124,14 +5931,81 @@ function openMemoryHomePanel() {
       }
       const items = Array.isArray(res.body) ? res.body : (res.body.memories || res.body.items || []);
       if (!items.length) {
-        memBox.appendChild(emptyState("Nothing remembered yet. Tell blud “remember that…” in chat and it will show up here.",
-          "Try it", () => { panelOnClose = null; closePanel(); setInput("Remember that "); }));
+        memBox.appendChild(emptyState("Nothing remembered yet. Add one above, or tell blud “remember that…” in chat."));
         return;
       }
       for (const item of items) memBox.appendChild(memoryRow(item, memBox));
     })();
   });
 }
+
+/* Ideas: real suggestions from GET /v1/ideas only — why + source on
+   every card, Run sends the prompt, Dismiss persists server-side. */
+function openIdeasPanel() {
+  openPanel("Ideas", (body, seq) => {
+    body.appendChild(el("div", "dim", "Loading…"));
+    (async () => {
+      const res = await apiJson("/v1/ideas");
+      if (panelStale(seq)) return;
+      body.replaceChildren();
+      if (!res.ok) {
+        body.appendChild(emptyState(res.status === 404
+          ? "Ideas aren't available on this server yet."
+          : "Couldn't load ideas. Check your connection."));
+        return;
+      }
+      const ideas = Array.isArray(res.body) ? res.body : (res.body.ideas || res.body.items || []);
+      if (!ideas.length) {
+        body.appendChild(emptyState(
+          "No ideas right now. As blud learns what you're working on, suggestions will appear here."));
+        return;
+      }
+      for (const idea of ideas) {
+        const card = el("div", "approvalCard");
+        card.appendChild(el("div", "aWhat", idea.title || "Idea"));
+        if (idea.why) card.appendChild(el("div", "ideaWhy", idea.why));
+        if (idea.source) card.appendChild(el("div", "ideaSource", "From " + idea.source));
+        const btns = el("div", "approvalBtns");
+        const run = el("button", "btnPrimary small", "Run"); run.type = "button";
+        run.onclick = () => {
+          const prompt = idea.prompt || idea.title || "";
+          if (!prompt) { toast("That idea has no prompt to run."); return; }
+          panelOnClose = null;
+          closePanel();
+          closeDrawer();
+          goTab("chat");
+          if (busy) {
+            if (sessionId) queueMessage(prompt, "task");
+            else toast("blud is still starting this chat — try again in a moment.");
+          } else {
+            send(prompt);
+          }
+        };
+        const dismiss = el("button", "btnOutline small", "Dismiss"); dismiss.type = "button";
+        dismiss.onclick = async () => {
+          dismiss.disabled = true;
+          const gone = await apiJson("/v1/ideas/" + encodeURIComponent(idea.id) + "/dismiss",
+            jsonOpts("POST", {}));
+          if (gone.ok) {
+            card.remove();
+            if (!body.querySelector(".approvalCard")) {
+              body.appendChild(emptyState("No ideas right now. New suggestions will appear here as blud spots them."));
+            }
+          } else {
+            dismiss.disabled = false;
+            toast(gone.status === 404
+              ? "Dismissing ideas isn't available yet"
+              : "Couldn't dismiss that idea");
+          }
+        };
+        btns.append(dismiss, run);
+        card.appendChild(btns);
+        body.appendChild(card);
+      }
+    })();
+  });
+}
+
 /* Connectors hub: searchable catalog from GET /v1/connectors when the
    server offers it, with connect/test/disconnect wired to that API.
    Until then (404) it falls back honestly to the one real connection
@@ -5461,29 +6335,123 @@ function connectorRow(entry, fallback, reload) {
 }
 
 /* ---------- settings: personalization, usage, push ---------- */
+const PROACTIVITY_HINTS = {
+  off: "blud only responds when you ask.",
+  quiet: "blud occasionally surfaces something helpful, without nagging.",
+  proactive: "blud checks in, suggests next steps, and follows up."
+};
+const CAUTION_HINTS = {
+  cautious: "blud asks before acting on your behalf.",
+  balanced: "blud acts on routine things and asks before anything risky or irreversible.",
+  autonomous: "blud acts on its own and reports what it did. Destructive actions still ask."
+};
+function paintSeg(segId, value) {
+  const seg = $(segId);
+  if (!seg) return;
+  for (const b of seg.querySelectorAll("button[data-value]")) {
+    b.setAttribute("aria-pressed", String(b.dataset.value === value));
+  }
+}
+function segValue(segId) {
+  const seg = $(segId);
+  const on = seg && seg.querySelector('button[aria-pressed="true"]');
+  return on ? on.dataset.value : null;
+}
+function paintCaution(value) {
+  paintSeg("cautionSeg", value);
+  for (const seg of document.querySelectorAll("[data-caution-seg]")) {
+    if (seg.id === "cautionSeg") continue;
+    for (const b of seg.querySelectorAll("button[data-value]")) {
+      b.setAttribute("aria-pressed", String(b.dataset.value === value));
+    }
+  }
+  $("cautionHint").textContent = CAUTION_HINTS[value] || "";
+}
+function paintPersonalitySettings(s) {
+  $("assistantName").value = s.assistantName || "";
+  $("customInstructions").value = s.customInstructions || "";
+  $("persona").value = s.persona || "";
+  paintSeg("proactivitySeg", s.proactivity || null);
+  $("proactivityHint").textContent = PROACTIVITY_HINTS[s.proactivity]
+    || "Not set on this server yet — pick one to save it.";
+  $("morningBriefing").checked = s.morningBriefing === true;
+  paintCaution(s.caution || null);
+  if (!s.caution) $("cautionHint").textContent = "Not set on this server yet — pick one to save it.";
+  applyAssistantIdentity();
+}
 async function loadPersonalSettings() {
   const epoch = accountEpoch;
   const res = await apiJson("/v1/account/settings");
   if (staleAccount(epoch)) return;
   if (res.ok) {
     const s = res.body.settings || res.body;
-    $("customInstructions").value = s.customInstructions || "";
-    $("persona").value = s.persona || "";
+    assistantSettings = s && typeof s === "object" ? s : {};
+    paintPersonalitySettings(assistantSettings);
     $("personalMsg").textContent = "";
   } else if (res.status === 404) {
-    $("personalMsg").textContent = "Personalization isn't available yet.";
+    $("personalMsg").textContent = "Personality settings aren't available yet.";
   }
   loadUsage();
   refreshPushStatus();
 }
+async function saveDial(field, value, revert) {
+  const res = await saveAssistantSettings({ [field]: value });
+  if (res.ok) { $("personalMsg").textContent = "Saved."; return true; }
+  revert();
+  $("personalMsg").textContent = res.status === 404 || res.status === 405
+    ? "That setting isn't available on this server yet."
+    : friendlyError(res.body.error, "Couldn't save.", res.status);
+  return false;
+}
+for (const b of $("proactivitySeg").querySelectorAll("button[data-value]")) {
+  b.onclick = () => {
+    const previous = assistantSettings && assistantSettings.proactivity;
+    paintSeg("proactivitySeg", b.dataset.value);
+    $("proactivityHint").textContent = PROACTIVITY_HINTS[b.dataset.value];
+    saveDial("proactivity", b.dataset.value, () => {
+      paintSeg("proactivitySeg", previous || null);
+      $("proactivityHint").textContent = PROACTIVITY_HINTS[previous] || "";
+    });
+  };
+}
+for (const b of $("cautionSeg").querySelectorAll("button[data-value]")) {
+  b.onclick = () => {
+    const previous = assistantSettings && assistantSettings.caution;
+    paintCaution(b.dataset.value);
+    saveDial("caution", b.dataset.value, () => paintCaution(previous || null));
+  };
+}
+$("morningBriefing").onchange = (e) => {
+  const on = e.target.checked;
+  saveDial("morningBriefing", on, () => { e.target.checked = !on; });
+};
 $("savePersonalBtn").onclick = async () => {
   $("savePersonalBtn").disabled = true;
-  const payload = { customInstructions: $("customInstructions").value.trim(), persona: $("persona").value.trim() };
-  const res = await apiJson("/v1/account/settings", jsonOpts("PUT", payload));
+  const payload = {
+    assistantName: $("assistantName").value.trim(),
+    mascotVariant: mascotVariant(),
+    customInstructions: $("customInstructions").value.trim(),
+    persona: $("persona").value.trim(),
+    proactivity: segValue("proactivitySeg") || (assistantSettings && assistantSettings.proactivity) || "off",
+    morningBriefing: $("morningBriefing").checked,
+    caution: segValue("cautionSeg") || (assistantSettings && assistantSettings.caution) || "balanced"
+  };
+  let res = await saveAssistantSettings(payload);
+  if (!res.ok && res.status === 400) {
+    // Older server rejects unknown fields: save what it understands
+    // and say plainly that the rest did not save.
+    res = await saveAssistantSettings({
+      customInstructions: payload.customInstructions, persona: payload.persona });
+    if (res.ok) {
+      $("personalMsg").textContent = "Persona and instructions saved. The other personality settings aren't available on this server yet.";
+      $("savePersonalBtn").disabled = false;
+      return;
+    }
+  }
   $("personalMsg").textContent = res.ok ? "Saved." :
-    res.status === 404 ? "Personalization isn't available yet." : friendlyError(res.body.error, "Couldn't save.", res.status);
+    res.status === 404 ? "Personality settings aren't available yet." : friendlyError(res.body.error, "Couldn't save.", res.status);
   $("savePersonalBtn").disabled = false;
-  if (res.ok) toast("Personalization saved");
+  if (res.ok) { paintPersonalitySettings(assistantSettings); toast("Personality saved"); }
 };
 async function loadUsage() {
   const epoch = accountEpoch;
@@ -5667,7 +6635,8 @@ function showCtxMenu(anchor, items) {
     b.type = "button";
     b.setAttribute("role", "menuitem");
     b.append(iconEl(item.icon || "file"), el("span", "", item.label));
-    b.onclick = () => { hideCtxMenu(); item.fn(); };
+    if (item.disabled) { b.disabled = true; b.setAttribute("aria-disabled", "true"); }
+    b.onclick = () => { if (item.disabled) return; hideCtxMenu(); item.fn(); };
     menu.appendChild(b);
   }
   menu.setAttribute("aria-label", anchor.getAttribute("aria-label") || "Options");
@@ -5697,6 +6666,10 @@ window.addEventListener("resize", hideCtxMenu);
 
 /* ---------- chat management actions ---------- */
 async function patchSession(s, patch) {
+  if (s.kind === "main" && patch.archived) {
+    toast("Your main chat stays put — it can't be archived.");
+    return false;
+  }
   const res = await apiJson("/v1/sessions/" + encodeURIComponent(s.id), jsonOpts("PATCH", patch));
   if (res.ok) {
     Object.assign(s, patch);
@@ -5707,12 +6680,22 @@ async function patchSession(s, patch) {
   return false;
 }
 function sessionMenu(s, anchor, row) {
+  const isMain = s.kind === "main";
   const items = [
     { icon: "pencil", label: "Rename", fn: () => renameSession(s, row) },
-    { icon: "pin", label: s.pinned ? "Unpin" : "Pin", fn: () => patchSession(s, { pinned: !s.pinned }) },
-    { icon: "archive", label: s.archived ? "Unarchive" : "Archive", fn: async () => {
-      if (await patchSession(s, { archived: !s.archived })) loadSessions(true);
-    } },
+    ...(isMain
+      ? [{ icon: "pin", label: "Main chat — always pinned", disabled: true, fn: () => {} },
+         s.archived
+           ? { icon: "archive", label: "Unarchive main chat", fn: async () => {
+               const res = await apiJson("/v1/sessions/" + encodeURIComponent(s.id),
+                 jsonOpts("PATCH", { archived: false }));
+               if (res.ok) loadSessions(true); else toast("Couldn't unarchive the main chat");
+             } }
+           : { icon: "archive", label: "Archive — main chat stays", disabled: true, fn: () => {} }]
+      : [{ icon: "pin", label: s.pinned ? "Unpin" : "Pin", fn: () => patchSession(s, { pinned: !s.pinned }) },
+         { icon: "archive", label: s.archived ? "Unarchive" : "Archive", fn: async () => {
+           if (await patchSession(s, { archived: !s.archived })) loadSessions(true);
+         } }]),
     { icon: "download", label: "Export as Markdown", fn: () => exportSession(s, "md") },
     { icon: "download", label: "Export as JSON", fn: () => exportSession(s, "json") }
   ];
@@ -5730,6 +6713,11 @@ function sessionMenu(s, anchor, row) {
       items.push({ icon: "folder", label: p.name + (s.projectId === p.id ? " ✓" : ""),
         fn: () => patchSession(s, { projectId: p.id }) });
     }
+  }
+  if (isMain) {
+    items.push({ sep: true }, { icon: "trash", label: "Delete — main chat stays", disabled: true, fn: () => {} });
+    showCtxMenu(anchor, items);
+    return;
   }
   items.push({ sep: true }, { icon: "trash", label: "Delete", danger: true, fn: async () => {
     if (!(await confirmDialog("Delete this conversation? This cannot be undone.", "Delete", true))) return;
@@ -5781,7 +6769,7 @@ $("archivedToggle").onclick = () => {
   archivedView = !archivedView;
   $("archivedToggle").textContent = archivedView ? "← Chats" : "Archived";
   $("archivedToggle").setAttribute("aria-pressed", String(archivedView));
-  $("drawerListLabel").textContent = archivedView ? "Archived" : "Chats";
+  $("drawerListLabel").textContent = archivedView ? "Archived" : "Side chats";
   loadSessions(true);
 };
 
@@ -5800,8 +6788,10 @@ function closeOverlaysForTab() {
   if (settingsOpen) closeSettings();
 }
 function goTab(tab) {
+  const fromNav = arguments[1] === true; // nav taps on Main chat open the main chat
   closeDrawer();
   if (tab === "chat") {
+    if (fromNav) { openMainChat(); return; }
     closeOverlaysForTab();
     setActiveTab(tab);
     return;
@@ -5812,11 +6802,13 @@ function goTab(tab) {
   else if (tab === "goals") openGoalsPanel();
   else if (tab === "memory") openMemoryHomePanel();
   else if (tab === "connectors") openConnectorsPanel();
+  else if (tab === "ideas") openIdeasPanel();
   else if (tab === "settings") openSettings();
 }
 for (const b of document.querySelectorAll("[data-tab]")) {
-  b.onclick = () => goTab(b.dataset.tab);
+  b.onclick = () => goTab(b.dataset.tab, true);
 }
+$("newSideChatBtn").onclick = () => newSideChat();
 
 /* Live status: header name pill + profile sheet share one source —
    the existing working state (busy, generic verb, elapsed). No tool
@@ -5850,9 +6842,17 @@ function syncLiveStatus() {
 /* Mascot variant: a real device-level choice between the shipped
    mascot assets, applied everywhere the mascot appears. */
 const MASCOT_STORE = "blud.mascot";
+function normalizeMascotVariant(v) {
+  if (v === "blob" || v === "/mascot-blob.png") return "blob";
+  if (v === "classic" || v === "default" || v === "mascot" || v === "/mascot.png") return "classic";
+  return null;
+}
+function mascotVariant() {
+  return normalizeMascotVariant(assistantSettings && assistantSettings.mascotVariant)
+    || (storeGet(MASCOT_STORE) === "/mascot-blob.png" ? "blob" : "classic");
+}
 function mascotChoice() {
-  const saved = storeGet(MASCOT_STORE);
-  return saved === "/mascot-blob.png" ? saved : "/mascot.png";
+  return mascotVariant() === "blob" ? "/mascot-blob.png" : "/mascot.png";
 }
 function applyMascotChoice() {
   const src = mascotChoice();
@@ -5862,10 +6862,33 @@ function applyMascotChoice() {
   for (const b of document.querySelectorAll("[data-mascot-choice]")) {
     b.setAttribute("aria-pressed", String(b.dataset.mascotChoice === src));
   }
+  for (const b of document.querySelectorAll("[data-mascot-variant]")) {
+    b.setAttribute("aria-pressed", String(b.dataset.mascotVariant === mascotVariant()));
+  }
+}
+async function setMascotVariant(variant) {
+  const previous = assistantSettings ? assistantSettings.mascotVariant : undefined;
+  assistantSettings = { ...(assistantSettings || {}), mascotVariant: variant };
+  applyMascotChoice();
+  const res = await saveAssistantSettings({ mascotVariant: variant });
+  if (res.ok) { storeRemove(MASCOT_STORE); return; }
+  if (res.status === 404 || res.status === 405) {
+    // Older server can't persist it: keep the choice on this device
+    // and say so, rather than pretending it saved to the account.
+    storeSet(MASCOT_STORE, variant === "blob" ? "/mascot-blob.png" : "/mascot.png");
+    toast("Mascot saved on this device — account saving isn't available yet");
+    return;
+  }
+  assistantSettings = { ...(assistantSettings || {}), mascotVariant: previous };
+  applyMascotChoice();
+  toast("Couldn't save the mascot choice");
 }
 applyMascotChoice();
 for (const b of document.querySelectorAll("[data-mascot-choice]")) {
-  b.onclick = () => { storeSet(MASCOT_STORE, b.dataset.mascotChoice); applyMascotChoice(); };
+  b.onclick = () => setMascotVariant(b.dataset.mascotChoice === "/mascot-blob.png" ? "blob" : "classic");
+}
+for (const b of document.querySelectorAll("[data-mascot-variant]")) {
+  b.onclick = () => setMascotVariant(b.dataset.mascotVariant);
 }
 $("profileEdit").onclick = () => {
   const picker = $("avatarPicker");
@@ -5899,7 +6922,7 @@ function openProfileSheet(tab) {
   $("avatarPicker").hidden = true;
   $("profileEdit").setAttribute("aria-expanded", "false");
   syncLiveStatus();
-  selectProfileTab(tab || profileTab || "activity");
+  selectProfileTab(tab || (pendingApprovalIds.size ? "approvals" : profileTab) || "activity");
   $("profileClose").focus();
 }
 function closeProfileSheet(silent) {
@@ -5936,7 +6959,7 @@ function selectProfileTab(tab) {
   const seq = ++profileSeq;
   const body = $("profileBody");
   body.replaceChildren();
-  if (tab === "activity") renderProfileActivity(body);
+  if (tab === "activity") renderProfileActivity(body, seq);
   else if (tab === "approvals") renderProfileApprovals(body, seq);
   else if (tab === "computer") renderProfileComputer(body);
   else if (tab === "browser") renderProfileBrowser(body);
@@ -5947,44 +6970,172 @@ function snippet(text, max) {
   const clean = String(text || "").replace(/[#>*_`~|[\]()]/g, " ").replace(/\s+/g, " ").trim();
   return clean.length > max ? clean.slice(0, max) + "…" : clean;
 }
-function renderProfileActivity(body) {
+async function renderProfileActivity(body, seq) {
   body.appendChild(el("h3", "", "Activity"));
   body.appendChild(sheetRow("activity",
     busy ? "Working: " + liveVerb() + "…" : profileStatusText(),
     busy ? "Started " + (liveElapsed() || "just now") + " ago in this chat."
+      : queueItems.length ? queueItems.length + " message(s) queued in this chat."
       : sendQueue.length ? sendQueue.length + " message(s) queued to send when you reconnect."
       : "Nothing running right now."));
-  const recent = turns.filter((t) => t.role === "user" || t.role === "assistant").slice(-6).reverse();
+  const box = el("div", "");
+  box.appendChild(el("div", "dim", "Loading…"));
+  body.appendChild(box);
+  const res = await apiJson("/v1/activity");
+  if (seq !== profileSeq || $("profileWrap").hidden) return;
+  box.replaceChildren();
+  if (!res.ok) {
+    box.appendChild(el("p", "sheetNote", res.status === 404
+      ? "Activity history isn't available on this server yet."
+      : "Couldn't load activity. Check your connection."));
+  } else {
+    const items = Array.isArray(res.body) ? res.body
+      : (res.body.activity || res.body.items || res.body.events || []);
+    if (!items.length) {
+      box.appendChild(el("div", "sheetEmpty",
+        "Nothing yet. When blud runs tasks, sets reminders, or finishes work, it will show up here."));
+    }
+    const icons = { approval: "shield", goal: "target", memory: "book", chat: "chat",
+      artifact: "layers", reminder: "bell", task: "todo", queue: "send" };
+    for (const item of items.slice(0, 30)) {
+      if (!item || typeof item !== "object") continue;
+      const kind = String(item.kind || item.type || "activity").toLowerCase();
+      const title = item.title || item.summary || item.text || item.action ||
+        kind.replace(/[_-]+/g, " ").replace(/^./, (c) => c.toUpperCase());
+      const when = item.createdAt || item.at || item.ts || item.updatedAt;
+      const sub = [item.detail || item.why || item.description || "",
+        item.status ? String(item.status).replace(/[_-]+/g, " ") : "",
+        when ? relativeTime(typeof when === "number" ? new Date(when).toISOString() : when) : ""]
+        .filter(Boolean).join(" · ");
+      box.appendChild(sheetRow(icons[kind] || "activity", title, sub));
+    }
+  }
+  const recent = turns.filter((t) => t.role === "user" || t.role === "assistant").slice(-4).reverse();
   if (recent.length) {
     body.appendChild(el("p", "sectionLabel", "This chat"));
     for (const t of recent) {
       body.appendChild(sheetRow(t.role === "user" ? "chat" : "sparkle",
-        t.role === "user" ? "You" : "blud",
+        t.role === "user" ? "You" : assistantDisplayName(),
         snippet(t.text, 130) + (t.ts ? " · " + fmtTime(t.ts) : "")));
     }
   }
-  if (sessions.length) {
-    body.appendChild(el("p", "sectionLabel", "Recent chats"));
-    for (const s of sessions.slice(0, 5)) {
-      body.appendChild(sheetRow("chat", s.title || s.preview || "Chat",
-        relativeTime(s.updatedAt), "Open",
-        () => { closeProfileSheet(true); openSession(s.id); closeDrawer(); }));
+}
+function approvalCard(approval, onDone) {
+  approval = { ...approval, id: approval.id || approval.approvalId };
+  const card = el("div", "approvalCard");
+  const what = approval.title || approval.what || approval.action || approval.summary ||
+    "blud wants your approval";
+  card.appendChild(el("div", "aWhat", what));
+  const why = approval.why || approval.reason || approval.detail || approval.description;
+  if (why) card.appendChild(el("div", "aWhy", why));
+  const target = approval.target || approval.resource || approval.destination;
+  const expires = approval.expiresAt || approval.expiry || approval.expires;
+  const meta = [target ? "Target: " + target : "",
+    approval.risk ? "Risk: " + approval.risk : "",
+    expires ? "Expires " + relativeTime(expires) + " (" +
+      new Date(expires).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + ")" : "",
+    approval.createdAt ? "Asked " + relativeTime(approval.createdAt) : ""]
+    .filter(Boolean).join(" · ");
+  if (meta) card.appendChild(el("div", "aMeta", meta));
+  const btns = el("div", "approvalBtns");
+  const decide = async (decision, btn) => {
+    for (const b of btns.querySelectorAll("button")) b.disabled = true;
+    const res = await apiJson("/v1/approvals/" + encodeURIComponent(approval.id),
+      jsonOpts("POST", { decision }));
+    if (res.ok) {
+      pendingApprovalIds.delete(String(approval.id));
+      renderApprovalBadge();
+      card.remove();
+      toast(decision === "approve" ? "Approved" : "Rejected");
+      if (onDone) onDone();
+    } else {
+      for (const b of btns.querySelectorAll("button")) b.disabled = false;
+      toast(res.status === 404
+        ? "That approval already expired or was decided."
+        : friendlyError(res.body.error, "Couldn't record your decision.", res.status));
+      if (res.status === 404) {
+        pendingApprovalIds.delete(String(approval.id));
+        renderApprovalBadge();
+        card.remove();
+        if (onDone) onDone();
+      }
     }
-  }
-  if (!recent.length && !sessions.length) {
-    body.appendChild(el("div", "sheetEmpty", "No activity yet. Send blud a message and it will show up here."));
-  }
+  };
+  const approve = el("button", "btnPrimary small", "Approve"); approve.type = "button";
+  approve.onclick = () => decide("approve", approve);
+  const reject = el("button", "btnOutline small", "Reject"); reject.type = "button";
+  reject.onclick = () => decide("reject", reject);
+  btns.append(reject, approve);
+  card.appendChild(btns);
+  return card;
 }
 async function renderProfileApprovals(body, seq) {
   body.appendChild(el("h3", "", "Approvals & permissions"));
   body.appendChild(el("div", "dim", "Loading…"));
-  const [me, sharing] = await Promise.all([
-    apiJson("/v1/auth/me"), apiJson("/v1/account/sharing")]);
+  const [approvalsRes, me, sharing] = await Promise.all([
+    apiJson("/v1/approvals"), apiJson("/v1/auth/me"), apiJson("/v1/account/sharing")]);
   if (seq !== profileSeq || $("profileWrap").hidden) return;
   if (me.ok && me.body.account) accountDetails = me.body.account;
   await loadConnections();
   if (seq !== profileSeq || $("profileWrap").hidden) return;
   body.replaceChildren(el("h3", "", "Approvals & permissions"));
+  // Caution dial: server value wins, settings cache is the fallback.
+  const caution = (approvalsRes.ok && approvalsRes.body.caution) ||
+    (assistantSettings && assistantSettings.caution) || null;
+  body.appendChild(el("p", "sectionLabel", "Caution"));
+  const seg = el("div", "seg compact");
+  seg.setAttribute("role", "group");
+  seg.setAttribute("aria-label", "Caution");
+  seg.dataset.cautionSeg = "";
+  const hint = el("p", "dialHint", CAUTION_HINTS[caution] || "");
+  for (const value of ["cautious", "balanced", "autonomous"]) {
+    const b = el("button", "", value.replace(/^./, (c) => c.toUpperCase()));
+    b.type = "button";
+    b.dataset.value = value;
+    b.setAttribute("aria-pressed", String(value === caution));
+    b.onclick = async () => {
+      const previous = assistantSettings && assistantSettings.caution;
+      for (const x of seg.querySelectorAll("button")) {
+        x.setAttribute("aria-pressed", String(x === b));
+      }
+      hint.textContent = CAUTION_HINTS[value];
+      paintCaution(value);
+      const res = await saveAssistantSettings({ caution: value });
+      if (!res.ok) {
+        for (const x of seg.querySelectorAll("button")) {
+          x.setAttribute("aria-pressed", String(x.dataset.value === previous));
+        }
+        hint.textContent = CAUTION_HINTS[previous] || "";
+        paintCaution(previous || null);
+        toast(res.status === 404 || res.status === 405
+          ? "Caution isn't available on this server yet."
+          : "Couldn't save caution");
+      }
+    };
+    seg.appendChild(b);
+  }
+  body.append(seg, hint);
+  body.appendChild(el("p", "sectionLabel", "Waiting for you"));
+  const cards = el("div", "");
+  body.appendChild(cards);
+  if (!approvalsRes.ok) {
+    cards.appendChild(el("p", "sheetNote", approvalsRes.status === 404
+      ? "Approvals aren't available on this server yet."
+      : "Couldn't load approvals. Check your connection."));
+  } else {
+    const list = approvalsRes.body.approvals || approvalsRes.body.items || [];
+    pendingApprovalIds = new Set(list.map((a) => String(a.id || a.approvalId)).filter((id) => id !== "undefined"));
+    renderApprovalBadge();
+    const paintEmpty = () => {
+      if (!cards.querySelector(".approvalCard")) {
+        cards.replaceChildren(el("div", "sheetEmpty",
+          "Nothing waiting. When blud needs your go-ahead, it will ask here."));
+      }
+    };
+    if (!list.length) paintEmpty();
+    for (const approval of list) cards.appendChild(approvalCard(approval, paintEmpty));
+  }
+  body.appendChild(el("p", "sectionLabel", "Permissions"));
   const owner = !!(accountDetails && accountDetails.isOwner);
   body.appendChild(sheetRow("shield",
     owner ? "Owner account" : "Standard account",
@@ -6335,7 +7486,7 @@ async function renderProfileSoul(body, seq) {
   save.onclick = async () => {
     save.disabled = true;
     const payload = { customInstructions: inst.value.trim(), persona: persona.value.trim() };
-    const put = await apiJson("/v1/account/settings", jsonOpts("PUT", payload));
+    const put = await saveAssistantSettings(payload);
     save.disabled = false;
     if (put.ok) {
       $("customInstructions").value = payload.customInstructions;
@@ -6802,6 +7953,8 @@ function syncOnline() {
     const idx = sendQueue.findIndex((q) => (q.sessionId || null) === (sessionId || null));
     if (idx === -1) return;
     const next = sendQueue.splice(idx, 1)[0];
+    queueItems = queueItems.filter((it) => it.id !== "local-" + next.idempotencyKey);
+    renderQueueChips();
     persistQueue();
     toast("Back online — sending queued message");
     send(next.text, { ...next.opts, existingTurn: next.turn, fromQueue: true,

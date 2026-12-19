@@ -87,6 +87,18 @@ import {
 import { WorkspaceApi, WORKSPACE_ENV_TABLE } from "./workspace.js"; // workspace coding-environment wiring
 import { ConnectorService, ConnectorServiceError } from "./connectors.js";
 import {
+  ACTIVITY_TABLE,
+  APPROVALS_TABLE,
+  IDEA_DISMISSALS_TABLE,
+  Approvals,
+  SessionQueues,
+  approvalTimeoutMs,
+  buildIdeas,
+  recordActivity,
+  type ActivityRecord,
+  type IdeaDismissal
+} from "./design.js";
+import {
   CONNECTOR_TOOL_PROVIDERS,
   type ConnectorFetch
 } from "@blud/core/tools/connectors.js";
@@ -139,7 +151,10 @@ const EXPORT_TABLES = [
   "goals",
   "tracking",
   "people",
-  "notes"
+  "notes",
+  ACTIVITY_TABLE,
+  APPROVALS_TABLE,
+  IDEA_DISMISSALS_TABLE
 ] as const;
 const DELETE_ALL_CONFIRMATION = "DELETE ALL DATA";
 
@@ -1349,7 +1364,12 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   const settingsView = (settings: SettingsRecord) => ({
     customInstructions: settings.customInstructions,
     persona: settings.persona ?? null,
-    showTools: settings.showTools ?? true
+    showTools: settings.showTools ?? true,
+    assistantName: settings.assistantName ?? null,
+    mascotVariant: settings.mascotVariant ?? "classic",
+    proactivity: settings.proactivity ?? "quiet",
+    caution: settings.caution ?? "balanced",
+    morningBriefing: settings.morningBriefing ?? false
   });
 
   /**
@@ -1441,7 +1461,14 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   ): Promise<{ customInstructions?: string; projectInstructions?: string }> => {
     const settings = await settingsFor(who);
     const out: { customInstructions?: string; projectInstructions?: string } = {};
-    const custom = [settings.customInstructions.trim(), settings.persona?.trim() ?? ""]
+    const custom = [
+      settings.assistantName?.trim()
+        ? "Your name for this user is " + settings.assistantName.trim() +
+          ". Use it when you introduce yourself or sign off."
+        : "",
+      settings.customInstructions.trim(),
+      settings.persona?.trim() ?? ""
+    ]
       .filter(Boolean)
       .join("\n\n");
     if (custom) out.customInstructions = custom;
@@ -1534,6 +1561,180 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
    */
   const runTurn: typeof agent.run = (sessionId, text, emit, options) =>
     countedRun(counters, agent, sessionId, text, emit, options);
+
+  /* ---- design backend: queue, approvals, activity ---- */
+
+  const queues = new SessionQueues();
+  const approvals = new Approvals(store, approvalTimeoutMs(config.env));
+  // Live SSE streams per session, so a queue POST from another request
+  // can push a queue event into the running turn's stream.
+  const queueListeners = new Map<string, Set<(type: string, data: unknown) => void>>();
+  const emitQueueState = (sessionId: string): void => {
+    const data = { type: "queue", ...queues.state(sessionId) };
+    for (const listener of queueListeners.get(sessionId) ?? []) listener("queue", data);
+  };
+
+  const activityFor = async (
+    who: Principal,
+    kind: string,
+    summary: string,
+    sessionId?: string
+  ): Promise<void> => {
+    const scope = scopeOf(who);
+    await recordActivity(store, {
+      ...(scope ? { accountId: scope } : {}),
+      kind,
+      summary,
+      ...(sessionId ? { sessionId } : {})
+    }).catch(() => undefined);
+  };
+
+  type ExtraEmit = (type: string, data: unknown) => void;
+
+  /** Approval gate for one chat turn: record + SSE card + activity. */
+  const approvalGateFor = (who: Principal, sessionId: string, emitExtra?: ExtraEmit) =>
+    async (request: {
+      tool: string;
+      args: Record<string, unknown>;
+      classification: { category: string; gated: boolean; action: string };
+    }): Promise<"approve" | "reject" | "expire"> => {
+      const scope = scopeOf(who);
+      const decision = await approvals.request(
+        {
+          ...(scope ? { accountId: scope } : {}),
+          sessionId,
+          tool: request.tool,
+          args: request.args,
+          classification: request.classification as never
+        },
+        async (approval) => {
+          emitExtra?.("approval_required", { type: "approval_required", approval });
+          await activityFor(who, "approval_requested", "Approval requested: " + approval.action + " (" + approval.target + ")", sessionId);
+        }
+      );
+      await activityFor(who, "approval_decided", "Approval " + decision + ": " + request.classification.action, sessionId);
+      return decision;
+    };
+
+  /** Full run options for a chat turn: connections, caution, gate, instructions. */
+  const turnOptionsFor = async (
+    req: IncomingMessage,
+    who: Principal,
+    session: SessionRecord,
+    input: {
+      signal: AbortSignal;
+      projectId?: string;
+      attachments?: ChatAttachment[];
+      mode?: "chat" | "research";
+      emitExtra?: ExtraEmit;
+    }
+  ): Promise<ExtendedRunOptions> => ({
+    ...runOptionsFor(req, session),
+    signal: input.signal,
+    caution: (await settingsFor(who)).caution ?? "balanced",
+    approvalGate: approvalGateFor(who, session.id, input.emitExtra),
+    ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments } : {}),
+    ...(input.mode ? { mode: input.mode } : {}),
+    ...(await instructionsFor(who, input.projectId))
+  });
+
+  /**
+   * Run one turn, then drain the session queue deterministically
+   * (steer before task, FIFO within kind) as follow-up turns in the
+   * same stream/response. Steering text is prefixed as a steering
+   * update. An aborted turn stops the drain — queued items remain
+   * until a later turn drains them or they are deleted.
+   */
+  const runWithQueue = async (input: {
+    who: Principal;
+    sessionId: string;
+    text: string;
+    emit: (event: AgentEvent) => void;
+    emitExtra?: ExtraEmit;
+    options: ExtendedRunOptions;
+  }): Promise<AgentEvent[]> => {
+    const { who, sessionId } = input;
+    if (input.emitExtra) {
+      let listeners = queueListeners.get(sessionId);
+      if (!listeners) {
+        listeners = new Set();
+        queueListeners.set(sessionId, listeners);
+      }
+      listeners.add(input.emitExtra);
+    }
+    queues.setRunning(sessionId, true);
+    emitQueueState(sessionId);
+    const events: AgentEvent[] = [];
+    try {
+      let text = input.text;
+      let queued = false;
+      for (;;) {
+        const turnEvents = await runTurn(
+          sessionId,
+          text,
+          input.emit,
+          input.options as Parameters<Agent["run"]>[3]
+        );
+        events.push(...turnEvents);
+        await activityFor(who, "turn_completed", queued ? "Queued turn completed" : "Turn completed", sessionId);
+        if (input.options.signal?.aborted) break;
+        const next = queues.takeNext(sessionId);
+        if (!next) break;
+        emitQueueState(sessionId);
+        queued = true;
+        text =
+          next.kind === "steer"
+            ? "[Steering update from the user while you were working — adjust accordingly]\n" + next.text
+            : next.text;
+      }
+    } finally {
+      queues.setRunning(sessionId, false);
+      emitQueueState(sessionId);
+      if (input.emitExtra) queueListeners.get(sessionId)?.delete(input.emitExtra);
+    }
+    return events;
+  };
+
+  const sessionKindOf = (
+    session: SessionRecord,
+    row: SessionMetaRecord | undefined
+  ): "main" | "side" => row?.kind ?? session.kind ?? "side";
+
+  /**
+   * The scope's one persistent main chat, created on first ask.
+   * Serialized per scope so concurrent asks cannot mint two mains.
+   */
+  const ensureMainSession = async (
+    who: Principal,
+    title?: string
+  ): Promise<{ session: SessionRecord; row: SessionMetaRecord }> =>
+    withSessionLock("main:" + (scopeOf(who) ?? "operator"), async () => {
+      const meta = await allSessionMeta();
+      const mine = (await agent.listSessions())
+        .filter((session) => (session.accountId ?? undefined) === scopeOf(who) && sessionKindOf(session, meta.get(session.id)) === "main")
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      let session = mine[0];
+      if (!session) {
+        session = await agent.createSession(
+          "api",
+          undefined,
+          [],
+          scopeOf(who),
+          { kind: "main", title: title ?? "Main chat" }
+        );
+      }
+      let row = meta.get(session.id);
+      if (!row || row.kind !== "main" || row.archived) {
+        row = {
+          ...(row ?? { id: session.id, ...ownerField(who), updatedAt: nowIso() }),
+          kind: "main",
+          archived: false,
+          updatedAt: nowIso()
+        };
+        await store.put(SESSION_META_TABLE, row);
+      }
+      return { session, row };
+    });
 
   // Deep-health model probe, cached so a monitoring loop cannot hammer
   // the model endpoint. Shallow /healthz never probes anything.
@@ -2355,13 +2556,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                 : { id: account.id, email: account.email },
               settings: {
                 sharing: accounts.sharingEnabled(account.id),
-                ...(ownSettings
-                  ? {
-                      customInstructions: ownSettings.customInstructions,
-                      persona: ownSettings.persona ?? null,
-                      showTools: ownSettings.showTools ?? true
-                    }
-                  : {})
+                ...(ownSettings ? settingsView(ownSettings) : {})
               },
               connections: connections.status(account.id),
               connectors: connectorService.catalog(account.id),
@@ -2482,7 +2677,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               "goals",
               "tracking",
               "people",
-              "notes"
+              "notes",
+              ACTIVITY_TABLE,
+              APPROVALS_TABLE,
+              IDEA_DISMISSALS_TABLE
             ]) {
               const rows = (await store.list<{ id: string; accountId?: string }>(table)).filter(
                 (row) => row.accountId === account.id
@@ -3029,6 +3227,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               pinned: row?.pinned ?? false,
               archived: row?.archived ?? false,
               projectId: row?.projectId ?? null,
+              kind: row?.kind ?? session.kind ?? "side",
               createdAt: session.createdAt,
               updatedAt: session.updatedAt,
               messages: session.messageCount,
@@ -3039,10 +3238,77 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         return;
       }
 
+      if (path === "/v1/sessions/main" && method === "POST") {
+        // Get-or-create the scope's one persistent main chat.
+        let title: string | undefined;
+        try {
+          const body = await readJson(req) as { title?: unknown };
+          if (typeof body.title === "string" && body.title.trim()) {
+            title = body.title.trim().slice(0, 200);
+          }
+        } catch {
+          // No/invalid body is fine: the main chat needs no input.
+        }
+        const { session, row } = await ensureMainSession(who, title);
+        json(res, 200, {
+          session: {
+            id: session.id,
+            channel: session.channel,
+            kind: "main",
+            title: row.title ?? session.title ?? "Main chat",
+            pinned: row.pinned ?? false,
+            archived: false,
+            projectId: row.projectId ?? null,
+            createdAt: session.createdAt,
+            updatedAt: session.updatedAt
+          }
+        });
+        return;
+      }
+
       if (path === "/v1/sessions" && method === "POST") {
-        const body = await readJson(req) as { channel?: string; externalId?: string; skills?: string[] };
-        if (typeof body.channel !== "string") {
-          json(res, 400, { error: "channel is required" });
+        let body: {
+          channel?: unknown;
+          externalId?: unknown;
+          skills?: unknown;
+          kind?: unknown;
+          title?: unknown;
+        };
+        try {
+          body = await readJson(req) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        if (body.kind !== undefined && body.kind !== "main" && body.kind !== "side") {
+          json(res, 400, { error: "kind must be main or side" });
+          return;
+        }
+        if (body.title !== undefined && body.title !== null && typeof body.title !== "string") {
+          json(res, 400, { error: "title must be a string" });
+          return;
+        }
+        if (body.channel !== undefined && typeof body.channel !== "string") {
+          json(res, 400, { error: "channel must be a string" });
+          return;
+        }
+        const title =
+          typeof body.title === "string" && body.title.trim()
+            ? body.title.trim().slice(0, 200)
+            : undefined;
+        if (body.kind === "main") {
+          // Exactly one main per scope: asking again returns it.
+          const { session, row } = await ensureMainSession(who, title);
+          json(res, 200, {
+            session: {
+              id: session.id,
+              channel: session.channel,
+              kind: "main",
+              title: row.title ?? session.title ?? "Main chat",
+              createdAt: session.createdAt,
+              updatedAt: session.updatedAt
+            }
+          });
           return;
         }
         const ownCount = (
@@ -3055,12 +3321,31 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           return;
         }
         const session = await agent.createSession(
-          body.channel,
-          body.externalId,
-          body.skills ?? [],
-          who.kind === "account" ? who.account.id : undefined
+          typeof body.channel === "string" && body.channel ? body.channel : "api",
+          typeof body.externalId === "string" ? body.externalId : undefined,
+          Array.isArray(body.skills)
+            ? body.skills.filter((skill): skill is string => typeof skill === "string")
+            : [],
+          scopeOf(who),
+          { kind: "side", ...(title ? { title } : {}) }
         );
-        json(res, 201, { session: { id: session.id, channel: session.channel } });
+        await store.put(SESSION_META_TABLE, {
+          id: session.id,
+          ...ownerField(who),
+          kind: "side",
+          ...(title ? { title } : {}),
+          updatedAt: nowIso()
+        } satisfies SessionMetaRecord);
+        json(res, 201, {
+          session: {
+            id: session.id,
+            channel: session.channel,
+            kind: "side",
+            title: title ?? null,
+            createdAt: session.createdAt,
+            updatedAt: session.updatedAt
+          }
+        });
         return;
       }
 
@@ -3078,10 +3363,11 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         json(res, 200, {
           session: {
             ...session,
-            title: row?.title ?? null,
+            title: row?.title ?? session.title ?? null,
             pinned: row?.pinned ?? false,
             archived: row?.archived ?? false,
-            projectId: row?.projectId ?? null
+            projectId: row?.projectId ?? null,
+            kind: sessionKindOf(session, row)
           }
         });
         return;
@@ -3092,6 +3378,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         const session = await agent.getSession(sessionId);
         if (!session || !sessionVisible(who, session)) {
           json(res, 404, { error: "unknown session" });
+          return;
+        }
+        if (sessionKindOf(session, await sessionMeta(sessionId)) === "main") {
+          json(res, 409, { error: "the main chat cannot be deleted" });
           return;
         }
         await store.remove("sessions", sessionId);
@@ -3150,6 +3440,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             json(res, 400, { error: "archived must be a boolean" });
             return;
           }
+          if (body.archived && sessionKindOf(session, row) === "main") {
+            json(res, 409, { error: "the main chat cannot be archived" });
+            return;
+          }
           row.archived = body.archived;
         }
         if (body.projectId !== undefined) {
@@ -3172,10 +3466,11 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         json(res, 200, {
           session: {
             id: sessionId,
-            title: row.title ?? null,
+            title: row.title ?? session.title ?? null,
             pinned: row.pinned ?? false,
             archived: row.archived ?? false,
             projectId: row.projectId ?? null,
+            kind: sessionKindOf(session, row),
             updatedAt: session.updatedAt
           }
         });
@@ -3237,6 +3532,73 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         return;
       }
 
+
+      /* ---- steer/task queue ---- */
+
+      const queueMatch = /^\/v1\/sessions\/([A-Za-z0-9_-]+)\/queue$/.exec(path);
+      if (queueMatch && (method === "POST" || method === "GET")) {
+        const sessionId = queueMatch[1] as string;
+        const session = await agent.getSession(sessionId);
+        if (!session || !sessionVisible(who, session)) {
+          json(res, 404, { error: "unknown session" });
+          return;
+        }
+        if (method === "GET") {
+          json(res, 200, queues.state(sessionId));
+          return;
+        }
+        let body: { text?: unknown; kind?: unknown };
+        try {
+          body = await readJson(req) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        if (typeof body.text !== "string" || body.text.trim().length === 0) {
+          json(res, 400, { error: "text is required" });
+          return;
+        }
+        if (body.text.length > 8000) {
+          json(res, 413, { error: "queued text is too long (max 8000 characters)" });
+          return;
+        }
+        if (body.kind !== "steer" && body.kind !== "task") {
+          json(res, 400, { error: "kind must be steer or task" });
+          return;
+        }
+        const queued = queues.enqueue(sessionId, body.text, body.kind);
+        if (!queued) {
+          json(res, 429, { error: "queue is full (max 20) — let some items run first" });
+          return;
+        }
+        await activityFor(
+          who,
+          "queued",
+          "Queued " + body.kind + ": " + body.text.trim().slice(0, 120),
+          sessionId
+        );
+        emitQueueState(sessionId);
+        json(res, 201, {
+          item: queued.item,
+          position: queued.position,
+          queued: queues.state(sessionId).running
+        });
+        return;
+      }
+      const queueItemMatch = /^\/v1\/sessions\/([A-Za-z0-9_-]+)\/queue\/([A-Za-z0-9_-]+)$/.exec(path);
+      if (queueItemMatch && method === "DELETE") {
+        const sessionId = queueItemMatch[1] as string;
+        const session = await agent.getSession(sessionId);
+        if (!session || !sessionVisible(who, session)) {
+          json(res, 404, { error: "unknown session" });
+          return;
+        }
+        const removed = queues.remove(sessionId, queueItemMatch[2] as string);
+        if (removed) emitQueueState(sessionId);
+        json(res, 200, { removed });
+        return;
+      }
+
       // Regenerate / edit-and-rerun: truncate the stored transcript at
       // a user message, then run that (or the edited) text as a fresh
       // turn, SSE when asked. The whole truncate+rerun runs under
@@ -3271,13 +3633,17 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         session.updatedAt = nowIso();
         await store.put("sessions", session);
         const row = await sessionMeta(session.id);
-        const options: ExtendedRunOptions = {
-          ...runOptionsFor(req, session),
+        const wantsStream = (req.headers.accept ?? "").includes("text/event-stream");
+        const emitExtra = wantsStream
+          ? (type: string, data: unknown) => sse(res, type, data)
+          : undefined;
+        const options = await turnOptionsFor(req, who, session, {
           signal: turn.signal,
-          ...(attachments && attachments.length > 0 ? { attachments } : {}),
-          ...(await instructionsFor(who, row?.projectId))
-        };
-        if ((req.headers.accept ?? "").includes("text/event-stream")) {
+          projectId: row?.projectId,
+          attachments: attachments as ChatAttachment[] | undefined,
+          emitExtra
+        });
+        if (wantsStream) {
           res.writeHead(200, SSE_HEADERS);
           res.write(":open\n\n");
           const startedAt = Date.now();
@@ -3286,16 +3652,18 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           }, 5000);
           let finalReply = false;
           try {
-            await runTurn(
-              session.id,
+            await runWithQueue({
+              who,
+              sessionId: session.id,
               text,
-              (event) => {
+              emit: (event) => {
                 if (event.type === "message" && event.message.role === "assistant") rerunOk = true;
                 if (isFinalReply(event)) finalReply = true;
                 sse(res, event.type, event);
               },
-              options as Parameters<Agent["run"]>[3]
-            );
+              emitExtra,
+              options
+            });
             sse(res, "done", { ms: Date.now() - startedAt });
           } catch (error) {
             deps.log("rerun stream failed: " + (error instanceof Error ? error.message : String(error)));
@@ -3311,12 +3679,13 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           return;
         }
         try {
-          const events = await runTurn(
-            session.id,
+          const events = await runWithQueue({
+            who,
+            sessionId: session.id,
             text,
-            () => undefined,
-            options as Parameters<Agent["run"]>[3]
-          );
+            emit: () => undefined,
+            options
+          });
           rerunOk = events.some((e) => e.type === "message" && e.message.role === "assistant") &&
             !events.some((e) => e.type === "error");
           json(res, 200, { sessionId: session.id, events });
@@ -3744,7 +4113,16 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         return;
       }
       if (path === "/v1/account/settings" && method === "PUT") {
-        let body: { customInstructions?: unknown; persona?: unknown; showTools?: unknown };
+        let body: {
+          customInstructions?: unknown;
+          persona?: unknown;
+          showTools?: unknown;
+          assistantName?: unknown;
+          mascotVariant?: unknown;
+          proactivity?: unknown;
+          caution?: unknown;
+          morningBriefing?: unknown;
+        };
         try {
           body = await readJson(req) as typeof body;
         } catch {
@@ -3774,6 +4152,51 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             return;
           }
           settings.showTools = body.showTools;
+        }
+        if (body.assistantName !== undefined) {
+          if (body.assistantName !== null && typeof body.assistantName !== "string") {
+            json(res, 400, { error: "assistantName must be a string or null" });
+            return;
+          }
+          const name = typeof body.assistantName === "string" ? body.assistantName.trim() : "";
+          if (name.length > 40) {
+            json(res, 400, { error: "assistantName must be 40 characters or fewer" });
+            return;
+          }
+          if (name) settings.assistantName = name;
+          else delete settings.assistantName;
+        }
+        if (body.mascotVariant !== undefined) {
+          if (typeof body.mascotVariant !== "string" || body.mascotVariant.trim().length === 0) {
+            json(res, 400, { error: "mascotVariant must be a non-empty string" });
+            return;
+          }
+          if (body.mascotVariant.trim().length > 40) {
+            json(res, 400, { error: "mascotVariant must be 40 characters or fewer" });
+            return;
+          }
+          settings.mascotVariant = body.mascotVariant.trim();
+        }
+        if (body.proactivity !== undefined) {
+          if (body.proactivity !== "off" && body.proactivity !== "quiet" && body.proactivity !== "proactive") {
+            json(res, 400, { error: "proactivity must be off, quiet or proactive" });
+            return;
+          }
+          settings.proactivity = body.proactivity;
+        }
+        if (body.caution !== undefined) {
+          if (body.caution !== "cautious" && body.caution !== "balanced" && body.caution !== "autonomous") {
+            json(res, 400, { error: "caution must be cautious, balanced or autonomous" });
+            return;
+          }
+          settings.caution = body.caution;
+        }
+        if (body.morningBriefing !== undefined) {
+          if (typeof body.morningBriefing !== "boolean") {
+            json(res, 400, { error: "morningBriefing must be a boolean" });
+            return;
+          }
+          settings.morningBriefing = body.morningBriefing;
         }
         settings.updatedAt = nowIso();
         await store.put(SETTINGS_TABLE, settings);
@@ -3809,6 +4232,57 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         json(res, 200, { memories });
         return;
       }
+
+      if (path === "/v1/memory" && method === "POST") {
+        let body: { text?: unknown; tags?: unknown };
+        try {
+          body = await readJson(req) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        if (typeof body.text !== "string" || body.text.trim().length === 0) {
+          json(res, 400, { error: "text is required" });
+          return;
+        }
+        if (
+          body.tags !== undefined &&
+          (!Array.isArray(body.tags) ||
+            body.tags.length > 20 ||
+            body.tags.some((tag) => typeof tag !== "string" || tag.length > 100))
+        ) {
+          json(res, 400, { error: "tags must be an array of at most 20 strings of 100 characters or fewer" });
+          return;
+        }
+        const row: MemoryRow & { sessionId: string } = {
+          id: newId("mem"),
+          ...ownerField(who),
+          text: body.text.trim().slice(0, 4000),
+          tags: [...new Set(((body.tags ?? []) as string[]).map((tag) => tag.trim()).filter(Boolean))],
+          source: "manual",
+          sessionId: "",
+          createdAt: nowIso()
+        };
+        await store.put("memories", row);
+        json(res, 201, { memory: memoryView(row) });
+        return;
+      }
+      if (path === "/v1/memory/export" && method === "GET") {
+        const memories = (await scopedList<MemoryRow>(who, "memories"))
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .map(memoryView);
+        const people = (await scopedList<Record<string, unknown> & { id: string; accountId?: string }>(who, "people"))
+          .map(({ accountId: _accountId, ...rest }) => rest);
+        const projects = (await scopedList<ProjectRecord>(who, PROJECTS_TABLE)).map(projectView);
+        json(
+          res,
+          200,
+          { memories, people, projects },
+          { "content-disposition": 'attachment; filename="blud-memory.json"' }
+        );
+        return;
+      }
+
       const memoryMatch = /^\/v1\/memory\/([A-Za-z0-9_-]+)$/.exec(path);
       if (memoryMatch && method === "PUT") {
         const row = await scopedGet<MemoryRow>(who, "memories", memoryMatch[1] as string);
@@ -3863,6 +4337,235 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           rows.sort((a, b) => String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")));
         }
         json(res, 200, { [table]: rows.slice(0, 500) });
+        return;
+      }
+
+
+      /* ---- goals + people CRUD (same tables the agent tools use) ---- */
+
+      interface GoalRow {
+        id: string;
+        accountId?: string;
+        title: string;
+        why?: string;
+        status: string;
+        targetDate?: string;
+        progress: { note: string; at: string }[];
+        createdAt: string;
+        updatedAt: string;
+      }
+      interface PersonRow {
+        id: string;
+        accountId?: string;
+        name: string;
+        relationship?: string;
+        notes?: string;
+        aliases: string[];
+        createdAt: string;
+        updatedAt: string;
+      }
+      const goalView = (row: GoalRow) => {
+        const { accountId: _accountId, ...rest } = row;
+        return { ...rest, progress: Array.isArray(row.progress) ? row.progress : [] };
+      };
+      const personView = (row: PersonRow) => {
+        const { accountId: _accountId, ...rest } = row;
+        return { ...rest, aliases: Array.isArray(row.aliases) ? row.aliases : [] };
+      };
+      const dateProblem = (value: unknown): boolean =>
+        value !== undefined &&
+        value !== null &&
+        (typeof value !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/.test(value) ||
+          !Number.isFinite(Date.parse(value)));
+
+      if (path === "/v1/personal/goals" && method === "POST") {
+        let body: { title?: unknown; why?: unknown; targetDate?: unknown; status?: unknown };
+        try {
+          body = await readJson(req) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        if (typeof body.title !== "string" || body.title.trim().length === 0 || body.title.length > 500) {
+          json(res, 400, { error: "title is required (500 characters or fewer)" });
+          return;
+        }
+        if (body.why !== undefined && body.why !== null && (typeof body.why !== "string" || body.why.length > 4000)) {
+          json(res, 400, { error: "why must be a string of 4000 characters or fewer" });
+          return;
+        }
+        if (dateProblem(body.targetDate)) {
+          json(res, 400, { error: "targetDate must be an ISO date or datetime" });
+          return;
+        }
+        if (body.status !== undefined && body.status !== "active" && body.status !== "done" && body.status !== "paused") {
+          json(res, 400, { error: "status must be active, done or paused" });
+          return;
+        }
+        const now = nowIso();
+        const row: GoalRow = {
+          id: newId("goal"),
+          ...ownerField(who),
+          title: body.title.trim(),
+          ...(typeof body.why === "string" && body.why.trim() ? { why: body.why.trim() } : {}),
+          status: typeof body.status === "string" ? body.status : "active",
+          ...(typeof body.targetDate === "string" ? { targetDate: body.targetDate } : {}),
+          progress: [],
+          createdAt: now,
+          updatedAt: now
+        };
+        await store.put("goals", row);
+        await activityFor(who, "goal_created", "Goal created: " + row.title);
+        json(res, 201, { goal: goalView(row) });
+        return;
+      }
+      const goalMatch = /^\/v1\/personal\/goals\/([A-Za-z0-9_-]+)$/.exec(path);
+      if (goalMatch && (method === "PATCH" || method === "DELETE")) {
+        const row = await scopedGet<GoalRow>(who, "goals", goalMatch[1] as string);
+        if (!row) {
+          json(res, 404, { error: "unknown goal" });
+          return;
+        }
+        if (method === "DELETE") {
+          await store.remove("goals", row.id);
+          json(res, 200, { removed: true, id: row.id });
+          return;
+        }
+        let body: {
+          title?: unknown; why?: unknown; status?: unknown;
+          targetDate?: unknown; progressNote?: unknown;
+        };
+        try {
+          body = await readJson(req) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        if (body.title !== undefined && (typeof body.title !== "string" || body.title.trim().length === 0 || body.title.length > 500)) {
+          json(res, 400, { error: "title must be a non-empty string of 500 characters or fewer" });
+          return;
+        }
+        if (body.why !== undefined && body.why !== null && (typeof body.why !== "string" || body.why.length > 4000)) {
+          json(res, 400, { error: "why must be a string of 4000 characters or fewer" });
+          return;
+        }
+        if (body.status !== undefined && body.status !== "active" && body.status !== "done" && body.status !== "paused") {
+          json(res, 400, { error: "status must be active, done or paused" });
+          return;
+        }
+        if (dateProblem(body.targetDate)) {
+          json(res, 400, { error: "targetDate must be an ISO date or datetime" });
+          return;
+        }
+        if (body.progressNote !== undefined && (typeof body.progressNote !== "string" || body.progressNote.trim().length === 0 || body.progressNote.length > 2000)) {
+          json(res, 400, { error: "progressNote must be a non-empty string of 2000 characters or fewer" });
+          return;
+        }
+        if (typeof body.title === "string") row.title = body.title.trim();
+        if (body.why !== undefined) {
+          if (typeof body.why === "string" && body.why.trim()) row.why = body.why.trim();
+          else delete row.why;
+        }
+        if (typeof body.status === "string") row.status = body.status;
+        if (body.targetDate !== undefined) {
+          if (typeof body.targetDate === "string") row.targetDate = body.targetDate;
+          else delete row.targetDate;
+        }
+        if (typeof body.progressNote === "string") {
+          row.progress = [
+            ...(Array.isArray(row.progress) ? row.progress : []).slice(-199),
+            { note: body.progressNote.trim(), at: nowIso() }
+          ];
+          await activityFor(who, "goal_progress", "Goal progress on " + row.title + ": " + body.progressNote.trim().slice(0, 120));
+        }
+        row.updatedAt = nowIso();
+        await store.put("goals", row);
+        json(res, 200, { goal: goalView(row) });
+        return;
+      }
+
+      if (path === "/v1/personal/people" && method === "POST") {
+        let body: { name?: unknown; notes?: unknown; relationship?: unknown };
+        try {
+          body = await readJson(req) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        if (typeof body.name !== "string" || body.name.trim().length === 0 || body.name.length > 200) {
+          json(res, 400, { error: "name is required (200 characters or fewer)" });
+          return;
+        }
+        if (body.notes !== undefined && body.notes !== null && (typeof body.notes !== "string" || body.notes.length > 4000)) {
+          json(res, 400, { error: "notes must be a string of 4000 characters or fewer" });
+          return;
+        }
+        if (body.relationship !== undefined && body.relationship !== null && (typeof body.relationship !== "string" || body.relationship.length > 200)) {
+          json(res, 400, { error: "relationship must be a string of 200 characters or fewer" });
+          return;
+        }
+        const now = nowIso();
+        const row: PersonRow = {
+          id: newId("person"),
+          ...ownerField(who),
+          name: body.name.trim(),
+          ...(typeof body.relationship === "string" && body.relationship.trim()
+            ? { relationship: body.relationship.trim() }
+            : {}),
+          ...(typeof body.notes === "string" && body.notes.trim() ? { notes: body.notes.trim() } : {}),
+          aliases: [],
+          createdAt: now,
+          updatedAt: now
+        };
+        await store.put("people", row);
+        json(res, 201, { person: personView(row) });
+        return;
+      }
+      const personMatch = /^\/v1\/personal\/people\/([A-Za-z0-9_-]+)$/.exec(path);
+      if (personMatch && (method === "PATCH" || method === "DELETE")) {
+        const row = await scopedGet<PersonRow>(who, "people", personMatch[1] as string);
+        if (!row) {
+          json(res, 404, { error: "unknown person" });
+          return;
+        }
+        if (method === "DELETE") {
+          await store.remove("people", row.id);
+          json(res, 200, { removed: true, id: row.id });
+          return;
+        }
+        let body: { name?: unknown; notes?: unknown; relationship?: unknown };
+        try {
+          body = await readJson(req) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        if (body.name !== undefined && (typeof body.name !== "string" || body.name.trim().length === 0 || body.name.length > 200)) {
+          json(res, 400, { error: "name must be a non-empty string of 200 characters or fewer" });
+          return;
+        }
+        if (body.notes !== undefined && body.notes !== null && (typeof body.notes !== "string" || body.notes.length > 4000)) {
+          json(res, 400, { error: "notes must be a string of 4000 characters or fewer" });
+          return;
+        }
+        if (body.relationship !== undefined && body.relationship !== null && (typeof body.relationship !== "string" || body.relationship.length > 200)) {
+          json(res, 400, { error: "relationship must be a string of 200 characters or fewer" });
+          return;
+        }
+        if (typeof body.name === "string") row.name = body.name.trim();
+        if (body.notes !== undefined) {
+          if (typeof body.notes === "string" && body.notes.trim()) row.notes = body.notes.trim();
+          else delete row.notes;
+        }
+        if (body.relationship !== undefined) {
+          if (typeof body.relationship === "string" && body.relationship.trim()) {
+            row.relationship = body.relationship.trim();
+          } else delete row.relationship;
+        }
+        row.updatedAt = nowIso();
+        await store.put("people", row);
+        json(res, 200, { person: personView(row) });
         return;
       }
 
@@ -3943,6 +4646,160 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           content,
           truncated: info.size > CONTENT_CAP
         });
+        return;
+      }
+
+
+      if (path === "/v1/artifacts/content" && method === "PUT") {
+        let body: { path?: unknown; content?: unknown };
+        try {
+          // 512KB content cap plus JSON overhead.
+          body = await readJson(req, 1024 * 1024) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        if (typeof body.path !== "string" || !/^(documents|apps|charts)\//.test(body.path)) {
+          json(res, 404, { error: "unknown artifact" });
+          return;
+        }
+        if (typeof body.content !== "string") {
+          json(res, 400, { error: "content must be a string" });
+          return;
+        }
+        if (Buffer.byteLength(body.content, "utf8") > 512 * 1024) {
+          json(res, 413, { error: "artifact content is too large (max 512KB)" });
+          return;
+        }
+        const TEXT_ARTIFACT_EXT = new Set([
+          ".md", ".txt", ".html", ".htm", ".css", ".js", ".mjs", ".json",
+          ".csv", ".svg", ".xml", ".ts", ".py"
+        ]);
+        if (!TEXT_ARTIFACT_EXT.has(extname(body.path).toLocaleLowerCase())) {
+          json(res, 415, { error: "artifact is not editable text" });
+          return;
+        }
+        const root = agent.workspaceDirFor(scopeOf(who));
+        let target: string;
+        try {
+          target = await resolveWithinReal(root, body.path, {
+            maskAccounts: who.kind === "operator"
+          });
+        } catch (error) {
+          if (error instanceof PathGuardError) {
+            json(res, 404, { error: "unknown artifact" });
+            return;
+          }
+          throw error;
+        }
+        const existing = await stat(target).catch(() => undefined);
+        if (existing && !existing.isFile()) {
+          json(res, 404, { error: "unknown artifact" });
+          return;
+        }
+        await mkdir(join(target, ".."), { recursive: true });
+        await writeFile(target, body.content, "utf8");
+        const info = await stat(target);
+        json(res, 200, {
+          path: body.path,
+          size: info.size,
+          updatedAt: info.mtime.toISOString()
+        });
+        return;
+      }
+
+      /* ---- activity, approvals, ideas ---- */
+
+      if (path === "/v1/activity" && method === "GET") {
+        const limit = Math.min(
+          200,
+          Math.max(1, Math.trunc(Number(url.searchParams.get("limit"))) || 100)
+        );
+        const activity = (await scopedList<ActivityRecord>(who, ACTIVITY_TABLE))
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+          .slice(0, limit)
+          .map((row) => ({
+            id: row.id,
+            kind: row.kind,
+            summary: row.summary,
+            ...(row.sessionId ? { sessionId: row.sessionId } : {}),
+            createdAt: row.createdAt
+          }));
+        json(res, 200, { activity });
+        return;
+      }
+
+      if (path === "/v1/approvals" && method === "GET") {
+        const [list, settings] = await Promise.all([
+          approvals.list(scopeOf(who)),
+          settingsFor(who)
+        ]);
+        json(res, 200, {
+          approvals: list.map(({ accountId: _accountId, ...rest }) => rest),
+          caution: settings.caution ?? "balanced"
+        });
+        return;
+      }
+      const approvalMatch = /^\/v1\/approvals\/([A-Za-z0-9_-]+)$/.exec(path);
+      if (approvalMatch && method === "POST") {
+        let body: { decision?: unknown };
+        try {
+          body = await readJson(req) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        if (body.decision !== "approve" && body.decision !== "reject") {
+          json(res, 400, { error: "decision must be approve or reject" });
+          return;
+        }
+        const approval = await approvals.decide(
+          scopeOf(who),
+          approvalMatch[1] as string,
+          body.decision
+        );
+        if (!approval) {
+          json(res, 404, { error: "unknown approval" });
+          return;
+        }
+        const { accountId: _accountId, ...view } = approval;
+        json(res, 200, { approval: view });
+        return;
+      }
+
+      if (path === "/v1/ideas" && method === "GET") {
+        const [goals, todos, tracking, memories, artifacts, dismissals] = await Promise.all([
+          scopedList<GoalRow>(who, "goals"),
+          scopedList<{ id: string; accountId?: string; title: string; status: string; due?: string }>(who, "todos"),
+          scopedList<{ id: string; accountId?: string; kind: string; title: string; status: string; when?: string }>(who, "tracking"),
+          scopedList<MemoryRow>(who, "memories"),
+          scanArtifacts(agent.workspaceDirFor(scopeOf(who))),
+          scopedList<IdeaDismissal>(who, IDEA_DISMISSALS_TABLE)
+        ]);
+        const dismissed = new Set(dismissals.map((row) => row.ideaId));
+        const ideas = buildIdeas({
+          goals,
+          todos,
+          tracking,
+          memories,
+          artifacts,
+          now: Date.now()
+        }).filter((idea) => !dismissed.has(idea.id));
+        json(res, 200, { ideas });
+        return;
+      }
+      const ideaDismissMatch = /^\/v1\/ideas\/([A-Za-z0-9_-]+)\/dismiss$/.exec(path);
+      if (ideaDismissMatch && method === "POST") {
+        const ideaId = ideaDismissMatch[1] as string;
+        const scope = scopeOf(who);
+        const id = (scope ?? "operator") + ":" + ideaId;
+        await store.put(IDEA_DISMISSALS_TABLE, {
+          id,
+          ...ownerField(who),
+          ideaId,
+          createdAt: nowIso()
+        } satisfies IdeaDismissal);
+        json(res, 200, { dismissed: true, id: ideaId });
         return;
       }
 
@@ -4245,10 +5102,18 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
         if (!wantsStream) {
           try {
+            const row = await sessionMeta(sessionId);
+            const options = await turnOptionsFor(req, who, session, {
+              signal: turn.signal,
+              projectId: row?.projectId
+            });
             const events: AgentEvent[] = await withSessionLock(sessionId, () =>
-              runTurn(sessionId, body.text as string, () => undefined, {
-                ...runOptionsFor(req, session),
-                signal: turn.signal
+              runWithQueue({
+                who,
+                sessionId,
+                text: body.text as string,
+                emit: () => undefined,
+                options
               })
             );
             const lastReply = [...events].reverse().find(
@@ -4292,12 +5157,16 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         const heartbeat = setInterval(() => {
           if (!res.writableEnded) res.write(":ping\n\n");
         }, 5000);
+        const emitExtra = (type: string, data: unknown) => sse(res, type, data);
+        const row = await sessionMeta(sessionId);
+        const options = await turnOptionsFor(req, who, session, {
+          signal: turn.signal,
+          projectId: row?.projectId,
+          emitExtra
+        });
         try {
           await withSessionLock(sessionId, () =>
-            runTurn(sessionId, body.text as string, send, {
-              ...runOptionsFor(req, session),
-              signal: turn.signal
-            })
+            runWithQueue({ who, sessionId, text: body.text as string, emit: send, emitExtra, options })
           );
           shareTurn(req, body.text, reply);
           const ms = Date.now() - startedAt;
@@ -4420,15 +5289,18 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
         const turn = acquireTurn(req, res, who.kind === "account" ? who.account.id : "operator");
         if (!turn) return;
-        const options: ExtendedRunOptions = {
-          ...runOptionsFor(req, session),
+        const wantsStream = (req.headers.accept ?? "").includes("text/event-stream");
+        const emitExtra = wantsStream
+          ? (type: string, data: unknown) => sse(res, type, data)
+          : undefined;
+        const options = await turnOptionsFor(req, who, session, {
           signal: turn.signal,
-          ...(attachments ? { attachments } : {}),
-          ...(mode ? { mode } : {}),
-          ...(await instructionsFor(who, projectId))
-        };
-        const runOptions = options as Parameters<Agent["run"]>[3];
-        if ((req.headers.accept ?? "").includes("text/event-stream")) {
+          projectId,
+          attachments: attachments ?? undefined,
+          mode,
+          emitExtra
+        });
+        if (wantsStream) {
           res.writeHead(200, SSE_HEADERS);
           res.write(":open\n\n");
           const startedAt = Date.now();
@@ -4439,16 +5311,18 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           let finalReply = false;
           try {
             await withSessionLock(session.id, () =>
-              runTurn(
-                session.id,
+              runWithQueue({
+                who,
+                sessionId: session.id,
                 text,
-                (event) => {
+                emit: (event) => {
                   if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
                   if (isFinalReply(event)) finalReply = true;
                   sse(res, event.type, event);
                 },
-                runOptions
-              )
+                emitExtra,
+                options
+              })
             );
             shareTurn(req, text, reply);
             sse(res, "done", { ms: Date.now() - startedAt });
@@ -4467,7 +5341,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
 
         try {
           const events: AgentEvent[] = await withSessionLock(session.id, () =>
-            runTurn(session.id, text, () => undefined, runOptions)
+            runWithQueue({ who, sessionId: session.id, text, emit: () => undefined, options })
           );
           const replies = events.filter((event): event is Extract<AgentEvent, { type: "message" }> => event.type === "message");
           const last = [...replies].reverse().find((event) => event.message.role === "assistant");

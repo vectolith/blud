@@ -25,7 +25,11 @@ export type ExportShareResult =
 function cleanupOldExports(keepName: string): void {
   try {
     for (const entry of new Directory(Paths.cache).list()) {
-      if (entry instanceof File && entry.name.startsWith("blud-export-") && entry.name !== keepName) {
+      if (
+        entry instanceof File &&
+        (entry.name.startsWith("blud-export-") || entry.name.startsWith("blud-share-") || entry.name.startsWith("blud-memory-")) &&
+        entry.name !== keepName
+      ) {
         try { entry.delete(); } catch { /* best effort */ }
       }
     }
@@ -36,24 +40,37 @@ function cleanupOldExports(keepName: string): void {
 
 export async function shareExportJson(payload: string): Promise<ExportShareResult> {
   const stamp = new Date().toISOString().slice(0, 10);
-  const fileName = "blud-export-" + stamp + ".json";
-  cleanupOldExports(fileName);
-  const file = new File(Paths.cache, fileName);
+  return shareExportFile(payload, "blud-export-" + stamp + ".json", "blud data export");
+}
+
+/**
+ * Share any text payload as a named file (memory export, an artifact's
+ * contents): same cache-file + share-sheet path as the account export,
+ * same Android text fallback and size limit, same cleanup after.
+ */
+export async function shareExportFile(
+  payload: string,
+  fileName: string,
+  title: string
+): Promise<ExportShareResult> {
+  const safeName = fileName.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^\.+/, "") || "blud-share.txt";
+  cleanupOldExports(safeName);
+  const file = new File(Paths.cache, safeName);
   file.create({ overwrite: true });
   await file.write(payload);
   try {
     if (Platform.OS === "ios") {
-      await Share.share({ title: "blud data export", url: file.uri });
-      return { kind: "file", fileName };
+      await Share.share({ title, url: file.uri });
+      return { kind: "file", fileName: safeName };
     }
     if (payload.length <= TEXT_FALLBACK_MAX_BYTES) {
-      await Share.share({ title: "blud data export", message: payload });
-      return { kind: "text", fileName };
+      await Share.share({ title, message: payload });
+      return { kind: "text", fileName: safeName };
     }
     // Too large to share as text: the file stays in the app cache and
     // the caller tells the user where it is. It is cleaned up by the
     // next export (cleanupOldExports), not left forever.
-    return { kind: "saved-only", fileName };
+    return { kind: "saved-only", fileName: safeName };
   } finally {
     // The export contains the whole account: once it has been handed
     // to the share sheet, don't leave a copy sitting in the cache.

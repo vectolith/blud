@@ -31,3 +31,4 @@ export {
   type ConnectorStatus,
   type ConnectorTestResult
 } from "./connectors.js";
+export { Approvals, SessionQueues, buildIdeas, recordActivity, type ActivityRecord, type ApprovalRecord, type Idea, type QueueItem } from "./design.js";

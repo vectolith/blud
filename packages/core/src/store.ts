@@ -28,6 +28,7 @@ export interface SessionSummary {
   pinned?: boolean;
   archived?: boolean;
   projectId?: string;
+  kind?: "main" | "side";
   messageCount: number;
   preview: string;
   /** True when a message body matches the query (only set with query). */
@@ -64,6 +65,7 @@ export function summarizeSession(
     pinned?: boolean;
     archived?: boolean;
     projectId?: string;
+    kind?: "main" | "side";
     messages?: { role: string; content: string }[];
   },
   query?: string
@@ -80,6 +82,7 @@ export function summarizeSession(
     ...(session.pinned ? { pinned: true } : {}),
     ...(session.archived ? { archived: true } : {}),
     ...(session.projectId ? { projectId: session.projectId } : {}),
+    ...(session.kind ? { kind: session.kind } : {}),
     messageCount: messages.length,
     preview: sessionPreview(firstUser?.content),
     ...(query

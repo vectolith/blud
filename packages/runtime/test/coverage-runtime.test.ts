@@ -1715,6 +1715,9 @@ test("heartbeat: long lists truncate, failed delivery still records dedupe", asy
   );
   seedHeartbeat(backing, "tracking", []);
   seedHeartbeat(backing, "goals", []);
+  seedHeartbeat(backing, "account_settings", [
+    { id: "acct-a", accountId: "acct-a", proactivity: "proactive" }
+  ]);
 
   const bodies: string[] = [];
   const deps = {
@@ -1739,6 +1742,9 @@ test("heartbeat: long lists truncate, failed delivery still records dedupe", asy
   ]);
   seedHeartbeat(fresh.backing, "tracking", []);
   seedHeartbeat(fresh.backing, "goals", []);
+  seedHeartbeat(fresh.backing, "account_settings", [
+    { id: "acct-a", accountId: "acct-a", proactivity: "proactive" }
+  ]);
   const logs: string[] = [];
   const failingDeps = {
     store: fresh.store,
@@ -1762,6 +1768,9 @@ test("heartbeat: stale dedupe keys are pruned from state", async () => {
   ]);
   seedHeartbeat(backing, "tracking", []);
   seedHeartbeat(backing, "goals", []);
+  seedHeartbeat(backing, "account_settings", [
+    { id: "acct-a", accountId: "acct-a", proactivity: "proactive" }
+  ]);
   seedHeartbeat(backing, "heartbeat_state", [
     {
       id: "acct-a",

@@ -1,8 +1,9 @@
 /**
- * The runtime endpoints @blud/sdk does not wrap yet: artifacts, memory,
- * goals/todos, projects, account settings (persona / custom
- * instructions), usage, scheduled jobs, the workspace file tree, and
- * the workspace terminal stream.
+ * The runtime endpoints @blud/sdk does not wrap yet: artifacts, memory
+ * and people, goals/todos, projects, account settings (personality),
+ * main/side sessions and their queue, approvals, activity, ideas,
+ * usage, scheduled jobs, the workspace file tree, and the workspace
+ * terminal stream.
  *
  * Same bearer session token the SDK client carries, same error shape
  * (BludError) so describeError/formatError treat both identically.
@@ -21,9 +22,74 @@ import { useRuntime } from "./runtime";
 export interface ArtifactEntry {
   path: string;
   name: string;
-  kind: "document" | "app" | "chart";
+  /** Runtime kind string ("document", "app", "chart", …); unknown kinds
+      still render with a generic icon rather than being dropped. */
+  kind: string;
+  /** Human title from the runtime (filename-derived), when sent. */
+  label?: string;
   size: number;
   updatedAt: string;
+}
+
+export type SessionKind = "main" | "side";
+export type Proactivity = "off" | "quiet" | "proactive";
+export type Caution = "cautious" | "balanced" | "autonomous";
+export type QueueKind = "steer" | "task";
+
+export interface ServerSession {
+  id: string;
+  channel: string;
+  kind: SessionKind;
+  title?: string;
+  preview?: string;
+  updatedAt: string;
+  messages: number;
+  archived: boolean;
+}
+
+export interface QueueEntry {
+  id: string;
+  text: string;
+  kind: QueueKind;
+  createdAt?: string;
+  status?: string;
+}
+
+export interface ApprovalEntry {
+  id: string;
+  title: string;
+  detail?: string;
+  action?: string;
+  risk?: string;
+  createdAt?: string;
+  status?: string;
+}
+
+export interface ActivityEntry {
+  id: string;
+  title: string;
+  detail?: string;
+  kind?: string;
+  status?: string;
+  at?: string;
+}
+
+export interface PersonEntry {
+  id: string;
+  name: string;
+  relationship?: string;
+  notes?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface IdeaEntry {
+  id: string;
+  title: string;
+  prompt: string;
+  why?: string;
+  source?: string;
+  createdAt?: string;
 }
 
 export interface MemoryEntry {
@@ -42,8 +108,19 @@ export interface GoalEntry {
   status: "active" | "done" | "paused";
   targetDate?: string;
   progress?: { note: string; at: string }[];
+  /** 0–100 when the runtime tracks a percentage; absent otherwise. */
+  progressPercent?: number;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface GoalPatch {
+  title?: string;
+  why?: string;
+  status?: GoalEntry["status"];
+  targetDate?: string | null;
+  progressNote?: string;
+  progressPercent?: number;
 }
 
 export interface TodoEntry {
@@ -70,7 +147,36 @@ export interface AccountSettings {
   customInstructions: string;
   persona: string | null;
   showTools: boolean;
+  assistantName: string;
+  mascotVariant: string;
+  proactivity: Proactivity;
+  caution: Caution;
+  morningBriefing: boolean;
 }
+
+export type AccountSettingsPatch = Partial<
+  Pick<
+    AccountSettings,
+    | "customInstructions"
+    | "persona"
+    | "assistantName"
+    | "mascotVariant"
+    | "proactivity"
+    | "caution"
+    | "morningBriefing"
+  >
+>;
+
+export const DEFAULT_SETTINGS: AccountSettings = {
+  customInstructions: "",
+  persona: null,
+  showTools: false,
+  assistantName: "blud",
+  mascotVariant: "classic",
+  proactivity: "quiet",
+  caution: "balanced",
+  morningBriefing: false
+};
 
 export interface UsageEntry {
   sessions: number;
@@ -131,6 +237,167 @@ export interface ConnectorEntry {
 }
 
 const TIMEOUT_MS = 20_000;
+
+/* Defensive parsing: the runtime is built against the same contract but
+   response wrapping/field aliases are not pinned, so every list/object
+   below accepts the plausible shapes and drops entries it cannot read
+   rather than crashing or inventing values. */
+
+type Record_ = Record<string, unknown>;
+
+function asRecord(value: unknown): Record_ {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record_)
+    : {};
+}
+
+function str(record: Record_, ...keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim().length > 0) return value;
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  }
+  return undefined;
+}
+
+function num(record: Record_, ...keys: string[]): number | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) {
+      return Number(value);
+    }
+  }
+  return undefined;
+}
+
+function listFrom(body: unknown, ...keys: string[]): Record_[] {
+  if (Array.isArray(body)) return body.map(asRecord);
+  const record = asRecord(body);
+  for (const key of keys) {
+    if (Array.isArray(record[key])) return (record[key] as unknown[]).map(asRecord);
+  }
+  return [];
+}
+
+function objectFrom(body: unknown, ...keys: string[]): Record_ {
+  const record = asRecord(body);
+  for (const key of keys) {
+    const nested = record[key];
+    if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+      return nested as Record_;
+    }
+  }
+  return record;
+}
+
+function normalizeSettings(raw: unknown): AccountSettings {
+  const record = objectFrom(raw, "settings", "accountSettings", "data");
+  const proactivity = str(record, "proactivity");
+  const caution = str(record, "caution");
+  return {
+    customInstructions:
+      typeof record.customInstructions === "string" ? record.customInstructions : "",
+    persona: typeof record.persona === "string" ? record.persona : null,
+    showTools: record.showTools === true,
+    assistantName: str(record, "assistantName", "name") ?? DEFAULT_SETTINGS.assistantName,
+    mascotVariant: str(record, "mascotVariant", "mascot") ?? DEFAULT_SETTINGS.mascotVariant,
+    proactivity:
+      proactivity === "off" || proactivity === "proactive" ? proactivity : "quiet",
+    caution:
+      caution === "cautious" || caution === "autonomous" ? caution : "balanced",
+    // Morning briefing is opt-in: anything but an explicit true is off.
+    morningBriefing: record.morningBriefing === true
+  };
+}
+
+function normalizeSession(record: Record_): ServerSession | null {
+  const id = str(record, "id", "sessionId");
+  if (!id) return null;
+  return {
+    id,
+    channel: str(record, "channel") ?? "api",
+    kind: record.kind === "main" ? "main" : "side",
+    title: str(record, "title", "name"),
+    preview: str(record, "preview", "firstMessage"),
+    updatedAt: str(record, "updatedAt", "createdAt") ?? new Date(0).toISOString(),
+    messages: num(record, "messages", "messageCount") ?? 0,
+    archived: record.archived === true || record.status === "archived"
+  };
+}
+
+function normalizeGoal(record: Record_): GoalEntry | null {
+  const id = str(record, "id");
+  const title = str(record, "title", "name");
+  if (!id || !title) return null;
+  const status = str(record, "status");
+  const progressRaw = Array.isArray(record.progress) ? record.progress : [];
+  const progress = progressRaw
+    .map((entry) => {
+      if (typeof entry === "string") return { note: entry, at: "" };
+      const item = asRecord(entry);
+      const note = str(item, "note", "text", "entry");
+      return note ? { note, at: str(item, "at", "createdAt") ?? "" } : null;
+    })
+    .filter((entry): entry is { note: string; at: string } => entry !== null);
+  const percent = num(record, "progressPercent", "percent", "progressPct");
+  return {
+    id,
+    title,
+    why: str(record, "why", "reason", "description"),
+    status: status === "done" || status === "paused" ? status : "active",
+    targetDate: str(record, "targetDate", "due", "dueDate"),
+    progress,
+    progressPercent:
+      percent === undefined ? undefined : Math.max(0, Math.min(100, Math.round(percent))),
+    createdAt: str(record, "createdAt"),
+    updatedAt: str(record, "updatedAt")
+  };
+}
+
+function normalizeMemory(record: Record_): MemoryEntry | null {
+  const id = str(record, "id");
+  const text = str(record, "text", "content", "memory");
+  if (!id || !text) return null;
+  return {
+    id,
+    text,
+    tags: Array.isArray(record.tags)
+      ? record.tags.filter((tag): tag is string => typeof tag === "string")
+      : [],
+    source: str(record, "source") ?? "",
+    createdAt: str(record, "createdAt") ?? "",
+    updatedAt: str(record, "updatedAt")
+  };
+}
+
+/** "goal:<id>" -> "Goal"; already-human sources pass through. */
+function friendlyIdeaSource(source: string | undefined): string | undefined {
+  if (!source) return undefined;
+  const prefix = source.split(":")[0]?.toLowerCase() ?? "";
+  const known: Record<string, string> = {
+    goal: "Goal",
+    todo: "To-do",
+    tracking: "Tracking",
+    memory: "Memory",
+    artifact: "Library"
+  };
+  return known[prefix] ?? (source.includes(":") ? undefined : source);
+}
+
+function normalizePerson(record: Record_): PersonEntry | null {
+  const id = str(record, "id");
+  const name = str(record, "name", "title");
+  if (!id || !name) return null;
+  return {
+    id,
+    name,
+    relationship: str(record, "relationship", "relation", "role"),
+    notes: str(record, "notes", "note", "details", "facts"),
+    createdAt: str(record, "createdAt"),
+    updatedAt: str(record, "updatedAt")
+  };
+}
 
 /**
  * One NDJSON event from POST /v1/workspace/terminal — the same stream
@@ -249,34 +516,310 @@ export class RuntimeApi {
   }
 
   async artifacts(): Promise<ArtifactEntry[]> {
-    const body = await this.request<{ artifacts?: ArtifactEntry[] }>("/v1/artifacts");
-    return body.artifacts ?? [];
+    const body = await this.request<unknown>("/v1/artifacts");
+    return listFrom(body, "artifacts", "items")
+      .map((record): ArtifactEntry | null => {
+        const path = str(record, "path", "id");
+        if (!path) return null;
+        return {
+          path,
+          name: str(record, "name", "title") ?? path.split("/").pop() ?? path,
+          kind: str(record, "kind", "type") ?? "document",
+          label: str(record, "label", "kindLabel"),
+          size: num(record, "size", "bytes") ?? 0,
+          updatedAt: str(record, "updatedAt", "modifiedAt", "createdAt") ?? ""
+        };
+      })
+      .filter((entry): entry is ArtifactEntry => entry !== null);
   }
 
   async artifactContent(path: string): Promise<{ path: string; content: string; truncated: boolean }> {
-    return this.request("/v1/artifacts/content?path=" + encodeURIComponent(path));
+    const body = await this.request<unknown>(
+      "/v1/artifacts/content?path=" + encodeURIComponent(path)
+    );
+    const record = objectFrom(body, "artifact", "file", "data");
+    return {
+      path: str(record, "path") ?? path,
+      content: typeof record.content === "string" ? record.content : "",
+      truncated: record.truncated === true
+    };
+  }
+
+  async saveArtifactContent(path: string, content: string): Promise<void> {
+    await this.request("/v1/artifacts/content", {
+      method: "PUT",
+      body: JSON.stringify({ path, content })
+    });
   }
 
   async memories(): Promise<MemoryEntry[]> {
-    const body = await this.request<{ memories?: MemoryEntry[] }>("/v1/memory");
-    return body.memories ?? [];
+    const body = await this.request<unknown>("/v1/memory");
+    return listFrom(body, "memories", "items", "entries")
+      .map(normalizeMemory)
+      .filter((entry): entry is MemoryEntry => entry !== null);
   }
 
-  async updateMemory(id: string, text: string): Promise<MemoryEntry> {
-    const body = await this.request<{ memory: MemoryEntry }>("/v1/memory/" + encodeURIComponent(id), {
-      method: "PUT",
-      body: JSON.stringify({ text })
+  async createMemory(text: string, tags: string[] = []): Promise<MemoryEntry | null> {
+    const body = await this.request<unknown>("/v1/memory", {
+      method: "POST",
+      body: JSON.stringify(tags.length > 0 ? { text, tags } : { text })
     });
-    return body.memory;
+    return normalizeMemory(objectFrom(body, "memory", "entry", "data"));
+  }
+
+  async updateMemory(id: string, text: string, tags?: string[]): Promise<MemoryEntry | null> {
+    const body = await this.request<unknown>("/v1/memory/" + encodeURIComponent(id), {
+      method: "PUT",
+      body: JSON.stringify(tags ? { text, tags } : { text })
+    });
+    return normalizeMemory(objectFrom(body, "memory", "entry", "data"));
   }
 
   async deleteMemory(id: string): Promise<void> {
     await this.request("/v1/memory/" + encodeURIComponent(id), { method: "DELETE" });
   }
 
+  /** Raw export payload: JSON object, or a text/markdown string as sent. */
+  async memoryExport(): Promise<unknown> {
+    return this.request<unknown>("/v1/memory/export");
+  }
+
+  async people(): Promise<PersonEntry[]> {
+    const body = await this.request<unknown>("/v1/personal/people");
+    return listFrom(body, "people", "items", "entries")
+      .map(normalizePerson)
+      .filter((entry): entry is PersonEntry => entry !== null);
+  }
+
+  async createPerson(input: {
+    name: string;
+    relationship?: string;
+    notes?: string;
+  }): Promise<PersonEntry | null> {
+    const body = await this.request<unknown>("/v1/personal/people", {
+      method: "POST",
+      body: JSON.stringify(input)
+    });
+    return normalizePerson(objectFrom(body, "person", "entry", "data"));
+  }
+
+  async updatePerson(
+    id: string,
+    patch: { name?: string; relationship?: string; notes?: string }
+  ): Promise<PersonEntry | null> {
+    const body = await this.request<unknown>("/v1/personal/people/" + encodeURIComponent(id), {
+      method: "PATCH",
+      body: JSON.stringify(patch)
+    });
+    return normalizePerson(objectFrom(body, "person", "entry", "data"));
+  }
+
+  async deletePerson(id: string): Promise<void> {
+    await this.request("/v1/personal/people/" + encodeURIComponent(id), { method: "DELETE" });
+  }
+
   async goals(): Promise<GoalEntry[]> {
-    const body = await this.request<{ goals?: GoalEntry[] }>("/v1/personal/goals");
-    return body.goals ?? [];
+    const body = await this.request<unknown>("/v1/personal/goals");
+    return listFrom(body, "goals", "items", "entries")
+      .map(normalizeGoal)
+      .filter((entry): entry is GoalEntry => entry !== null);
+  }
+
+  async createGoal(input: {
+    title: string;
+    why?: string;
+    targetDate?: string;
+  }): Promise<GoalEntry | null> {
+    const body = await this.request<unknown>("/v1/personal/goals", {
+      method: "POST",
+      body: JSON.stringify(input)
+    });
+    return normalizeGoal(objectFrom(body, "goal", "entry", "data"));
+  }
+
+  async updateGoal(id: string, patch: GoalPatch): Promise<GoalEntry | null> {
+    const body = await this.request<unknown>("/v1/personal/goals/" + encodeURIComponent(id), {
+      method: "PATCH",
+      body: JSON.stringify(patch)
+    });
+    return normalizeGoal(objectFrom(body, "goal", "entry", "data"));
+  }
+
+  async deleteGoal(id: string): Promise<void> {
+    await this.request("/v1/personal/goals/" + encodeURIComponent(id), { method: "DELETE" });
+  }
+
+  /* Sessions: one pinned main chat plus side chats. */
+
+  async listSessions(): Promise<ServerSession[]> {
+    const body = await this.request<unknown>("/v1/sessions?archived=all&limit=200");
+    return listFrom(body, "sessions", "items")
+      .map(normalizeSession)
+      .filter((entry): entry is ServerSession => entry !== null);
+  }
+
+  /** Get-or-create the pinned main chat. */
+  async ensureMainSession(): Promise<ServerSession | null> {
+    const body = await this.request<unknown>("/v1/sessions/main", {
+      method: "POST",
+      body: JSON.stringify({ channel: "api" })
+    });
+    const session = normalizeSession(objectFrom(body, "session", "data"));
+    return session ? { ...session, kind: "main" } : null;
+  }
+
+  async createSession(input: {
+    channel?: string;
+    kind: SessionKind;
+    title?: string;
+  }): Promise<ServerSession | null> {
+    const body = await this.request<unknown>("/v1/sessions", {
+      method: "POST",
+      body: JSON.stringify({ channel: input.channel ?? "api", kind: input.kind, title: input.title })
+    });
+    return normalizeSession(objectFrom(body, "session", "data"));
+  }
+
+  async renameSession(id: string, title: string): Promise<void> {
+    await this.request("/v1/sessions/" + encodeURIComponent(id), {
+      method: "PATCH",
+      body: JSON.stringify({ title })
+    });
+  }
+
+  async archiveSession(id: string, archived: boolean): Promise<void> {
+    await this.request("/v1/sessions/" + encodeURIComponent(id), {
+      method: "PATCH",
+      body: JSON.stringify({ archived })
+    });
+  }
+
+  /* Message queue for a session (steer the current turn, or queue a task). */
+
+  async listQueue(sessionId: string): Promise<QueueEntry[]> {
+    const body = await this.request<unknown>(
+      "/v1/sessions/" + encodeURIComponent(sessionId) + "/queue"
+    );
+    return listFrom(body, "queue", "items", "entries")
+      .map((record): QueueEntry | null => {
+        const id = str(record, "id");
+        const text = str(record, "text", "prompt", "message");
+        if (!id || !text) return null;
+        return {
+          id,
+          text,
+          kind: record.kind === "steer" ? "steer" : "task",
+          createdAt: str(record, "createdAt"),
+          status: str(record, "status")
+        };
+      })
+      .filter((entry): entry is QueueEntry => entry !== null);
+  }
+
+  async enqueue(sessionId: string, text: string, kind: QueueKind): Promise<QueueEntry | null> {
+    const body = await this.request<unknown>(
+      "/v1/sessions/" + encodeURIComponent(sessionId) + "/queue",
+      { method: "POST", body: JSON.stringify({ text, kind }) }
+    );
+    const record = objectFrom(body, "item", "queueItem", "entry", "data");
+    const id = str(record, "id");
+    if (!id) return null;
+    return {
+      id,
+      text: str(record, "text", "prompt") ?? text,
+      kind: record.kind === "steer" || record.kind === "task" ? record.kind : kind,
+      createdAt: str(record, "createdAt"),
+      status: str(record, "status")
+    };
+  }
+
+  /** False when the item was already gone (drained or cancelled). */
+  async deleteQueueItem(sessionId: string, itemId: string): Promise<boolean> {
+    const body = await this.request<unknown>(
+      "/v1/sessions/" +
+        encodeURIComponent(sessionId) +
+        "/queue/" +
+        encodeURIComponent(itemId),
+      { method: "DELETE" }
+    );
+    return asRecord(body).removed !== false;
+  }
+
+  /* Approvals, activity, ideas. */
+
+  async approvals(): Promise<ApprovalEntry[]> {
+    const body = await this.request<unknown>("/v1/approvals");
+    return listFrom(body, "approvals", "items", "pending")
+      .map((record): ApprovalEntry | null => {
+        const id = str(record, "id");
+        const title = str(record, "title", "summary", "action", "name");
+        if (!id || !title) return null;
+        return {
+          id,
+          title,
+          // Runtime shape: action + why + target. The raw tool name
+          // is deliberately not surfaced.
+          detail: str(record, "why", "detail", "description", "reason", "body"),
+          action: str(record, "target", "actionLabel"),
+          risk: str(record, "risk", "riskLevel"),
+          createdAt: str(record, "createdAt", "requestedAt"),
+          status: str(record, "status")
+        };
+      })
+      .filter((entry): entry is ApprovalEntry => entry !== null)
+      .filter((entry) => !entry.status || entry.status === "pending");
+  }
+
+  async decideApproval(id: string, decision: "approve" | "reject"): Promise<void> {
+    await this.request("/v1/approvals/" + encodeURIComponent(id), {
+      method: "POST",
+      body: JSON.stringify({ decision })
+    });
+  }
+
+  async activity(): Promise<ActivityEntry[]> {
+    const body = await this.request<unknown>("/v1/activity");
+    return listFrom(body, "activity", "items", "entries", "events")
+      .map((record, index): ActivityEntry | null => {
+        const title = str(record, "title", "summary", "label", "action", "name", "detail");
+        if (!title) return null;
+        return {
+          id: str(record, "id") ?? "activity-" + index,
+          title,
+          detail: str(record, "detail", "description", "body"),
+          kind: str(record, "kind", "type")?.replace(/_/g, " "),
+          status: str(record, "status"),
+          at: str(record, "at", "createdAt", "updatedAt", "timestamp")
+        };
+      })
+      .filter((entry): entry is ActivityEntry => entry !== null);
+  }
+
+  async ideas(): Promise<IdeaEntry[]> {
+    const body = await this.request<unknown>("/v1/ideas");
+    return listFrom(body, "ideas", "items", "entries")
+      .map((record): IdeaEntry | null => {
+        const id = str(record, "id");
+        const title = str(record, "title", "name", "summary");
+        const prompt = str(record, "prompt", "text", "action");
+        if (!id || (!title && !prompt)) return null;
+        return {
+          id,
+          title: title ?? (prompt as string),
+          prompt: prompt ?? (title as string),
+          why: str(record, "why", "reason", "rationale", "detail", "description"),
+          source: friendlyIdeaSource(str(record, "source", "origin")),
+          createdAt: str(record, "createdAt")
+        };
+      })
+      .filter((entry): entry is IdeaEntry => entry !== null);
+  }
+
+  async dismissIdea(id: string): Promise<void> {
+    await this.request("/v1/ideas/" + encodeURIComponent(id) + "/dismiss", {
+      method: "POST",
+      body: JSON.stringify({})
+    });
   }
 
   async todos(): Promise<TodoEntry[]> {
@@ -310,19 +853,31 @@ export class RuntimeApi {
   }
 
   async accountSettings(): Promise<AccountSettings> {
-    const body = await this.request<{ settings: AccountSettings }>("/v1/account/settings");
-    return body.settings;
+    return normalizeSettings(await this.request<unknown>("/v1/account/settings"));
   }
 
-  async saveAccountSettings(patch: {
-    customInstructions?: string;
-    persona?: string | null;
-  }): Promise<AccountSettings> {
-    const body = await this.request<{ settings: AccountSettings }>("/v1/account/settings", {
+  /** Saved settings, or null when the runtime answered with a bare ack
+      (callers then keep their own values, which the server accepted). */
+  async saveAccountSettings(patch: AccountSettingsPatch): Promise<AccountSettings | null> {
+    const body = await this.request<unknown>("/v1/account/settings", {
       method: "PUT",
       body: JSON.stringify(patch)
     });
-    return body.settings;
+    // A runtime that answers with only an ack keeps the caller's values:
+    // merge the patch over defaults rather than resetting the form.
+    const record = objectFrom(body, "settings", "data");
+    const looksLikeSettings = Object.keys(record).some((key) =>
+      [
+        "customInstructions",
+        "persona",
+        "assistantName",
+        "mascotVariant",
+        "proactivity",
+        "caution",
+        "morningBriefing"
+      ].includes(key)
+    );
+    return looksLikeSettings ? normalizeSettings(body) : null;
   }
 
   async usage(): Promise<UsageEntry> {

@@ -11,6 +11,7 @@ import * as WebBrowser from "expo-web-browser";
 
 import appConfig from "../../app.json";
 import { DownloadProgress } from "../components/DownloadProgress";
+import { PersonalityEditor } from "../components/PersonalityEditor";
 import { Icon, type IconName } from "../components/Icon";
 import { withPressed } from "../components/pressable";
 import { baseUrlProblem } from "../lib/client";
@@ -382,6 +383,13 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
             </Pressable>
               </>
             ) : null}
+
+            <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>
+              PERSONALITY
+            </Text>
+            <View style={[styles.connBox, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}>
+              <PersonalityEditor />
+            </View>
 
             <Text style={[typography.caption, styles.sectionLabel, { color: palette.onSurfaceMuted }]}>
               CONNECTIONS

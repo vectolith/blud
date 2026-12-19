@@ -2,11 +2,11 @@
  * The three tab surfaces beside Main chat, each backed by a real
  * runtime API:
  *
- *   Library — artifacts blud made (documents/apps/charts) with a text
- *             viewer, plus projects (name + instructions, full CRUD).
- *   Goals   — goals and todos blud tracks (read here; created in web
- *             chat, where the tools live — on-device chat has none).
- *   Memory  — what blud remembers, editable and deletable here.
+ *   Library — artifacts blud made, grouped by kind with labels, a
+ *             text viewer/editor and share, plus projects (full CRUD).
+ *   Goals   — goals with full CRUD and progress notes, plus todos.
+ *   Memory  — what blud remembers (create/edit/delete/export) and
+ *             the people it knows (full CRUD).
  *
  * When no runtime is configured, each says so instead of showing
  * sample data.
@@ -29,18 +29,20 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { GoalsPanel } from "../components/GoalsPanel";
 import { Icon, type IconName } from "../components/Icon";
 import { MascotAvatar } from "../components/Mascot";
 import { withPressed } from "../components/pressable";
 import {
   useRuntimeApi,
   type ArtifactEntry,
-  type GoalEntry,
   type MemoryEntry,
+  type PersonEntry,
   type ProjectEntry,
   type TodoEntry
 } from "../lib/api";
 import { describeError, formatError } from "../lib/errors";
+import { shareExportFile } from "../lib/exportFile";
 import { relativeTime } from "../lib/time";
 import { useTheme } from "../theme/theme";
 import { layout, radii, shadows, spacing, typography } from "../theme/tokens";
@@ -198,16 +200,30 @@ function useLoader<T>(load: () => Promise<T> | null) {
 /* Library                                                             */
 /* ------------------------------------------------------------------ */
 
-const KIND_LABEL: Record<ArtifactEntry["kind"], string> = {
-  document: "Documents",
-  app: "Apps",
-  chart: "Charts"
-};
-const KIND_ICON: Record<ArtifactEntry["kind"], IconName> = {
-  document: "file",
-  app: "sparkle",
-  chart: "activity"
-};
+/** Kind -> icon/label; unknown kinds from a newer runtime still render. */
+function artifactKindMeta(artifact: ArtifactEntry): { label: string; icon: IconName } {
+  const kind = artifact.kind.toLowerCase();
+  const known: [string[], string, IconName][] = [
+    [["document", "doc", "text", "markdown", "note", "pdf"], "Documents", "file"],
+    [["app", "webapp", "site"], "Apps", "sparkle"],
+    [["chart", "graph", "plot"], "Charts", "activity"],
+    [["image", "photo", "picture"], "Images", "image"],
+    [["code", "script"], "Code", "code"],
+    [["spreadsheet", "sheet", "table", "csv"], "Spreadsheets", "table"],
+    [["presentation", "slides", "deck"], "Presentations", "slides"],
+    [["page"], "Pages", "slides"],
+    [["file"], "Files", "file"],
+    [["audio", "voice", "music"], "Audio", "audio"],
+    [["video"], "Video", "video"]
+  ];
+  for (const [names, label, icon] of known) {
+    if (names.some((name) => kind.includes(name))) {
+      return { label, icon };
+    }
+  }
+  const fallback = kind ? kind.charAt(0).toUpperCase() + kind.slice(1) + "s" : "Files";
+  return { label: fallback, icon: "file" };
+}
 
 export function LibraryScreen(props: TabScreenProps) {
   const { palette } = useTheme();
@@ -226,7 +242,11 @@ export function LibraryScreen(props: TabScreenProps) {
   );
   const [openArtifact, setOpenArtifact] = useState<ArtifactEntry | null>(null);
   const [artifactText, setArtifactText] = useState<string | null>(null);
+  const [artifactTruncated, setArtifactTruncated] = useState(false);
   const [artifactError, setArtifactError] = useState<string | null>(null);
+  const [artifactDraft, setArtifactDraft] = useState<string | null>(null);
+  const [artifactBusy, setArtifactBusy] = useState(false);
+  const [artifactNotice, setArtifactNotice] = useState<string | null>(null);
   const [editingProject, setEditingProject] = useState<ProjectEntry | "new" | null>(null);
   const [projectName, setProjectName] = useState("");
   const [projectInstructions, setProjectInstructions] = useState("");
@@ -238,16 +258,59 @@ export function LibraryScreen(props: TabScreenProps) {
       if (!api) return;
       setOpenArtifact(artifact);
       setArtifactText(null);
+      setArtifactTruncated(false);
+      setArtifactDraft(null);
+      setArtifactNotice(null);
       setArtifactError(null);
       try {
         const result = await api.artifactContent(artifact.path);
-        setArtifactText(result.content + (result.truncated ? "\n\n… (truncated)" : ""));
+        setArtifactText(result.content);
+        setArtifactTruncated(result.truncated);
       } catch (caught) {
         setArtifactError(formatError(describeError(caught)));
       }
     },
     [api]
   );
+
+  const saveArtifact = useCallback(async () => {
+    if (!api || !openArtifact || artifactDraft === null || artifactBusy) return;
+    setArtifactBusy(true);
+    setArtifactNotice(null);
+    try {
+      await api.saveArtifactContent(openArtifact.path, artifactDraft);
+      setArtifactText(artifactDraft);
+      setArtifactDraft(null);
+      setArtifactNotice("Saved.");
+      await loader.reload();
+    } catch (caught) {
+      setArtifactError(formatError(describeError(caught)));
+    } finally {
+      setArtifactBusy(false);
+    }
+  }, [api, artifactBusy, artifactDraft, loader, openArtifact]);
+
+  const shareArtifact = useCallback(async () => {
+    if (!openArtifact || artifactText === null || artifactBusy) return;
+    setArtifactBusy(true);
+    setArtifactNotice(null);
+    try {
+      const shared = await shareExportFile(
+        artifactDraft ?? artifactText,
+        openArtifact.name,
+        openArtifact.name
+      );
+      setArtifactNotice(
+        shared.kind === "saved-only"
+          ? "Written to " + shared.fileName + " in the app cache — too large to share as text on Android."
+          : "Shared " + shared.fileName + "."
+      );
+    } catch (caught) {
+      setArtifactError(formatError(describeError(caught)));
+    } finally {
+      setArtifactBusy(false);
+    }
+  }, [artifactBusy, artifactDraft, artifactText, openArtifact]);
 
   const saveProject = useCallback(async () => {
     if (!api || projectBusy) return;
@@ -298,9 +361,14 @@ export function LibraryScreen(props: TabScreenProps) {
 
   const grouped = useMemo(() => {
     const artifacts = loader.data?.artifacts ?? [];
-    return (Object.keys(KIND_LABEL) as ArtifactEntry["kind"][])
-      .map((kind) => ({ kind, items: artifacts.filter((item) => item.kind === kind) }))
-      .filter((group) => group.items.length > 0);
+    const groups = new Map<string, { label: string; icon: IconName; items: ArtifactEntry[] }>();
+    for (const artifact of artifacts) {
+      const meta = artifactKindMeta(artifact);
+      const group = groups.get(meta.label) ?? { ...meta, items: [] };
+      group.items.push(artifact);
+      groups.set(meta.label, group);
+    }
+    return [...groups.values()];
   }, [loader.data]);
 
   return (
@@ -322,11 +390,16 @@ export function LibraryScreen(props: TabScreenProps) {
               ]}
             >
               <View style={styles.cardHeadRow}>
+                <Icon
+                  name={artifactKindMeta(openArtifact).icon}
+                  size={20}
+                  color={palette.onSurface}
+                />
                 <Text
                   numberOfLines={1}
                   style={[typography.row, styles.flexText, { color: palette.onSurface }]}
                 >
-                  {openArtifact.name}
+                  {openArtifact.label ?? openArtifact.name}
                 </Text>
                 <Pressable
                   onPress={() => setOpenArtifact(null)}
@@ -339,15 +412,33 @@ export function LibraryScreen(props: TabScreenProps) {
                 </Pressable>
               </View>
               <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
-                {openArtifact.path} · {formatBytes(openArtifact.size)} ·{" "}
-                {relativeTime(openArtifact.updatedAt)}
+                {artifactKindMeta(openArtifact).label.replace(/s$/, "")} · {openArtifact.path} ·{" "}
+                {formatBytes(openArtifact.size)} · {relativeTime(openArtifact.updatedAt)}
+                {artifactTruncated ? " · preview truncated" : ""}
               </Text>
               {artifactText === null && !artifactError ? (
                 <Loading label="Loading preview…" />
-              ) : artifactError ? (
+              ) : artifactError && artifactText === null ? (
                 <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>
                   {artifactError} Apps and binary files preview in the web console.
                 </Text>
+              ) : artifactDraft !== null ? (
+                <TextInput
+                  value={artifactDraft}
+                  onChangeText={setArtifactDraft}
+                  multiline
+                  accessibilityLabel={"Edit " + openArtifact.name}
+                  selectionColor={palette.accent}
+                  style={[
+                    styles.codeText,
+                    styles.artifactEditor,
+                    {
+                      color: palette.onSurface,
+                      backgroundColor: palette.surfaceInset,
+                      borderColor: palette.border
+                    }
+                  ]}
+                />
               ) : (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.codeWell}>
                   <Text
@@ -358,27 +449,107 @@ export function LibraryScreen(props: TabScreenProps) {
                     ]}
                   >
                     {artifactText}
+                    {artifactTruncated ? "\n\n… (truncated)" : ""}
                   </Text>
                 </ScrollView>
               )}
+              {artifactError && artifactText !== null ? (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[typography.body, { color: palette.danger }]}
+                >
+                  {artifactError}
+                </Text>
+              ) : null}
+              {artifactNotice ? (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[typography.label, { color: palette.live }]}
+                >
+                  {artifactNotice}
+                </Text>
+              ) : null}
+              {artifactText !== null ? (
+                <View style={styles.actions}>
+                  {artifactDraft !== null ? (
+                    <>
+                      <Pressable
+                        onPress={() => void saveArtifact()}
+                        disabled={artifactBusy}
+                        accessibilityRole="button"
+                        accessibilityLabel="Save artifact"
+                        accessibilityState={{ disabled: artifactBusy }}
+                        style={withPressed(
+                          [styles.primaryPill, { backgroundColor: palette.accent }],
+                          artifactBusy
+                        )}
+                      >
+                        <Text style={[typography.label, { color: palette.accentContrast }]}>
+                          {artifactBusy ? "Saving…" : "Save"}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => setArtifactDraft(null)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Cancel editing artifact"
+                        style={withPressed(styles.textAction)}
+                      >
+                        <Text style={[typography.label, { color: palette.onSurfaceMuted }]}>
+                          Cancel
+                        </Text>
+                      </Pressable>
+                    </>
+                  ) : (
+                    <Pressable
+                      onPress={() => {
+                        if (artifactTruncated) {
+                          setArtifactError(
+                            "This preview is truncated, so editing it here would lose the rest. Edit it in the web console."
+                          );
+                          return;
+                        }
+                        setArtifactError(null);
+                        setArtifactDraft(artifactText);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={"Edit " + openArtifact.name}
+                      style={withPressed(styles.textAction)}
+                    >
+                      <Text style={[typography.label, { color: palette.accent }]}>Edit</Text>
+                    </Pressable>
+                  )}
+                  <Pressable
+                    onPress={() => void shareArtifact()}
+                    disabled={artifactBusy}
+                    accessibilityRole="button"
+                    accessibilityLabel={"Download or share " + openArtifact.name}
+                    accessibilityState={{ disabled: artifactBusy }}
+                    style={withPressed(styles.textAction, artifactBusy)}
+                  >
+                    <Text style={[typography.label, { color: palette.accent }]}>
+                      Download / share
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
             </View>
           ) : null}
 
           {grouped.length === 0 ? (
             <Text style={[typography.body, styles.note, { color: palette.onSurfaceMuted }]}>
-              Nothing here yet. Documents, apps and charts blud makes for you on the server land
-              in your library.
+              Nothing here yet. Documents, apps, charts and files blud makes for you on the
+              server land in your library.
             </Text>
           ) : (
             grouped.map((group) => (
-              <View key={group.kind}>
-                <Eyebrow>{KIND_LABEL[group.kind].toUpperCase()}</Eyebrow>
+              <View key={group.label}>
+                <Eyebrow>{group.label.toUpperCase()}</Eyebrow>
                 {group.items.map((artifact) => (
                   <Pressable
                     key={artifact.path}
                     onPress={() => void viewArtifact(artifact)}
                     accessibilityRole="button"
-                    accessibilityLabel={"Preview " + artifact.name}
+                    accessibilityLabel={"Open " + artifact.name + ", " + artifactKindMeta(artifact).label}
                     style={withPressed([
                       styles.listCard,
                       shadows.card,
@@ -391,13 +562,14 @@ export function LibraryScreen(props: TabScreenProps) {
                         { backgroundColor: palette.surfaceInset, borderColor: palette.border }
                       ]}
                     >
-                      <Icon name={KIND_ICON[artifact.kind]} size={20} color={palette.onSurface} />
+                      <Icon name={artifactKindMeta(artifact).icon} size={20} color={palette.onSurface} />
                     </View>
                     <View style={styles.flexText}>
                       <Text numberOfLines={1} style={[typography.row, { color: palette.onSurface }]}>
-                        {artifact.name}
+                        {artifact.label ?? artifact.name}
                       </Text>
                       <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                        {artifactKindMeta(artifact).label.replace(/s$/, "")} ·{" "}
                         {formatBytes(artifact.size)} · {relativeTime(artifact.updatedAt)}
                       </Text>
                     </View>
@@ -569,68 +741,7 @@ export function LibraryScreen(props: TabScreenProps) {
 export function GoalsScreen(props: TabScreenProps) {
   const { palette } = useTheme();
   const api = useRuntimeApi();
-  const loader = useLoader(
-    useCallback(
-      () =>
-        api
-          ? Promise.all([api.goals(), api.todos()]).then(([goals, todos]) => ({ goals, todos }))
-          : null,
-      [api]
-    )
-  );
-
-  const goalCard = (goal: GoalEntry) => {
-    const latest = goal.progress?.[goal.progress.length - 1];
-    return (
-      <View
-        key={goal.id}
-        style={[
-          styles.card,
-          shadows.card,
-          { backgroundColor: palette.surfaceRaised, borderColor: palette.border }
-        ]}
-      >
-        <View style={styles.cardHeadRow}>
-          <Text style={[typography.row, styles.flexText, { color: palette.onSurface }]}>
-            {goal.title}
-          </Text>
-          <View
-            style={[
-              styles.statusPill,
-              {
-                backgroundColor: goal.status === "active" ? palette.bubbleUser : palette.surfaceInset,
-                borderColor: palette.border
-              }
-            ]}
-          >
-            <Text
-              style={[
-                typography.label,
-                { color: goal.status === "active" ? palette.onBubbleUser : palette.onSurfaceMuted }
-              ]}
-            >
-              {goal.status === "active" ? "Active" : goal.status === "done" ? "Done" : "Paused"}
-            </Text>
-          </View>
-        </View>
-        {goal.why ? (
-          <Text style={[typography.body, { color: palette.onSurfaceMuted }]}>{goal.why}</Text>
-        ) : null}
-        <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
-          {goal.targetDate ? "Target " + goal.targetDate : "No target date"}
-          {goal.updatedAt ? " · updated " + relativeTime(goal.updatedAt) : ""}
-        </Text>
-        {latest ? (
-          <Text style={[typography.body, { color: palette.onSurface }]}>
-            Latest: {latest.note}{" "}
-            <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
-              ({relativeTime(latest.at)})
-            </Text>
-          </Text>
-        ) : null}
-      </View>
-    );
-  };
+  const loader = useLoader(useCallback(() => (api ? api.todos() : null), [api]));
 
   const todoRow = (todo: TodoEntry) => (
     <View
@@ -671,28 +782,20 @@ export function GoalsScreen(props: TabScreenProps) {
     <Shell title="Goals" {...props} refreshing={loader.refreshing} onRefresh={loader.refresh}>
       {!api ? (
         <NoRuntime what="your goals" />
-      ) : loader.data === null && !loader.error ? (
-        <Loading label="Loading goals…" />
       ) : (
         <>
-          {loader.error ? <ErrorRow message={loader.error} onRetry={() => void loader.reload()} /> : null}
-          <Eyebrow>GOALS</Eyebrow>
-          {(loader.data?.goals ?? []).length === 0 ? (
-            <Text style={[typography.body, styles.note, { color: palette.onSurfaceMuted }]}>
-              No goals yet. Goals are created when you chat with blud on the web, where its tools
-              live — replies on this phone run on-device without them. They'll show up here with
-              their progress.
-            </Text>
-          ) : (
-            (loader.data?.goals ?? []).map(goalCard)
-          )}
+          <GoalsPanel />
           <Eyebrow>TO-DOS</Eyebrow>
-          {(loader.data?.todos ?? []).length === 0 ? (
+          {loader.error ? (
+            <ErrorRow message={loader.error} onRetry={() => void loader.reload()} />
+          ) : loader.data === null ? (
+            <Loading label="Loading to-dos…" />
+          ) : loader.data.length === 0 ? (
             <Text style={[typography.body, styles.note, { color: palette.onSurfaceMuted }]}>
               No to-dos tracked right now.
             </Text>
           ) : (
-            (loader.data?.todos ?? []).map(todoRow)
+            loader.data.map(todoRow)
           )}
         </>
       )}
@@ -707,15 +810,46 @@ export function GoalsScreen(props: TabScreenProps) {
 export function MemoryScreen(props: TabScreenProps) {
   const { palette } = useTheme();
   const api = useRuntimeApi();
-  const loader = useLoader(useCallback(() => (api ? api.memories() : null), [api]));
+  const loader = useLoader(
+    useCallback(
+      () =>
+        api
+          ? Promise.all([
+              api.memories(),
+              api.people().then(
+                (people) => ({ people, peopleError: null as string | null }),
+                (caught: unknown) => ({
+                  people: [] as PersonEntry[],
+                  peopleError: formatError(describeError(caught))
+                })
+              )
+            ]).then(([memories, peopleResult]) => ({
+              memories,
+              people: peopleResult.people,
+              peopleError: peopleResult.peopleError
+            }))
+          : null,
+      [api]
+    )
+  );
   const [query, setQuery] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [newMemory, setNewMemory] = useState("");
+  const [newTags, setNewTags] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [editingPerson, setEditingPerson] = useState<PersonEntry | "new" | null>(null);
+  const [personName, setPersonName] = useState("");
+  const [personRelationship, setPersonRelationship] = useState("");
+  const [personNotes, setPersonNotes] = useState("");
+  const [personBusy, setPersonBusy] = useState(false);
 
   const visible = useMemo(() => {
-    const memories = loader.data ?? [];
+    const memories = loader.data?.memories ?? [];
     const needle = query.trim().toLowerCase();
     if (!needle) return memories;
     return memories.filter(
@@ -724,6 +858,27 @@ export function MemoryScreen(props: TabScreenProps) {
         memory.tags.some((tag) => tag.toLowerCase().includes(needle))
     );
   }, [loader.data, query]);
+
+  const create = useCallback(async () => {
+    if (!api || creating) return;
+    if (!newMemory.trim()) {
+      setError("Write the memory first.");
+      return;
+    }
+    setCreating(true);
+    setError(null);
+    try {
+      const tags = newTags.split(",").map((tag) => tag.trim()).filter(Boolean);
+      await api.createMemory(newMemory.trim(), tags);
+      setNewMemory("");
+      setNewTags("");
+      await loader.reload();
+    } catch (caught) {
+      setError(formatError(describeError(caught)));
+    } finally {
+      setCreating(false);
+    }
+  }, [api, creating, loader, newMemory, newTags]);
 
   const save = useCallback(
     async (memory: MemoryEntry) => {
@@ -774,6 +929,109 @@ export function MemoryScreen(props: TabScreenProps) {
     [api, loader]
   );
 
+  const exportMemory = useCallback(async () => {
+    if (!api || exporting) return;
+    setExporting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const payload = await api.memoryExport();
+      const record =
+        payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
+      const text =
+        typeof payload === "string"
+          ? payload
+          : typeof record?.content === "string"
+            ? record.content
+            : typeof record?.markdown === "string"
+              ? record.markdown
+              : JSON.stringify(payload, null, 2);
+      const isMarkdown =
+        typeof record?.markdown === "string" || (typeof payload === "string" && !payload.trim().startsWith("{"));
+      const stamp = new Date().toISOString().slice(0, 10);
+      const shared = await shareExportFile(
+        text,
+        "blud-memory-" + stamp + (isMarkdown ? ".md" : ".json"),
+        "blud memory export"
+      );
+      setNotice(
+        shared.kind === "saved-only"
+          ? "Export written to " + shared.fileName + " in the app cache — too large to share as text on Android."
+          : "Memory export ready (" + shared.fileName + ")."
+      );
+    } catch (caught) {
+      setError(formatError(describeError(caught)));
+    } finally {
+      setExporting(false);
+    }
+  }, [api, exporting]);
+
+  const openPersonEditor = useCallback((person: PersonEntry | "new") => {
+    setEditingPerson(person);
+    setPersonName(person === "new" ? "" : person.name);
+    setPersonRelationship(person === "new" ? "" : (person.relationship ?? ""));
+    setPersonNotes(person === "new" ? "" : (person.notes ?? ""));
+    setError(null);
+  }, []);
+
+  const savePerson = useCallback(async () => {
+    if (!api || !editingPerson || personBusy) return;
+    if (!personName.trim()) {
+      setError("Give the person a name first.");
+      return;
+    }
+    setPersonBusy(true);
+    setError(null);
+    try {
+      const body = {
+        name: personName.trim(),
+        relationship: personRelationship.trim(),
+        notes: personNotes.trim()
+      };
+      if (editingPerson === "new") await api.createPerson(body);
+      else await api.updatePerson(editingPerson.id, body);
+      setEditingPerson(null);
+      await loader.reload();
+    } catch (caught) {
+      setError(formatError(describeError(caught)));
+    } finally {
+      setPersonBusy(false);
+    }
+  }, [api, editingPerson, loader, personBusy, personName, personNotes, personRelationship]);
+
+  const removePerson = useCallback(
+    (person: PersonEntry) => {
+      if (!api) return;
+      Alert.alert("Forget " + person.name + "?", "blud will no longer keep notes about them.", [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Forget",
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              setPersonBusy(true);
+              try {
+                await api.deletePerson(person.id);
+                await loader.reload();
+              } catch (caught) {
+                setError(formatError(describeError(caught)));
+              } finally {
+                setPersonBusy(false);
+              }
+            })();
+          }
+        }
+      ]);
+    },
+    [api, loader]
+  );
+
+  const inputStyle = [
+    typography.body,
+    styles.input,
+    { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }
+  ];
+
   return (
     <Shell title="Memory" {...props} refreshing={loader.refreshing} onRefresh={loader.refresh}>
       {!api ? (
@@ -784,9 +1042,64 @@ export function MemoryScreen(props: TabScreenProps) {
         <>
           {loader.error ? <ErrorRow message={loader.error} onRetry={() => void loader.reload()} /> : null}
           <Text style={[typography.body, styles.note, { color: palette.onSurfaceMuted }]}>
-            What blud remembers about you from chats on the server. Edit or forget anything here;
-            new memories are saved during web chats.
+            What blud remembers about you from chats on the server. Add, edit, forget or export
+            anything here.
           </Text>
+
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: palette.surfaceRaised, borderColor: palette.border }
+            ]}
+          >
+            <TextInput
+              value={newMemory}
+              onChangeText={setNewMemory}
+              placeholder="Remember this…"
+              placeholderTextColor={palette.onSurfaceMuted}
+              selectionColor={palette.accent}
+              multiline
+              accessibilityLabel="New memory"
+              style={[...inputStyle, styles.inputTall]}
+            />
+            <TextInput
+              value={newTags}
+              onChangeText={setNewTags}
+              placeholder="Tags, comma separated (optional)"
+              placeholderTextColor={palette.onSurfaceMuted}
+              selectionColor={palette.accent}
+              autoCapitalize="none"
+              accessibilityLabel="Memory tags"
+              style={inputStyle}
+            />
+            <View style={styles.actions}>
+              <Pressable
+                onPress={() => void create()}
+                disabled={creating}
+                accessibilityRole="button"
+                accessibilityLabel="Save new memory"
+                accessibilityState={{ disabled: creating }}
+                style={withPressed([styles.primaryPill, { backgroundColor: palette.accent }], creating)}
+              >
+                <Text style={[typography.label, { color: palette.accentContrast }]}>
+                  {creating ? "Saving…" : "Remember"}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void exportMemory()}
+                disabled={exporting}
+                accessibilityRole="button"
+                accessibilityLabel="Export memory"
+                accessibilityState={{ disabled: exporting }}
+                style={withPressed(styles.textAction, exporting)}
+              >
+                <Text style={[typography.label, { color: palette.accent }]}>
+                  {exporting ? "Exporting…" : "Export memory"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+
           <View
             style={[styles.search, { backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
           >
@@ -820,6 +1133,11 @@ export function MemoryScreen(props: TabScreenProps) {
               {error}
             </Text>
           ) : null}
+          {notice ? (
+            <Text accessibilityLiveRegion="polite" style={[typography.label, { color: palette.live }]}>
+              {notice}
+            </Text>
+          ) : null}
           {visible.length === 0 ? (
             <Text style={[typography.body, styles.note, { color: palette.onSurfaceMuted }]}>
               {query.trim()
@@ -843,16 +1161,8 @@ export function MemoryScreen(props: TabScreenProps) {
                       onChangeText={setDraft}
                       multiline
                       accessibilityLabel="Edit memory"
-                      style={[
-                        typography.body,
-                        styles.input,
-                        styles.inputTall,
-                        {
-                          color: palette.onSurface,
-                          backgroundColor: palette.surfaceInset,
-                          borderColor: palette.border
-                        }
-                      ]}
+                      selectionColor={palette.accent}
+                      style={[...inputStyle, styles.inputTall]}
                     />
                     <View style={styles.actions}>
                       <Pressable
@@ -920,6 +1230,142 @@ export function MemoryScreen(props: TabScreenProps) {
                     </View>
                   </>
                 )}
+              </View>
+            ))
+          )}
+
+          <View style={styles.sectionHead}>
+            <Eyebrow>PEOPLE</Eyebrow>
+            <Pressable
+              onPress={() => openPersonEditor("new")}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Add a person"
+              style={withPressed(styles.textAction)}
+            >
+              <Text style={[typography.label, { color: palette.accent }]}>Add person</Text>
+            </Pressable>
+          </View>
+          {loader.data?.peopleError ? (
+            <Text style={[typography.body, styles.note, { color: palette.onSurfaceMuted }]}>
+              Couldn't load people: {loader.data.peopleError}
+            </Text>
+          ) : null}
+          {editingPerson ? (
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: palette.surfaceRaised, borderColor: palette.border }
+              ]}
+            >
+              <TextInput
+                value={personName}
+                onChangeText={setPersonName}
+                placeholder="Name"
+                placeholderTextColor={palette.onSurfaceMuted}
+                selectionColor={palette.accent}
+                accessibilityLabel="Person name"
+                style={inputStyle}
+              />
+              <TextInput
+                value={personRelationship}
+                onChangeText={setPersonRelationship}
+                placeholder="Relationship, e.g. sister, manager (optional)"
+                placeholderTextColor={palette.onSurfaceMuted}
+                selectionColor={palette.accent}
+                accessibilityLabel="Relationship"
+                style={inputStyle}
+              />
+              <TextInput
+                value={personNotes}
+                onChangeText={setPersonNotes}
+                placeholder="Notes blud should remember about them"
+                placeholderTextColor={palette.onSurfaceMuted}
+                selectionColor={palette.accent}
+                multiline
+                accessibilityLabel="Notes about this person"
+                style={[...inputStyle, styles.inputTall]}
+              />
+              <View style={styles.actions}>
+                <Pressable
+                  onPress={() => void savePerson()}
+                  disabled={personBusy}
+                  accessibilityRole="button"
+                  accessibilityLabel="Save person"
+                  accessibilityState={{ disabled: personBusy }}
+                  style={withPressed(
+                    [styles.primaryPill, { backgroundColor: palette.accent }],
+                    personBusy
+                  )}
+                >
+                  <Text style={[typography.label, { color: palette.accentContrast }]}>
+                    {personBusy ? "Saving…" : "Save"}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setEditingPerson(null)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel editing person"
+                  style={withPressed(styles.textAction)}
+                >
+                  <Text style={[typography.label, { color: palette.onSurfaceMuted }]}>Cancel</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+          {(loader.data?.people ?? []).length === 0 && !editingPerson ? (
+            <Text style={[typography.body, styles.note, { color: palette.onSurfaceMuted }]}>
+              No people saved yet.
+            </Text>
+          ) : (
+            (loader.data?.people ?? []).map((person) => (
+              <View
+                key={person.id}
+                style={[
+                  styles.listCard,
+                  shadows.card,
+                  { backgroundColor: palette.surfaceRaised, borderColor: palette.border }
+                ]}
+              >
+                <View
+                  style={[
+                    styles.iconWell,
+                    { backgroundColor: palette.surfaceInset, borderColor: palette.border }
+                  ]}
+                >
+                  <Icon name="users" size={20} color={palette.onSurface} />
+                </View>
+                <View style={styles.flexText}>
+                  <Text numberOfLines={1} style={[typography.row, { color: palette.onSurface }]}>
+                    {person.name}
+                    {person.relationship ? (
+                      <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                        {" · " + person.relationship}
+                      </Text>
+                    ) : null}
+                  </Text>
+                  <Text numberOfLines={2} style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                    {person.notes || "No notes yet."}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => openPersonEditor(person)}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel={"Edit " + person.name}
+                  style={withPressed(styles.iconButton)}
+                >
+                  <Icon name="pencil" size={17} color={palette.onSurfaceMuted} />
+                </Pressable>
+                <Pressable
+                  onPress={() => removePerson(person)}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel={"Forget " + person.name}
+                  style={withPressed(styles.iconButton)}
+                >
+                  <Icon name="trash" size={17} color={palette.onSurfaceMuted} />
+                </Pressable>
               </View>
             ))
           )}
@@ -1033,6 +1479,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: spacing.xl
+  },
+  artifactEditor: {
+    minHeight: 220,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radii.sm,
+    textAlignVertical: "top"
   },
   codeWell: { borderRadius: radii.sm },
   codeText: {

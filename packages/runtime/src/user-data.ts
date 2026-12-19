@@ -52,6 +52,9 @@ export interface ProjectRecord {
   updatedAt: string;
 }
 
+export type Proactivity = "off" | "quiet" | "proactive";
+export type CautionSetting = "cautious" | "balanced" | "autonomous";
+
 export interface SettingsRecord {
   /** Account id, or "operator" for the operator scope. */
   id: string;
@@ -59,6 +62,16 @@ export interface SettingsRecord {
   customInstructions: string;
   persona?: string;
   showTools?: boolean;
+  /** Name the user gave the assistant (absent = default). */
+  assistantName?: string;
+  /** Mascot variant key, persisted server-side. Default "classic". */
+  mascotVariant?: string;
+  /** Heartbeat dial. Default "quiet" (overdue only). */
+  proactivity?: Proactivity;
+  /** Approval dial. Default "balanced". */
+  caution?: CautionSetting;
+  /** Daily briefing opt-in. Default false. */
+  morningBriefing?: boolean;
   updatedAt: string;
 }
 
@@ -70,6 +83,8 @@ export interface SessionMetaRecord {
   pinned?: boolean;
   archived?: boolean;
   projectId?: string;
+  /** "main" = the scope's one persistent main chat; absent = side chat. */
+  kind?: "main" | "side";
   updatedAt: string;
 }
 
@@ -298,12 +313,51 @@ export function sessionExportMarkdown(session: {
   return lines.join("\n");
 }
 
+export type ArtifactKind =
+  | "document"
+  | "spreadsheet"
+  | "page"
+  | "chart"
+  | "app"
+  | "file";
+
 export interface ArtifactEntry {
   path: string;
   name: string;
-  kind: "document" | "app" | "chart";
+  kind: ArtifactKind;
+  /** Human label derived from the filename (extension stripped). */
+  label: string;
   size: number;
   updatedAt: string;
+}
+
+const SPREADSHEET_EXT = new Set([".csv", ".tsv", ".xlsx", ".xls", ".ods"]);
+const PAGE_EXT = new Set([".html", ".htm"]);
+const DOCUMENT_EXT = new Set([
+  ".md", ".markdown", ".txt", ".pdf", ".doc", ".docx", ".odt", ".rtf"
+]);
+const CHART_EXT = new Set([".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp"]);
+
+/**
+ * Refine an artifact's kind from its directory + extension. Directory
+ * wins for apps/charts (where the tools write them); a spreadsheet or
+ * page inside documents/ is still a spreadsheet/page, not a document.
+ */
+export function artifactKind(dir: string, name: string, isDirectory: boolean): ArtifactKind {
+  if (isDirectory) return dir === "apps" ? "app" : "file";
+  const ext = extname(name).toLocaleLowerCase();
+  if (SPREADSHEET_EXT.has(ext)) return "spreadsheet";
+  if (dir === "charts" || CHART_EXT.has(ext)) return "chart";
+  if (PAGE_EXT.has(ext)) return "page";
+  if (DOCUMENT_EXT.has(ext) || dir === "documents") return "document";
+  if (dir === "apps") return "app";
+  return "file";
+}
+
+/** "quarterly-report_final.md" -> "quarterly report final". */
+export function artifactLabel(name: string): string {
+  const base = name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim();
+  return base.length > 0 ? base : name;
 }
 
 const ARTIFACT_DIRS = [
@@ -324,7 +378,7 @@ const SKIP_DIRS = new Set(["node_modules", ".git", ".next", "dist"]);
  */
 export async function scanArtifacts(workspaceDir: string): Promise<ArtifactEntry[]> {
   const entries: ArtifactEntry[] = [];
-  for (const { dir, kind } of ARTIFACT_DIRS) {
+  for (const { dir } of ARTIFACT_DIRS) {
     const root = join(workspaceDir, dir);
     const top = await readdir(root, { withFileTypes: true }).catch(() => []);
     for (const entry of top) {
@@ -338,7 +392,8 @@ export async function scanArtifacts(workspaceDir: string): Promise<ArtifactEntry
           entries.push({
             path: rel,
             name: entry.name,
-            kind,
+            kind: artifactKind(dir, entry.name, true),
+            label: artifactLabel(entry.name),
             size: aggregate.size,
             updatedAt: aggregate.updatedAt
           });
@@ -349,7 +404,8 @@ export async function scanArtifacts(workspaceDir: string): Promise<ArtifactEntry
           entries.push({
             path: rel,
             name: entry.name,
-            kind,
+            kind: artifactKind(dir, entry.name, false),
+            label: artifactLabel(entry.name),
             size: info.size,
             updatedAt: info.mtime.toISOString()
           });

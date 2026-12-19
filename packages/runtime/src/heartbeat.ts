@@ -18,7 +18,7 @@
  */
 import type { Store } from "@blud/core/store.js";
 import { nowIso } from "@blud/core/ids.js";
-import { HEARTBEAT_TABLE } from "./user-data.js";
+import { HEARTBEAT_TABLE, SETTINGS_TABLE, type SettingsRecord } from "./user-data.js";
 
 interface Owned {
   id: string;
@@ -56,6 +56,8 @@ export interface HeartbeatItem {
   accountId?: string;
   key: string;
   line: string;
+  /** True when the item is already past due (the "quiet" bar). */
+  overdue: boolean;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -105,7 +107,8 @@ export async function heartbeatCandidates(store: Store, now: number): Promise<He
     items.push({
       ...(todo.accountId ? { accountId: todo.accountId } : {}),
       key: "todo:" + todo.id + ":" + (todo.due ?? ""),
-      line: "Todo " + whenPhrase(due, now) + ": " + todo.title
+      line: "Todo " + whenPhrase(due, now) + ": " + todo.title,
+      overdue: due < now
     });
   }
   for (const item of tracking) {
@@ -115,7 +118,8 @@ export async function heartbeatCandidates(store: Store, now: number): Promise<He
     items.push({
       ...(item.accountId ? { accountId: item.accountId } : {}),
       key: "tracking:" + item.id + ":" + (item.when ?? ""),
-      line: item.kind[0]?.toUpperCase() + item.kind.slice(1) + " " + whenPhrase(due, now) + ": " + item.title
+      line: item.kind[0]?.toUpperCase() + item.kind.slice(1) + " " + whenPhrase(due, now) + ": " + item.title,
+      overdue: due < now
     });
   }
   for (const goal of goals) {
@@ -125,7 +129,8 @@ export async function heartbeatCandidates(store: Store, now: number): Promise<He
     items.push({
       ...(goal.accountId ? { accountId: goal.accountId } : {}),
       key: "goal:" + goal.id + ":" + (goal.targetDate ?? ""),
-      line: "Goal target " + whenPhrase(due, now) + ": " + goal.title
+      line: "Goal target " + whenPhrase(due, now) + ": " + goal.title,
+      overdue: due < now
     });
   }
   return items;
@@ -145,16 +150,49 @@ export interface HeartbeatDeps {
  * keys. Keys are recorded even when delivery fails or no channel is
  * configured — otherwise an unreachable owner would be re-notified
  * every interval forever. Returns how many scopes were notified.
+ *
+ * Per-scope proactivity dial (account settings): "off" never
+ * notifies, "quiet" (the default) only for already-overdue items,
+ * "proactive" for the full due-soon windows. A morning briefing
+ * (opt-in, default off) additionally sends one grouped summary per
+ * day — dedupe key by date — but only when proactivity is
+ * "proactive"; the briefing lists due items or honestly says none.
  */
 export async function runHeartbeat(deps: HeartbeatDeps): Promise<number> {
   const now = deps.now?.() ?? Date.now();
-  const candidates = await heartbeatCandidates(deps.store, now);
+  const [candidates, settingsRows] = await Promise.all([
+    heartbeatCandidates(deps.store, now),
+    deps.store.list<SettingsRecord>(SETTINGS_TABLE)
+  ]);
+  const settingsByScope = new Map(
+    settingsRows.map((row) => [row.accountId ?? "", row] as const)
+  );
+  const dialFor = (accountId: string | undefined): string =>
+    settingsByScope.get(accountId ?? "")?.proactivity ?? "quiet";
+  const briefingFor = (accountId: string | undefined): boolean => {
+    const settings = settingsByScope.get(accountId ?? "");
+    return settings?.morningBriefing === true && settings.proactivity === "proactive";
+  };
   const byScope = new Map<string, { accountId?: string; items: HeartbeatItem[] }>();
+  const groupFor = (accountId: string | undefined) => {
+    const scopeKey = accountId ?? "";
+    let group = byScope.get(scopeKey);
+    if (!group) {
+      group = { ...(accountId ? { accountId } : {}), items: [] };
+      byScope.set(scopeKey, group);
+    }
+    return group;
+  };
   for (const item of candidates) {
-    const scopeKey = item.accountId ?? "";
-    const group = byScope.get(scopeKey) ?? { ...(item.accountId ? { accountId: item.accountId } : {}), items: [] };
-    group.items.push(item);
-    byScope.set(scopeKey, group);
+    const dial = dialFor(item.accountId);
+    if (dial === "off") continue;
+    if (dial === "quiet" && !item.overdue) continue;
+    groupFor(item.accountId).items.push(item);
+  }
+  // Briefing scopes get a group even with nothing due, so the daily
+  // summary still lands (once, by date key).
+  for (const settings of settingsRows) {
+    if (briefingFor(settings.accountId)) groupFor(settings.accountId);
   }
   let notifiedScopes = 0;
   for (const group of byScope.values()) {
@@ -172,17 +210,34 @@ export async function runHeartbeat(deps: HeartbeatDeps): Promise<number> {
       if (now - (Date.parse(at) || 0) > PRUNE_AFTER_MS) delete state.notified[key];
     }
     const fresh = group.items.filter((item) => !(item.key in state.notified));
+    const briefingKey = "briefing:" + new Date(now).toISOString().slice(0, 10);
+    const briefingDue = briefingFor(group.accountId) && !(briefingKey in state.notified);
     state.lastRunAt = new Date(now).toISOString();
-    if (fresh.length === 0) {
+    if (fresh.length === 0 && !briefingDue) {
       await deps.store.put(HEARTBEAT_TABLE, state);
       continue;
     }
-    const lines = fresh.slice(0, MAX_LINES_PER_NOTIFICATION).map((item) => "• " + item.line);
-    if (fresh.length > MAX_LINES_PER_NOTIFICATION) {
-      lines.push("• …and " + (fresh.length - MAX_LINES_PER_NOTIFICATION) + " more");
+    const lines: string[] = [];
+    if (briefingDue) {
+      const due = candidates.filter((item) => (item.accountId ?? "") === (group.accountId ?? ""));
+      lines.push(
+        due.length === 0
+          ? "Morning briefing: nothing due or overdue today."
+          : "Morning briefing: " + due.length + " item" + (due.length === 1 ? "" : "s") + " due or overdue."
+      );
+      for (const item of due.slice(0, MAX_LINES_PER_NOTIFICATION)) lines.push("• " + item.line);
     }
+    for (const item of fresh.slice(0, MAX_LINES_PER_NOTIFICATION)) {
+      if (!lines.includes("• " + item.line)) lines.push("• " + item.line);
+    }
+    const shown = fresh.filter((item) => lines.includes("• " + item.line)).length;
+    if (fresh.length > shown) lines.push("• …and " + (fresh.length - shown) + " more");
     try {
-      await deps.notify(group.accountId, "blud check-in", lines.join("\n"));
+      await deps.notify(
+        group.accountId,
+        briefingDue ? "blud morning briefing" : "blud check-in",
+        lines.join("\n")
+      );
       notifiedScopes += 1;
     } catch (error) {
       deps.log(
@@ -191,6 +246,7 @@ export async function runHeartbeat(deps: HeartbeatDeps): Promise<number> {
       );
     }
     for (const item of fresh) state.notified[item.key] = new Date(now).toISOString();
+    if (briefingDue) state.notified[briefingKey] = new Date(now).toISOString();
     await deps.store.put(HEARTBEAT_TABLE, state);
   }
   return notifiedScopes;
