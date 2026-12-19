@@ -234,18 +234,23 @@ export class RateLimiter {
 export class TurnGate {
   private readonly perKey = new Map<string, number>();
   private active = 0;
+  private readonly waiters: {
+    key: string;
+    grant: (release: () => void) => void;
+  }[] = [];
 
   constructor(
     private readonly globalLimit: number,
     private readonly perKeyLimit: number
   ) {}
 
-  acquire(key: string): (() => void) | null {
-    if (this.active >= this.globalLimit) return null;
-    const held = this.perKey.get(key) ?? 0;
-    if (held >= this.perKeyLimit) return null;
+  private canAcquire(key: string): boolean {
+    return this.active < this.globalLimit && (this.perKey.get(key) ?? 0) < this.perKeyLimit;
+  }
+
+  private take(key: string): () => void {
     this.active += 1;
-    this.perKey.set(key, held + 1);
+    this.perKey.set(key, (this.perKey.get(key) ?? 0) + 1);
     let released = false;
     return () => {
       if (released) return;
@@ -254,12 +259,85 @@ export class TurnGate {
       const remaining = (this.perKey.get(key) ?? 1) - 1;
       if (remaining <= 0) this.perKey.delete(key);
       else this.perKey.set(key, remaining);
+      this.drainWaiters();
     };
+  }
+
+  private drainWaiters(): void {
+    // FIFO with per-key fairness: grant every waiter that fits, in
+    // arrival order; a waiter blocked only by its own key's cap does
+    // not block other keys behind it.
+    for (let index = 0; index < this.waiters.length; ) {
+      const waiter = this.waiters[index] as { key: string; grant: (release: () => void) => void };
+      if (!this.canAcquire(waiter.key)) {
+        index += 1;
+        continue;
+      }
+      this.waiters.splice(index, 1);
+      waiter.grant(this.take(waiter.key));
+    }
+  }
+
+  acquire(key: string): (() => void) | null {
+    // Queued waiters cannot be starved by this: release() drains
+    // the queue synchronously before any new acquire can run.
+    if (!this.canAcquire(key)) return null;
+    return this.take(key);
+  }
+
+  /**
+   * Queue for a slot instead of failing when the gate is full.
+   * Resolves to the release function, or null when the signal
+   * aborts or timeoutMs elapses while queued (nothing ran).
+   * Delegates and cron use this: parallel children beyond the cap
+   * wait their turn rather than erroring, which is what makes
+   * delegate_parallel actually parallel up to the cap.
+   */
+  acquireAsync(
+    key: string,
+    options: { signal?: AbortSignal; timeoutMs?: number } = {}
+  ): Promise<(() => void) | null> {
+    return new Promise((resolve) => {
+      // No settled flag needed: grant removes the abort listener and
+      // clears the timer, abort/timeout removes the waiter, and JS
+      // runs each to completion — exactly one path can fire.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const waiter = {
+        key,
+        grant: (release: () => void): void => {
+          if (timer) clearTimeout(timer);
+          options.signal?.removeEventListener("abort", onAbort);
+          resolve(release);
+        }
+      };
+      const onAbort = (): void => {
+        if (timer) clearTimeout(timer);
+        const index = this.waiters.indexOf(waiter);
+        if (index >= 0) this.waiters.splice(index, 1);
+        resolve(null);
+      };
+      if (options.signal?.aborted) {
+        resolve(null);
+        return;
+      }
+      options.signal?.addEventListener("abort", onAbort, { once: true });
+      if (options.timeoutMs !== undefined && options.timeoutMs > 0) {
+        timer = setTimeout(onAbort, options.timeoutMs);
+        timer.unref?.();
+      }
+      this.waiters.push(waiter);
+      this.drainWaiters();
+    });
   }
 
   /** Turns currently running, for tests and diagnostics. */
   get activeTurns(): number {
     return this.active;
+  }
+
+  /** Callers queued in acquireAsync, for tests and diagnostics. */
+  get queuedTurns(): number {
+    return this.waiters.length;
   }
 }
 

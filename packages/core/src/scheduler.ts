@@ -277,10 +277,13 @@ export interface ScheduleOptions {
 /**
  * Fires cron entries at most once per matching wall-clock minute.
  *
- * Missed-run policy: no catch-up. If the process is down (or a run is
- * still in flight) when a minute matches, that occurrence is skipped,
- * never burst-fired later. A restart inside a matching minute fires
- * once, unless lastRunAt says it already ran in that minute.
+ * Missed-run policy: bounded catch-up. If ticks were delayed past a
+ * matching minute (free host slept, event loop stalled), the job
+ * fires ONCE for the missed window — never once per missed minute —
+ * provided the miss is within catchUpMs (default 60 minutes; 0
+ * disables). Older misses are skipped, and a run still in flight
+ * suppresses catch-up for its own job. A restart inside a matching
+ * minute fires once, unless lastRunAt says it already ran then.
  */
 export class Scheduler {
   private readonly entries = new Map<string, Entry>();
@@ -288,12 +291,21 @@ export class Scheduler {
   private readonly tickMs: number;
   private readonly onError: (id: string, error: unknown) => void;
   private readonly timeZone?: string;
+  private readonly catchUpMs: number;
+  private lastTickMs: number | undefined;
   private timer?: NodeJS.Timeout;
 
   constructor(
-    options: { tickMs?: number; onError?: (id: string, error: unknown) => void; timeZone?: string } = {}
+    options: {
+      tickMs?: number;
+      onError?: (id: string, error: unknown) => void;
+      timeZone?: string;
+      /** Missed-minute catch-up window; default 60min, 0 disables. */
+      catchUpMs?: number;
+    } = {}
   ) {
     this.tickMs = options.tickMs ?? 15000;
+    this.catchUpMs = options.catchUpMs ?? 60 * 60 * 1000;
     this.onError = options.onError ?? (() => undefined);
     if (options.timeZone !== undefined) {
       try {
@@ -357,13 +369,32 @@ export class Scheduler {
 
   tick(now: Date = new Date()): void {
     const key = minuteKey(now, this.timeZone);
+    // Minutes that elapsed since the previous tick without a tick
+    // landing in them (sleep/stall), bounded by the catch-up window.
+    const missed: Date[] = [];
+    if (this.lastTickMs !== undefined && this.catchUpMs > 0) {
+      const from = Math.max(this.lastTickMs + 60_000, now.getTime() - this.catchUpMs);
+      const firstMinute = Math.ceil(from / 60_000) * 60_000;
+      for (let at = firstMinute; at < now.getTime() - 30_000; at += 60_000) {
+        missed.push(new Date(at));
+      }
+    }
+    this.lastTickMs = now.getTime();
     // Stagger simultaneous fires (boot catch-up / top-of-hour bursts)
     // by a few ms each so they don't all hit the model gate at once.
     let stagger = 0;
     for (const entry of [...this.entries.values()]) {
       if (entry.cancelled || entry.running) continue;
       if (entry.lastFiredKey === key) continue;
-      if (!parsedMatches(entry.parsed, now, this.timeZone)) continue;
+      const dueNow = parsedMatches(entry.parsed, now, this.timeZone);
+      const dueMissed =
+        !dueNow &&
+        missed.some(
+          (at) =>
+            minuteKey(at, this.timeZone) !== entry.lastFiredKey &&
+            parsedMatches(entry.parsed, at, this.timeZone)
+        );
+      if (!dueNow && !dueMissed) continue;
       // Claim BEFORE running: the lease (lastFiredKey + running) is
       // taken synchronously, so a concurrent tick/restart-seed in the
       // same minute cannot double-fire.

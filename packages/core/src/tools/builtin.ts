@@ -1,9 +1,9 @@
 import { fetchLimited } from "@blud/computer/http.js";
-import { listDir, readTextFile, writeTextFile } from "@blud/computer/fs.js";
+import { listDir, readTextFile, resolveWithinReal, writeTextFile } from "@blud/computer/fs.js";
 import { execCommand } from "@blud/computer/exec.js";
 import { operatorOnlyUnjailedRefusal } from "@blud/computer/jail.js";
 import { hasExecPrivilege, numberArg, stringArg, ToolError, type ToolRegistry } from "../tools.js";
-import { mkdir } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
 
 /** Computer tools: shell, files and HTTP, all confined to the agent workspace. */
 export function registerComputerTools(
@@ -12,12 +12,15 @@ export function registerComputerTools(
 ): void {
   registry.register({
     name: "exec",
-    description: "Run a shell command in the agent workspace (real shell: git clone, curl, npm install, builds, lint, tests) and return stdout, stderr and the exit code.",
+    description: "Run a shell command in the agent workspace (real shell: git clone, curl, npm install, builds, lint, tests) and return stdout, stderr and the exit code. cwd is a workspace-relative directory; env adds variables (secrets/proxy/loader names are refused by the scrubber); input is fed to stdin.",
     parameters: {
       type: "object",
       properties: {
         command: { type: "string", description: "Shell command to run." },
-        timeout_ms: { type: "number", description: "Optional timeout in milliseconds." }
+        timeout_ms: { type: "number", description: "Optional timeout in milliseconds (clamped to the operator ceiling, default 600s)." },
+        cwd: { type: "string", description: "Workspace-relative working directory (default: workspace root)." },
+        env: { type: "object", description: "Extra environment variables (string values, max 32)." },
+        input: { type: "string", description: "Text fed to the command's stdin." }
       },
       required: ["command"]
     },
@@ -25,7 +28,7 @@ export function registerComputerTools(
       const command = stringArg(args, "command");
       if (!command.trim()) throw new ToolError("argument command must not be empty");
       if (command.length > 32768) throw new ToolError("argument command too long (max 32768 chars)");
-      // Timeouts are clamped to the operator's ceiling (default 120s,
+      // Timeouts are clamped to the operator's ceiling (default 600s,
       // BLUD_EXEC_MAX_TIMEOUT_MS) — model-chosen and configured alike.
       const timeoutMs = Math.min(
         Math.max(numberArg(args, "timeout_ms", ctx.config.exec.timeoutMs), 1),
@@ -39,8 +42,45 @@ export function registerComputerTools(
       const refusal = operatorOnlyUnjailedRefusal(hasExecPrivilege(ctx));
       if (refusal) throw new ToolError(refusal);
       await mkdir(ctx.workspaceDir, { recursive: true });
+      // cwd stays inside the caller's workspace (symlink-aware, and
+      // operator scope still cannot enter accounts/): a relative
+      // project dir is capacity, an escape hatch is not.
+      let cwd = ctx.workspaceDir;
+      if (args.cwd !== undefined) {
+        const rel = stringArg(args, "cwd");
+        cwd = await resolveWithinReal(ctx.workspaceDir, rel, {
+          maskAccounts: !ctx.accountId
+        }).catch(() => {
+          throw new ToolError("cwd must be a directory inside the workspace: " + rel);
+        });
+        const info = await stat(cwd).catch(() => undefined);
+        if (!info?.isDirectory()) {
+          throw new ToolError("cwd must be a directory inside the workspace: " + rel);
+        }
+      }
+      let env: Record<string, string> | undefined;
+      if (args.env !== undefined) {
+        if (!args.env || typeof args.env !== "object" || Array.isArray(args.env)) {
+          throw new ToolError("argument env must be an object of strings");
+        }
+        const entries = Object.entries(args.env as Record<string, unknown>);
+        if (entries.length > 32) throw new ToolError("argument env must have at most 32 entries");
+        env = {};
+        for (const [key, value] of entries) {
+          if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || typeof value !== "string" || value.length > 8192) {
+            throw new ToolError("argument env." + key + " must be a valid name with a string value (max 8192 chars)");
+          }
+          env[key] = value;
+        }
+      }
+      if (args.input !== undefined && (typeof args.input !== "string" || args.input.length > 262144)) {
+        throw new ToolError("argument input must be a string of at most 262144 chars");
+      }
       const result = await execCommand(command, {
-        cwd: ctx.workspaceDir,
+        cwd,
+        ...(env ? { env } : {}),
+        ...(typeof args.input === "string" ? { input: args.input } : {}),
+        maxConcurrent: ctx.config.exec.maxConcurrent,
         timeoutMs,
         maxBytes: ctx.config.exec.maxBytes,
         // Default off (BLUD_EXEC_NETWORK=1 opts in); see ExecConfig.
@@ -64,15 +104,24 @@ export function registerComputerTools(
 
   registry.register({
     name: "fs_read",
-    description: "Read a text file from the workspace. Paths are relative to the workspace root.",
+    description: "Read a text file from the workspace. Paths are relative to the workspace root. For a file larger than one read, page through it with offset_bytes (the result's truncated flag and bytes total say how far to go).",
     parameters: {
       type: "object",
-      properties: { path: { type: "string" } },
+      properties: {
+        path: { type: "string" },
+        offset_bytes: { type: "number", description: "Byte offset to start reading at (default 0)." },
+        max_bytes: { type: "number", description: "Bytes to read this call (clamped to the operator cap)." }
+      },
       required: ["path"]
     },
     async run(args, ctx) {
-      return readTextFile(ctx.workspaceDir, stringArg(args, "path"), ctx.config.exec.maxBytes, {
-        maskAccounts: !ctx.accountId
+      const maxBytes = Math.min(
+        Math.max(numberArg(args, "max_bytes", ctx.config.exec.maxBytes), 1),
+        ctx.config.exec.maxBytes
+      );
+      return readTextFile(ctx.workspaceDir, stringArg(args, "path"), maxBytes, {
+        maskAccounts: !ctx.accountId,
+        offsetBytes: Math.max(0, numberArg(args, "offset_bytes", 0))
       });
     }
   });

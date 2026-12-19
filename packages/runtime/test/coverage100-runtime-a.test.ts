@@ -705,7 +705,7 @@ async function startFakeSmtp(tls: { key: string; cert: string }): Promise<FakeSm
 /* Cron runner caps + tool-quota estimate                              */
 /* ------------------------------------------------------------------ */
 
-test("cron runner: daily cap, budget, and turn-gate skips", async () => {
+test("cron runner: daily cap, budget, and turn-gate queueing", async () => {
   const store = new MemStore();
   const logs: string[] = [];
   let runs = 0;
@@ -757,20 +757,22 @@ test("cron runner: daily cap, budget, and turn-gate skips", async () => {
   assert.equal(runs, 0);
   assert.ok(logs.some((line) => line.includes("per-account daily budget exhausted")));
 
-  // A full turn gate refuses loudly so the scheduler can retry.
+  // A full turn gate queues the run briefly instead of skipping it;
+  // only a gate still full after the wait refuses loudly.
   const gate = new TurnGate(1, 1);
   const held = gate.acquire("operator");
   assert.ok(held);
   await store.put(JOBS, job({ id: "job_gated" }));
   await assert.rejects(
-    runCronJob({ ...deps, turnGate: gate }, "job_gated"),
+    runCronJob({ ...deps, turnGate: gate, gateWaitMs: 10 }, "job_gated"),
     /turn gate full/
   );
   assert.ok(logs.some((line) => line.includes("skipped: turn gate full")));
   assert.equal(runs, 0);
+  const queued = runCronJob({ ...deps, turnGate: gate, gateWaitMs: 5_000 }, "job_gated");
   held();
-  await runCronJob({ ...deps, turnGate: gate }, "job_gated");
-  assert.equal(runs, 1, "gate released: the job runs");
+  await queued;
+  assert.equal(runs, 1, "queued run proceeds once the gate frees");
 });
 
 test("tool quota wrapper: unserializable args estimate as zero, not a crash", async () => {
@@ -1192,7 +1194,7 @@ test("server: sharing notice, projects, todos, attachments, stale marking, deliv
       kind: "text",
       path: "uploads/notes.txt",
       createdAt: new Date().toISOString(),
-      text: "n".repeat(60_010)
+      text: "n".repeat(100_010)
     });
     await h.store.put("uploads", {
       id: "up_pdftext",
@@ -1209,10 +1211,10 @@ test("server: sharing notice, projects, todos, attachments, stale marking, deliv
 
     const tooMany = await chat(h, account.token, {
       text: "hi",
-      attachmentIds: Array.from({ length: 9 }, () => "up_small")
+      attachmentIds: Array.from({ length: 17 }, (_, i) => "up_small_" + i)
     });
-    assert.equal(tooMany.status, 413);
-    assert.match(tooMany.body.error, /too many attachments/);
+    assert.equal(tooMany.status, 400);
+    assert.match(tooMany.body.error, /at most 16 upload ids/);
     const tooBig = await chat(h, account.token, { text: "hi", attachmentIds: ["up_huge"] });
     assert.equal(tooBig.status, 413);
     assert.match(tooBig.body.error, /too large to send to the model/);

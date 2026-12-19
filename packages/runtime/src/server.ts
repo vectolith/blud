@@ -245,6 +245,8 @@ export interface CronJobDeps {
   deliverResult?: (job: JobRecord, resultText: string) => Promise<void>;
   /** Shared concurrent-turn gate; cron turns count against it. */
   turnGate?: TurnGate;
+  /** How long a cron run queues for a turn slot (default 5 min). */
+  gateWaitMs?: number;
   /** Per-account daily budget check+record; false = exhausted. */
   budget?: (accountKey: string) => boolean;
   maxRunsPerDay?: number;
@@ -271,9 +273,14 @@ export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void
     deps.log("cron job " + job.name + " skipped: per-account daily budget exhausted");
     return;
   }
-  const release = deps.turnGate ? deps.turnGate.acquire(accountKey) : () => undefined;
+  // Queue briefly for a turn slot instead of skipping the run:
+  // on a sleeping/busy free host the gate is often full for a
+  // moment, and a dropped cron occurrence never comes back.
+  const release = deps.turnGate
+    ? await deps.turnGate.acquireAsync(accountKey, { timeoutMs: deps.gateWaitMs ?? 5 * 60 * 1000 })
+    : () => undefined;
   if (!release) {
-    deps.log("cron job " + job.name + " skipped: turn gate full");
+    deps.log("cron job " + job.name + " skipped: turn gate full after queueing");
     throw new Error("turn gate full");
   }
   try {
@@ -557,7 +564,9 @@ const WORKSPACE_WRITE_TOOLS = new Set([
   "data_analyze",
   "browser_screenshot",
   "call_skill_function",
-  "git_commit"
+  "git_commit",
+  "background_task",
+  "devserver"
 ]);
 
 /**
@@ -1009,6 +1018,46 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     log: deps.log
   });
 
+  // Agent dev-server tool: same WorkspaceApi machinery (jail,
+  // memory gate, preview proxy) the console uses, so the model can
+  // start and check the preview it built. Registered here because
+  // the WorkspaceApi lives with the server; idempotent across
+  // server instances sharing one registry.
+  if (!tools.get("devserver")) {
+    tools.register({
+      name: "devserver",
+      group: "code",
+      keywords: ["dev server", "preview", "start server", "localhost", "serve", "vite", "next dev"],
+      description:
+        "Start, stop, restart or inspect this workspace's dev server and its authenticated preview. action=start runs the package.json dev/start script (or command) in cwd and returns status with previewPath to share with the user; action=logs returns recent output; action=status/stop do what they say. One dev server per account; it stops after its TTL or on restart.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["start", "stop", "restart", "status", "logs"] },
+          command: { type: "string", description: "Command to run (default: npm run dev/start). $PORT/$HOST are injected." },
+          cwd: { type: "string", description: "Workspace-relative project directory." },
+          port: { type: "number", description: "Port to claim (default: allocated)." },
+          tail: { type: "number", description: "Log lines for action=logs (default 200, max 500)." }
+        },
+        required: ["action"]
+      },
+      async run(args, ctx) {
+        const action = typeof args.action === "string" ? args.action : "";
+        try {
+          return await workspaceApi.agentDevServer(ctx.accountId, ctx.owner === true, {
+            action,
+            ...(typeof args.command === "string" ? { command: args.command } : {}),
+            ...(typeof args.cwd === "string" ? { cwd: args.cwd } : {}),
+            ...(typeof args.port === "number" ? { port: args.port } : {}),
+            ...(typeof args.tail === "number" ? { tail: args.tail } : {})
+          });
+        } catch (error) {
+          throw new ToolError(error instanceof Error ? error.message : String(error));
+        }
+      }
+    });
+  }
+
   // Abuse/cost limits (env-tunable; see docs/DEVELOPMENT.md). Windows
   // persist in the runtime store (attached below), so a restart does
   // not reset an attacker's budget. Defaults are set so normal
@@ -1036,8 +1085,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   const turnGate =
     deps.turnGate ??
     new TurnGate(
-      envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS", 8),
-      envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS_PER_ACCOUNT", 2)
+      envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS", 16),
+      envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS_PER_ACCOUNT", 4)
     );
   cronDeps.turnGate = turnGate;
   cronDeps.budget = (accountKey) =>
@@ -1384,7 +1433,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   }
   type ExtendedRunOptions = AgentRunOptions & { attachments?: ChatAttachment[] };
 
-  const ATTACHMENT_TEXT_CAP = 60_000;
+  const ATTACHMENT_TEXT_CAP = 100_000;
   /**
    * Image attachment RAM caps. Each image is read whole and held as
    * a base64 dataUrl (4/3x) in the attachment, the stored session,
@@ -1401,9 +1450,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     who: Principal,
     ids: string[]
   ): Promise<ChatAttachment[] | null> => {
-    if (ids.length > 8) {
-      throw new Error("too many attachments: at most 8 files per message");
-    }
+    // Count cap (16) enforced by the chat route before this runs.
     const attachments: ChatAttachment[] = [];
     let imageBytesTotal = 0;
     for (const id of ids) {
@@ -3800,7 +3847,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             return;
           }
         }
-        const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
+        const MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024;
         if (info.size > MAX_DOWNLOAD_BYTES) {
           json(res, 413, { error: "file is too large to download" });
           return;
@@ -3848,8 +3895,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       if (path === "/v1/uploads" && method === "POST") {
         let body: { name?: unknown; mime?: unknown; dataBase64?: unknown };
         try {
-          // 4MB file ≈ 5.6MB base64 + JSON overhead.
-          body = await readJson(req, 8 * 1024 * 1024) as typeof body;
+          // 10MB file ≈ 13.4MB base64 + JSON overhead.
+          body = await readJson(req, 16 * 1024 * 1024) as typeof body;
         } catch (error) {
           const tooLarge = error instanceof Error && error.message === "request body too large";
           json(res, tooLarge ? 413 : 400, { error: tooLarge ? "upload too large" : "invalid JSON body" });
@@ -4629,7 +4676,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           json(res, 415, { error: "artifact is not previewable text — use the download route" });
           return;
         }
-        const CONTENT_CAP = 512 * 1024;
+        const CONTENT_CAP = 2 * 1024 * 1024;
         // Read only the cap: artifacts can be arbitrarily large
         // files, and readFile-then-slice buffered all of one.
         const handle = await open(target, "r");
@@ -4653,8 +4700,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       if (path === "/v1/artifacts/content" && method === "PUT") {
         let body: { path?: unknown; content?: unknown };
         try {
-          // 512KB content cap plus JSON overhead.
-          body = await readJson(req, 1024 * 1024) as typeof body;
+          // 2MB content cap plus JSON overhead.
+          body = await readJson(req, 3 * 1024 * 1024) as typeof body;
         } catch {
           json(res, 400, { error: "invalid JSON body" });
           return;
@@ -4667,8 +4714,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           json(res, 400, { error: "content must be a string" });
           return;
         }
-        if (Buffer.byteLength(body.content, "utf8") > 512 * 1024) {
-          json(res, 413, { error: "artifact content is too large (max 512KB)" });
+        if (Buffer.byteLength(body.content, "utf8") > 2 * 1024 * 1024) {
+          json(res, 413, { error: "artifact content is too large (max 2MB)" });
           return;
         }
         const TEXT_ARTIFACT_EXT = new Set([
@@ -5221,10 +5268,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         if (
           body.attachmentIds !== undefined &&
           (!Array.isArray(body.attachmentIds) ||
-            body.attachmentIds.length > 10 ||
+            body.attachmentIds.length > 16 ||
             body.attachmentIds.some((id) => typeof id !== "string"))
         ) {
-          json(res, 400, { error: "attachmentIds must be an array of at most 10 upload ids" });
+          json(res, 400, { error: "attachmentIds must be an array of at most 16 upload ids" });
           return;
         }
         const attachmentIds = (body.attachmentIds ?? []) as string[];
@@ -5381,8 +5428,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           return;
         }
         try {
-          if (cronFiresPerDay(body.expression) > 288) {
-            json(res, 400, { error: "expression fires too often (max every 5 minutes)" });
+          if (cronFiresPerDay(body.expression) > 1440) {
+            json(res, 400, { error: "expression fires too often (max every minute)" });
             return;
           }
         } catch {
@@ -5390,7 +5437,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           return;
         }
         const ownJobs = (await store.list<JobRecord>(JOBS)).filter((job) => jobVisible(who, job) && (who.kind !== "operator" || !job.accountId));
-        if (ownJobs.length >= 100) {
+        if (ownJobs.length >= 200) {
           json(res, 413, { error: "scheduled job limit reached — delete some first" });
           return;
         }

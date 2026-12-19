@@ -94,7 +94,7 @@ export async function listDir(root: string, requested: string, options: ResolveO
   const target = await resolveWithinReal(root, requested, options);
   const entries = await readdir(target, { withFileTypes: true });
   const out: FileEntry[] = [];
-  const LIST_CAP = 2000;
+  const LIST_CAP = 5000;
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name)).slice(0, LIST_CAP)) {
     if (options.maskAccounts && resolve(target) === resolve(root) && entry.name === "accounts") continue;
     const full = join(target, entry.name);
@@ -124,7 +124,12 @@ export function isSecretBasename(name: string): boolean {
   return false;
 }
 
-export async function readTextFile(root: string, requested: string, maxBytes: number, options: ResolveOptions = {}): Promise<{ path: string; content: string; truncated: boolean; bytes: number }> {
+export async function readTextFile(
+  root: string,
+  requested: string,
+  maxBytes: number,
+  options: ResolveOptions & { offsetBytes?: number } = {}
+): Promise<{ path: string; content: string; truncated: boolean; bytes: number; offsetBytes: number }> {
   const target = await resolveWithinReal(root, requested, options);
   // Secret-path refusal on BOTH the requested basename and the
   // symlink-resolved real basename: a link named notes.txt pointing
@@ -140,18 +145,27 @@ export async function readTextFile(root: string, requested: string, maxBytes: nu
   const info = await stat(target);
   if (!info.isFile()) throw new PathGuardError("not a regular file: " + requested);
   const cap = Math.max(0, Math.min(maxBytes, 16 * 1024 * 1024));
+  // Paged read: offsetBytes lets a caller walk a file larger than
+  // one capped read instead of only ever seeing its head.
+  const start = Math.min(Math.max(0, Math.trunc(options.offsetBytes ?? 0)), info.size);
   // Bounded read: never load a whole (possibly huge) file to slice it.
   const handle = await open(target, "r");
   try {
     const buffer = Buffer.alloc(cap);
     let offset = 0;
     while (offset < cap) {
-      const { bytesRead } = await handle.read(buffer, offset, cap - offset, offset);
+      const { bytesRead } = await handle.read(buffer, offset, cap - offset, start + offset);
       if (bytesRead === 0) break;
       offset += bytesRead;
     }
     const slice = buffer.subarray(0, offset);
-    return { path: requested, content: slice.toString("utf8"), truncated: info.size > offset, bytes: info.size };
+    return {
+      path: requested,
+      content: slice.toString("utf8"),
+      truncated: info.size > start + offset,
+      bytes: info.size,
+      offsetBytes: start
+    };
   } finally {
     await handle.close();
   }

@@ -40,14 +40,14 @@ export interface ChatMessage {
 }
 
 /** Attachment bounds, enforced on input and re-checked on stored history. */
-export const MAX_ATTACHMENTS_PER_MESSAGE = 8;
+export const MAX_ATTACHMENTS_PER_MESSAGE = 16;
 /** ~2.2MB of image bytes once base64-decoded; consoles should send far less. */
 export const MAX_IMAGE_DATA_URL_CHARS = 3_000_000;
 /** Stored extracted text per attachment (inlining is bounded tighter). */
-export const MAX_ATTACHMENT_TEXT_CHARS = 100_000;
+export const MAX_ATTACHMENT_TEXT_CHARS = 128_000;
 /** Text inlined into one prompt: per attachment, then across the message. */
-export const INLINE_TEXT_PER_ATTACHMENT_CHARS = 8_000;
-export const INLINE_TEXT_TOTAL_CHARS = 16_000;
+export const INLINE_TEXT_PER_ATTACHMENT_CHARS = 32_000;
+export const INLINE_TEXT_TOTAL_CHARS = 64_000;
 /**
  * Fixed token estimate per image for budget fitting. Vision models bill
  * by resolution, not base64 length; a downscaled (~1024px) image lands
@@ -1655,6 +1655,7 @@ export class ModelChain implements StreamingModelProvider {
     let best: ChainState | undefined;
     let bestRatio = Infinity;
     let bestVision = false;
+    let bestFits = false;
     for (let offset = 0; offset < this.states.length; offset += 1) {
       const state = this.states[(this.cursor + offset) % this.states.length] as ChainState;
       if (exclude.has(state) || state.cooldownUntil > now) continue;
@@ -1665,6 +1666,12 @@ export class ModelChain implements StreamingModelProvider {
       if (cap > 0 && used > 0 && used + estimatedTokens > cap) continue;
       const ratio = cap > 0 ? used / cap : 0;
       const vision = entryVision(state.entry);
+      // A lane whose per-minute cap fits this whole request beats a
+      // lane that can only take it by exceeding its cap (the idle
+      // 7k-TPM Groq lane vs a 20k-token request: sending there first
+      // is a guaranteed 413 + failover tax when a 200k-TPM lane is
+      // in the chain). Vision preference still outranks fit.
+      const fits = cap === 0 || estimatedTokens <= cap;
       if (needsVision && vision !== bestVision) {
         // A vision entry beats any text-only pick; a text-only entry
         // never displaces a vision pick.
@@ -1672,12 +1679,22 @@ export class ModelChain implements StreamingModelProvider {
         best = state;
         bestRatio = ratio;
         bestVision = true;
+        bestFits = fits;
+        continue;
+      }
+      if (fits !== bestFits) {
+        if (!fits) continue;
+        best = state;
+        bestRatio = ratio;
+        bestVision = vision;
+        bestFits = fits;
         continue;
       }
       if (ratio < bestRatio) {
         best = state;
         bestRatio = ratio;
         bestVision = vision;
+        bestFits = fits;
       }
     }
     if (best) this.cursor = (this.states.indexOf(best) + 1) % this.states.length;

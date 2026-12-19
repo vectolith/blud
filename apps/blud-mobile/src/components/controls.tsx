@@ -17,13 +17,16 @@ export function Segmented<T extends string>({
   options,
   value,
   onChange,
-  disabled = false
+  disabled = false,
+  compact = false
 }: {
   label: string;
   options: { id: T; label: string }[];
   value: T;
   onChange: (next: T) => void;
   disabled?: boolean;
+  /** Slim 30px options for the queue steer/task row above the composer. */
+  compact?: boolean;
 }) {
   const { palette } = useTheme();
   return (
@@ -47,6 +50,7 @@ export function Segmented<T extends string>({
             accessibilityState={{ selected, disabled }}
             style={withPressed([
               styles.option,
+              compact ? styles.optionCompact : null,
               selected ? { backgroundColor: palette.surfaceRaised, borderColor: palette.border } : null
             ])}
           >
@@ -83,5 +87,6 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: "transparent",
     paddingHorizontal: spacing.sm
-  }
+  },
+  optionCompact: { minHeight: 30, paddingHorizontal: spacing.md }
 });

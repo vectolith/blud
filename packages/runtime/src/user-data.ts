@@ -90,11 +90,11 @@ export interface SessionMetaRecord {
 
 export const UPLOAD_LIMITS = {
   image: 4 * 1024 * 1024,
-  pdf: 4 * 1024 * 1024,
-  text: 1 * 1024 * 1024,
+  pdf: 10 * 1024 * 1024,
+  text: 4 * 1024 * 1024,
   /** Per-scope totals, so one account cannot fill the free disk. */
-  maxFiles: 200,
-  maxTotalBytes: 100 * 1024 * 1024
+  maxFiles: 500,
+  maxTotalBytes: 250 * 1024 * 1024
 } as const;
 
 /** Stored extracted-text cap; chat attachment text is capped again. */

@@ -124,13 +124,13 @@ test("web_read strips chrome/scripts, extracts title and readable text", async (
   await assert.rejects(tools.call("web_read", { url: "file:///etc/passwd" }, ctx), /only http/);
 });
 
-test("web_read caps text at ~12000 chars and flags truncation", async () => {
-  const big = "<html><head><title>T</title></head><body><p>" + "word ".repeat(5000) + "</p></body></html>";
+test("web_read caps text at ~24000 chars and flags truncation", async () => {
+  const big = "<html><head><title>T</title></head><body><p>" + "word ".repeat(6000) + "</p></body></html>";
   const { tools, ctx } = setup(fakeFetch([["big.example", big]]));
   const out = (await tools.call("web_read", { url: "https://big.example/" }, ctx)) as {
     text: string; truncated: boolean;
   };
-  assert.equal(out.text.length, 12000);
+  assert.equal(out.text.length, 24000);
   assert.equal(out.truncated, true);
 });
 
@@ -206,7 +206,7 @@ test("places_search maps Nominatim results and sends an identifying User-Agent",
     type: "attraction",
     url: "https://www.openstreetmap.org/way/5013364"
   });
-  assert.match(calls[0]?.url ?? "", /format=jsonv2&limit=5&q=Eiffel%20Tower/);
+  assert.match(calls[0]?.url ?? "", /format=jsonv2&limit=10&q=Eiffel%20Tower/);
   assert.match(calls[0]?.options.headers?.["user-agent"] ?? "", /blud/);
 });
 

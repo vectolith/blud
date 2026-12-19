@@ -1,7 +1,7 @@
 ---
 name: coding
 description: Work like a full-stack developer on an existing codebase — map it, search before editing, small precise diffs, diagnostics and tests until green, clean git commits.
-tools: repo_map, code_search, symbol_search, file_edit, diagnostics, test_run, git_status, git_diff, git_commit, git_log, fs_read, fs_list, exec
+tools: repo_map, code_search, symbol_search, file_edit, diagnostics, test_run, git_status, git_diff, git_commit, git_log, fs_read, fs_list, exec, devserver, background_task
 ---
 
 # Coding (full-stack developer workflow)

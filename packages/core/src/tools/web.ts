@@ -617,7 +617,7 @@ export function registerWebTools(registry: ToolRegistry, fetchFn: FetchFn = fetc
       type: "object",
       properties: {
         query: { type: "string", description: "Search query." },
-        limit: { type: "number", description: "Max results (default 5, max 10)." }
+        limit: { type: "number", description: "Max results (default 10, max 25)." }
       },
       required: ["query"]
     },
@@ -625,7 +625,7 @@ export function registerWebTools(registry: ToolRegistry, fetchFn: FetchFn = fetc
       const query = stringArg(args, "query").trim();
       if (!query) throw new ToolError("web_search: query must not be empty");
       if (query.length > 500) throw new ToolError("web_search: query too long (max 500 chars)");
-      const limit = clampLimit(args, 5, 10);
+      const limit = clampLimit(args, 10, 25);
       const result = await get(
         fetchFn, ctx,
         "https://html.duckduckgo.com/html/?q=" + encodeURIComponent(query),
@@ -648,7 +648,7 @@ export function registerWebTools(registry: ToolRegistry, fetchFn: FetchFn = fetc
   registry.register({
     name: "web_read",
     description:
-      "Fetch a web page and return its title and readable text (navigation/scripts stripped, capped at ~12000 chars).",
+      "Fetch a web page and return its title and readable text (navigation/scripts stripped, capped at ~24000 chars).",
     group: "web",
     keywords: ["read", "url", "webpage", "article", "fetch page", "open link", "website"],
     parameters: {
@@ -681,7 +681,7 @@ export function registerWebTools(registry: ToolRegistry, fetchFn: FetchFn = fetc
         /<main\b[^>]*>([\s\S]*?)<\/main>/i.exec(body);
       if (main && htmlToText(main[1] as string).length >= 200) body = main[1] as string;
       const full = htmlToText(body);
-      const cap = 12000;
+      const cap = 24000;
       return {
         url: result.url,
         title,
@@ -780,7 +780,7 @@ export function registerWebTools(registry: ToolRegistry, fetchFn: FetchFn = fetc
       type: "object",
       properties: {
         query: { type: "string", description: "Place or address to find." },
-        limit: { type: "number", description: "Max results (default 5, max 10)." }
+        limit: { type: "number", description: "Max results (default 10, max 25)." }
       },
       required: ["query"]
     },
@@ -788,7 +788,7 @@ export function registerWebTools(registry: ToolRegistry, fetchFn: FetchFn = fetc
       const query = stringArg(args, "query").trim();
       if (!query) throw new ToolError("places_search: query must not be empty");
       if (query.length > 500) throw new ToolError("places_search: query too long (max 500 chars)");
-      const limit = clampLimit(args, 5, 10);
+      const limit = clampLimit(args, 10, 25);
       // Nominatim requires an identifying User-Agent (set in get()) and
       // forbids heavy/bulk use; this is one request per tool call.
       const data = await getJson(

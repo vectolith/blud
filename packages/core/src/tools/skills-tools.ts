@@ -17,8 +17,8 @@ function stateId(sessionId: string, key: string): string {
 }
 
 /** Stash bounds: one value, and the whole session's scratch space. */
-export const STASH_VALUE_MAX_BYTES = 256 * 1024;
-export const STASH_SESSION_MAX_BYTES = 1024 * 1024;
+export const STASH_VALUE_MAX_BYTES = 1024 * 1024;
+export const STASH_SESSION_MAX_BYTES = 8 * 1024 * 1024;
 const STASH_KEY_MAX_CHARS = 200;
 
 function serializedBytes(value: unknown): number {
@@ -145,7 +145,7 @@ export function registerSkillTools(registry: ToolRegistry, skills: SkillRegistry
         code,
         functions: globals,
         cwd: ctx.workspaceDir,
-        timeoutMs: Math.min(Math.max(numberArg(args, "timeout_ms", ctx.config.exec.timeoutMs), 1), 120000),
+        timeoutMs: Math.min(Math.max(numberArg(args, "timeout_ms", ctx.config.exec.timeoutMs), 1), ctx.config.exec.maxTimeoutMs),
         maxBytes: ctx.config.exec.maxBytes,
         signal: ctx.signal,
         // Operator scope masks tenant workspaces; the owner account

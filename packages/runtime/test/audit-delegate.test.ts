@@ -4,12 +4,12 @@ import { parseDelegateTasks } from "../src/delegate.js";
 
 test("delegate tasks/context are length-capped", () => {
   assert.throws(
-    () => parseDelegateTasks({ tasks: ["x".repeat(8001)] }),
+    () => parseDelegateTasks({ tasks: ["x".repeat(16001)] }),
     /too long/
   );
   assert.throws(
-    () => parseDelegateTasks({ tasks: [{ task: "ok", context: "x".repeat(16001) }] }),
+    () => parseDelegateTasks({ tasks: [{ task: "ok", context: "x".repeat(32001) }] }),
     /context too long/
   );
-  assert.equal(parseDelegateTasks({ tasks: ["x".repeat(8000)] }).length, 1);
+  assert.equal(parseDelegateTasks({ tasks: ["x".repeat(16000)] }).length, 1);
 });

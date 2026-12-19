@@ -1,13 +1,10 @@
 /**
- * blud's own mascot, restored: a circular avatar with the "blud" name
- * pill overlapping its lower edge, centered in the header. One instance
- * per screen — the home greeting uses a larger version of the same
- * lockup instead of a second mascot, and while a reply is working the
- * blink (MascotBlink) is the only other appearance.
- *
- * While work is in flight the header avatar breathes (a gentle pulse)
- * and a status pill under the name says what blud is doing and for how
- * long. Reduce Motion stills the pulse; the words carry the state.
+ * blud's own mascot: in the chat header, ONE row pill — avatar, name
+ * and live status side by side, nothing overlapping or clipped. The
+ * home/auth greeting uses a larger centered lockup of the same parts.
+ * While a reply works the blink (MascotBlink) is the only other
+ * appearance, and it carries no text: this header status is the single
+ * status source. Reduce Motion stills the pulse.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
@@ -178,9 +175,9 @@ export function MascotAvatar({
 }
 
 /**
- * Avatar with the name pill overlapping under it, as one centered
- * lockup. With `status` (working activity + elapsed, from the shell)
- * a second pill sits under the name while work runs.
+ * Header lockup. Default (chat) size renders one compact row pill:
+ * 32px avatar + name/status column. Large sizes (home/auth greeting)
+ * stack avatar over name with no overlap.
  */
 export function MascotHeader({
   size = 44,
@@ -193,36 +190,50 @@ export function MascotHeader({
 }) {
   const { palette } = useTheme();
   const identity = useAssistantIdentity();
-  return (
-    <View
-      style={styles.lockup}
-      accessibilityLabel={status ? identity.name + ", " + status : identity.name}
-    >
-      <MascotAvatar size={size} busy={busy} />
+  if (size > 44) {
+    return (
       <View
-        style={[
-          styles.namePill,
-          shadows.card,
-          { backgroundColor: palette.surfaceRaised, borderColor: palette.border }
-        ]}
+        style={styles.lockup}
+        accessibilityLabel={status ? identity.name + ", " + status : identity.name}
       >
-        <Text style={[typography.label, { color: palette.onSurface }]}>{identity.name}</Text>
-      </View>
-      {status ? (
+        <MascotAvatar size={size} busy={busy} />
         <View
-          accessibilityLiveRegion="polite"
           style={[
-            styles.statusPill,
+            styles.namePill,
             shadows.card,
             { backgroundColor: palette.surfaceRaised, borderColor: palette.border }
           ]}
         >
-          <View style={[styles.liveDot, { backgroundColor: palette.live }]} />
-          <Text numberOfLines={1} style={[typography.caption, { color: palette.onSurface }]}>
+          <Text style={[typography.label, { color: palette.onSurface }]}>{identity.name}</Text>
+        </View>
+      </View>
+    );
+  }
+  return (
+    <View
+      style={[
+        styles.rowPill,
+        shadows.card,
+        { backgroundColor: palette.surfaceRaised, borderColor: palette.border }
+      ]}
+      accessibilityLabel={status ? identity.name + ", " + status : identity.name}
+    >
+      <MascotAvatar size={32} busy={busy} />
+      <View style={styles.rowText}>
+        <Text numberOfLines={1} style={[styles.rowName, { color: palette.onSurface }]}>
+          {identity.name}
+        </Text>
+        {status ? (
+          <Text
+            numberOfLines={1}
+            accessibilityLiveRegion="polite"
+            style={[styles.rowStatus, { color: palette.onSurfaceMuted }]}
+          >
             {status}
           </Text>
-        </View>
-      ) : null}
+        ) : null}
+      </View>
+      {status ? <View style={[styles.liveDot, { backgroundColor: palette.live }]} /> : null}
     </View>
   );
 }
@@ -234,24 +245,27 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center"
   },
-  lockup: { alignItems: "center" },
+  lockup: { alignItems: "center", gap: 6 },
+  rowPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minHeight: 44,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radii.pill,
+    paddingLeft: 4,
+    paddingRight: 14,
+    paddingVertical: 4
+  },
+  rowText: { alignItems: "flex-start" },
+  rowName: { fontSize: 14, lineHeight: 17, fontWeight: "600" },
+  rowStatus: { fontSize: 11, lineHeight: 14, fontVariant: ["tabular-nums"] },
   namePill: {
-    marginTop: -10,
+    marginTop: 0,
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radii.pill,
     paddingHorizontal: 10,
     paddingVertical: 1,
-    zIndex: 1
-  },
-  statusPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    marginTop: 4,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radii.pill,
-    paddingHorizontal: 9,
-    paddingVertical: 2,
     zIndex: 1
   },
   liveDot: { width: 7, height: 7, borderRadius: 4 }

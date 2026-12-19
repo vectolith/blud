@@ -182,7 +182,7 @@ test("console api: uploads validate, store, isolate, download, delete", async ()
     assert.equal((await upload(h, a.token, "evil.exe", "application/octet-stream", Buffer.from("MZ"))).status, 415);
     assert.equal((await upload(h, a.token, "fake.png", "image/png", Buffer.from("not a png"))).status, 415);
     assert.equal(
-      (await upload(h, a.token, "big.txt", "text/plain", Buffer.alloc(1024 * 1024 + 1, 0x61))).status,
+      (await upload(h, a.token, "big.txt", "text/plain", Buffer.alloc(4 * 1024 * 1024 + 1, 0x61))).status,
       413
     );
     const note = await upload(h, a.token, "notes.md", "text/markdown", Buffer.from("# hi\nhello"));

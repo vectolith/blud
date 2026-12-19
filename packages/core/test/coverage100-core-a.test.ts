@@ -296,7 +296,7 @@ test("agent malformed tool arguments fail as tool results, tool never runs", asy
           { id: "c1", name: "probe", arguments: " {not json" },
           { id: "c2", name: "probe", arguments: "[1,2]" },
           { id: "c3", name: "probe", arguments: "42" },
-          { id: "c4", name: "probe", arguments: "x".repeat(262_145) }
+          { id: "c4", name: "probe", arguments: "x".repeat(1_048_577) }
         ]
       },
       { content: "handled", toolCalls: [] }
@@ -310,7 +310,7 @@ test("agent malformed tool arguments fail as tool results, tool never runs", asy
   assert.match(texts[0] ?? "", /invalid tool arguments JSON/);
   assert.equal(texts[1], "tool arguments must be a JSON object");
   assert.equal(texts[2], "tool arguments must be a JSON object");
-  assert.equal(texts[3], "tool arguments too large (max 262144 chars)");
+  assert.equal(texts[3], "tool arguments too large (max 1048576 chars)");
   assert.ok(results.every((event) => event.type === "tool_result" && !event.ok));
   assert.equal(runs, 0);
   assert.equal(finalText(events), "handled");
@@ -819,7 +819,7 @@ test("browser eval results: objects pass through, oversized objects truncate", a
         ? { answer: 42 }
         : expression.includes("listValue")
           ? [1, 2, 3]
-          : { blob: "x".repeat(5_000) };
+          : { blob: "x".repeat(15_000) };
     assert.deepEqual(await mgr.evaluate("operator", "smallObject"), { answer: 42 });
     assert.deepEqual(await mgr.evaluate("operator", "listValue"), [1, 2, 3]);
     const truncated = (await mgr.evaluate("operator", "bigObject")) as {
@@ -827,7 +827,7 @@ test("browser eval results: objects pass through, oversized objects truncate", a
       preview: string;
     };
     assert.equal(truncated.truncated, true);
-    assert.equal(truncated.preview.length, 4_000);
+    assert.equal(truncated.preview.length, 12_000);
     assert.match(truncated.preview, /^\{"blob":"x+/);
   } finally {
     await mgr.closeAll();

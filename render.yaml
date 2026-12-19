@@ -33,11 +33,16 @@ services:
       - key: BLUD_MODEL_CHAIN
         value: >-
           https://api.groq.com/openai/v1|qwen/qwen3.8-27b|BLUD_MODEL_API_KEY|7000,https://api.groq.com/openai/v1|openai/gpt-oss-120b|BLUD_MODEL_API_KEY|7000,https://api.groq.com/openai/v1|openai/gpt-oss-20b|BLUD_MODEL_API_KEY|7000,https://generativelanguage.googleapis.com/v1beta/openai/|gemini-2.5-flash-lite|GEMINI_API_KEY|200000
-      # Context/reply budgets sized for the free model chain.
+      # Context/reply budgets for the free model chain. Context is a
+      # ceiling: requests too big for a Groq lane's 7k ITPM route to
+      # the Gemini lane (200k) or shrink-retry, so the old 5500 cap
+      # (which truncated history/tool results on every turn) is gone.
+      # NOTE: blueprint edits do not sync into an existing service —
+      # update these two values in the Render dashboard too.
       - key: BLUD_MAX_CONTEXT_TOKENS
-        value: "5500"
+        value: "24000"
       - key: BLUD_MODEL_MAX_TOKENS
-        value: "1000"
+        value: "2048"
       - key: BLUD_LOG_FORMAT
         value: json
       # Proactive due-item check-ins (minutes; runs while awake).

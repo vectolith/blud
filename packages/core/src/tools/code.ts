@@ -38,9 +38,9 @@ export const CODE_TOOL_NAMES = [
   "git_log"
 ] as const;
 
-const MAX_WALK_FILES = 5000;
-const MAX_READ_BYTES = 512 * 1024;
-const MAX_EDIT_BYTES = 2 * 1024 * 1024;
+const MAX_WALK_FILES = 20000;
+const MAX_READ_BYTES = 1024 * 1024;
+const MAX_EDIT_BYTES = 4 * 1024 * 1024;
 const MAX_LINE_CHARS = 2000;
 const SKIP_DIRS = new Set([
   "node_modules", ".git", ".hg", ".svn", "__pycache__", ".venv", "venv",
@@ -247,6 +247,7 @@ async function runJailed(
     cwd,
     timeoutMs,
     maxBytes: ctx.config.exec.maxBytes,
+    maxConcurrent: ctx.config.exec.maxConcurrent,
     network: options.network ?? ctx.config.exec.network,
     signal: ctx.signal,
     operator: hasExecPrivilege(ctx),
@@ -451,7 +452,7 @@ async function collectEntryPoints(rootAbs: string, files: WalkedFile[]): Promise
 
 async function repoMap(args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> {
   const project = await resolveProjectDir(ctx, args);
-  const maxFiles = clampInt(numberArg(args, "max_files", 2000), 10, MAX_WALK_FILES);
+  const maxFiles = clampInt(numberArg(args, "max_files", 5000), 10, MAX_WALK_FILES);
   const maxDepth = clampInt(numberArg(args, "max_depth", 6), 1, 12);
   const includeSymbols = args.include_symbols !== false;
   const { files, dirs, truncated, skippedDirs } = await walk(project.abs, maxFiles, {
@@ -595,7 +596,7 @@ async function codeSearch(args: Record<string, unknown>, ctx: ToolContext): Prom
   const regex = compilePattern(pattern, args.regex === true, args.case_sensitive === true);
   const glob = typeof args.glob === "string" && args.glob ? args.glob : undefined;
   const context = clampInt(numberArg(args, "context", 0), 0, 5);
-  const maxResults = clampInt(numberArg(args, "max_results", 50), 1, 200);
+  const maxResults = clampInt(numberArg(args, "max_results", 100), 1, 500);
   const result = await searchFiles(project.abs, regex, {
     ...(glob ? { glob } : {}), context, maxResults,
     skipAccountsAtRoot: isOperatorRoot(ctx, project.abs)
@@ -618,7 +619,7 @@ async function symbolSearch(args: Record<string, unknown>, ctx: ToolContext): Pr
     throw new ToolError("symbol must be a plain identifier: " + JSON.stringify(symbol));
   }
   const glob = typeof args.glob === "string" && args.glob ? args.glob : undefined;
-  const maxResults = clampInt(numberArg(args, "max_results", 50), 1, 200);
+  const maxResults = clampInt(numberArg(args, "max_results", 100), 1, 500);
 
   const { files } = await walk(project.abs, MAX_WALK_FILES, {
     skipAccountsAtRoot: isOperatorRoot(ctx, project.abs)
@@ -1471,7 +1472,7 @@ async function gitDiff(
   const operatorRoot = isOperatorRoot(ctx, project.abs);
   await requireRepo(ctx, project.abs, project.rel, execFn);
   const staged = args.staged === true;
-  const maxChars = clampInt(numberArg(args, "max_chars", 12000), 500, 60000);
+  const maxChars = clampInt(numberArg(args, "max_chars", 24000), 500, 120000);
   const pathspec: string[] = [];
   if (typeof args.file === "string" && args.file) {
     // Validate confinement; the pathspec itself is relative to the repo dir.
@@ -1637,7 +1638,7 @@ async function gitLog(
 ): Promise<unknown> {
   const project = await resolveProjectDir(ctx, args);
   await requireRepo(ctx, project.abs, project.rel, execFn);
-  const limit = clampInt(numberArg(args, "limit", 20), 1, 50);
+  const limit = clampInt(numberArg(args, "limit", 20), 1, 200);
   const result = await git(ctx, project.abs, [
     "log", "--no-ext-diff", "--no-textconv", "-n", String(limit), "--date=iso-strict",
     "--pretty=format:%h%x1f%an%x1f%ad%x1f%s"
@@ -1676,7 +1677,7 @@ export function registerCodeTools(
       type: "object",
       properties: {
         path: PATH_ARG,
-        max_files: { type: "number", description: "File walk cap (default 2000, max 5000)." },
+        max_files: { type: "number", description: "File walk cap (default 5000, max 20000)." },
         max_depth: { type: "number", description: "Tree depth cap (default 6)." },
         include_symbols: { type: "boolean", description: "Include the symbol outline (default true)." }
       },
@@ -1699,7 +1700,7 @@ export function registerCodeTools(
         case_sensitive: { type: "boolean", description: "Default false." },
         glob: { type: "string", description: "Only search matching files, e.g. 'src/**/*.ts'." },
         context: { type: "number", description: "Context lines around each match (0-5)." },
-        max_results: { type: "number", description: "Match cap (default 50, max 200)." },
+        max_results: { type: "number", description: "Match cap (default 100, max 500)." },
         path: PATH_ARG
       },
       required: ["pattern"]
@@ -1718,7 +1719,7 @@ export function registerCodeTools(
       properties: {
         symbol: { type: "string", description: "Plain identifier, e.g. 'createUser'." },
         glob: { type: "string", description: "Only search matching files." },
-        max_results: { type: "number", description: "Reference cap (default 50, max 200)." },
+        max_results: { type: "number", description: "Reference cap (default 100, max 500)." },
         path: PATH_ARG
       },
       required: ["symbol"]
@@ -1812,7 +1813,7 @@ export function registerCodeTools(
         path: PATH_ARG,
         staged: { type: "boolean", description: "Diff the index instead of the working tree." },
         file: { type: "string", description: "Only this file (relative to path)." },
-        max_chars: { type: "number", description: "Diff cap (default 12000)." }
+        max_chars: { type: "number", description: "Diff cap (default 24000, max 120000)." }
       },
       required: []
     },
@@ -1849,7 +1850,7 @@ export function registerCodeTools(
       type: "object",
       properties: {
         path: PATH_ARG,
-        limit: { type: "number", description: "Commits to return (default 20, max 50)." }
+        limit: { type: "number", description: "Commits to return (default 20, max 200)." }
       },
       required: []
     },

@@ -245,16 +245,16 @@ describe("browser manager", () => {
     FakeSocket.snapshotOverride = {
       url: "https://example.com/",
       title: "Big",
-      text: "x".repeat(9_000),
-      elements: Array.from({ length: 120 }, (_unused, index) => ({
+      text: "x".repeat(15_000),
+      elements: Array.from({ length: 200 }, (_unused, index) => ({
         ref: "e" + (index + 1),
         tag: "a",
         label: "link " + index
       }))
     };
     const snapshot = await mgr.snapshot("operator");
-    assert.equal(snapshot.text.length, 6_000);
-    assert.equal(snapshot.elements.length, 80);
+    assert.equal(snapshot.text.length, 12_000);
+    assert.equal(snapshot.elements.length, 150);
     await mgr.closeAll();
   });
 
@@ -605,7 +605,7 @@ describe("browser guards and parsing", () => {
       "eval('1')",
       "Function('return 1')()",
       "importScripts('x.js')",
-      "x".repeat(2_001)
+      "x".repeat(8_001)
     ]) {
       assert.throws(() => assertSafeEvalExpression(expression), /browser_eval/);
     }

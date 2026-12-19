@@ -962,7 +962,7 @@ test("diagnostics: escaping path refused; oversized JSON and missing tsc are ski
   const ws = join(dir, "ws");
   try {
     await write(ws, "big.json", "{}");
-    await truncate(join(ws, "big.json"), 512 * 1024 + 1);
+    await truncate(join(ws, "big.json"), 1024 * 1024 + 1);
     await write(ws, "main.ts", "const n: number = 1;\n");
     const { tools, ctx } = codeSetup(ws);
     await assert.rejects(

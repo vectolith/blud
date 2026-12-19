@@ -70,7 +70,7 @@ export function TabBar({
               <View>
                 <Icon
                   name={tab.icon}
-                  size={21}
+                  size={20}
                   color={selected ? palette.onSurface : palette.onSurfaceMuted}
                 />
                 {tab.id === "main" && working ? (
@@ -114,9 +114,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 2,
-    minHeight: 48,
+    minHeight: 44,
     borderRadius: radii.pill,
-    paddingVertical: 5
+    paddingVertical: 3
   },
   label: { fontSize: 10, lineHeight: 13, fontWeight: "600" },
   liveDot: {

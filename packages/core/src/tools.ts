@@ -7,6 +7,8 @@ export interface ToolContext {
   store: Store;
   config: Config;
   sessionId?: string;
+  /** Session channel ("web", "delegate", "cron", ...), when known. */
+  channel?: string;
   /**
    * Account that owns the session running this turn. Undefined for operator,
    * legacy and channel-originated sessions, which share the operator scope
@@ -136,7 +138,7 @@ export class ToolRegistry {
   }
 
   /** Rank tools by query match over name, group, keywords, description. */
-  search(query: string, limit = 8): Tool[] {
+  search(query: string, limit = 12): Tool[] {
     const terms = query.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
     if (terms.length === 0) return [];
     return [...this.tools.values()]

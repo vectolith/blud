@@ -52,10 +52,14 @@ import { DedupeStore } from "./dedupe.js";
 import { RateLimiter, TurnGate, envLimit } from "./rate-limit.js";
 import { countedRun, createMetricsCounters } from "./metrics.js";
 import { GithubBackup, parseBackupConfig } from "./backup.js";
+import { registerBackgroundTaskTool } from "./background.js";
 import {
-  DELEGATE_EXCLUDED_TOOLS,
   DELEGATE_PARALLEL_RESULT_CAP,
   DELEGATE_RESULT_CAP,
+  MAX_DELEGATE_DEPTH,
+  MAX_DELEGATE_CONTEXT_CHARS,
+  MAX_DELEGATE_TASK_CHARS,
+  delegateExcludedTools,
   bootReminderAction,
   capText,
   delegatePrompt,
@@ -306,6 +310,7 @@ async function main(): Promise<void> {
 
   const scheduler = new Scheduler({
     onError: (id, error) => log("scheduler " + id + " failed: " + String(error)),
+    catchUpMs: envLimit(config.env, "BLUD_CRON_CATCHUP_MINUTES", 60) * 60_000,
     ...(config.timeZone ? { timeZone: config.timeZone } : {})
   });
 
@@ -344,15 +349,15 @@ async function main(): Promise<void> {
       const expression = stringArg(args, "expression").trim();
       const prompt = stringArg(args, "prompt");
       if (!expression || expression.length > 100) throw new ToolError("expression must be a 5-field cron expression");
-      if (!prompt.trim() || prompt.length > 4000) throw new ToolError("prompt must be 1-4000 characters");
+      if (!prompt.trim() || prompt.length > 8000) throw new ToolError("prompt must be 1-8000 characters");
       try {
-        if (cronFiresPerDay(expression) > 288) throw new ToolError("expression fires too often (max every 5 minutes)");
+        if (cronFiresPerDay(expression) > 1440) throw new ToolError("expression fires too often (max every minute)");
       } catch (error) {
         if (error instanceof ToolError) throw error;
         throw new ToolError("invalid cron expression");
       }
       const ownJobs = (await store.list<StoredJob>(JOBS)).filter((job) => isOwnJob(job, ctx.accountId));
-      if (ownJobs.length >= 100) throw new ToolError("scheduled job limit reached (100); delete some first");
+      if (ownJobs.length >= 200) throw new ToolError("scheduled job limit reached (200); delete some first");
       const job: StoredJob = {
         id: newId("job"),
         // The job belongs to whoever's turn created it; its cron runs get
@@ -505,15 +510,18 @@ async function main(): Promise<void> {
       throw new ToolError(tool + " is not available in channel conversations");
     }
   };
-  // Depth safety beyond excludeTools: a turn already running in a
-  // delegate (or cron) session cannot spawn delegates, even if some
-  // future path offers it the tool. One cheap session lookup.
+  // Depth safety beyond excludeTools: cron sessions never delegate,
+  // and a delegate at max depth cannot delegate further, even if
+  // some future path offers it the tool. One cheap session lookup.
   const assertCanDelegate = async (tool: string, ctx: ToolContext): Promise<void> => {
     assertNotChannelScope(tool, ctx);
     if (ctx.sessionId) {
       const parent = await agent.getSession(ctx.sessionId).catch(() => undefined);
-      if (parent && (parent.channel === "delegate" || parent.channel === "cron")) {
-        throw new ToolError(tool + " is not available inside a " + parent.channel + " session");
+      if (parent?.channel === "cron") {
+        throw new ToolError(tool + " is not available inside a cron session");
+      }
+      if (parent?.channel === "delegate" && (parent.delegateDepth ?? 1) >= MAX_DELEGATE_DEPTH) {
+        throw new ToolError(tool + " is not available at delegate depth " + MAX_DELEGATE_DEPTH);
       }
     }
   };
@@ -534,11 +542,21 @@ async function main(): Promise<void> {
     result?: string;
     error?: string;
   }
+  interface DelegateRunOptions {
+    /** Abort source; defaults to the parent turn's signal. Background
+     * tasks pass their own so they outlive the starting turn. */
+    signal?: AbortSignal;
+    maxSteps?: number;
+    turnTimeoutMs?: number;
+    /** Live progress (background tasks persist + report it). */
+    onEvent?: (event: { type: string; name?: string }) => void;
+  }
   const runDelegate = async (
     task: string,
     context: string | undefined,
     ctx: ToolContext,
-    resultCap: number
+    resultCap: number,
+    runOptions: DelegateRunOptions = {}
   ): Promise<DelegateOutcome> => {
     // Child session owned by the same account, so workspace, memories
     // and the connection token below are the caller's, nobody else's.
@@ -548,15 +566,29 @@ async function main(): Promise<void> {
     const parent = ctx.sessionId
       ? await agent.getSession(ctx.sessionId).catch(() => undefined)
       : undefined;
+    const parentDepth =
+      parent?.channel === "delegate" ? (parent.delegateDepth ?? 1) : 0;
+    const childDepth = parentDepth + 1;
+    if (childDepth > MAX_DELEGATE_DEPTH) {
+      return { sessionId: "", error: "delegate depth limit (" + MAX_DELEGATE_DEPTH + ") reached; do this directly" };
+    }
     const gateKey = ctx.accountId ?? "operator";
     if (delegateBudget && !delegateBudget(gateKey)) {
       return { sessionId: "", error: "the daily limit for delegated work is used up; do this directly instead, or tell the user it can run tomorrow" };
     }
-    const releaseGate = delegateGate ? delegateGate.acquire(gateKey) : () => undefined;
-    if (!releaseGate) return { sessionId: "", error: "too many conversations running at once" };
+    // Delegates have their OWN gate, separate from the chat turn
+    // gate, and excess children QUEUE instead of failing: the old
+    // shared per-account cap of 2 (parent + 1) meant
+    // delegate_parallel's other children errored instantly.
+    const signal = runOptions.signal ?? ctx.signal;
+    const releaseGate = delegateGate
+      ? await delegateGate.acquireAsync(gateKey, { ...(signal ? { signal } : {}) })
+      : () => undefined;
+    if (!releaseGate) return { sessionId: "", error: "delegated work was cancelled while queued" };
     try {
     const session = await agent.createSession(
-      "delegate", undefined, parent?.skills ?? [], ctx.accountId
+      "delegate", undefined, parent?.skills ?? [], ctx.accountId,
+      { delegateDepth: childDepth }
     );
     let result = "";
     let finalResult = false;
@@ -580,6 +612,9 @@ async function main(): Promise<void> {
         session.id,
         delegatePrompt(task, context),
         (event) => {
+          runOptions.onEvent?.(
+            event.type === "tool_call" ? { type: event.type, name: event.name } : { type: event.type }
+          );
           if (event.type === "message" && event.message.role === "assistant" && event.message.content.trim()) {
             result = event.message.content;
             if (!event.message.toolCalls?.length) finalResult = true;
@@ -587,8 +622,12 @@ async function main(): Promise<void> {
           if (event.type === "error") error = event.message;
         },
         {
-          excludeTools: [...DELEGATE_EXCLUDED_TOOLS],
-          ...(ctx.signal ? { signal: ctx.signal } : {}),
+          excludeTools: delegateExcludedTools(childDepth),
+          ...(signal ? { signal } : {}),
+          ...(runOptions.maxSteps ? { maxSteps: runOptions.maxSteps } : {}),
+          ...(runOptions.turnTimeoutMs !== undefined
+            ? { turnTimeoutMs: runOptions.turnTimeoutMs }
+            : {}),
           // Child session is the same account's: owner exec privilege
           // carries over, data scope unchanged.
           ...(ctx.owner && ctx.accountId ? { owner: true } : {}),
@@ -609,12 +648,12 @@ async function main(): Promise<void> {
     if (error && !finalResult) return { sessionId: session.id, error };
     if (error) log("delegate error after final result (suppressed): " + error);
     if (!result.trim()) return { sessionId: session.id, error: "the delegated task came back empty; retry once or do it directly" };
-    // Retention: newest 50 delegate sessions per account scope.
+    // Retention: newest 100 delegate sessions per account scope.
     try {
       const mine = (await store.list<{ id: string; channel: string; accountId?: string; createdAt: string }>("sessions"))
         .filter((row) => row.channel === "delegate" && (row.accountId ?? undefined) === (ctx.accountId ?? undefined))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      for (const old of mine.slice(50)) await store.remove("sessions", old.id);
+      for (const old of mine.slice(100)) await store.remove("sessions", old.id);
     } catch { /* best-effort */ }
     return { sessionId: session.id, result: capText(result, resultCap) };
     } finally {
@@ -627,7 +666,7 @@ async function main(): Promise<void> {
     group: "agents",
     keywords: ["subagent", "delegate", "parallel", "research in background", "background research", "child agent", "spawn an agent"],
     description:
-      "Delegate a self-contained subtask to a child agent session and return its final answer. The child cannot see this conversation: put everything it needs in task/context. It cannot delegate further or schedule work.",
+      "Delegate a self-contained subtask to a child agent session and return its final answer. The child cannot see this conversation: put everything it needs in task/context. It may delegate once more (depth 2) but cannot schedule work. For work that should outlive this turn, use background_task instead.",
     parameters: {
       type: "object",
       properties: {
@@ -640,12 +679,12 @@ async function main(): Promise<void> {
       await assertCanDelegate("delegate", ctx);
       const task = stringArg(args, "task");
       if (!task.trim()) throw new ToolError("task must not be empty");
-      if (task.length > 8000) throw new ToolError("task too long (max 8000 chars)");
+      if (task.length > MAX_DELEGATE_TASK_CHARS) throw new ToolError("task too long (max " + MAX_DELEGATE_TASK_CHARS + " chars)");
       if (args.context !== undefined && typeof args.context !== "string") {
         throw new ToolError("context must be a string");
       }
       const context = args.context as string | undefined;
-      if (context && context.length > 16000) throw new ToolError("context too long (max 16000 chars)");
+      if (context && context.length > MAX_DELEGATE_CONTEXT_CHARS) throw new ToolError("context too long (max " + MAX_DELEGATE_CONTEXT_CHARS + " chars)");
       const outcome = await runDelegate(task, context, ctx, DELEGATE_RESULT_CAP);
       if (outcome.error) {
         throw new ToolError("delegate failed (session " + outcome.sessionId + "): " + outcome.error);
@@ -659,13 +698,13 @@ async function main(): Promise<void> {
     group: "agents",
     keywords: ["subagent", "delegate", "parallel", "in parallel", "multiple agents", "research in background"],
     description:
-      "Delegate up to 4 independent subtasks to child agents running in parallel; returns one result (or error) per task, in order. Children cannot see this conversation, delegate further, or schedule work.",
+      "Delegate up to 8 independent subtasks to child agents running in parallel (excess queue); returns one result (or error) per task, in order. Children cannot see this conversation or schedule work.",
     parameters: {
       type: "object",
       properties: {
         tasks: {
           type: "array",
-          maxItems: 4,
+          maxItems: 8,
           items: {
             type: "object",
             properties: {
@@ -674,7 +713,7 @@ async function main(): Promise<void> {
             },
             required: ["task"]
           },
-          description: "1-4 self-contained subtasks (plain strings also accepted)."
+          description: "1-8 self-contained subtasks (plain strings also accepted)."
         }
       },
       required: ["tasks"]
@@ -700,6 +739,20 @@ async function main(): Promise<void> {
         )
       };
     }
+  });
+
+  registerBackgroundTaskTool({
+    tools,
+    store,
+    env: config.env,
+    exec: config.exec,
+    log,
+    workspaceDirFor: (accountId) => agent.workspaceDirFor(accountId),
+    assertCanDelegate: (ctx) => assertCanDelegate("background_task", ctx),
+    runDelegate: (task, context, ctx, resultCap, options) =>
+      runDelegate(task, context, ctx, resultCap, options),
+    deliverResult: (job, text) =>
+      cronDeps.deliverResult ? cronDeps.deliverResult(job, text) : Promise.resolve()
   });
 
   // One-shot reminders: same JOBS table and runCronJob fire path as
@@ -794,11 +847,11 @@ async function main(): Promise<void> {
       }
       const prompt =
         typeof args.prompt === "string" ? args.prompt : typeof args.text === "string" ? args.text : "";
-      if (!prompt.trim() || prompt.length > 4000) {
-        throw new ToolError("prompt (or text) must be 1-4000 characters");
+      if (!prompt.trim() || prompt.length > 8000) {
+        throw new ToolError("prompt (or text) must be 1-8000 characters");
       }
       const ownJobs = (await store.list<StoredJob>(JOBS)).filter((job) => isOwnJob(job, ctx.accountId));
-      if (ownJobs.length >= 100) throw new ToolError("scheduled job limit reached (100); delete some first");
+      if (ownJobs.length >= 200) throw new ToolError("scheduled job limit reached (200); delete some first");
       let runAtMs: number;
       try {
         runAtMs = parseReminderRunAt(args, Date.now());
@@ -836,8 +889,8 @@ async function main(): Promise<void> {
         .filter((job) => isOwnJob(job, ctx.accountId))
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
       return {
-        jobs: jobs.slice(0, 100).map(summarizeJob),
-        ...(jobs.length > 100 ? { truncated: true, total: jobs.length } : {})
+        jobs: jobs.slice(0, 200).map(summarizeJob),
+        ...(jobs.length > 200 ? { truncated: true, total: jobs.length } : {})
       };
     }
   });
@@ -936,16 +989,22 @@ async function main(): Promise<void> {
     log("rate-limit state write failed: " + (error instanceof Error ? error.message : String(error)))
   );
   const turnGate = new TurnGate(
-    envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS", 8),
-    envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS_PER_ACCOUNT", 2)
+    envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS", 16),
+    envLimit(config.env, "BLUD_MAX_CONCURRENT_TURNS_PER_ACCOUNT", 4)
   );
   const chatPerMinute = envLimit(config.env, "BLUD_RATE_CHAT_PER_MINUTE", 30);
   cronDeps.turnGate = turnGate;
   cronDeps.budget = (accountKey) =>
     rateLimiter.hit("cron-day|" + accountKey, envLimit(config.env, "BLUD_CRON_RUNS_PER_ACCOUNT_PER_DAY", 500), 24 * 60 * 60 * 1000).allowed;
-  delegateGate = turnGate;
+  // Delegates/background tasks queue on their own gate (see
+  // runDelegate): mostly network-bound model calls, so 8 concurrent
+  // children fit a 512 MB host; the exec gate bounds subprocess RAM.
+  delegateGate = new TurnGate(
+    envLimit(config.env, "BLUD_MAX_PARALLEL_DELEGATES_GLOBAL", 8),
+    envLimit(config.env, "BLUD_MAX_PARALLEL_DELEGATES_PER_ACCOUNT", 6)
+  );
   delegateBudget = (accountKey) =>
-    rateLimiter.hit("delegate-day|" + accountKey, envLimit(config.env, "BLUD_DELEGATE_RUNS_PER_ACCOUNT_PER_DAY", 200), 24 * 60 * 60 * 1000).allowed;
+    rateLimiter.hit("delegate-day|" + accountKey, envLimit(config.env, "BLUD_DELEGATE_RUNS_PER_ACCOUNT_PER_DAY", 500), 24 * 60 * 60 * 1000).allowed;
 
   let socketTransport: SlackSocketTransport | undefined;
   const server = createRuntimeServer({

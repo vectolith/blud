@@ -122,7 +122,7 @@ test("snapshot v2: workspace files included with skips and cap; restore only whe
 
     const github = fakeGithub();
     const config = parseBackupConfig({ ...ENV, BLUD_BACKUP_FILE_MAX_BYTES: "1024" });
-    assert.equal(config.filesMaxBytes, 20 * 1024 * 1024);
+    assert.equal(config.filesMaxBytes, 48 * 1024 * 1024);
     const backup = new GithubBackup({
       config,
       files: [{ name: "blud.db", path: join(dataDir, "blud.db") }],

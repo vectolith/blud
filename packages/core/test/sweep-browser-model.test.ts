@@ -76,7 +76,7 @@ test("browser normalizeBrowserConfig: shape surprises degrade, never throw", () 
     { env: { BLUD_BROWSER_CHAIN: "broken-entry", BLUD_CHROMIUM_PATH: "  " } }
   );
   assert.deepEqual(fromEnv.providers, []);
-  assert.equal(fromEnv.maxSessions, 4);
+  assert.equal(fromEnv.maxSessions, 8);
 
   const mixed = normalizeBrowserConfig({
     chain: [
@@ -100,7 +100,7 @@ test("browser normalizeBrowserConfig: shape surprises degrade, never throw", () 
     ]
   );
   assert.equal(mixed.maxSessions, 1, "session cap floored at 1");
-  assert.equal(mixed.idleMs, 300_000, "negative idle falls back to default");
+  assert.equal(mixed.idleMs, 900_000, "negative idle falls back to default");
   assert.equal(mixed.memorySoftLimitMb, 0, "zero disables the memory guard");
 });
 
@@ -601,8 +601,8 @@ test("browser tools layer: numeric refs, text cap, eval wrap", async () => {
     /element ref/
   );
   await assert.rejects(
-    () => registry.call("browser_type", { ref: "e1", text: "x".repeat(5001) }, ctx),
-    /5000 characters or fewer/
+    () => registry.call("browser_type", { ref: "e1", text: "x".repeat(20001) }, ctx),
+    /20000 characters or fewer/
   );
   const typed = (await registry.call(
     "browser_type",
@@ -725,7 +725,7 @@ test("model attachments: kind, count, svg, size and text caps", () => {
   assert.throws(
     () =>
       validateAttachments(
-        Array.from({ length: 9 }, (_, i) => ({
+        Array.from({ length: 17 }, (_, i) => ({
           id: String(i),
           name: "f" + i,
           mime: "text/plain",
@@ -733,7 +733,7 @@ test("model attachments: kind, count, svg, size and text caps", () => {
           text: "hi"
         }))
       ),
-    /at most 8 attachments/
+    /at most 16 attachments/
   );
   assert.throws(
     () =>
@@ -770,7 +770,7 @@ test("model attachments: kind, count, svg, size and text caps", () => {
       text: "x".repeat(150_000)
     }
   ]);
-  assert.equal(text?.text?.length, 100_000);
+  assert.equal(text?.text?.length, 128_000);
 
   const message: ChatMessage = {
     role: "user",
@@ -782,21 +782,21 @@ test("model attachments: kind, count, svg, size and text caps", () => {
         name: "a.txt",
         mime: "text/plain",
         kind: "text",
-        text: "a".repeat(20_000)
+        text: "a".repeat(40_000)
       },
       {
         id: "3",
         name: "b.txt",
         mime: "text/plain",
         kind: "text",
-        text: "b".repeat(20_000)
+        text: "b".repeat(40_000)
       }
     ]
   };
   const rendered = messageTextForModel(message);
   assert.match(rendered, /image data no longer stored/);
-  assert.match(rendered, /truncated: showing 8000 of 20000/);
-  assert.ok(rendered.length < 20_000, "inline total cap holds: " + rendered.length);
+  assert.match(rendered, /truncated: showing 32000 of 40000/);
+  assert.ok(rendered.length < 70_000, "inline total cap holds: " + rendered.length);
 });
 
 test("model cost meter: cached tokens never make fresh input negative", () => {

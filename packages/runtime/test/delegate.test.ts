@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   DELEGATE_EXCLUDED_TOOLS,
+  delegateExcludedTools,
   TIMER_CHUNK_MS,
   bootReminderAction,
   capText,
@@ -32,19 +33,23 @@ function job(overrides: Partial<JobLike> = {}): JobLike {
   };
 }
 
-test("delegate children lose recursion and scheduling tools", () => {
-  for (const name of ["delegate", "delegate_parallel", "schedule_create", "reminder_create"]) {
+test("delegate children lose scheduling/background; recursion only at depth 2", () => {
+  for (const name of ["schedule_create", "reminder_create", "background_task"]) {
     assert.ok((DELEGATE_EXCLUDED_TOOLS as readonly string[]).includes(name), name);
   }
+  // Depth-1 children may delegate once more; depth-2 may not.
+  assert.ok(!delegateExcludedTools(1).includes("delegate"));
+  assert.ok(delegateExcludedTools(2).includes("delegate"));
+  assert.ok(delegateExcludedTools(2).includes("delegate_parallel"));
 });
 
-test("parseDelegateTasks accepts strings and objects, caps at 4", () => {
+test("parseDelegateTasks accepts strings and objects, caps at 8", () => {
   assert.deepEqual(parseDelegateTasks({ tasks: ["a", { task: "b", context: "ctx" }] }), [
     { task: "a" },
     { task: "b", context: "ctx" }
   ]);
   assert.throws(() => parseDelegateTasks({ tasks: [] }), /non-empty/);
-  assert.throws(() => parseDelegateTasks({ tasks: ["a", "b", "c", "d", "e"] }), /at most 4/);
+  assert.throws(() => parseDelegateTasks({ tasks: ["a","b","c","d","e","f","g","h","i"] }), /at most 8/);
   assert.throws(() => parseDelegateTasks({ tasks: ["  "] }), /must not be empty/);
   assert.throws(() => parseDelegateTasks({ tasks: [{ context: "x" }] }), /\.task/);
   assert.throws(() => parseDelegateTasks({}), /non-empty/);

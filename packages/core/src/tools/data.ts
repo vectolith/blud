@@ -11,9 +11,9 @@ import { stringArg, ToolError, type ToolRegistry } from "../tools.js";
  * model can hand it straight over.
  */
 
-export const MAX_CSV_CHARS = 2_000_000;
-export const MAX_CSV_ROWS = 50_000;
-export const MAX_CSV_COLUMNS = 100;
+export const MAX_CSV_CHARS = 8_000_000;
+export const MAX_CSV_ROWS = 200_000;
+export const MAX_CSV_COLUMNS = 200;
 
 export interface CsvTable {
   headers: string[];

@@ -369,7 +369,7 @@ export class WorkspaceApi {
   }
 
   private fileMaxBytes(): number {
-    return envInt(this.env, "BLUD_WORKSPACE_FILE_MAX_BYTES", 2 * 1024 * 1024);
+    return envInt(this.env, "BLUD_WORKSPACE_FILE_MAX_BYTES", 8 * 1024 * 1024);
   }
 
   /**
@@ -552,7 +552,7 @@ export class WorkspaceApi {
     const info = await stat(target).catch(() => undefined);
     if (!info) throw new HttpError(404, "unknown path");
     if (!info.isDirectory()) throw new HttpError(400, "path is not a directory");
-    const cap = envInt(this.env, "BLUD_WORKSPACE_TREE_MAX_ENTRIES", 2000);
+    const cap = envInt(this.env, "BLUD_WORKSPACE_TREE_MAX_ENTRIES", 5000);
     const entries: {
       path: string;
       name: string;
@@ -1152,17 +1152,17 @@ export class WorkspaceApi {
     this.assertExecAllowed(scope);
     const body = await readJson(req, 64 * 1024);
     const command = stringField(body, "command") ?? "";
-    if (command.trim().length === 0 || command.length > 8000) {
-      throw new HttpError(400, "command is required (max 8000 chars)");
+    if (command.trim().length === 0 || command.length > 32768) {
+      throw new HttpError(400, "command is required (max 32768 chars)");
     }
     const cwd = await this.resolveCwd(scope, stringField(body, "cwd"));
-    const maxTimeout = envInt(this.env, "BLUD_WORKSPACE_TERMINAL_MAX_TIMEOUT_MS", 120_000);
+    const maxTimeout = envInt(this.env, "BLUD_WORKSPACE_TERMINAL_MAX_TIMEOUT_MS", 600_000);
     const requestedTimeout = Math.trunc(Number(body.timeoutMs));
     const timeoutMs =
       Number.isFinite(requestedTimeout) && requestedTimeout > 0
         ? Math.min(requestedTimeout, maxTimeout)
         : Math.min(60_000, maxTimeout);
-    const outputCap = envInt(this.env, "BLUD_WORKSPACE_TERMINAL_MAX_BYTES", 1024 * 1024);
+    const outputCap = envInt(this.env, "BLUD_WORKSPACE_TERMINAL_MAX_BYTES", 4 * 1024 * 1024);
     const maxConcurrent = envInt(this.env, "BLUD_WORKSPACE_TERMINAL_MAX_CONCURRENT", 4);
     const maxGlobal = envInt(this.env, "BLUD_WORKSPACE_TERMINAL_MAX_GLOBAL", 16);
     const running = this.terminals.get(scope.key) ?? 0;
@@ -1324,20 +1324,55 @@ export class WorkspaceApi {
 
   private async devServer(req: IncomingMessage, res: ServerResponse, scope: Scope): Promise<void> {
     const body = await readJson(req, 64 * 1024);
+    json(res, 200, await this.devServerAction(scope, body));
+  }
+
+  /**
+   * Agent-tool entry to the same dev-server machinery the console
+   * uses (same jail, memory gate, port claim and preview proxy):
+   * the model can start/status/logs/stop the preview it built
+   * instead of telling the user to open a Code tab.
+   */
+  async agentDevServer(
+    accountId: string | undefined,
+    owner: boolean,
+    body: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const scope = accountId
+      ? this.scopeOf({ kind: "account", account: { id: accountId, email: "" }, owner })
+      : this.scopeOf({ kind: "operator" });
+    try {
+      return await this.devServerAction(scope, body);
+    } catch (error) {
+      throw error instanceof HttpError ? new Error(error.message) : error;
+    }
+  }
+
+  private async devServerAction(
+    scope: Scope,
+    body: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
     const action = stringField(body, "action") ?? "";
     if (action === "status") {
-      json(res, 200, await this.devServerStatus(scope));
-      return;
+      return this.devServerStatus(scope);
+    }
+    if (action === "logs") {
+      const state = this.devServers.get(scope.key);
+      const tailRaw = Number(body.tail ?? 200);
+      const tail = Number.isFinite(tailRaw) ? Math.min(500, Math.max(1, Math.trunc(tailRaw))) : 200;
+      return {
+        running: state?.status === "running",
+        logs: state ? state.logs.slice(-tail) : []
+      };
     }
     if (action === "stop") {
       const state = this.devServers.get(scope.key);
       if (state?.status === "running") killTree(state.child);
       this.devServers.delete(scope.key);
-      json(res, 200, { running: false, status: "stopped", scripts: await this.packageScripts(scope, "") });
-      return;
+      return { running: false, status: "stopped", scripts: await this.packageScripts(scope, "") };
     }
     if (action !== "start" && action !== "restart") {
-      throw new HttpError(400, "action must be start, stop, restart or status");
+      throw new HttpError(400, "action must be start, stop, restart, status or logs");
     }
     // Refuse before any side effect (killing a running server,
     // reserving the slot) when unjailed is operator/owner-only.
@@ -1352,21 +1387,18 @@ export class WorkspaceApi {
     }
     this.devServerReservations.add(scope.key);
     try {
-      return await this.devServerStart(req, res, scope, body, action, existing);
+      return await this.devServerStart(scope, body, action, existing);
     } finally {
       this.devServerReservations.delete(scope.key);
     }
   }
 
   private async devServerStart(
-    req: IncomingMessage,
-    res: ServerResponse,
     scope: Scope,
     body: Record<string, unknown>,
     action: string,
     existing: DevServerState | undefined
-  ): Promise<void> {
-    void req;
+  ): Promise<Record<string, unknown>> {
     // Idempotent start of an already-running server allocates
     // nothing; only a real spawn is memory-gated.
     if (!(action === "start" && existing?.status === "running")) {
@@ -1375,8 +1407,7 @@ export class WorkspaceApi {
     }
     if (existing?.status === "running") {
       if (action === "start") {
-        json(res, 200, await this.devServerStatus(scope));
-        return;
+        return this.devServerStatus(scope);
       }
       killTree(existing.child);
       this.devServers.delete(scope.key);
@@ -1480,7 +1511,7 @@ export class WorkspaceApi {
       state.exitCode = code;
       state.signal = signal;
     });
-    json(res, 200, await this.devServerStatus(scope));
+    return this.devServerStatus(scope);
   }
 
   /**

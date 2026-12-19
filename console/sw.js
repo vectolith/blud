@@ -6,7 +6,7 @@
    when online, cached shell offline); allowlisted static assets are
    stale-while-revalidate. API traffic (/v1/, /healthz) and anything
    outside the allowlist is never cached. */
-const SHELL_VERSION = "blud-shell-973e93182fde";
+const SHELL_VERSION = "blud-shell-fb93b8512bd9";
 const SHELL = [
   "/",
   "/index.html",

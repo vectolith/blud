@@ -1029,19 +1029,19 @@ test("stash session cap counts other keys but not the key being overwritten", as
       id: "sess-1:a",
       sessionId: "sess-1",
       key: "a",
-      value: "x".repeat(600 * 1024),
+      value: "x".repeat(4800 * 1024),
       updatedAt: "2026-01-01T00:00:00Z"
     });
     await env.store.put("session_state", {
       id: "sess-1:b",
       sessionId: "sess-1",
       key: "b",
-      value: "y".repeat(400 * 1024),
+      value: "y".repeat(3200 * 1024),
       updatedAt: "2026-01-01T00:00:00Z"
     });
     // A new key would push the session over the cap.
     await assert.rejects(
-      env.tools.call("stash", { key: "c", value: "z".repeat(100 * 1024) }, env.ctx),
+      env.tools.call("stash", { key: "c", value: "z".repeat(800 * 1024) }, env.ctx),
       /session cap exceeded/
     );
     // Overwriting an existing key only counts the other keys, so
@@ -1056,7 +1056,7 @@ test("stash session cap counts other keys but not the key being overwritten", as
     );
     // A different session's bytes do not count against this one.
     const other = { ...env.ctx, sessionId: "sess-2" };
-    await env.tools.call("stash", { key: "c", value: "z".repeat(100 * 1024) }, other);
+    await env.tools.call("stash", { key: "c", value: "z".repeat(800 * 1024) }, other);
   } finally {
     await env.cleanup();
   }
@@ -1444,14 +1444,14 @@ test("analyzeCsv caps groups at 20 and reports omitted groups and truncation", (
   assert.equal(grouped.groupBy?.groups[0]?.key, "g0");
 
   const wide = analyzeCsv(
-    Array.from({ length: 105 }, (_, i) => "c" + i).join(",") + "\n" +
-      Array.from({ length: 105 }, () => "1").join(",")
+    Array.from({ length: 205 }, (_, i) => "c" + i).join(",") + "\n" +
+      Array.from({ length: 205 }, () => "1").join(",")
   );
-  assert.equal(wide.columns.length, 100);
+  assert.equal(wide.columns.length, 200);
   assert.equal(wide.truncatedColumns, 5);
 
-  const tall = analyzeCsv("n\n" + "1\n".repeat(50002));
-  assert.equal(tall.rows, 50000);
+  const tall = analyzeCsv("n\n" + "1\n".repeat(200002));
+  assert.equal(tall.rows, 200000);
   assert.equal(tall.truncatedRows, 2);
 
   const tabbed = analyzeCsv("a\tb\n1\t2");
@@ -1513,7 +1513,7 @@ test("data_analyze tool validates option shapes and honours delimiter/header arg
     assert.equal(plain.groupBy, undefined);
 
     // An oversized workspace CSV is refused, not silently truncated.
-    await writeFile(join(dir, "big.csv"), "a\n" + "1\n".repeat(1_000_001));
+    await writeFile(join(dir, "big.csv"), "a\n" + "1\n".repeat(4_000_001));
     await assert.rejects(
       tools.call("data_analyze", { path: "big.csv" }, ctx),
       /csv file too large/

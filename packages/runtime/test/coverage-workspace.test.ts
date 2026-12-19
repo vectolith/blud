@@ -657,7 +657,7 @@ test("workspace terminal: validation, output cap, concurrency cap", async () => 
       {},
       { command: "" },
       { command: "   " },
-      { command: "x".repeat(8001) },
+      { command: "x".repeat(32769) },
       { command: 42 }
     ]) {
       assert.equal((await terminalEvents(h, body)).status, 400, JSON.stringify(body).slice(0, 40));
@@ -1659,14 +1659,14 @@ test("backup config: path/repo validation and numeric clamping", () => {
   assert.equal(clamped.intervalMs, 1000);
   assert.equal(clamped.minIntervalMs, 1000);
   assert.equal(clamped.filesMaxBytes, 0);
-  assert.equal(clamped.fileMaxBytes, 5 * 1024 * 1024);
+  assert.equal(clamped.fileMaxBytes, 16 * 1024 * 1024);
   const garbage = parseBackupConfig({
     ...BACKUP_ENV,
     BLUD_BACKUP_INTERVAL_MS: "soon",
     BLUD_BACKUP_FILES_MAX_BYTES: "-1"
   });
   assert.equal(garbage.intervalMs, 300_000);
-  assert.equal(garbage.filesMaxBytes, 20 * 1024 * 1024);
+  assert.equal(garbage.filesMaxBytes, 48 * 1024 * 1024);
 });
 
 test("backup crypto/bundle: corruption variants are all rejected", async () => {
@@ -2662,8 +2662,8 @@ test("server jobs: validation, limits, ownership, malformed JSON", async () => {
     assert.equal(await deleteAs(account.token, jobId), 200);
     assert.equal(await deleteAs(account.token, jobId), 404);
 
-    // Per-owner job cap: seed 100 operator jobs, the 101st is 413.
-    for (let i = 0; i < 100; i += 1) {
+    // Per-owner job cap: seed 200 operator jobs, the 201st is 413.
+    for (let i = 0; i < 200; i += 1) {
       await h.store.put(JOBS, {
         id: "job_seed_" + i,
         name: "seed",

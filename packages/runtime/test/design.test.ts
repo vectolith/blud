@@ -1351,7 +1351,7 @@ test("design: artifact list label/kind, edit guard, cap, tenancy", async () => {
       [{ path: 42, content: "x" }, 404],
       [{ path: "documents/x.md", content: 42 }, 400],
       [{ path: "documents/x.png", content: "x" }, 415],
-      [{ path: "documents/x.md", content: "x".repeat(512 * 1024 + 1) }, 413],
+      [{ path: "documents/x.md", content: "x".repeat(2 * 1024 * 1024 + 1) }, 413],
       [{ path: "apps/demo", content: "x" }, 415]
     ] as const) {
       assert.equal(

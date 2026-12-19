@@ -1142,7 +1142,7 @@ test("memory search ignores stopwords; stash caps; skill arg coercion errors", a
     assert.match(results[0]?.text ?? "", /modal/);
 
     await assert.rejects(
-      tools.call("stash", { key: "big", value: "x".repeat(300 * 1024) }, ctx),
+      tools.call("stash", { key: "big", value: "x".repeat(1100 * 1024) }, ctx),
       /per-value cap/
     );
     await tools.call("stash", { key: "small", value: { ok: true } }, ctx);

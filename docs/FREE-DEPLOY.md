@@ -142,12 +142,15 @@ sleeping free service mostly costs a slow sign-in, not slow replies.
   Requests route to the least-used model with budget for their
   size; a 429/413 fails over to the next model instantly; waiting
   happens only if every model is exhausted, and then only for the
-  shortest cooldown. Context is capped at 5,500 tokens (schemas
-  counted, full request hard-fitted with a 10% estimator margin,
-  so ~4,950 estimated tokens are sent — safely under one model's
-  7,000 ITPM) and replies at 1,000. Existing services must set
-  `BLUD_MODEL_CHAIN`, `BLUD_MAX_CONTEXT_TOKENS=5500` and
-  `BLUD_MODEL_MAX_TOKENS=1000` in the Render dashboard manually;
+  shortest cooldown. Context budget is 24,000 tokens and replies
+  2,048: the budget is a ceiling, not a target — small turns stay
+  small, and a request too big for a Groq lane's 7,000 ITPM routes
+  to a lane whose cap fits it (the Gemini lane at 200k) or
+  shrink-retries, instead of truncating every turn to fit Groq.
+  Without the Gemini key, oversized turns shrink to fit Groq.
+  Existing services must set `BLUD_MODEL_CHAIN`,
+  `BLUD_MAX_CONTEXT_TOKENS=24000` and `BLUD_MODEL_MAX_TOKENS=2048`
+  in the Render dashboard manually;
   blueprint edits don't sync into a live service. (Single-model
   deployments without a chain can still pace with
   `BLUD_INPUT_TOKENS_PER_MINUTE=7000`.) If a request still comes
@@ -157,6 +160,17 @@ sleeping free service mostly costs a slow sign-in, not slow replies.
   chatting at once share the same pools and hit limits sooner;
   daily caps (300 req/day across the chain) are the real ceiling
   for a busy deployment. This is a personal/small-group setup.
+- **Computer capacity on this host:** exec 120s default / 600s
+  ceiling, 4 concurrent shell subprocesses (excess queue), 1 MiB
+  output per stream; 24 agent steps/turn (64 research), independent
+  read-only tool calls run in parallel (8 at a time); delegates up
+  to 8 in parallel, depth 2, queued on their own gate; background
+  tasks (child agent or shell) outlive the turn with status polling
+  but not a restart/sleep; cron fires at most every minute and
+  catches up once after sleep within 60 minutes; workspace quota
+  500 MiB counted (deps/build dirs uncounted). The binding limits
+  are the 512 MB RAM, sleep, and the free model/browser quotas
+  above — not artificial caps.
 - **Free hours:** 750 instance-hours/month per workspace. One service
   awake 24/7 would be ~730h, but sleep means real usage is far less.
   Running several free services shares the same pool.
@@ -164,14 +178,17 @@ sleeping free service mostly costs a slow sign-in, not slow replies.
 ## Persistence: encrypted snapshots to a private GitHub repo
 
 The free disk wipes on every redeploy/restart. The runtime can
-snapshot (v2) its SQLite databases — `blud.db` (sessions, memories,
+snapshot its SQLite databases — `blud.db` (sessions, memories,
 jobs), `accounts.db` (accounts, sign-in sessions) and
 `connections.db` (linked-provider tokens) — plus workspace files
 (uploads, artifacts, Code-mode projects), encrypted with
 AES-256-GCM, to a **private** GitHub repo via the Contents API, and
 restore them on boot into missing files only (local files are never
-overwritten). Workspace files are capped at 20 MB total (newest
-first) and 5 MB per file; `node_modules`, `.git`, `data` and `.tmp`
+overwritten). Workspace files are capped at 48 MB total (newest
+first) and 16 MB per file; the bundle is gzip-compressed before
+encryption, identical files are stored once, and a snapshot whose
+content is unchanged since the last upload is skipped entirely.
+`node_modules`, `.git`, `data` and `.tmp`
 directories are skipped, so dependencies are reinstalled and repos
 re-cloned after a redeploy. No new service, no card: GitHub is already
 where the code lives. Snapshots run every 5 minutes while awake, once
@@ -236,8 +253,9 @@ Know the edges:
   health, and **blocks further snapshots** so the fresh empty
   databases cannot overwrite your only good copy. Fix the env and
   restart; the remote snapshot is untouched.
-- **Repo growth:** each snapshot is a commit, so history grows by
-  roughly the snapshot size every 5 awake-minutes. For a personal
+- **Repo growth:** each changed snapshot is a commit, so history
+  grows by roughly the compressed snapshot size when content
+  changes (unchanged cycles upload nothing). For a personal
   deployment the database is small, but over months this adds up.
   Prune by deleting and recreating the repo (or squashing its
   history) during a quiet moment — the next snapshot recreates the
@@ -247,8 +265,9 @@ Know the edges:
   `BLUD_BACKUP_INTERVAL_MS` (default `300000`),
   `BLUD_BACKUP_MIN_INTERVAL_MS` (throttle, default `60000`),
   `BLUD_BACKUP_FILES_MAX_BYTES` (workspace total cap, default
-  `20971520`; `0` disables workspace files),
-  `BLUD_BACKUP_FILE_MAX_BYTES` (per-file cap, default `5242880`).
+  `50331648`; `0` disables workspace files),
+  `BLUD_BACKUP_FILE_MAX_BYTES` (per-file cap, default `16777216`).
+  Past the memory soft limit a cycle snapshots databases only.
 
 ## Email (sign-up codes)
 
@@ -356,8 +375,10 @@ per account and change:
 Rotating lanes multiplies the total like the model chain does.
 Sessions are fresh-profile (no logged-in sites, no checkout),
 idle sessions close after `BLUD_BROWSER_IDLE_MS` (default
-300000), and concurrency is capped by `BLUD_BROWSER_MAX_SESSIONS`
-(default 4). When every lane is exhausted or down, the tools
+900000), and concurrency is capped by `BLUD_BROWSER_MAX_SESSIONS`
+(default 8). Delegate/cron sessions get their own browser session,
+and a lane that dies mid-navigation cools down and fails over to
+the next lane. When every lane is exhausted or down, the tools
 fail honestly and say so. Privacy note: pages the browser opens
 are fetched by the lane provider's infrastructure — do not send
 it pages you would not show that provider.
@@ -406,7 +427,7 @@ Render's blueprint is the maintained path; Railway is a fallback.
 ## Checklist
 
 - [ ] Groq key created, pasted as `BLUD_MODEL_API_KEY` in Render
-- [ ] (Existing service) `BLUD_MODEL_CHAIN` + 5500/1000 budgets set in
+- [ ] (Existing service) `BLUD_MODEL_CHAIN` + 24000/2048 budgets set in
       the dashboard; operator `/healthz` shows `modelChain` with 3+ entries
 - [ ] Blueprint applied, service `blud` on the free plan
 - [ ] `/healthz` 200, and `/healthz?deep=1` 200 with the operator key

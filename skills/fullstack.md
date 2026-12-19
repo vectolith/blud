@@ -1,7 +1,7 @@
 ---
 name: fullstack
 description: Build complete full-stack web apps — scaffold a new app when starting from nothing, then develop it with the coding workflow; deliver as a zip with free-deploy instructions.
-tools: app_create, app_files, repo_map, code_search, symbol_search, file_edit, diagnostics, test_run, git_status, git_diff, git_commit, git_log, fs_read, fs_write, fs_list, exec
+tools: app_create, app_files, repo_map, code_search, symbol_search, file_edit, diagnostics, test_run, git_status, git_diff, git_commit, git_log, fs_read, fs_write, fs_list, exec, devserver, background_task
 ---
 
 # Full-stack app builder

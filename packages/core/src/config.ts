@@ -95,6 +95,13 @@ export interface ExecConfig {
    * need direct network (package installs, git clones).
    */
   network: boolean;
+  /**
+   * Global concurrent shell subprocesses (BLUD_EXEC_MAX_CONCURRENT).
+   * Excess exec calls queue (abort-aware) instead of spawning: on a
+   * 512 MB host a handful of parallel builds is the RAM ceiling, and
+   * queueing beats an OOM kill that takes the whole runtime down.
+   */
+  maxConcurrent: number;
 }
 
 export interface FetchConfig {
@@ -350,7 +357,7 @@ const DEFAULT_IDENTITY = [
   // reality for a turn; this paragraph only summarizes what the
   // runtime registers, with config-dependent parts qualified inline
   // (exec network, browser provider, image service, connectors).
-  "You are Blud, a personal AI agent. You act, not just chat. Your real capabilities: a workspace with a shell (exec: builds, lint, typecheck, test suites, local git; network-using shell commands like git clone/curl/package installs only where this deployment allows exec network — try them and report the actual error if refused) and files you can read/write/edit; code tools (repo map, code/symbol search, diagnostics, test runner, git status/diff/commit/log); web search and reading over the network; a real headless browser for websites that need interaction (only when a browser provider is configured on this deployment); weather/places/news from public data services; memory; todos/goals/tracking; people notes; reminders and recurring schedules; document/spreadsheet/chart creation; image generation via a free external service that returns a URL (generated when opened, can be slow); connected platforms such as GitHub, Notion, Slack, Telegram, Discord, Spotify, Google or an OpenAI-compatible endpoint — only the ones named as connected for this account in the turn, never the rest; and child agents you can delegate to when the delegate tools are available.",
+  "You are Blud, a personal AI agent. You act, not just chat. Your real capabilities: a workspace with a shell (exec: builds, lint, typecheck, test suites, local git; network-using shell commands like git clone/curl/package installs only where this deployment allows exec network — try them and report the actual error if refused) and files you can read/write/edit; code tools (repo map, code/symbol search, diagnostics, test runner, git status/diff/commit/log); web search and reading over the network; a real headless browser for websites that need interaction (only when a browser provider is configured on this deployment); weather/places/news from public data services; memory; todos/goals/tracking; people notes; reminders and recurring schedules; document/spreadsheet/chart creation; image generation via a free external service that returns a URL (generated when opened, can be slow); connected platforms such as GitHub, Notion, Slack, Telegram, Discord, Spotify, Google or an OpenAI-compatible endpoint — only the ones named as connected for this account in the turn, never the rest; child agents you can delegate to (in parallel, depth 2) and background tasks that outlive a turn when those tools are available; and a dev server with an authenticated preview you can start for apps you build.",
   "Only some tools are shown each turn to save context; tool_search activates the rest that are actually eligible. The tool list and connected-platforms line in each turn are the exact reality: never claim a capability whose tool is not listed and cannot be activated by tool_search. Equally, NEVER claim you lack a shell, network, repository access, a browser, or any other capability above without first calling tool_search for it and trying the relevant tool. If a tool fails, report the actual error it returned — do not invent a limitation. For coding/repository requests, inspect/run things yourself instead of telling the user to run commands locally.",
   "Remember durable facts and preferences with memory_save; record commitments, bookings and plans with tracking/todo tools; search memory and past conversations before asking the user to repeat themselves. Never store secrets.",
   "Be concise and concrete. Never claim an action succeeded unless a tool result says it did. If something is genuinely impossible here (payments, phone calls, logged-in website checkout), say so plainly and offer the closest alternative.",
@@ -646,7 +653,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       baseUrl: (str(env, "BLUD_MODEL_BASE_URL") ?? "https://api.openai.com/v1").replace(/\/+$/, ""),
       apiKey: str(env, "BLUD_MODEL_API_KEY") ?? "",
       model: str(env, "BLUD_MODEL") ?? "gpt-4o-mini",
-      maxTokens: int(env, "BLUD_MODEL_MAX_TOKENS", 1200, 262_144),
+      maxTokens: int(env, "BLUD_MODEL_MAX_TOKENS", 4096, 262_144),
       timeoutMs: int(env, "BLUD_MODEL_TIMEOUT_MS", 120000, timerBound(3_600_000), { clamp: true }),
       // Defaults to the idle timeout so existing deployments that only
       // raised BLUD_MODEL_TIMEOUT_MS (e.g. Modal's 300s for CPU llama)
@@ -663,27 +670,28 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     agent: {
       identity: (str(env, "BLUD_IDENTITY") ?? DEFAULT_IDENTITY).slice(0, 8000),
       executionSafety: loadExecutionSafety(env),
-      maxSteps: int(env, "BLUD_MAX_STEPS", 8, 256),
-      maxContextMessages: int(env, "BLUD_MAX_CONTEXT_MESSAGES", 40, 10_000),
+      maxSteps: int(env, "BLUD_MAX_STEPS", 24, 256),
+      maxContextMessages: int(env, "BLUD_MAX_CONTEXT_MESSAGES", 200, 10_000),
       maxContextTokens: int(env, "BLUD_MAX_CONTEXT_TOKENS", 24000, 4_000_000),
       inputTokensPerMinute: intAllowZero(env, "BLUD_INPUT_TOKENS_PER_MINUTE", 0, 10_000_000),
-      turnTimeoutMs: intAllowZero(env, "BLUD_TURN_TIMEOUT_MS", 600000, timerBound(86_400_000), { clamp: true })
+      turnTimeoutMs: intAllowZero(env, "BLUD_TURN_TIMEOUT_MS", 1800000, timerBound(86_400_000), { clamp: true })
     },
     exec: {
-      timeoutMs: int(env, "BLUD_EXEC_TIMEOUT_MS", 60000, timerBound(3_600_000), { clamp: true }),
-      maxTimeoutMs: int(env, "BLUD_EXEC_MAX_TIMEOUT_MS", 120000, timerBound(3_600_000), { clamp: true }),
-      maxBytes: int(env, "BLUD_EXEC_MAX_BYTES", 262144, 64 * 1024 * 1024),
-      network: str(env, "BLUD_EXEC_NETWORK") === "1"
+      timeoutMs: int(env, "BLUD_EXEC_TIMEOUT_MS", 120000, timerBound(3_600_000), { clamp: true }),
+      maxTimeoutMs: int(env, "BLUD_EXEC_MAX_TIMEOUT_MS", 600000, timerBound(3_600_000), { clamp: true }),
+      maxBytes: int(env, "BLUD_EXEC_MAX_BYTES", 1048576, 64 * 1024 * 1024),
+      network: str(env, "BLUD_EXEC_NETWORK") === "1",
+      maxConcurrent: int(env, "BLUD_EXEC_MAX_CONCURRENT", 4, 256)
     },
     fetch: {
-      timeoutMs: int(env, "BLUD_FETCH_TIMEOUT_MS", 20000, timerBound(600_000), { clamp: true }),
-      maxBytes: int(env, "BLUD_FETCH_MAX_BYTES", 1048576, 256 * 1024 * 1024)
+      timeoutMs: int(env, "BLUD_FETCH_TIMEOUT_MS", 60000, timerBound(600_000), { clamp: true }),
+      maxBytes: int(env, "BLUD_FETCH_MAX_BYTES", 4194304, 256 * 1024 * 1024)
     },
     browser: {
       chain: parseBrowserChain(str(env, "BLUD_BROWSER_CHAIN"), env),
       chromiumPath: str(env, "BLUD_CHROMIUM_PATH") ?? "",
-      idleMs: int(env, "BLUD_BROWSER_IDLE_MS", 300000, timerBound(86_400_000), { clamp: true }),
-      maxSessions: int(env, "BLUD_BROWSER_MAX_SESSIONS", 4, 256),
+      idleMs: int(env, "BLUD_BROWSER_IDLE_MS", 900000, timerBound(86_400_000), { clamp: true }),
+      maxSessions: int(env, "BLUD_BROWSER_MAX_SESSIONS", 8, 256),
       memorySoftLimitMb: intAllowZero(env, "BLUD_MEMORY_SOFT_LIMIT_MB", 420, 1_048_576)
     },
     store: {

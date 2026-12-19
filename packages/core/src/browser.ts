@@ -141,16 +141,16 @@ export const BROWSER_NOT_CONFIGURED =
   "the browser isn't available on this server right now — use web search and " +
   "page reading instead, and tell the user the browser is unavailable";
 
-const DEFAULT_IDLE_MS = 300_000;
-const DEFAULT_MAX_SESSIONS = 4;
+const DEFAULT_IDLE_MS = 900_000;
+const DEFAULT_MAX_SESSIONS = 8;
 const DEFAULT_MEMORY_SOFT_LIMIT_MB = 420;
 const COOLDOWN_BASE_MS = 60_000;
 const COOLDOWN_MAX_MS = 15 * 60_000;
-const SNAPSHOT_TEXT_CAP = 6_000;
-const SNAPSHOT_ELEMENT_CAP = 80;
+const SNAPSHOT_TEXT_CAP = 12_000;
+const SNAPSHOT_ELEMENT_CAP = 150;
 const SCREENSHOT_MAX_BYTES = 5 * 1024 * 1024;
-const EVAL_MAX_CHARS = 2_000;
-const EVAL_RESULT_CAP = 4_000;
+const EVAL_MAX_CHARS = 8_000;
+const EVAL_RESULT_CAP = 12_000;
 
 export class BrowserConnectionError extends ToolError {}
 
@@ -626,7 +626,7 @@ interface PendingRequest {
 
 type CdpEventHandler = (params: Record<string, unknown>, sessionId?: string) => void;
 
-const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
+const DEFAULT_COMMAND_TIMEOUT_MS = 60_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 20_000;
 
 export class CdpClient {
@@ -2043,6 +2043,23 @@ export class BrowserManager {
     return result;
   }
 
+  /** Record a lane failure + exponential cooldown (connect or navigate). */
+  private markProviderFailure(provider: NormalizedProvider, error: unknown): void {
+    const state = this.stateFor(provider);
+    state.failures += 1;
+    state.consecutiveFailures += 1;
+    state.lastFailureAt = this.now();
+    // Sanitized reason for operator health (browserStatus);
+    // provider names/reasons stay out of the tool result, which
+    // can be relayed to the user verbatim.
+    state.lastFailure = this.sanitizeReason(error, provider);
+    const cooldown = Math.min(
+      COOLDOWN_MAX_MS,
+      COOLDOWN_BASE_MS * 2 ** (state.consecutiveFailures - 1)
+    );
+    state.cooldownUntil = this.now() + cooldown;
+  }
+
   private async doCreateSession(scope: string): Promise<BrowserSession> {
     const already = this.existing(scope);
     if (already) return already;
@@ -2095,19 +2112,7 @@ export class BrowserManager {
         this.sessions.set(scope, session);
         return session;
       } catch (error) {
-        const state = this.stateFor(provider);
-        state.failures += 1;
-        state.consecutiveFailures += 1;
-        state.lastFailureAt = this.now();
-        // Sanitized reason for operator health (browserStatus);
-        // provider names/reasons stay out of the tool result, which
-        // can be relayed to the user verbatim.
-        state.lastFailure = this.sanitizeReason(error, provider);
-        const cooldown = Math.min(
-          COOLDOWN_MAX_MS,
-          COOLDOWN_BASE_MS * 2 ** (state.consecutiveFailures - 1)
-        );
-        state.cooldownUntil = this.now() + cooldown;
+        this.markProviderFailure(provider, error);
       }
     }
     throw new ToolError(
@@ -2145,16 +2150,29 @@ export class BrowserManager {
         session = undefined;
       }
     }
-    session = await this.createSession(scope);
-    try {
-      const snapshot = await session.navigate(url);
-      return { provider: session.provider.name, url: snapshot.url, title: snapshot.title, snapshot };
-    } catch (error) {
-      if (error instanceof BrowserConnectionError) {
+    // Fresh session: a lane that connects but dies on navigate is a
+    // lane failure, not the user's — mark it cooling down and fail
+    // over to the next lane (createSession skips cooled lanes),
+    // once per configured lane. Non-connection errors (bad page,
+    // navigation refused) surface immediately.
+    const lanes = Math.max(1, this.config.providers.filter((provider) => provider.configured).length);
+    let lastError: unknown;
+    for (let attempt = 0; attempt < lanes; attempt += 1) {
+      session = await this.createSession(scope);
+      try {
+        const snapshot = await session.navigate(url);
+        return { provider: session.provider.name, url: snapshot.url, title: snapshot.title, snapshot };
+      } catch (error) {
+        lastError = error;
+        if (!(error instanceof BrowserConnectionError)) throw error;
+        // Cooldown only when another lane can take over; cooling the
+        // sole lane would block the user's immediate retry for 60s
+        // with nowhere else to go.
+        if (lanes > 1) this.markProviderFailure(session.provider, error);
         await this.doCloseSession(scope, session);
       }
-      throw error;
     }
+    throw lastError;
   }
 
   async snapshot(scope: string, config?: unknown): Promise<BrowserSnapshot> {

@@ -10,7 +10,7 @@
  * three, or a restore would resurrect chats whose accounts no
  * longer exist. Snapshot v2 additionally carries workspace files
  * (uploads/artifacts/projects code) under a total cap
- * (BLUD_BACKUP_FILES_MAX_BYTES, default 20 MB, newest first;
+ * (BLUD_BACKUP_FILES_MAX_BYTES, default 48 MB, newest first;
  * node_modules/.git/data/.tmp and oversized files are skipped), so
  * a redeploy no longer wipes them. v1 bundles still restore (DBs
  * only), and v2 workspace files restore only where missing — local
@@ -39,6 +39,10 @@ import { lstat, mkdtemp, readdir, readFile, rm, utimes } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { gunzipSync, gzip } from "node:zlib";
+import { promisify } from "node:util";
+
+const gzipAsync = promisify(gzip);
 import { applySqliteMemoryPragmas } from "@blud/core/store_sqlite.js";
 
 export interface BackupConfig {
@@ -55,6 +59,12 @@ export interface BackupConfig {
   filesMaxBytes: number;
   /** Per-file cap for workspace files (BLUD_BACKUP_FILE_MAX_BYTES). */
   fileMaxBytes: number;
+  /**
+   * RSS soft limit (MiB, BLUD_MEMORY_SOFT_LIMIT_MB; 0 disables):
+   * above it a snapshot carries databases only that cycle, so a
+   * big workspace pack cannot OOM a 512 MB host mid-turn.
+   */
+  memorySoftLimitMb?: number;
 }
 
 export interface BackupStatus {
@@ -92,11 +102,11 @@ const SQLITE_HEADER = "SQLite format 3\0";
 const DEFAULT_PATH = "blud-snapshot.enc";
 const DEFAULT_INTERVAL_MS = 300_000;
 const DEFAULT_MIN_INTERVAL_MS = 60_000;
-const DEFAULT_FILES_MAX_BYTES = 20 * 1024 * 1024;
-const DEFAULT_FILE_MAX_BYTES = 5 * 1024 * 1024;
+const DEFAULT_FILES_MAX_BYTES = 48 * 1024 * 1024;
+const DEFAULT_FILE_MAX_BYTES = 16 * 1024 * 1024;
 /** Directory names never snapshotted from the workspace. */
 const WORKSPACE_SKIP_DIRS = new Set(["node_modules", ".git", "data", ".tmp"]);
-const WORKSPACE_MAX_FILES = 5000;
+const WORKSPACE_MAX_FILES = 20000;
 const FETCH_TIMEOUT_MS = 30_000;
 
 function envInt(env: Record<string, string | undefined>, name: string, fallback: number): number {
@@ -130,7 +140,8 @@ export function parseBackupConfig(env: Record<string, string | undefined>): Back
   );
   const filesMaxBytes = envIntAllowZero(env, "BLUD_BACKUP_FILES_MAX_BYTES", DEFAULT_FILES_MAX_BYTES);
   const fileMaxBytes = envInt(env, "BLUD_BACKUP_FILE_MAX_BYTES", DEFAULT_FILE_MAX_BYTES);
-  const base = { path, intervalMs, minIntervalMs, filesMaxBytes, fileMaxBytes };
+  const memorySoftLimitMb = envIntAllowZero(env, "BLUD_MEMORY_SOFT_LIMIT_MB", 420);
+  const base = { path, intervalMs, minIntervalMs, filesMaxBytes, fileMaxBytes, memorySoftLimitMb };
   const present = [
     repo ? "BLUD_BACKUP_GITHUB_REPO" : "",
     token ? "BLUD_BACKUP_GITHUB_TOKEN" : "",
@@ -194,13 +205,42 @@ export function encryptSnapshot(plain: Buffer, key: Buffer): Buffer {
   return out;
 }
 
+/**
+ * encryptSnapshot over gzip-compressed plaintext (format version 2).
+ * Databases and workspace text compress several-fold, so the same
+ * GitHub upload carries a much larger workspace and repo history
+ * grows slower. Compression is async (threadpool) so a 48 MB pack
+ * does not stall the event loop; decryptSnapshot reads both
+ * versions, so older snapshots still restore.
+ */
+export async function encryptSnapshotCompressed(plain: Buffer, key: Buffer): Promise<Buffer> {
+  const compressed = await gzipAsync(plain, { level: 6 });
+  const iv = randomBytes(IV_BYTES);
+  const header = Buffer.concat([MAGIC, Buffer.from([2]), iv]);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(header);
+  const out = Buffer.alloc(HEADER_BYTES + compressed.length);
+  header.copy(out, 0);
+  let offset = HEADER_BYTES;
+  for (let at = 0; at < compressed.length; at += 1024 * 1024) {
+    const piece = cipher.update(compressed.subarray(at, at + 1024 * 1024));
+    piece.copy(out, offset);
+    offset += piece.length;
+  }
+  const tail = cipher.final();
+  tail.copy(out, offset);
+  cipher.getAuthTag().copy(out, MAGIC.length + 1 + IV_BYTES);
+  return out;
+}
+
 /** Inverse of encryptSnapshot. Throws on tamper, wrong key, or bad format. */
 export function decryptSnapshot(blob: Buffer, key: Buffer): Buffer {
   if (blob.length < HEADER_BYTES || !blob.subarray(0, MAGIC.length).equals(MAGIC)) {
     throw new Error("not a blud backup snapshot (bad magic)");
   }
-  if (blob[MAGIC.length] !== VERSION) {
-    throw new Error("unsupported backup snapshot version " + blob[MAGIC.length]);
+  const version = blob[MAGIC.length];
+  if (version !== VERSION && version !== 2) {
+    throw new Error("unsupported backup snapshot version " + version);
   }
   const header = blob.subarray(0, MAGIC.length + 1 + IV_BYTES);
   const iv = blob.subarray(MAGIC.length + 1, MAGIC.length + 1 + IV_BYTES);
@@ -221,7 +261,12 @@ export function decryptSnapshot(blob: Buffer, key: Buffer): Buffer {
   }
   const tail = decipher.final();
   tail.copy(out, offset);
-  return out.subarray(0, offset + tail.length);
+  const plain = out.subarray(0, offset + tail.length);
+  // Version 2 plaintext is gzip; cap decompression so a crafted
+  // snapshot cannot zip-bomb the boot restore.
+  return version === 2
+    ? gunzipSync(plain, { maxOutputLength: 512 * 1024 * 1024 })
+    : plain;
 }
 
 interface BundleManifest {
@@ -231,7 +276,14 @@ interface BundleManifest {
   files: { name: string; size: number; sha256: string }[];
   /** Configured databases that did not exist at snapshot time. */
   absentFiles?: string[];
-  workspaceFiles?: { path: string; size: number; sha256: string; mtimeMs?: number }[];
+  workspaceFiles?: {
+    path: string;
+    size: number;
+    sha256: string;
+    mtimeMs?: number;
+    /** Dedupe: payload is the earlier entry with this sha256, not stored again. */
+    ref?: string;
+  }[];
 }
 
 export interface BundleWorkspaceFile {
@@ -274,8 +326,26 @@ export function packBundle(
   workspaceFiles: BundleWorkspaceFile[] = [],
   absentFiles: string[] = []
 ): Buffer {
+  // Dedupe identical workspace contents (copied assets, generated
+  // duplicates): payload stored once, later entries ref its sha256.
+  const storedByHash = new Map<string, BundleWorkspaceFile>();
+  const entries = workspaceFiles.map((file) => {
+    const sha256 = createHash("sha256").update(file.data).digest("hex");
+    const duplicate = storedByHash.has(sha256);
+    if (!duplicate) storedByHash.set(sha256, file);
+    return {
+      path: file.path,
+      size: file.data.length,
+      sha256,
+      ...(file.mtimeMs !== undefined ? { mtimeMs: file.mtimeMs } : {}),
+      ...(duplicate ? { ref: sha256 } : {})
+    };
+  });
+  const deduped = entries.some((entry) => entry.ref !== undefined);
   const manifest: BundleManifest = {
-    version: 2,
+    // Version 3 only when dedupe refs are present, so a bundle
+    // without duplicates stays readable by the previous release.
+    version: deduped ? 3 : 2,
     createdAt,
     files: files.map((file) => ({
       name: file.name,
@@ -283,12 +353,7 @@ export function packBundle(
       sha256: createHash("sha256").update(file.data).digest("hex")
     })),
     absentFiles,
-    workspaceFiles: workspaceFiles.map((file) => ({
-      path: file.path,
-      size: file.data.length,
-      sha256: createHash("sha256").update(file.data).digest("hex"),
-      ...(file.mtimeMs !== undefined ? { mtimeMs: file.mtimeMs } : {})
-    }))
+    workspaceFiles: entries
   };
   const manifestJson = Buffer.from(JSON.stringify(manifest), "utf8");
   const length = Buffer.alloc(4);
@@ -298,7 +363,7 @@ export function packBundle(
     length,
     manifestJson,
     ...files.map((file) => file.data),
-    ...workspaceFiles.map((file) => file.data)
+    ...[...storedByHash.values()].map((file) => file.data)
   ]);
 }
 
@@ -359,6 +424,7 @@ export function unpackBundle(bundle: Buffer): {
   if (!Array.isArray(workspaceEntries) || workspaceEntries.length > WORKSPACE_MAX_FILES) {
     throw new Error("backup bundle workspace manifest is malformed");
   }
+  const payloadByHash = new Map<string, Buffer>();
   for (const entry of workspaceEntries) {
     if (
       typeof entry.path !== "string" ||
@@ -371,16 +437,28 @@ export function unpackBundle(bundle: Buffer): {
     if (workspaceFiles.has(entry.path)) {
       throw new Error("backup bundle contains duplicate workspace path " + JSON.stringify(entry.path));
     }
-    const data = bundle.subarray(offset, offset + entry.size);
-    if (data.length !== entry.size) throw new Error("backup bundle truncated at " + entry.path);
-    if (createHash("sha256").update(data).digest("hex") !== entry.sha256) {
-      throw new Error("backup bundle checksum mismatch for " + entry.path);
+    let data: Buffer;
+    if (entry.ref !== undefined) {
+      // Dedupe ref: must name an earlier stored payload with the
+      // same hash/size; anything else is a crafted bundle.
+      const shared = payloadByHash.get(entry.ref);
+      if (!shared || entry.ref !== entry.sha256 || shared.length !== entry.size) {
+        throw new Error("backup bundle contains dangling dedupe ref for " + entry.path);
+      }
+      data = shared;
+    } else {
+      data = bundle.subarray(offset, offset + entry.size);
+      if (data.length !== entry.size) throw new Error("backup bundle truncated at " + entry.path);
+      if (createHash("sha256").update(data).digest("hex") !== entry.sha256) {
+        throw new Error("backup bundle checksum mismatch for " + entry.path);
+      }
+      payloadByHash.set(entry.sha256, data);
+      offset += entry.size;
     }
     workspaceFiles.set(entry.path, {
       data,
       ...(typeof entry.mtimeMs === "number" ? { mtimeMs: entry.mtimeMs } : {})
     });
-    offset += entry.size;
   }
   return { manifest, files, workspaceFiles };
 }
@@ -522,6 +600,8 @@ export class GithubBackup {
   /** Remote sha this process last restored from / successfully wrote. */
   private knownRemoteSha: string | undefined;
   private lastWorkspaceBytes: number | undefined;
+  /** Content fingerprint of the last uploaded snapshot (skip-unchanged). */
+  private lastFingerprint: string | undefined;
 
   constructor(options: GithubBackupOptions) {
     this.config = options.config;
@@ -823,7 +903,7 @@ export class GithubBackup {
     if (!root || cap === 0) return [];
     const candidates: { path: string; abs: string; size: number; mtimeMs: number }[] = [];
     const walk = async (dirAbs: string, dirRel: string, depth: number): Promise<void> => {
-      if (depth > 16 || candidates.length > WORKSPACE_MAX_FILES * 4) return;
+      if (depth > 24 || candidates.length > WORKSPACE_MAX_FILES * 4) return;
       const children = await readdir(dirAbs, { withFileTypes: true }).catch(() => []);
       for (const child of children) {
         if (child.isSymbolicLink()) continue;
@@ -903,7 +983,16 @@ export class GithubBackup {
         const databases = await this.readDatabases();
         if (databases.length === 0) return false;
         let workspaceFiles: BundleWorkspaceFile[] = [];
-        try {
+        const rssMb = process.memoryUsage().rss / (1024 * 1024);
+        const memoryLimit = config.memorySoftLimitMb ?? 0;
+        if (memoryLimit > 0 && rssMb > memoryLimit) {
+          // Degrade, don't OOM: databases (the irreplaceable part)
+          // still snapshot; workspace files ride the next cycle.
+          this.log(
+            "backup: RSS " + Math.round(rssMb) + "MB over soft limit " + memoryLimit +
+              "MB; snapshotting databases only this cycle"
+          );
+        } else try {
           workspaceFiles = await this.collectWorkspaceFiles();
         } catch (error) {
           // Workspace collection must never lose the database snapshot.
@@ -919,15 +1008,33 @@ export class GithubBackup {
         const databaseCount = databases.length;
         const workspaceFileCount = workspaceFiles.length;
         const workspaceBytes = workspaceFiles.reduce((sum, file) => sum + file.data.length, 0);
-        // Peak-RAM discipline (512 MB host, ~20 MB bundle): packBundle
-        // copies every file into the bundle, so drop the per-file
-        // buffers before encrypting, and build the base64 JSON body
-        // once — the sha-retry below reuses it instead of re-encoding
-        // (each encode is another ~27 MB string at the cap).
+        // Skip-unchanged: identical content to the last upload needs
+        // no new commit (repo history grew by a full snapshot every
+        // 5 awake-minutes even when nothing changed). Fingerprint is
+        // over names+content hashes, so createdAt churn cannot hide
+        // or fake a change. Only skip when we know the remote holds
+        // that generation (knownRemoteSha from restore/upload).
+        const fingerprintHash = createHash("sha256");
+        for (const db of databases) {
+          fingerprintHash.update(db.name + "\0" + createHash("sha256").update(db.data).digest("hex") + "\n");
+        }
+        for (const file of workspaceFiles) {
+          fingerprintHash.update(file.path + "\0" + createHash("sha256").update(file.data).digest("hex") + "\n");
+        }
+        const fingerprint = fingerprintHash.digest("hex");
+        if (fingerprint === this.lastFingerprint && this.knownRemoteSha) {
+          this.lastBackupMs = this.now();
+          this.log("backup: snapshot unchanged since last upload; skipping");
+          return true;
+        }
+        // Peak-RAM discipline (512 MB host): packBundle copies every
+        // file into the bundle, so drop the per-file buffers before
+        // compressing/encrypting, and build the base64 JSON body
+        // once — the sha-retry below reuses it instead of re-encoding.
         let plain: Buffer | null = packBundle(databases, createdAt, workspaceFiles, absentFiles);
         databases.length = 0;
         workspaceFiles = [];
-        let blob: Buffer | null = encryptSnapshot(plain, config.key as Buffer);
+        let blob: Buffer | null = await encryptSnapshotCompressed(plain, config.key as Buffer);
         plain = null;
         const blobLength = blob.length;
         const contentBase64 = blob.toString("base64");
@@ -987,6 +1094,7 @@ export class GithubBackup {
           if (typeof parsed.content?.sha === "string") this.knownRemoteSha = parsed.content.sha;
         } catch { /* sha tracking is best-effort; next snapshot re-reads */ }
         this.lastBackupMs = this.now();
+        this.lastFingerprint = fingerprint;
         this.lastBackupAt = createdAt;
         this.lastError = undefined;
         this.lastWorkspaceFiles = workspaceFileCount;

@@ -1121,7 +1121,7 @@ export function ConversationScreen({
               <View
                 style={[styles.bubble, styles.waiting, { backgroundColor: palette.bubbleAssistant }]}
               >
-                <MascotBlink size={38} />
+                <MascotBlink size={30} />
               </View>
             )
           ) : lastTurn && !error ? (
@@ -1204,6 +1204,7 @@ export function ConversationScreen({
               ]}
               value={queueKind}
               onChange={setQueueKind}
+              compact
             />
           </View>
         ) : null}
@@ -1313,16 +1314,16 @@ const styles = StyleSheet.create({
   headerCenter: { flex: 1, alignItems: "center" },
   list: {
     paddingHorizontal: layout.gutter,
-    paddingVertical: spacing.lg,
-    gap: spacing.md,
+    paddingVertical: spacing.md,
+    gap: spacing.sm,
     width: "100%",
     maxWidth: layout.maxWidth,
     alignSelf: "center"
   },
-  bubble: { maxWidth: "85%", paddingHorizontal: 14, paddingVertical: 10, borderRadius: 20 },
+  bubble: { maxWidth: "92%", paddingHorizontal: 12, paddingVertical: 8, borderRadius: 18 },
   assistantBubble: { alignSelf: "flex-start" },
   userBubble: { alignSelf: "flex-end" },
-  waiting: { alignSelf: "flex-start", paddingHorizontal: 12, paddingVertical: 6 },
+  waiting: { alignSelf: "flex-start", paddingHorizontal: 8, paddingVertical: 3, borderRadius: radii.pill },
   regenerate: {
     flexDirection: "row",
     alignItems: "center",
@@ -1393,23 +1394,23 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm
   },
   kindLabel: { textAlign: "center", paddingBottom: spacing.xs },
-  queueToggle: { paddingBottom: spacing.sm },
-  queueChips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs, paddingBottom: spacing.sm },
+  queueToggle: { alignSelf: "flex-start", paddingBottom: spacing.xs },
+  queueChips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs, paddingBottom: spacing.xs },
   queueChip: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
     maxWidth: "100%",
-    minHeight: 36,
+    minHeight: 30,
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radii.pill,
     paddingLeft: spacing.md,
     paddingRight: spacing.xs
   },
-  queueChipText: { flexShrink: 1, justifyContent: "center", minHeight: 36 },
+  queueChipText: { flexShrink: 1, justifyContent: "center", minHeight: 30 },
   queueChipCancel: {
-    width: 28,
-    height: 28,
+    width: 26,
+    height: 26,
     borderRadius: radii.pill,
     alignItems: "center",
     justifyContent: "center"

@@ -184,13 +184,19 @@ In-memory, per-process, env-tunable; a restart resets counters.
 | --- | --- | --- |
 | `BLUD_RATE_CHAT_PER_MINUTE` | 30 | chat/message turns per account (channel turns: per sender scope) |
 | `BLUD_RATE_CHAT_IP_PER_MINUTE` | 120 | chat/message turns per client IP |
-| `BLUD_MAX_CONCURRENT_TURNS_PER_ACCOUNT` | 2 | simultaneous turns per account/scope |
-| `BLUD_MAX_CONCURRENT_TURNS` | 8 | simultaneous turns overall |
+| `BLUD_MAX_CONCURRENT_TURNS_PER_ACCOUNT` | 4 | simultaneous turns per account/scope |
+| `BLUD_MAX_CONCURRENT_TURNS` | 16 | simultaneous turns overall |
 | `BLUD_RATE_REGISTER_PER_HOUR` | 5 | registrations per IP |
 | `BLUD_RATE_RESEND_PER_DAY` | 5 | verification-code resends per account (plus 60s cooldown) |
 | `BLUD_RATE_RESEND_IP_PER_DAY` | 20 | resends per IP |
 | `BLUD_RATE_GOOGLE_PER_15_MINUTES` | 20 | Google sign-in attempts per IP |
-| `BLUD_EXEC_MAX_TIMEOUT_MS` | 120000 | hard ceiling on exec timeouts, model-chosen or configured |
+| `BLUD_EXEC_MAX_TIMEOUT_MS` | 600000 | hard ceiling on exec timeouts, model-chosen or configured |
+| `BLUD_EXEC_MAX_CONCURRENT` | 4 | concurrent shell subprocesses overall; excess exec calls queue |
+| `BLUD_MAX_PARALLEL_DELEGATES_GLOBAL` / `_PER_ACCOUNT` | 8 / 6 | delegate + background-agent gate (queued, not failed) |
+| `BLUD_DELEGATE_RUNS_PER_ACCOUNT_PER_DAY` | 500 | delegate/background-agent runs per account per day |
+| `BLUD_BACKGROUND_TASKS_PER_ACCOUNT` | 4 | simultaneous background tasks per account |
+| `BLUD_BACKGROUND_TASK_TIMEOUT_MS` | 1800000 | background task deadline |
+| `BLUD_CRON_CATCHUP_MINUTES` | 60 | missed-cron catch-up window after sleep/stall |
 | `BLUD_EXEC_NETWORK` | off | `1` lets exec use the network inside the jail (default: no network; http_fetch is the network path) |
 | `BLUD_JAIL` | on | `0` disables the bubblewrap jail (exec unjailed, run_code permission-model only) |
 | `BLUD_ALLOW_UNJAILED` | off | `1` explicitly allows unjailed exec when bwrap is unavailable (local dev; `NODE_ENV=development` also allows it — production refuses); unjailed subprocesses are then operator/owner-only |
@@ -202,7 +208,7 @@ the first `X-Forwarded-For` hop is used — only set that behind a proxy you
 control that overwrites the header (e.g. Modal), or per-IP limits are
 attacker-controlled. Without it behind a proxy, per-IP buckets are
 effectively global; per-account limits still bind. Disconnecting an SSE
-stream aborts the in-flight turn. Cron turns are not gated.
+stream aborts the in-flight turn. Cron turns queue briefly for a turn slot instead of being skipped.
 
 ### GitHub connections
 

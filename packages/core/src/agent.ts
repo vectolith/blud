@@ -61,6 +61,8 @@ export interface SessionRecord {
   projectId?: string;
   /** "main" = the one persistent main chat per scope; absent/"side" = side chat. */
   kind?: "main" | "side";
+  /** Delegate nesting depth (1 = child of a chat turn, 2 = grandchild). */
+  delegateDepth?: number;
 }
 
 /** Session metadata patch; null clears title/projectId. */
@@ -147,6 +149,10 @@ export interface AgentRunOptions {
    * refuse on their own without confirm:true).
    */
   approvalGate?: (request: ApprovalGateRequest) => Promise<ApprovalDecision>;
+  /** Per-turn step cap override (background tasks run longer than chat). */
+  maxSteps?: number;
+  /** Per-turn deadline override in ms; 0 disables. Default: config. */
+  turnTimeoutMs?: number;
 }
 
 /** Bounds for prompt-injected instruction blocks and memories. */
@@ -155,8 +161,8 @@ export const PROJECT_INSTRUCTIONS_MAX_CHARS = 4000;
 export const INJECTED_MEMORIES_MAX = 5;
 export const INJECTED_MEMORY_MAX_CHARS = 300;
 /** Research turns get max(maxSteps * 3, this) tool steps, capped. */
-export const RESEARCH_MIN_STEPS = 24;
-export const RESEARCH_MAX_STEPS = 32;
+export const RESEARCH_MIN_STEPS = 32;
+export const RESEARCH_MAX_STEPS = 64;
 /** Cap on image dataUrl chars kept in one stored session (~4.5MB of images). */
 export const MAX_STORED_IMAGE_CHARS = 6_000_000;
 
@@ -223,7 +229,7 @@ export interface AgentDeps {
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
-const TOOL_RESULT_CAP = 8000;
+const TOOL_RESULT_CAP = 16000;
 /** Per-result cap scaled to the context budget: on a small free-tier
  * budget one 8k-char result (~2k tokens) can blow the whole turn, and
  * several mid-turn results accumulate. At a 3,000-token budget a
@@ -231,7 +237,7 @@ const TOOL_RESULT_CAP = 8000;
 function toolResultCap(maxContextTokens: number): number {
   return Math.max(800, Math.min(TOOL_RESULT_CAP, Math.floor(maxContextTokens * 0.4)));
 }
-const SUMMARY_CAP_CHARS = 3000;
+const SUMMARY_CAP_CHARS = 6000;
 
 /**
  * Tools that only read. A successful call to anything else clears the
@@ -292,7 +298,8 @@ const READ_ONLY_TOOLS = new Set([
   "git_status",
   "git_diff",
   "git_log",
-  "diagnostics"
+  "diagnostics",
+  "browser_snapshot"
 ]);
 
 /**
@@ -1150,7 +1157,7 @@ export class Agent {
     externalId?: string,
     skills: string[] = [],
     accountId?: string,
-    meta: { title?: string; projectId?: string; kind?: "main" | "side" } = {}
+    meta: { title?: string; projectId?: string; kind?: "main" | "side"; delegateDepth?: number } = {}
   ): Promise<SessionRecord> {
     const session: SessionRecord = {
       id: newId("sess"),
@@ -1165,6 +1172,7 @@ export class Agent {
     if (meta.title?.trim()) session.title = meta.title.trim().slice(0, 200);
     if (meta.projectId?.trim()) session.projectId = meta.projectId.trim().slice(0, 128);
     if (meta.kind) session.kind = meta.kind;
+    if (meta.delegateDepth) session.delegateDepth = meta.delegateDepth;
     return this.deps.store.put(SESSIONS, session);
   }
 
@@ -1770,7 +1778,7 @@ export class Agent {
     // Whole-turn deadline, combined with the caller's signal and handed
     // to both the provider and the tools (exec is killed on abort).
     const deadline = new AbortController();
-    const turnTimeoutMs = this.deps.config.agent.turnTimeoutMs;
+    const turnTimeoutMs = options.turnTimeoutMs ?? this.deps.config.agent.turnTimeoutMs;
     let deadlineTimer: NodeJS.Timeout | undefined;
     if (turnTimeoutMs > 0) {
       deadlineTimer = setTimeout(() => {
@@ -1920,6 +1928,7 @@ export class Agent {
         store: this.deps.store,
         config: this.deps.config,
         sessionId,
+        channel: session.channel,
         ...(session.accountId ? { accountId: session.accountId } : {}),
         ...(options.owner && session.accountId ? { owner: true } : {}),
         signal,
@@ -2218,13 +2227,14 @@ export class Agent {
 
       // Research turns plan + gather + read, so the tool-iteration cap
       // rises (bounded); chat turns keep the configured cap.
+      const configuredSteps = options.maxSteps ?? this.deps.config.agent.maxSteps;
       const maxSteps =
         options.mode === "research"
           ? Math.min(
               RESEARCH_MAX_STEPS,
-              Math.max(this.deps.config.agent.maxSteps * 3, RESEARCH_MIN_STEPS)
+              Math.max(configuredSteps * 3, RESEARCH_MIN_STEPS)
             )
-          : this.deps.config.agent.maxSteps;
+          : configuredSteps;
       let steps = 0;
       for (; steps < maxSteps; steps += 1) {
         throwIfAborted();
@@ -2260,47 +2270,57 @@ export class Agent {
         await this.persist(session);
         send({ type: "message", sessionId, message: assistant });
 
-        let callsThisStep = 0;
-        for (const call of completion.toolCalls) {
-          throwIfAborted();
-          callsThisStep += 1;
-          const key = call.name + "|" + canonicalArgs(call.arguments);
+        // Tool calls in one step: consecutive READ-ONLY calls run in
+        // parallel (the model emitted them together because they are
+        // independent — serializing web_search/fs_read batches was a
+        // pure latency tax vs Muse). Writes, exec, browser and every
+        // approval-gated call stay strictly sequential barriers, and
+        // results are recorded/persisted in call order either way, so
+        // history, dedupe and error bookkeeping are unchanged.
+        const MAX_CALLS_PER_STEP = 32;
+        const MAX_PARALLEL_READ_CALLS = 8;
+        type ToolOutcome = { ok: boolean; text: string; error?: ToolErrorInfo };
+        const callKey = (call: ToolCall): string =>
+          call.name + "|" + canonicalArgs(call.arguments);
+        const executeCall = async (call: ToolCall, position: number): Promise<ToolOutcome> => {
+          const key = callKey(call);
           const cached = seenCalls.get(key);
-          send({ type: "tool_call", sessionId, id: call.id, name: call.name, arguments: call.arguments });
-
-          let outcome: { ok: boolean; text: string; error?: ToolErrorInfo };
           if (cached) {
             cached.repeats += 1;
             if (cached.repeats >= 2) toolsDisabled = true;
-            outcome = {
+            return {
               ok: true,
               text:
                 "[cached result: identical successful call earlier in this turn]\n" + cached.text
             };
-          } else {
-            // Withheld tools stay withheld even if the model names one
-            // anyway: skill-scope, excludeTools and the connection gate all
-            // bind at invoke time, not just in the offered list. (This
-            // also covers the tools-disabled loop-break step, where a
-            // named tool is refused rather than run.) A tool that is
-            // eligible but merely not offered yet (lazy groups, or a
-            // textual call naming it) is activated and run.
-            if (!toolsDisabled && !offered.has(call.name) && eligible.some((s) => s.name === call.name)) {
-              ctx.activateTools?.([call.name]);
-            }
-            // Credential already proven dead this turn: same friendly
-            // result, no second API hit with a known-bad credential.
-            const callProvider = CONNECTOR_TOOL_PROVIDERS.get(call.name);
-            const deadCredential = callProvider
-              ? reconnectByProvider.get(callProvider)
-              : undefined;
-            outcome = callsThisStep > 16
-              ? { ok: false, text: "too many tool calls in one step (max 16); call the rest next step" }
-              : toolsDisabled || !offered.has(call.name)
-                ? { ok: false, text: "tool " + call.name + " is not available in this conversation" }
-                : deadCredential
-                  ? { ok: false, text: toolFailureText(deadCredential), error: deadCredential }
-                  : await this.invokeTool(call, ctx, options);
+          }
+          // Withheld tools stay withheld even if the model names one
+          // anyway: skill-scope, excludeTools and the connection gate all
+          // bind at invoke time, not just in the offered list. (This
+          // also covers the tools-disabled loop-break step, where a
+          // named tool is refused rather than run.) A tool that is
+          // eligible but merely not offered yet (lazy groups, or a
+          // textual call naming it) is activated and run.
+          if (!toolsDisabled && !offered.has(call.name) && eligible.some((s) => s.name === call.name)) {
+            ctx.activateTools?.([call.name]);
+          }
+          // Credential already proven dead this turn: same friendly
+          // result, no second API hit with a known-bad credential.
+          const callProvider = CONNECTOR_TOOL_PROVIDERS.get(call.name);
+          const deadCredential = callProvider
+            ? reconnectByProvider.get(callProvider)
+            : undefined;
+          return position > MAX_CALLS_PER_STEP
+            ? { ok: false, text: "too many tool calls in one step (max " + MAX_CALLS_PER_STEP + "); call the rest next step" }
+            : toolsDisabled || !offered.has(call.name)
+              ? { ok: false, text: "tool " + call.name + " is not available in this conversation" }
+              : deadCredential
+                ? { ok: false, text: toolFailureText(deadCredential), error: deadCredential }
+                : await this.invokeTool(call, ctx, options);
+        };
+        const recordOutcome = async (call: ToolCall, outcome: ToolOutcome): Promise<void> => {
+          const key = callKey(call);
+          if (!seenCalls.has(key) || !outcome.text.startsWith("[cached result:")) {
             if (!outcome.ok && outcome.error) {
               pendingToolError = outcome.error;
               const failedProvider = CONNECTOR_TOOL_PROVIDERS.get(call.name);
@@ -2314,25 +2334,25 @@ export class Agent {
                 // state changed) and invalidate cached reads.
                 seenCalls.clear();
                 seenCallsChars = 0;
-              } else {
-              seenCalls.set(key, { text: outcome.text, repeats: 0 });
-              seenCallsChars += outcome.text.length;
-              // Bound the dedupe cache (~256k chars/turn; 8 concurrent
-              // turns on 512 MB). Evict oldest READ-ONLY entries only:
-              // forgetting a write could let an identical repeat run
-              // it twice, forgetting a read just re-reads.
-              while (seenCallsChars > 256 * 1024) {
-                let evicted = false;
-                for (const [oldKey, oldValue] of seenCalls) {
-                  if (oldKey === key) continue;
-                  if (!READ_ONLY_TOOLS.has(oldKey.split("|", 1)[0] as string)) continue;
-                  seenCalls.delete(oldKey);
-                  seenCallsChars -= oldValue.text.length;
-                  evicted = true;
-                  break;
+              } else if (!seenCalls.has(key)) {
+                seenCalls.set(key, { text: outcome.text, repeats: 0 });
+                seenCallsChars += outcome.text.length;
+                // Bound the dedupe cache (~256k chars/turn; concurrent
+                // turns on 512 MB). Evict oldest READ-ONLY entries only:
+                // forgetting a write could let an identical repeat run
+                // it twice, forgetting a read just re-reads.
+                while (seenCallsChars > 256 * 1024) {
+                  let evicted = false;
+                  for (const [oldKey, oldValue] of seenCalls) {
+                    if (oldKey === key) continue;
+                    if (!READ_ONLY_TOOLS.has(oldKey.split("|", 1)[0] as string)) continue;
+                    seenCalls.delete(oldKey);
+                    seenCallsChars -= oldValue.text.length;
+                    evicted = true;
+                    break;
+                  }
+                  if (!evicted) break;
                 }
-                if (!evicted) break;
-              }
               }
             }
           }
@@ -2342,7 +2362,7 @@ export class Agent {
             snippet: stepSnippet(outcome.text),
             urls:
               outcome.ok &&
-              ["web_search", "web_read", "news", "delegate", "delegate_parallel"].includes(call.name)
+              ["web_search", "web_read", "news", "delegate", "delegate_parallel", "background_task"].includes(call.name)
               ? [
                   ...new Set(
                     [...outcome.text.matchAll(/https?:\/\/[^\s"'<>\])}]+/g)].map((match) =>
@@ -2371,6 +2391,56 @@ export class Agent {
           });
           // Each result is durable as it lands.
           await this.persist(session);
+        };
+        const parallelizable = (call: ToolCall, position: number, batchKeys: Set<string>): boolean =>
+          READ_ONLY_TOOLS.has(call.name) &&
+          // Credential-bearing connector calls stay sequential: the
+          // first 401 must short-circuit the rest of the step instead
+          // of every parallel call hitting the API with a dead token.
+          !CONNECTOR_TOOL_PROVIDERS.has(call.name) &&
+          !toolsDisabled &&
+          offered.has(call.name) &&
+          position <= MAX_CALLS_PER_STEP &&
+          !seenCalls.has(callKey(call)) &&
+          !batchKeys.has(callKey(call)) &&
+          !(CONNECTOR_TOOL_PROVIDERS.get(call.name) &&
+            reconnectByProvider.has(CONNECTOR_TOOL_PROVIDERS.get(call.name) as string));
+        let callIndex = 0;
+        while (callIndex < completion.toolCalls.length) {
+          throwIfAborted();
+          const batch: ToolCall[] = [];
+          const batchKeys = new Set<string>();
+          while (
+            callIndex + batch.length < completion.toolCalls.length &&
+            batch.length < MAX_PARALLEL_READ_CALLS &&
+            parallelizable(
+              completion.toolCalls[callIndex + batch.length] as ToolCall,
+              callIndex + batch.length + 1,
+              batchKeys
+            )
+          ) {
+            const call = completion.toolCalls[callIndex + batch.length] as ToolCall;
+            batchKeys.add(callKey(call));
+            batch.push(call);
+          }
+          if (batch.length > 1) {
+            for (const call of batch) {
+              send({ type: "tool_call", sessionId, id: call.id, name: call.name, arguments: call.arguments });
+            }
+            const outcomes = await Promise.all(
+              batch.map((call, offset) => executeCall(call, callIndex + offset + 1))
+            );
+            for (let offset = 0; offset < batch.length; offset += 1) {
+              await recordOutcome(batch[offset] as ToolCall, outcomes[offset] as ToolOutcome);
+            }
+            callIndex += batch.length;
+          } else {
+            const call = completion.toolCalls[callIndex] as ToolCall;
+            send({ type: "tool_call", sessionId, id: call.id, name: call.name, arguments: call.arguments });
+            const outcome = await executeCall(call, callIndex + 1);
+            await recordOutcome(call, outcome);
+            callIndex += 1;
+          }
         }
       }
 
@@ -2470,8 +2540,8 @@ export class Agent {
   ): Promise<{ ok: boolean; text: string; error?: ToolErrorInfo }> {
     let args: Record<string, unknown> = {};
     const rawArgs = typeof call.arguments === "string" ? call.arguments : "";
-    if (rawArgs.length > 262144) {
-      return { ok: false, text: "tool arguments too large (max 262144 chars)" };
+    if (rawArgs.length > 1048576) {
+      return { ok: false, text: "tool arguments too large (max 1048576 chars)" };
     }
     if (rawArgs.trim().length > 0) {
       try {
@@ -2523,11 +2593,11 @@ export class Agent {
 
     try {
       // Per-tool timeout: a hung tool must not hold the turn until the
-      // whole-turn deadline. Long tools (exec/browser/delegate) get a
-      // generous bound; everything else 120s. The tool gets a child
+      // whole-turn deadline. Long tools (exec/delegate/background)
+      // get a generous bound; everything else 5 minutes. The tool gets a child
       // signal that aborts on timeout so cooperative tools stop.
-      const LONG_TOOLS = new Set(["exec", "run_code", "browser", "delegate", "delegate_parallel", "devserver_start", "terminal_run"]);
-      const toolTimeoutMs = LONG_TOOLS.has(call.name) ? 10 * 60 * 1000 : 120 * 1000;
+      const LONG_TOOLS = new Set(["exec", "run_code", "delegate", "delegate_parallel", "background_task", "devserver"]);
+      const toolTimeoutMs = LONG_TOOLS.has(call.name) ? 30 * 60 * 1000 : 5 * 60 * 1000;
       const toolController = new AbortController();
       const onParentAbort = () => toolController.abort(ctx.signal?.reason);
       if (ctx.signal?.aborted) onParentAbort();

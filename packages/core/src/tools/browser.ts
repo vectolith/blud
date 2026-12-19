@@ -11,10 +11,10 @@ import { stringArg, ToolError, type ToolContext, type ToolRegistry } from "../to
  * elements as refs, click/type by ref, screenshot to artifacts/.
  *
  * One session per account scope (accountId, else "operator"), so
- * accounts never share a page or its cookies. Operations on one
- * account's session are serialized FIFO by the manager, so parallel
- * delegate turns cannot interleave on the page; different accounts
- * run in parallel. Password and card fields are refused by the
+ * accounts never share a page or its cookies; delegate/cron
+ * sessions get their own scope so parallel children browse
+ * independently. Operations on one session are serialized FIFO by
+ * the manager. Password and card fields are refused by the
  * manager; see skills/browser.md for the
  * workflow and the credential-pause rule.
  */
@@ -26,7 +26,16 @@ const BROWSER_KEYWORDS = [
 ];
 
 function scopeOf(ctx: ToolContext): string {
-  return ctx.accountId ?? "operator";
+  const account = ctx.accountId ?? "operator";
+  // Delegate/cron/background sessions get their OWN browser session
+  // so parallel children browse independently instead of serializing
+  // on (and hijacking) the parent chat's page. Ordinary chats share
+  // the account session, so "open X" then "click Y" across chats
+  // keeps working. Idle timeout reaps child sessions.
+  if ((ctx.channel === "delegate" || ctx.channel === "cron") && ctx.sessionId) {
+    return account + ":" + ctx.channel + ":" + ctx.sessionId;
+  }
+  return account;
 }
 
 function refArg(args: Record<string, unknown>): string {
@@ -115,7 +124,7 @@ export function registerBrowserTools(
     },
     async run(args, ctx) {
       const text = stringArg(args, "text");
-      if (text.length > 5000) throw new ToolError("argument text must be 5000 characters or fewer");
+      if (text.length > 20000) throw new ToolError("argument text must be 20000 characters or fewer");
       return manager.type(scopeOf(ctx), refArg(args), text, args.submit === true, ctx.config);
     }
   });
@@ -154,7 +163,7 @@ export function registerBrowserTools(
       properties: {
         expression: {
           type: "string",
-          description: "JavaScript expression, 2000 characters or fewer, e.g. document.title."
+          description: "JavaScript expression, 8000 characters or fewer, e.g. document.title."
         }
       },
       required: ["expression"]

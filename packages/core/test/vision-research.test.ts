@@ -72,7 +72,7 @@ test("validateAttachments bounds and rejects unusable uploads", () => {
     () => validateAttachments([{ id: "a", name: "x.txt", mime: "text/plain", kind: "text" }]),
     /no text/
   );
-  assert.throws(() => validateAttachments(Array.from({ length: 9 }, () => image())), /at most 8/);
+  assert.throws(() => validateAttachments(Array.from({ length: 17 }, () => image())), /at most 16/);
 });
 
 test("wire format: image_url parts + bounded text inlining", async () => {
@@ -103,7 +103,7 @@ test("wire format: image_url parts + bounded text inlining", async () => {
             name: "notes.txt",
             mime: "text/plain",
             kind: "text",
-            text: "x".repeat(20_000)
+            text: "x".repeat(40_000)
           }
         ]
       },
@@ -119,7 +119,7 @@ test("wire format: image_url parts + bounded text inlining", async () => {
   assert.equal(parts[0]?.type, "text");
   assert.match(parts[0]?.text ?? "", /what is this\?/);
   assert.match(parts[0]?.text ?? "", /Attached file: notes\.txt/);
-  assert.match(parts[0]?.text ?? "", /truncated: showing 8000 of 20000/);
+  assert.match(parts[0]?.text ?? "", /truncated: showing 32000 of 40000/);
   assert.deepEqual(parts[1], { type: "image_url", image_url: { url: PNG } });
   // No images -> plain string content, file noted as unreadable binary.
   assert.equal(typeof body?.messages[1]?.content, "string");

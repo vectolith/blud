@@ -1262,6 +1262,50 @@ body.isBusy .profileAvatar img{animation:profileBob 1.15s ease-in-out infinite}
 .ctxItem:disabled{opacity:.55;cursor:default}
 .kindBadge{flex:none;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--accent);border:1px solid var(--border);border-radius:999px;padding:2px 8px}
 @media(forced-colors:active){.queueChip,.queueStatus,.approvalCard,.inlineForm{border:1px solid ButtonText}}
+
+/* ===== chat screen geometry (on-device screenshot fix) =====
+   Header is ONE row pill: avatar + name/status side by side, nothing
+   overlapping or clipped. Queue/steer/attach chips live in a slim
+   aux row ABOVE the composer, never inside it, so the composer stays
+   a 48px pill in every state. */
+#topbar{min-height:56px;padding-top:calc(6px + env(safe-area-inset-top));padding-bottom:6px}
+#brandBtn{flex-direction:row;align-items:center;gap:8px;min-height:44px;padding:3px 14px 3px 4px;background:var(--raised);border:1px solid var(--hairline);border-radius:999px;box-shadow:0 2px 10px rgba(0,0,0,.10)}
+.brandAvatar,.brandAvatarClip{width:34px;height:34px}
+.brandAvatar .statusDot{right:-1px;bottom:-1px}
+.approvalBadge{top:-5px;right:-7px}
+.brandName{margin-top:0;padding:0;background:none;border:0;box-shadow:none;align-items:flex-start;text-align:left;font-size:14px;line-height:1.15}
+#brandStatus{font-size:11px;line-height:1.2}
+#log{gap:14px;padding:14px 16px 10px}
+.b{max-width:92%;padding:8px 12px;line-height:1.55;border-radius:18px}
+.uWrap{max-width:88%}
+.u{padding:8px 12px;border-radius:18px}
+.msgActions{gap:0;margin:1px 0 0 0}
+.msgActions .iconbtn{width:34px;height:34px}
+.msgActions .msgMeta{font-size:11px;margin:0 2px}
+.working{padding:3px 10px 3px 4px;gap:0}
+.wMascot{width:28px;height:28px}
+#composerAux{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none;padding:0 2px;margin:0}
+#composerAux::-webkit-scrollbar{display:none}
+#composerAux:has(>div:not(:empty)){margin-bottom:6px}
+#queueChips,#composerBar,#attachChips{display:flex;flex-wrap:nowrap;gap:6px;align-items:center;padding:0;flex:none}
+#queueChips:empty,#composerBar:empty,#attachChips:empty{display:none}
+.queueStatus{min-height:28px;padding:2px 10px;font-size:12px;flex:none}
+.queueChip{min-height:30px;padding:2px 4px 2px 10px;font-size:12.5px;flex:none}
+.queueChip .qText{max-width:150px}
+.queueChip .qCancel{width:26px;height:26px}
+#composerBar .modeChip{min-height:30px;padding:2px 10px;font-size:12.5px;flex:none;white-space:nowrap}
+#composer{min-height:48px;border-radius:999px;padding:3px}
+#composer.multi{border-radius:24px}
+.composerRow{align-items:flex-end;min-height:42px}
+#queueSend{min-height:32px;padding:2px 11px;font-size:12.5px;align-self:center}
+#composerHint{font-size:10.5px;margin:4px 0 0}
+body.isBusy #composerHint{display:none}
+#tabBar{padding:4px 12px calc(6px + var(--safe-bottom))}
+.tabBarPill{padding:4px}
+.tabBtn{width:48px;height:40px}
+.tabBtn .ic{width:20px;height:20px}
+@media(max-width:660px){.b{font-size:15px;line-height:1.55}#log{gap:14px;padding:14px 14px 10px}}
+@media(max-width:380px){#topbar{min-height:54px}.brandAvatar,.brandAvatarClip{width:32px;height:32px}}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -1436,11 +1480,9 @@ body.isBusy .profileAvatar img{animation:profileBob 1.15s ease-in-out infinite}
       <div id="streamStatus" class="srOnly" aria-live="polite"></div>
       <button id="scrollBottom" class="iconbtn outlineBtn" type="button" hidden aria-label="Scroll to latest" title="Scroll to latest"><svg class="ic"><use href="#i-chevD"/></svg></button>
       <div id="composerWrap">
+      <div id="composerAux"><div id="queueChips" aria-live="polite"></div><div id="composerBar"></div><div id="attachChips"></div></div>
       <form id="composer">
         <div id="slashMenu" hidden role="listbox" aria-label="Slash commands"></div>
-        <div id="queueChips" aria-live="polite"></div>
-        <div id="attachChips"></div>
-        <div id="composerBar"></div>
         <div class="composerRow">
         <button id="attachBtn" class="iconbtn outlineBtn" type="button" aria-label="Attach, research or voice" title="Attach, research or voice" aria-haspopup="menu" aria-expanded="false"><svg class="ic"><use href="#i-plus"/></svg></button>
         <label class="srOnly" for="q">Message blud</label>
@@ -3266,23 +3308,16 @@ function workingEl() {
     };
     setTimeout(step, delays[0]);
   }
-  const verb = document.createElement("span");
-  verb.className = "wVerb"; verb.textContent = workingVerb() + "…";
-  const elapsed = document.createElement("span");
-  elapsed.className = "wElapsed"; elapsed.id = "workElapsed";
-  const tick = () => {
-    const secs = Math.max(0, Math.floor((Date.now() - workStartedAt) / 1000));
-    elapsed.textContent = secs >= 3 ? secs + "s" : "";
-    verb.textContent = workingVerb() + "…";
-    syncLiveStatus();
-  };
+  // No verb/elapsed text here: the header pill is the single status
+  // source, so the in-chat indicator never duplicates it.
+  const tick = () => { syncLiveStatus(); };
   tick();
   if (workTimer) clearInterval(workTimer);
   workTimer = setInterval(() => {
-    if (!document.body.contains(elapsed)) { clearInterval(workTimer); workTimer = null; return; }
+    if (!document.body.contains(mascot)) { clearInterval(workTimer); workTimer = null; return; }
     tick();
   }, 1000);
-  wrap.append(mascot, verb, elapsed);
+  wrap.append(mascot);
   return wrap;
 }
 let stickBottom = true;

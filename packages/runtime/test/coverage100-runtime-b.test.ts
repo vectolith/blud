@@ -62,8 +62,8 @@ test("delegate tasks: object-form validation (oversized task, bad context, non-o
     { task: "summarise", context: "the thread" }
   ]);
   assert.throws(
-    () => parseDelegateTasks({ tasks: [{ task: "x".repeat(8001) }] }),
-    /tasks\[0\]\.task too long \(max 8000 chars\)/
+    () => parseDelegateTasks({ tasks: [{ task: "x".repeat(16001) }] }),
+    /tasks\[0\]\.task too long \(max 16000 chars\)/
   );
   assert.throws(
     () => parseDelegateTasks({ tasks: [{ task: "ok", context: 42 }] }),

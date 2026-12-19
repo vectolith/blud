@@ -151,7 +151,13 @@ test("snapshot uploads encrypted bundle; restore fills missing DBs on fresh boot
     assert.equal(readDb(join(fresh, "accounts.db")), "account-state");
     assert.ok(restored.status().lastRestoreAt);
 
-    // Second snapshot carries the existing sha (update, not create).
+    // Unchanged content: no redundant upload/commit.
+    assert.equal(await backup.snapshotNow(true), true);
+    assert.equal(github.state.puts.length, 1, "unchanged snapshot skipped");
+    // Changed content uploads again, carrying the existing sha.
+    const db = new DatabaseSync(join(dir, "blud.db"));
+    db.prepare("insert into t values (?)").run("more-state");
+    db.close();
     assert.equal(await backup.snapshotNow(true), true);
     assert.equal(github.state.puts[1].sha, "sha-1");
   } finally {
@@ -216,8 +222,9 @@ test("disabled backup is a no-op; existing local DBs skip restore; throttle hold
     assert.equal(await backup.snapshotNow(), true);
     assert.equal(await backup.snapshotNow(), false); // min-interval throttle
     clock += 61_000;
+    // Past throttle but content unchanged: succeeds without uploading.
     assert.equal(await backup.snapshotNow(), true);
-    assert.equal(github.state.puts.length, 2);
+    assert.equal(github.state.puts.length, 1);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

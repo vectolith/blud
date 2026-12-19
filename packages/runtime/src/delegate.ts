@@ -7,27 +7,39 @@
  */
 
 /**
- * Tools a delegate child never gets: no recursion (delegate /
- * delegate_parallel) and no scheduling or schedule management from
- * inside a child turn. Enforced via agent.run's excludeTools, which
- * binds at invoke time as well as in the offered list.
+ * Tools a delegate child never gets: no scheduling or schedule
+ * management from inside a child turn (unattended work must not
+ * create more unattended work). Recursion is depth-bounded instead
+ * of banned: a depth-1 child may delegate once more (depth 2, like
+ * Muse's subagent depth), a depth-2 child may not. Enforced via
+ * agent.run's excludeTools, which binds at invoke time as well as
+ * in the offered list, plus the in-tool session check in main.ts.
  */
 export const DELEGATE_EXCLUDED_TOOLS = [
-  "delegate",
-  "delegate_parallel",
   "schedule_create",
   "reminder_create",
   "schedule_list",
-  "schedule_delete"
+  "schedule_delete",
+  "background_task"
 ] as const;
 
-export const MAX_PARALLEL_DELEGATES = 4;
-export const MAX_DELEGATE_TASK_CHARS = 8000;
-export const MAX_DELEGATE_CONTEXT_CHARS = 16000;
+/** Deepest delegate nesting: chat -> child (1) -> grandchild (2). */
+export const MAX_DELEGATE_DEPTH = 2;
+
+/** Tools withheld from a child at the given depth. */
+export function delegateExcludedTools(depth: number): string[] {
+  return depth >= MAX_DELEGATE_DEPTH
+    ? [...DELEGATE_EXCLUDED_TOOLS, "delegate", "delegate_parallel"]
+    : [...DELEGATE_EXCLUDED_TOOLS];
+}
+
+export const MAX_PARALLEL_DELEGATES = 8;
+export const MAX_DELEGATE_TASK_CHARS = 16000;
+export const MAX_DELEGATE_CONTEXT_CHARS = 32000;
 
 /** Cap on the child text handed back to the parent turn. */
-export const DELEGATE_RESULT_CAP = 6000;
-export const DELEGATE_PARALLEL_RESULT_CAP = 4000;
+export const DELEGATE_RESULT_CAP = 12000;
+export const DELEGATE_PARALLEL_RESULT_CAP = 8000;
 
 /** Reminders may be at most one year out. */
 export const MAX_REMINDER_AHEAD_MS = 365 * 24 * 60 * 60 * 1000;
@@ -95,7 +107,7 @@ function parseDelegateTask(value: unknown, where: string): DelegateTask {
   throw new Error(where + " must be a string or an object with a task string");
 }
 
-/** Validate delegate_parallel's tasks argument (1..4 entries). */
+/** Validate delegate_parallel's tasks argument (1..8 entries). */
 export function parseDelegateTasks(args: Record<string, unknown>): DelegateTask[] {
   const tasks = args.tasks;
   if (!Array.isArray(tasks) || tasks.length === 0) {

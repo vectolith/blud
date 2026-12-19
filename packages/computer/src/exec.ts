@@ -44,6 +44,70 @@ export interface ExecOptions {
    * accounts are refused there (see jail.ts). Omitted = not privileged.
    */
   operator?: boolean;
+  /** Text written to the child's stdin, then EOF. Absent = no stdin. */
+  input?: string;
+  /**
+   * Global concurrent-subprocess cap; excess calls queue FIFO
+   * (abort-aware) instead of spawning. Absent/0 = ungated (direct
+   * library callers); the agent tools pass the configured cap so
+   * parallel delegates cannot OOM a small host with parallel builds.
+   */
+  maxConcurrent?: number;
+}
+
+/* Global exec concurrency gate (see ExecOptions.maxConcurrent). */
+let execActive = 0;
+const execWaiters: { limit: number; grant: () => void }[] = [];
+
+function drainExecWaiters(): void {
+  while (execWaiters.length > 0 && execActive < (execWaiters[0] as { limit: number }).limit) {
+    const waiter = execWaiters.shift() as { limit: number; grant: () => void };
+    execActive += 1;
+    waiter.grant();
+  }
+}
+
+/**
+ * Acquire a subprocess slot. Resolves to an idempotent release, or
+ * null when the caller's signal aborted while queued (nothing was
+ * spawned). FIFO: a queued call is never overtaken by a later one
+ * with a larger limit, so one tenant's burst cannot starve others
+ * already waiting.
+ */
+function acquireExecSlot(limit: number, signal?: AbortSignal): Promise<(() => void) | null> {
+  return new Promise((resolve) => {
+    let granted = false;
+    let released = false;
+    const release = (): void => {
+      if (released) return;
+      released = true;
+      execActive -= 1;
+      drainExecWaiters();
+    };
+    const grant = (): void => {
+      granted = true;
+      signal?.removeEventListener("abort", onAbort);
+      resolve(release);
+    };
+    const onAbort = (): void => {
+      const index = execWaiters.findIndex((waiter) => waiter.grant === grant);
+      if (index >= 0) execWaiters.splice(index, 1);
+      if (!granted) resolve(null);
+      drainExecWaiters();
+    };
+    if (signal?.aborted) {
+      resolve(null);
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    execWaiters.push({ limit, grant });
+    drainExecWaiters();
+  });
+}
+
+/** Live exec-gate depth, for tests/diagnostics. */
+export function execGateStats(): { active: number; queued: number } {
+  return { active: execActive, queued: execWaiters.length };
 }
 
 /**
@@ -163,10 +227,36 @@ function appendCapped(state: { text: string; bytes: number; truncated: boolean }
  * only spelling that resolves inside the jail.
  */
 export async function execCommand(command: string, options: ExecOptions): Promise<ExecResult> {
+  const limit = Math.trunc(options.maxConcurrent ?? 0);
+  if (limit > 0) {
+    const startedAt = Date.now();
+    const release = await acquireExecSlot(limit, options.signal);
+    if (!release) {
+      return {
+        code: null,
+        signal: null,
+        stdout: "",
+        stderr: "aborted while queued for a shell slot",
+        durationMs: Date.now() - startedAt,
+        timedOut: false,
+        aborted: true,
+        truncated: false
+      };
+    }
+    try {
+      return await execCommandInner(command, options);
+    } finally {
+      release();
+    }
+  }
+  return execCommandInner(command, options);
+}
+
+async function execCommandInner(command: string, options: ExecOptions): Promise<ExecResult> {
   options = {
     ...options,
-    timeoutMs: Math.min(Math.max(options.timeoutMs || 30000, 100), 600_000),
-    maxBytes: Math.min(Math.max(options.maxBytes || 65536, 1), 4 * 1024 * 1024)
+    timeoutMs: Math.min(Math.max(options.timeoutMs || 30000, 100), 3_600_000),
+    maxBytes: Math.min(Math.max(options.maxBytes || 65536, 1), 8 * 1024 * 1024)
   };
   const startedAt = Date.now();
   const refusal = (message: string): ExecResult => ({
@@ -262,7 +352,7 @@ export async function execCommand(command: string, options: ExecOptions): Promis
         cwd: wrapped.workspaceDir,
         detached: process.platform !== "win32",
         windowsVerbatimArguments: process.platform === "win32",
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
         env
       });
     } catch (error) {
@@ -282,6 +372,12 @@ export async function execCommand(command: string, options: ExecOptions): Promis
       return;
     }
 
+    if (options.input !== undefined && child.stdin) {
+      // A child that exits before reading stdin EPIPEs; that is the
+      // child's outcome to report via exit code/stderr, not a crash.
+      child.stdin.on("error", () => undefined);
+      child.stdin.end(options.input);
+    }
     const out = { text: "", bytes: 0, truncated: false };
     const err = { text: "", bytes: 0, truncated: false };
     let settled = false;
