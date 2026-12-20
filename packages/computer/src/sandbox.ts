@@ -178,6 +178,10 @@ export async function runInSandbox(options: SandboxOptions): Promise<SandboxResu
       env
     });
 
+    // The child can exit (or be killed) between the writable check and
+    // the write; an EPIPE there must not become an uncaught exception.
+    child.stdin.on("error", () => {});
+
     let settled = false;
     let timedOut = false;
     let stderr = "";
@@ -220,7 +224,8 @@ export async function runInSandbox(options: SandboxOptions): Promise<SandboxResu
     timer.unref?.();
 
     const write = (payload: unknown) => {
-      if (child.stdin.writable) child.stdin.write(JSON.stringify(payload) + "\n");
+      if (!child.stdin.writable) return;
+      child.stdin.write(JSON.stringify(payload) + "\n", () => {});
     };
 
     const handle = (line: string) => {
