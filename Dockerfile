@@ -4,7 +4,7 @@
 # Digest verified against Docker Hub on 2026-12-17; when bumping the
 # tag, fetch the new digest from the registry in the same commit —
 # never type one from memory.
-FROM node:26.0.0-slim@sha256:ccd1c33b2876c07564b3fae7f6a5815aa42f71163faf07d00a9907e398d48bdc AS build
+FROM node:26.15.0-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS build
 WORKDIR /app
 # Manifests first: npm ci's layer then survives source-only changes
 # (copying all of packages/ before ci invalidated it on every edit).
@@ -29,7 +29,7 @@ RUN npm prune --omit=dev --no-audit --no-fund
 RUN rm -rf packages/*/src packages/*/test packages/*/dist/test \
       packages/*/tsconfig.json packages/*/README.md packages/*/LICENSE
 
-FROM node:26.0.0-slim@sha256:ccd1c33b2876c07564b3fae7f6a5815aa42f71163faf07d00a9907e398d48bdc
+FROM node:26.15.0-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
 WORKDIR /app
 ENV NODE_ENV=production
 # Toolchain on PATH for every shell blud spawns (exec/terminal/dev
