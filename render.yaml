@@ -88,6 +88,18 @@ services:
         sync: false
       - key: BLUD_SMTP_FROM
         sync: false
+      # Optional: iMessage via Sendblue (hosted relay, no Mac needed).
+      # All four or none; without them the sendblue channel stays disabled.
+      # Webhook (inbound verification) reads SENDBLUE_WEBHOOK_SECRET and
+      # replies go out through the Sendblue REST API as SENDBLUE_FROM_NUMBER.
+      - key: SENDBLUE_API_KEY
+        sync: false
+      - key: SENDBLUE_API_SECRET
+        sync: false
+      - key: SENDBLUE_FROM_NUMBER
+        sync: false
+      - key: SENDBLUE_WEBHOOK_SECRET
+        sync: false
       # Optional: GitHub device-flow connection (OAuth app client id).
       - key: GITHUB_CLIENT_ID
         sync: false

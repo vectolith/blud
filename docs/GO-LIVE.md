@@ -258,7 +258,10 @@ budget.
 
 The supported surface is the HTTP/SSE runtime, the bundled web console, the
 mobile app, and explicitly enabled channel adapters. Optional transports
-have provider-specific delivery limits and secrets. Accessibility applies to
+have provider-specific delivery limits and secrets. The iMessage channel is
+hosted by Sendblue (no Mac needed) and needs `SENDBLUE_API_KEY`,
+`SENDBLUE_API_SECRET`, `SENDBLUE_FROM_NUMBER` and `SENDBLUE_WEBHOOK_SECRET`
+set on the host before it registers; it is disabled by default. Accessibility applies to
 the console and mobile app as shipped; there is no automated accessibility
 gate in CI yet, so check keyboard/screen-reader flows manually per release.
 
