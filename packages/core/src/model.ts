@@ -1774,6 +1774,10 @@ export class ModelChain implements StreamingModelProvider {
             // No cooldown, no consecutive-failure poison: 413 shrinks
             // at the agent layer / fails over now; a deterministic
             // 400 is about this request, not the entry's health.
+            // The rejected request consumed no quota: drop its ledger
+            // entry, or every smaller retry is skipped as "over cap"
+            // and the shrink plan never gets a real chance to run.
+            state.ledger = state.ledger.filter((item) => item !== ledgerItem);
             state.consecutiveFailures = Math.max(0, state.consecutiveFailures - 1);
             this.log?.(
               "model chain: " + state.entry.label + " rejected (" +

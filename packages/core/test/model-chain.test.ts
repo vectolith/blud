@@ -121,6 +121,21 @@ test("ledger routing spreads load: full entry is skipped for an idle one", async
   assert.deepEqual(sleeps, []);
 });
 
+test("413 refunds the ledger so a retry is not blocked as over-cap", async () => {
+  const a = fake("a", [
+    new ModelHttpError(413, "Request too large ... input tokens per minute (ITPM): Limit 1000", null)
+  ]);
+  const { chain, sleeps } = harness([{ label: "a", provider: a, tpm: 1000 }]);
+  // ~600 estimated tokens: without the refund the rejected request would
+  // still sit in the 1000/min ledger and the next attempt would be
+  // skipped as over-cap until a full minute passed (the shrink retries
+  // never got a chance to run on the live chain).
+  const completion = await chain.complete(request(2400));
+  assert.equal(completion.content, "a ok");
+  assert.equal(a.calls, 2);
+  assert.ok(sleeps.every((ms) => ms < 1000), "no minute-long wait: " + JSON.stringify(sleeps));
+});
+
 test("all entries exhausted: waits the shortest cooldown, then succeeds", async () => {
   const a = fake("a", [new ModelHttpError(429, "rate limit", "45"), { content: "a again", toolCalls: [] }]);
   const b = fake("b", [new ModelHttpError(429, "rate limit", "10"), { content: "b again", toolCalls: [] }]);
