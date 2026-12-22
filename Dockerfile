@@ -101,7 +101,9 @@ COPY skills ./skills
 # compromised agent process (or a jail escape) must not be able to
 # rewrite its own code, console, skills or instructions. Only the
 # data and workspace trees are writable by blud.
-RUN useradd -m -u 10001 blud \
+    # Call useradd by absolute path: the ENV PATH above is deliberately
+    # minimal and omits /usr/sbin, where Debian's passwd package puts it.
+    RUN /usr/sbin/useradd -m -u 10001 blud \
   && mkdir -p /app/data /app/workspace \
   && chown -R blud /app/data /app/workspace \
   && chmod -R a-w /app/packages /app/console /app/skills /app/node_modules \
