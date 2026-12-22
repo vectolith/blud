@@ -10,8 +10,10 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Server } from "node:net";
 import test from "node:test";
 
+import { resetSharedEgressProxyForTests } from "@blud/computer/egress.js";
 import { resetJailProbeForTests } from "@blud/computer/jail.js";
 import { WorkspaceApi, type WorkspacePrincipal } from "@blud/runtime/workspace.js";
 
@@ -205,8 +207,33 @@ test("workspace project env: proxy vars are reserved (case-insensitive)", async 
         { name, value: "http://planted.invalid:3128" },
         "PUT"
       );
-      assert.equal(result.status, 400, name + " -> " + result.text);
-      assert.match(result.text, /reserved/);
-    }
-  });
+          assert.equal(result.status, 400, name + " -> " + result.text);
+          assert.match(result.text, /reserved/);
+        }
+      });
+    });
+
+test("workspace terminal: egress proxy unavailable fails closed with 503", async () => {
+  await withUnjailedOptIn(() =>
+    harness(async (api) => {
+      const originalListen = Server.prototype.listen;
+      (Server.prototype as unknown as { listen: (...args: unknown[]) => Server }).listen =
+        function (this: Server, ..._args: unknown[]): Server {
+          process.nextTick(() => this.emit("error", new Error("listen stub: no sockets")));
+          return this;
+        };
+      resetSharedEgressProxyForTests();
+      try {
+        const result = await call(api, "/v1/workspace/terminal", operator, {
+          command: "echo should-not-run"
+        });
+        assert.equal(result.status, 503, result.text);
+        assert.match(result.text, /network safety filter isn't available/);
+        assert.ok(!result.text.includes("should-not-run\\\\n"));
+      } finally {
+        Server.prototype.listen = originalListen;
+        resetSharedEgressProxyForTests();
+      }
+    })
+  );
 });

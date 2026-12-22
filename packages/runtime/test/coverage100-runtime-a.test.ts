@@ -2944,3 +2944,78 @@ test("workspace win32: killTree kills the child directly, no process group", asy
   assert.deepEqual(calls, ["SIGKILL"]);
   assert.equal(process.platform, hostPlatform, "platform restored");
 });
+
+/* ------------------------------------------------------------------ */
+/* Channel turn: non-final assistant text, empty turn → notice         */
+/* ------------------------------------------------------------------ */
+
+test("server: channel turn sends non-final assistant text, and an empty turn gets the failure notice", async () => {
+  const sends: string[] = [];
+  let inboundCount = 0;
+  const adapter: ChannelAdapter = {
+    id: "slack",
+    verify: async () => undefined,
+    parse: async (): Promise<InboundMessage[]> => {
+      inboundCount += 1;
+      return [
+        {
+          channel: "slack",
+          externalId: "C" + inboundCount,
+          replyTo: "C" + inboundCount,
+          userId: "U1",
+          text: "hello channel " + inboundCount,
+          dedupeId: "Ev-reply-branch-" + inboundCount
+        }
+      ];
+    },
+    send: async (_replyTo, text) => {
+      sends.push(text);
+    }
+  };
+  const h = await serverHarness({ adapters: new Map([["slack", adapter]]) });
+  const originalRun = h.agent.run;
+  const post = async (): Promise<void> => {
+    const res = await fetch(h.base + "/v1/webhooks/slack", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "event_callback" })
+    });
+    assert.equal(res.status, 200);
+    await h.server.drainWebhooks();
+  };
+  try {
+    // A tool-call step whose preamble has text is an assistant message
+    // but not a final reply: the text is still delivered to the user.
+    h.agent.run = (async (
+      sessionId: string,
+      _text: string,
+      emit: (event: unknown) => void
+    ) => {
+      emit({
+        type: "message",
+        sessionId,
+        message: {
+          role: "assistant",
+          content: "preamble only",
+          toolCalls: [{ id: "call_1", name: "noop", arguments: "{}" }],
+          id: "msg_1",
+          createdAt: new Date().toISOString()
+        }
+      });
+      return [];
+    }) as unknown as typeof h.agent.run;
+    await post();
+    assert.deepEqual(sends, ["preamble only"]);
+
+    // A turn that emits nothing at all (no reply, no error) is logged
+    // and the user gets the generic failure notice instead of silence.
+    h.agent.run = (async () => []) as unknown as typeof h.agent.run;
+    await post();
+    assert.equal(sends.length, 2, sends.join(" | "));
+    assert.match(sends[1] ?? "", /Sorry — something went wrong handling that message/);
+    assert.ok(h.logs.some((line) => line.includes("turn failed for C2: empty reply")));
+  } finally {
+    h.agent.run = originalRun;
+    await h.close();
+  }
+});
