@@ -72,7 +72,7 @@ ENV BLUD_CHROMIUM_PATH=$BLUD_CHROMIUM_PATH
 # it. Apt versions are deliberately unpinned (Debian point releases
 # move); the base image digest above is the reproducibility anchor.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends bubblewrap git ca-certificates python3 \
+  && apt-get install -y --no-install-recommends bubblewrap git ca-certificates python3 passwd \
   && if [ "$BLUD_INSTALL_CHROMIUM" = "1" ]; then \
        apt-get install -y --no-install-recommends chromium fonts-liberation; \
      fi \
