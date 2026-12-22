@@ -3248,6 +3248,10 @@ function updateStream(text) {
   streamPaintQueued = true;
   requestAnimationFrame(() => {
     streamPaintQueued = false;
+    // The turn can finish before this frame runs: finishTurn() already
+    // rendered the final transcript and cleared busy. A late frame must
+    // not add a second, ghost copy of the reply below the real one.
+    if (!busy) return;
     const body = $("streamText");
     if (!body) { renderTurns(streamPaintText); return; }
     renderRich(body, streamPaintText);
