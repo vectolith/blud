@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { Script } from "node:vm";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const html = readFileSync(join(root, "console", "index.html"), "utf8");
+const html = readFileSync(join(root, "console", "index.html"), "utf8").replace(/\r\n/g, "\n");
 
 let checked = 0;
 for (const match of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)) {
