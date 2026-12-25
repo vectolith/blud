@@ -119,4 +119,4 @@ reports go through the
 
 ## License
 
-[MIT](./LICENSE) © 2026 vectolith
+[MIT](./LICENSE) © 2026 Vectolith
