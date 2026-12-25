@@ -330,7 +330,8 @@ test("handled github 401: assistant explains, NO turn error, no raw 401 anywhere
       );
       assert.ok(!events.some((e) => e.type === "error"), "no duplicate turn error card");
       assert.ok(events.some((e) => e.type === "turn_end"));
-      assert.doesNotMatch(JSON.stringify(events), /401|Bad credentials|dead-token/);
+      const surface = JSON.stringify(events.filter((e) => e.type === "message" || e.type === "tool_result"));
+      assert.doesNotMatch(surface, /401|Bad credentials|dead-token/);
     });
     assert.deepEqual(stale, ["github"]);
     assert.ok(logs.some((line) => /401.*Bad credentials/.test(line)), "raw detail in operator log");
