@@ -24,6 +24,19 @@ packages/
   runtime/      composition root: HTTP/SSE server, socket worker, scheduler.
 ```
 
+Outside the workspaces:
+
+```
+console/        the web console served by the runtime
+apps/blud-mobile/  React Native phone app
+skills/         markdown skill definitions
+deploy/         Oracle, Modal and systemd deployment files
+scripts/        stack, backup, restore, test runner and checks
+tools/native/   native engine smoke check
+assets/branding/  mascot, icon and social preview art
+docs/           developer and hosting documentation
+```
+
 Dependency direction is one-way and enforced in CI by dependency-cruiser:
 
 ```

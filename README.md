@@ -90,6 +90,18 @@ and off by default, and you can export or delete your data from
 Settings. There are no ads, analytics or trackers. The full policy
 is in [PRIVACY.md](./PRIVACY.md).
 
+## Repository layout
+
+- `packages/`: the npm workspaces that make up the runtime and SDK: `core`, `skills`, `computer`, `transport`, `transports`, `runtime` and `sdk`.
+- `console/`: the web app served by the runtime (HTML, service worker, manifest, icons, mascot frames).
+- `apps/blud-mobile/`: the React Native phone app (on-device model, offline chats).
+- `skills/`: the markdown skill definitions the skill registry loads.
+- `deploy/`: service files and hosting notes (Oracle, Modal, systemd).
+- `scripts/`: maintenance helpers: stack, backups, tests, console and script checks.
+- `tools/native/`: the native engine smoke check.
+- `docs/`: developer, hosting and release documentation.
+- `assets/branding/`: mascot, app icon and share image.
+
 ## Run it yourself
 
 You need Node 26 or newer.
