@@ -1855,8 +1855,14 @@ test("parseModelChain validates entry shape, url, tpm and vision field", () => {
   assert.deepEqual(parseModelChain(undefined, env), []);
   assert.deepEqual(parseModelChain("  ", env), []);
   assert.throws(() => parseModelChain("https://x.example|model", env), /entry must be/);
+  // A 6th field is requestsPerMinute now: numeric is valid (below),
+  // non-numeric throws naming the field; a 9th field is still extra.
   assert.throws(
     () => parseModelChain("https://x.example|m|KEY_A|0|vision|extra", env),
+    /requestsPerMinute/
+  );
+  assert.throws(
+    () => parseModelChain("https://x.example|m|KEY_A|0|vision|1|2|3|4", env),
     /entry must be/
   );
   assert.throws(() => parseModelChain("https://x.example||KEY_A", env), /entry must be/);

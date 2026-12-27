@@ -53,14 +53,28 @@ const request = (chars = 40): ModelRequest => ({
   tools: []
 });
 
-function harness(entries: { label: string; provider: StreamingModelProvider; tpm?: number }[]) {
+function harness(
+  entries: {
+    label: string;
+    provider: StreamingModelProvider;
+    tpm?: number;
+    rpm?: number;
+    rpd?: number;
+    tpd?: number;
+    vision?: boolean;
+  }[]
+) {
   let now = 1_000_000;
   const sleeps: number[] = [];
   const chain = new ModelChain(
     entries.map((entry) => ({
       label: entry.label,
       provider: entry.provider,
-      tokensPerMinute: entry.tpm ?? 7000
+      tokensPerMinute: entry.tpm ?? 7000,
+      requestsPerMinute: entry.rpm,
+      requestsPerDay: entry.rpd,
+      tokensPerDay: entry.tpd,
+      vision: entry.vision
     })),
     {
       now: () => now,
@@ -245,4 +259,247 @@ test("single-model back-compat: no chain env, unchanged config + boot check", ()
   });
   assert.equal(chained.model.chain.length, 1);
   assertBootConfig(chained);
+});
+
+test("best-fit: small turns preserve roomy lanes, large turns use them", async () => {
+  const roomy = fake("roomy", []);
+  const small = fake("small", []);
+  const uncapped = fake("uncapped", []);
+  const { chain, sleeps } = harness([
+    { label: "roomy", provider: roomy, tpm: 200_000, rpd: 50 },
+    { label: "small", provider: small, tpm: 7000, rpm: 10, rpd: 100, tpd: 200_000 },
+    { label: "uncapped", provider: uncapped, tpm: 0 }
+  ]);
+  // Small turn: smallest sufficient cap wins even though the roomy
+  // lane is listed first and idle; uncapped counts as roomiest.
+  assert.equal((await chain.complete(request())).content, "small ok");
+  assert.equal(roomy.calls, 0);
+  assert.equal(uncapped.calls, 0);
+  // ~7.5k estimated tokens: over the small lane's cap, so the roomy
+  // lane serves it (and still beats the uncapped lane).
+  assert.equal((await chain.complete(request(30_000))).content, "roomy ok");
+  assert.equal(small.calls, 1);
+  assert.deepEqual(sleeps, []);
+  const status = chain.status();
+  assert.equal(status[1]?.requestsPerMinute, 10);
+  assert.equal(status[1]?.requestsPerDay, 100);
+  assert.equal(status[1]?.tokensPerDay, 200_000);
+  assert.equal(status[1]?.requestsLastMinute, 1);
+  assert.equal(status[1]?.requestsLastDay, 1);
+  assert.ok((status[1]?.usedLastDay ?? 0) > 0);
+  assert.equal(status[2]?.tokensPerMinute, 0);
+});
+
+test("vision preference outranks best-fit cap", async () => {
+  const text = fake("text", []);
+  const vision = fake("vision", []);
+  const { chain } = harness([
+    { label: "text", provider: text, tpm: 1000, vision: false },
+    { label: "vision", provider: vision, tpm: 200_000, vision: true }
+  ]);
+  const completion = await chain.complete({
+    messages: [
+      {
+        role: "user",
+        content: "look",
+        attachments: [
+          {
+            id: "att_1",
+            name: "photo.png",
+            mime: "image/png",
+            kind: "image",
+            dataUrl: "data:image/png;base64,AAAA"
+          }
+        ]
+      }
+    ],
+    tools: []
+  });
+  assert.equal(completion.content, "vision ok");
+  assert.equal(text.calls, 0);
+});
+
+test("requests/day exhausted lane is skipped for another lane", async () => {
+  const a = fake("a", []);
+  const b = fake("b", []);
+  const { chain, sleeps, advance } = harness([
+    { label: "a", provider: a, rpd: 1 },
+    { label: "b", provider: b, rpd: 100 }
+  ]);
+  await chain.complete(request());
+  await chain.complete(request());
+  assert.equal(a.calls, 1);
+  assert.equal(b.calls, 1);
+  assert.deepEqual(sleeps, []);
+  // After the rolling day passes the daily ledger prunes and the
+  // lane is eligible again.
+  advance(86_400_001);
+  assert.equal(chain.status()[0]?.requestsLastDay, 0);
+  assert.equal(chain.status()[0]?.usedLastDay, 0);
+  await chain.complete(request());
+  assert.equal(a.calls + b.calls, 3);
+});
+
+test("requests/minute cap skips, and wait accounts for it", async () => {
+  const a = fake("a", []);
+  const b = fake("b", []);
+  const { chain, sleeps } = harness([
+    { label: "a", provider: a, rpm: 1 },
+    { label: "b", provider: b }
+  ]);
+  await chain.complete(request());
+  await chain.complete(request());
+  assert.equal(a.calls, 1);
+  assert.equal(b.calls, 1);
+  assert.deepEqual(sleeps, []);
+
+  const solo = fake("solo", []);
+  const single = harness([{ label: "solo", provider: solo, rpm: 1 }]);
+  await single.chain.complete(request());
+  await single.chain.complete(request());
+  assert.equal(solo.calls, 2);
+  assert.deepEqual(single.sleeps, [60000]);
+});
+
+test("tokens/day cap skips, oversized prefers fitting lane", async () => {
+  const a = fake("a", []);
+  const b = fake("b", []);
+  const { chain, sleeps } = harness([
+    { label: "a", provider: a, tpd: 1000 },
+    { label: "b", provider: b, tpd: 200_000 }
+  ]);
+  // ~600 estimated tokens each: the second cannot join the first
+  // under a's 1000/day cap.
+  await chain.complete(request(2400));
+  await chain.complete(request(2400));
+  assert.equal(a.calls, 1);
+  assert.equal(b.calls, 1);
+  assert.deepEqual(sleeps, []);
+
+  // A request larger than a lane's whole daily cap does not fit it:
+  // the fitting lane wins even when the small-daily lane is idle.
+  const tiny = fake("tiny", []);
+  const roomy = fake("roomy", []);
+  const oversized = harness([
+    { label: "tiny", provider: tiny, tpd: 100 },
+    { label: "roomy", provider: roomy, tpd: 200_000 }
+  ]);
+  assert.equal((await oversized.chain.complete(request(2400))).content, "roomy ok");
+  assert.equal(tiny.calls, 0);
+
+  // Alone, the oversized request still tries the idle lane.
+  const alone = fake("alone", []);
+  const single = harness([{ label: "alone", provider: alone, tpd: 100 }]);
+  assert.equal((await single.chain.complete(request(2400))).content, "alone ok");
+  assert.deepEqual(single.sleeps, []);
+
+  // All lanes daily-exhausted: fail honestly, never sleep a day.
+  const capped = fake("capped", []);
+  const wait = harness([{ label: "capped", provider: capped, tpd: 1000 }]);
+  await wait.chain.complete(request(2400));
+  await assert.rejects(wait.chain.complete(request(2400)), /model chain exhausted/);
+  assert.equal(capped.calls, 1);
+  assert.deepEqual(wait.sleeps, []);
+});
+
+test("least-used ratio across caps", async () => {
+  // Equal per-minute caps: the lane closer to its daily request cap
+  // loses the ratio comparison even at equal token usage.
+  const scarce = fake("scarce", []);
+  const plentiful = fake("plentiful", []);
+  const { chain } = harness([
+    { label: "scarce", provider: scarce, rpd: 2 },
+    { label: "plentiful", provider: plentiful, rpd: 100 }
+  ]);
+  await chain.complete(request());
+  await chain.complete(request());
+  await chain.complete(request());
+  assert.equal(scarce.calls, 1);
+  assert.equal(plentiful.calls, 2);
+});
+
+test("provider usage reconciles minute and day ledgers together", async () => {
+  const a = fake("a", [
+    {
+      content: "done",
+      toolCalls: [],
+      usage: { inputTokens: 900, outputTokens: 5 }
+    }
+  ]);
+  const { chain, advance } = harness([{ label: "a", provider: a, tpd: 1000 }]);
+  await chain.complete(request(2400)); // ~600 estimated, 900 reported
+  const status = chain.status()[0];
+  assert.equal(status?.usedLastMinute, 900);
+  assert.equal(status?.usedLastDay, 900);
+  // A minute later the minute window empties; the day ledger keeps
+  // the reconciled figure.
+  advance(60001);
+  const later = chain.status()[0];
+  assert.equal(later?.usedLastMinute, 0);
+  assert.equal(later?.usedLastDay, 900);
+  assert.equal(later?.requestsLastMinute, 0);
+  assert.equal(later?.requestsLastDay, 1);
+});
+
+test("parseModelChain: quota fields after vision, defaults, validation", () => {
+  const env = { KEY_A: "secret-a" };
+  const full = parseModelChain(
+    "https://api.groq.com/openai/v1|qwen/qwen3.8-27b|KEY_A|7000|vision|10|100|200000",
+    env
+  );
+  assert.equal(full[0]?.vision, true);
+  assert.equal(full[0]?.requestsPerMinute, 10);
+  assert.equal(full[0]?.requestsPerDay, 100);
+  assert.equal(full[0]?.tokensPerDay, 200000);
+
+  // Empty vision field: quotas without pinning vision; trailing
+  // fields may be omitted or empty (0 = no local cap).
+  const partial = parseModelChain("https://x.example/v1|m|KEY_A|7000||20|50", env);
+  assert.equal(partial[0]?.vision, undefined);
+  assert.equal(partial[0]?.requestsPerMinute, 20);
+  assert.equal(partial[0]?.requestsPerDay, 50);
+  assert.equal(partial[0]?.tokensPerDay, 0);
+
+  const legacy = parseModelChain("https://x.example/v1|m|KEY_A|7000", env);
+  assert.equal(legacy[0]?.requestsPerMinute, 0);
+  assert.equal(legacy[0]?.requestsPerDay, 0);
+  assert.equal(legacy[0]?.tokensPerDay, 0);
+
+  assert.throws(
+    () => parseModelChain("https://x.example/v1|m|KEY_A|7000|vision|-1", env),
+    /requestsPerMinute/
+  );
+  assert.throws(
+    () => parseModelChain("https://x.example/v1|m|KEY_A|7000|vision|10|1.5", env),
+    /requestsPerDay/
+  );
+  assert.throws(
+    () => parseModelChain("https://x.example/v1|m|KEY_A|7000|vision|10|100|2000000000", env),
+    /tokensPerDay/
+  );
+  assert.throws(
+    () => parseModelChain("https://x.example/v1|m|KEY_A|7000|vision|1000001", env),
+    /requestsPerMinute/
+  );
+});
+
+test("when no lane fits, the roomiest lane tries first", async () => {
+  const tiny = fake("tiny", []);
+  const closer = fake("closer", []);
+  const { chain } = harness([
+    { label: "tiny", provider: tiny, tpm: 7000 },
+    { label: "closer", provider: closer, tpm: 15_000 }
+  ]);
+  // ~20k estimated tokens: over both caps, idle lanes may try.
+  assert.equal((await chain.complete(request(80_000))).content, "closer ok");
+  assert.equal(tiny.calls, 0);
+});
+
+test("daily-exhausted chain fails honestly instead of sleeping a day", async () => {
+  const a = fake("a", []);
+  const { chain, sleeps } = harness([{ label: "a", provider: a, rpd: 1 }]);
+  await chain.complete(request());
+  await assert.rejects(chain.complete(request()), /model chain exhausted/);
+  assert.deepEqual(sleeps, []);
+  assert.equal(a.calls, 1);
 });

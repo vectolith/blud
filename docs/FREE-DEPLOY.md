@@ -314,7 +314,12 @@ time, not UTC.
 ## Model chain and the optional Gemini entry
 
 `BLUD_MODEL_CHAIN` is a comma-separated list of
-`baseUrl|model|apiKeyEnv|tokensPerMinute` entries. Keys are named,
+`baseUrl|model|apiKeyEnv|tokensPerMinute` entries, with optional
+`|vision|text|requestsPerMinute|requestsPerDay|tokensPerDay` fields
+after that (empty/0 = no local cap; leave the vision field empty to
+set quotas without pinning it). Routing respects every cap, and
+small requests prefer the smallest sufficient lane so roomy or
+scarce-daily lanes stay available for large turns. Keys are named,
 not embedded, so secrets stay in their own env vars; entries whose
 key variable is unset are skipped. Any OpenAI-compatible free tier
 can join (OpenRouter `:free` models, Cloudflare Workers AI, NVIDIA

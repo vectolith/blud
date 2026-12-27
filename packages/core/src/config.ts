@@ -11,6 +11,12 @@ export interface ModelChainConfigEntry {
   apiKey: string;
   /** Input tokens/minute budget for routing; 0 = no local cap. */
   tokensPerMinute: number;
+  /** Requests/minute budget for routing; 0 = no local cap. */
+  requestsPerMinute: number;
+  /** Requests/day budget for routing; 0 = no local cap. */
+  requestsPerDay: number;
+  /** Input tokens/day budget for routing; 0 = no local cap. */
+  tokensPerDay: number;
   /**
    * Accepts image attachments (optional 5th chain field: vision|text).
    * Undefined = ModelChain infers from the model id (qwen/gemini/...).
@@ -366,7 +372,8 @@ const DEFAULT_IDENTITY = [
 
 /**
  * BLUD_MODEL_CHAIN: comma-separated entries of
- *   baseUrl|model|apiKeyEnv|tokensPerMinute[|vision|text]
+ *   baseUrl|model|apiKeyEnv|tokensPerMinute[|vision|text
+ *     [|requestsPerMinute[|requestsPerDay[|tokensPerDay]]]]
  * e.g. https://api.groq.com/openai/v1|qwen/qwen3.8-27b|BLUD_MODEL_API_KEY|7000
  * Free quotas are per model, so several entries sharing one key still
  * multiply capacity. apiKeyEnv names the env var holding the key
@@ -375,6 +382,10 @@ const DEFAULT_IDENTITY = [
  * tokensPerMinute may be empty/0 for no local cap. The optional 5th
  * field pins image-attachment capability; absent, it is inferred
  * from the model id (qwen/gemini/... are vision, gpt-oss is text).
+ * Optional 6th-8th fields add requests/minute, requests/day and
+ * tokens/day budgets (empty/0 = no local cap) so routing respects
+ * daily free-tier ceilings, not just the per-minute one; to set
+ * them without pinning vision, leave the 5th field empty.
  */
 export function parseModelChain(
   raw: string | undefined,
@@ -386,16 +397,19 @@ export function parseModelChain(
     const entry = part.trim();
     if (!entry) continue;
     const fields = entry.split("|").map((field) => field.trim());
-    if (fields.length < 3 || fields.length > 5 || !fields[0] || !fields[1] || !fields[2]) {
+    if (fields.length < 3 || fields.length > 8 || !fields[0] || !fields[1] || !fields[2]) {
       throw new Error(
-        "BLUD_MODEL_CHAIN entry must be baseUrl|model|apiKeyEnv|tokensPerMinute[|vision|text], got: " +
+        "BLUD_MODEL_CHAIN entry must be baseUrl|model|apiKeyEnv|tokensPerMinute[|vision|text[|requestsPerMinute[|requestsPerDay[|tokensPerDay]]]], got: " +
           JSON.stringify(entry)
       );
     }
-    const [baseUrlRaw, model, apiKeyEnv, tpmRaw, visionRaw] = fields as [
+    const [baseUrlRaw, model, apiKeyEnv, tpmRaw, visionRaw, rpmRaw, rpdRaw, tpdRaw] = fields as [
       string,
       string,
       string,
+      string?,
+      string?,
+      string?,
       string?,
       string?
     ];
@@ -421,16 +435,21 @@ export function parseModelChain(
     if (parsed.username || parsed.password || parsed.search) {
       throw new Error("BLUD_MODEL_CHAIN baseUrl must not carry credentials or a query string");
     }
-    let tokensPerMinute = 0;
-    if (tpmRaw !== undefined && tpmRaw !== "") {
-      tokensPerMinute = Number(tpmRaw);
-      if (!Number.isInteger(tokensPerMinute) || tokensPerMinute < 0 || tokensPerMinute > 10_000_000) {
+    const budget = (name: string, raw: string | undefined, max: number): number => {
+      if (raw === undefined || raw === "") return 0;
+      const value = Number(raw);
+      if (!Number.isInteger(value) || value < 0 || value > max) {
         throw new Error(
-          "BLUD_MODEL_CHAIN tokensPerMinute must be an integer between 0 and 10000000, got: " +
-            JSON.stringify(tpmRaw)
+          "BLUD_MODEL_CHAIN " + name + " must be an integer between 0 and " + max + ", got: " +
+            JSON.stringify(raw)
         );
       }
-    }
+      return value;
+    };
+    const tokensPerMinute = budget("tokensPerMinute", tpmRaw, 10_000_000);
+    const requestsPerMinute = budget("requestsPerMinute", rpmRaw, 1_000_000);
+    const requestsPerDay = budget("requestsPerDay", rpdRaw, 1_000_000);
+    const tokensPerDay = budget("tokensPerDay", tpdRaw, 1_000_000_000);
     const apiKey = str(env, apiKeyEnv) ?? "";
     if (apiKey.length === 0 && !isLoopbackBaseUrl(baseUrlRaw)) continue; // optional provider, key absent
     // Exact duplicates (same endpoint+model+key) would each get their
@@ -460,6 +479,9 @@ export function parseModelChain(
       apiKeyEnv,
       apiKey,
       tokensPerMinute,
+      requestsPerMinute,
+      requestsPerDay,
+      tokensPerDay,
       ...(vision !== undefined ? { vision } : {})
     });
   }

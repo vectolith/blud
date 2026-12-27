@@ -402,6 +402,9 @@ async function main(): Promise<void> {
           config.model.chain.map((entry) => ({
             label: entry.model,
             tokensPerMinute: entry.tokensPerMinute,
+            requestsPerMinute: entry.requestsPerMinute,
+            requestsPerDay: entry.requestsPerDay,
+            tokensPerDay: entry.tokensPerDay,
             ...(entry.vision !== undefined ? { vision: entry.vision } : {}),
             provider: new OpenAICompatibleModel({
               baseUrl: entry.baseUrl,
