@@ -793,14 +793,14 @@ test("model attachments: kind, count, svg, size and text caps", () => {
         name: "b.txt",
         mime: "text/plain",
         kind: "text",
-        text: "b".repeat(40_000)
+        text: "b".repeat(140_000)
       }
     ]
   };
   const rendered = messageTextForModel(message);
   assert.match(rendered, /image data no longer stored/);
-  assert.match(rendered, /truncated: showing 32000 of 40000/);
-  assert.ok(rendered.length < 70_000, "inline total cap holds: " + rendered.length);
+  assert.match(rendered, /truncated: showing 88000 of 140000/);
+  assert.ok(rendered.length < 140_000, "inline total cap holds: " + rendered.length);
 });
 
 test("model cost meter: cached tokens never make fresh input negative", () => {

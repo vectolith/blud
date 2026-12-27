@@ -45,9 +45,15 @@ export const MAX_ATTACHMENTS_PER_MESSAGE = 16;
 export const MAX_IMAGE_DATA_URL_CHARS = 3_000_000;
 /** Stored extracted text per attachment (inlining is bounded tighter). */
 export const MAX_ATTACHMENT_TEXT_CHARS = 128_000;
-/** Text inlined into one prompt: per attachment, then across the message. */
-export const INLINE_TEXT_PER_ATTACHMENT_CHARS = 32_000;
-export const INLINE_TEXT_TOTAL_CHARS = 64_000;
+/**
+ * Text inlined into one prompt: per attachment, then across the
+ * message. Sized for the raised 24k-token context: ~96k chars is
+ * roughly 24k tokens, so one large document can actually fill a
+ * turn instead of truncating at a third of the budget. Routing
+ * sends such turns to roomy lanes; small lanes never see them.
+ */
+export const INLINE_TEXT_PER_ATTACHMENT_CHARS = 96_000;
+export const INLINE_TEXT_TOTAL_CHARS = 128_000;
 /**
  * Fixed token estimate per image for budget fitting. Vision models bill
  * by resolution, not base64 length; a downscaled (~1024px) image lands
@@ -1492,12 +1498,6 @@ export interface ModelChainEntry {
    * 0/undefined = no local cap (provider still enforces its own).
    */
   tokensPerMinute?: number;
-  /** Requests/minute cap (rolling 60s). 0/undefined = no local cap. */
-  requestsPerMinute?: number;
-  /** Requests/day cap (rolling 24h). 0/undefined = no local cap. */
-  requestsPerDay?: number;
-  /** Input tokens/day cap (rolling 24h). 0/undefined = no local cap. */
-  tokensPerDay?: number;
   /**
    * Accepts image attachments. Undefined = infer from the label via
    * isVisionModelLabel (qwen/gemini/...); set explicitly to override
@@ -1511,13 +1511,7 @@ export interface ModelChainEntry {
 export interface ModelChainEntryStatus {
   model: string;
   tokensPerMinute: number;
-  requestsPerMinute: number;
-  requestsPerDay: number;
-  tokensPerDay: number;
   usedLastMinute: number;
-  usedLastDay: number;
-  requestsLastMinute: number;
-  requestsLastDay: number;
   cooldownRemainingMs: number;
   requests: number;
   failures: number;
@@ -1635,63 +1629,28 @@ export class ModelChain implements StreamingModelProvider {
 
   status(): ModelChainEntryStatus[] {
     const now = this.now();
-    return this.states.map((state) => {
-      const usage = this.usage(state, now);
-      return {
-        model: state.entry.label,
-        tokensPerMinute: state.entry.tokensPerMinute ?? 0,
-        requestsPerMinute: state.entry.requestsPerMinute ?? 0,
-        requestsPerDay: state.entry.requestsPerDay ?? 0,
-        tokensPerDay: state.entry.tokensPerDay ?? 0,
-        usedLastMinute: usage.tokensMinute,
-        usedLastDay: usage.tokensDay,
-        requestsLastMinute: usage.requestsMinute,
-        requestsLastDay: usage.requestsDay,
-        cooldownRemainingMs: Math.max(0, state.cooldownUntil - now),
-        requests: state.requests,
-        failures: state.failures,
-        vision: entryVision(state.entry)
-      };
-    });
+    return this.states.map((state) => ({
+      model: state.entry.label,
+      tokensPerMinute: state.entry.tokensPerMinute ?? 0,
+      usedLastMinute: this.used(state, now),
+      cooldownRemainingMs: Math.max(0, state.cooldownUntil - now),
+      requests: state.requests,
+      failures: state.failures,
+      vision: entryVision(state.entry)
+    }));
+  }
+
+  private used(state: ChainState, now: number): number {
+    state.ledger = state.ledger.filter((item) => item.at > now - 60000);
+    return state.ledger.reduce((sum, item) => sum + item.tokens, 0);
   }
 
   /**
-   * One ledger serves every window: entries prune after 24h, and the
-   * minute figures are the subset inside the rolling 60s. Provider
-   * usage reconciliation mutates the single entry, so minute and day
-   * token totals can never disagree.
-   */
-  private usage(
-    state: ChainState,
-    now: number
-  ): { tokensMinute: number; tokensDay: number; requestsMinute: number; requestsDay: number } {
-    state.ledger = state.ledger.filter((item) => item.at > now - 86_400_000);
-    let tokensMinute = 0;
-    let tokensDay = 0;
-    let requestsMinute = 0;
-    for (const item of state.ledger) {
-      tokensDay += item.tokens;
-      if (item.at > now - 60000) {
-        tokensMinute += item.tokens;
-        requestsMinute += 1;
-      }
-    }
-    return { tokensMinute, tokensDay, requestsMinute, requestsDay: state.ledger.length };
-  }
-
-  /**
-   * Best entry that can take this request now. Ordering: vision
-   * capability (image requests), then lanes whose caps actually fit
-   * the whole request, then the smallest sufficient tokens/minute
-   * cap — a small turn belongs on a Groq-sized lane, preserving
-   * roomy/scarce-daily lanes (Gemini, OpenRouter) for large turns —
-   * then least-used by the tightest quota fraction across every cap
-   * (tokens/minute, requests/minute, requests/day, tokens/day), so
-   * equal-cap lanes still spread. A lane that would exceed any cap
-   * is skipped while another lane can serve; an oversized request
-   * may still try an idle lane (provider decides), exactly as the
-   * per-minute cap behaved before daily caps existed. Text-only
-   * entries are the image fallback (stripped at invoke time).
+   * Least-used (by quota fraction) entry that can take this request now.
+   * When the request carries images, vision entries win over text-only
+   * ones regardless of quota fraction; text-only entries are the
+   * fallback (images stripped at invoke time) so the turn still runs
+   * when every vision entry is cooling down or exhausted.
    */
   private pick(
     estimatedTokens: number,
@@ -1703,57 +1662,45 @@ export class ModelChain implements StreamingModelProvider {
     let bestRatio = Infinity;
     let bestVision = false;
     let bestFits = false;
-    let bestCap = Infinity;
     for (let offset = 0; offset < this.states.length; offset += 1) {
       const state = this.states[(this.cursor + offset) % this.states.length] as ChainState;
       if (exclude.has(state) || state.cooldownUntil > now) continue;
-      const tpm = state.entry.tokensPerMinute ?? 0;
-      const rpm = state.entry.requestsPerMinute ?? 0;
-      const rpd = state.entry.requestsPerDay ?? 0;
-      const tpd = state.entry.tokensPerDay ?? 0;
-      const usage = this.usage(state, now);
-      // Exceeding any cap disqualifies while another lane can serve.
-      // Token caps keep the idle-lane exception: a request larger
-      // than the cap can never fit the ledger, so let an idle entry
-      // try rather than wait forever (provider decides).
-      if (tpm > 0 && usage.tokensMinute > 0 && usage.tokensMinute + estimatedTokens > tpm) continue;
-      if (tpd > 0 && usage.tokensDay > 0 && usage.tokensDay + estimatedTokens > tpd) continue;
-      if (rpm > 0 && usage.requestsMinute + 1 > rpm) continue;
-      if (rpd > 0 && usage.requestsDay + 1 > rpd) continue;
-      const ratio = Math.max(
-        tpm > 0 ? usage.tokensMinute / tpm : 0,
-        rpm > 0 ? usage.requestsMinute / rpm : 0,
-        rpd > 0 ? usage.requestsDay / rpd : 0,
-        tpd > 0 ? usage.tokensDay / tpd : 0
-      );
+      const cap = state.entry.tokensPerMinute ?? 0;
+      const used = this.used(state, now);
+      // A request larger than the cap can never fit the ledger; let it
+      // try an idle entry rather than wait forever (provider decides).
+      if (cap > 0 && used > 0 && used + estimatedTokens > cap) continue;
+      const ratio = cap > 0 ? used / cap : 0;
       const vision = entryVision(state.entry);
-      // A lane whose caps fit this whole request beats a lane that
-      // can only take it by exceeding a token cap (the idle 7k-TPM
-      // Groq lane vs a 20k-token request: sending there first is a
-      // guaranteed 413 + failover tax when a roomy lane is in the
-      // chain). Vision preference still outranks fit.
-      const fits = (tpm === 0 || estimatedTokens <= tpm) && (tpd === 0 || estimatedTokens <= tpd);
-      // Smallest sufficient per-minute cap wins among fitting lanes
-      // (uncapped counts as the roomiest lane of all); among lanes
-      // that cannot fit the request, the roomiest is closest.
-      const cap = tpm > 0 ? tpm : Infinity;
-      const better =
-        best === undefined ||
-        (needsVision && vision !== bestVision
-          ? vision
-          : fits !== bestFits
-            ? fits
-            : cap !== bestCap
-              ? fits
-                ? cap < bestCap
-                : cap > bestCap
-              : ratio < bestRatio);
-      if (better) {
+      // A lane whose per-minute cap fits this whole request beats a
+      // lane that can only take it by exceeding its cap (the idle
+      // 7k-TPM Groq lane vs a 20k-token request: sending there first
+      // is a guaranteed 413 + failover tax when a 200k-TPM lane is
+      // in the chain). Vision preference still outranks fit.
+      const fits = cap === 0 || estimatedTokens <= cap;
+      if (needsVision && vision !== bestVision) {
+        // A vision entry beats any text-only pick; a text-only entry
+        // never displaces a vision pick.
+        if (!vision) continue;
+        best = state;
+        bestRatio = ratio;
+        bestVision = true;
+        bestFits = fits;
+        continue;
+      }
+      if (fits !== bestFits) {
+        if (!fits) continue;
         best = state;
         bestRatio = ratio;
         bestVision = vision;
         bestFits = fits;
-        bestCap = cap;
+        continue;
+      }
+      if (ratio < bestRatio) {
+        best = state;
+        bestRatio = ratio;
+        bestVision = vision;
+        bestFits = fits;
       }
     }
     if (best) this.cursor = (this.states.indexOf(best) + 1) % this.states.length;
@@ -1766,42 +1713,16 @@ export class ModelChain implements StreamingModelProvider {
     let shortest = Infinity;
     for (const state of this.states) {
       let wait = Math.max(0, state.cooldownUntil - now);
-      const usage = this.usage(state, now);
-      // Walk the ledger oldest-first until enough budget frees, per
-      // cap and window. An oversized request against an idle token
-      // cap needs no wait (pick lets it try), so the walk stops at
-      // the last entry: once the ledger empties the lane is idle.
-      const tokenWait = (cap: number, used: number, windowMs: number): number => {
-        if (cap === 0 || used + estimatedTokens <= cap) return 0;
-        let remaining = used;
-        let freedAt = 0;
+      const cap = state.entry.tokensPerMinute ?? 0;
+      if (cap > 0) {
+        // Walk the ledger oldest-first until enough budget frees.
+        let used = this.used(state, now);
         for (const item of state.ledger) {
-          if (item.at <= now - windowMs) continue;
-          remaining -= item.tokens;
-          freedAt = item.at + windowMs - now;
-          if (remaining + estimatedTokens <= cap || remaining === 0) break;
+          if (used + estimatedTokens <= cap) break;
+          used -= item.tokens;
+          wait = Math.max(wait, item.at + 60000 - now);
         }
-        return freedAt;
-      };
-      const requestWait = (cap: number, used: number, windowMs: number): number => {
-        if (cap === 0 || used + 1 <= cap) return 0;
-        let remaining = used;
-        let freedAt = 0;
-        for (const item of state.ledger) {
-          if (item.at <= now - windowMs) continue;
-          remaining -= 1;
-          freedAt = item.at + windowMs - now;
-          if (remaining + 1 <= cap) break;
-        }
-        return freedAt;
-      };
-      wait = Math.max(
-        wait,
-        tokenWait(state.entry.tokensPerMinute ?? 0, usage.tokensMinute, 60000),
-        tokenWait(state.entry.tokensPerDay ?? 0, usage.tokensDay, 86_400_000),
-        requestWait(state.entry.requestsPerMinute ?? 0, usage.requestsMinute, 60000),
-        requestWait(state.entry.requestsPerDay ?? 0, usage.requestsDay, 86_400_000)
-      );
+      }
       shortest = Math.min(shortest, wait);
     }
     return Number.isFinite(shortest) ? Math.max(shortest, 250) : 1000;
@@ -1897,10 +1818,6 @@ export class ModelChain implements StreamingModelProvider {
       // any entry needs, then go again. This is the ONLY wait.
       if (round === 3) break;
       const wait = this.waitMs(estimatedTokens);
-      // Daily caps can push the shortest wait to ~24h. Never pace a
-      // turn against that: fail honestly now so the user sees the
-      // quota state instead of a day-long stall.
-      if (wait > 120000) break;
       this.log?.("model chain: all entries exhausted, waiting " + Math.round(wait / 1000) + "s");
       await this.sleep(wait, request.signal);
     }

@@ -103,7 +103,7 @@ test("wire format: image_url parts + bounded text inlining", async () => {
             name: "notes.txt",
             mime: "text/plain",
             kind: "text",
-            text: "x".repeat(40_000)
+            text: "x".repeat(140_000)
           }
         ]
       },
@@ -119,7 +119,7 @@ test("wire format: image_url parts + bounded text inlining", async () => {
   assert.equal(parts[0]?.type, "text");
   assert.match(parts[0]?.text ?? "", /what is this\?/);
   assert.match(parts[0]?.text ?? "", /Attached file: notes\.txt/);
-  assert.match(parts[0]?.text ?? "", /truncated: showing 32000 of 40000/);
+  assert.match(parts[0]?.text ?? "", /truncated: showing 96000 of 140000/);
   assert.deepEqual(parts[1], { type: "image_url", image_url: { url: PNG } });
   // No images -> plain string content, file noted as unreadable binary.
   assert.equal(typeof body?.messages[1]?.content, "string");
