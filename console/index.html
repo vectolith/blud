@@ -1700,6 +1700,12 @@ img,video,table,pre{max-width:100%}
           </div>
           <section class="setPage" data-settings-view="account" hidden>
             <div class="box" id="acctEmail"></div>
+            <div class="box" id="acctUsage" hidden>
+              <p class="sectionLabel">Daily usage — your equal share</p>
+              <div class="rowkv"><span>Requests (24h)</span><span id="usageRequests"></span></div>
+              <div class="rowkv"><span>Tokens (24h)</span><span id="usageTokens"></span></div>
+              <p class="setNote" id="usageNote"></p>
+            </div>
             <p class="setNote">You sign in with your email and password, or with Google. Changing your password signs out your other sessions.</p>
             <div class="box">
               <div id="changePwBox">
@@ -4284,6 +4290,7 @@ $("q").addEventListener("keydown", (e) => {
       showSettingsPage(null);
       $("settingsHomeEmail").textContent = $("acctEmail").textContent || "";
       loadAccountSettings();
+      loadAccountUsage();
       loadPersonalSettings();
       $("settingsClose").focus();
     }
@@ -4437,6 +4444,24 @@ $("settingsBack").onclick = () => { if (settingsPage) showSettingsPage(null); el
     /* ---------- account lifecycle ---------- */
     let accountDetails = null;
     function acctMsg(text) { $("acctMsg").textContent = text || ""; }
+    async function loadAccountUsage() {
+      try {
+        const r = await api("/v1/account/usage");
+        if (!r.ok) return;
+        const usage = (await r.json()).quota;
+        if (!usage) return;
+        const fmt = (used, budget) =>
+          budget === null ? used.toLocaleString() + " · unlimited" :
+          used.toLocaleString() + " / " + budget.toLocaleString();
+        $("usageRequests").textContent = fmt(usage.requestsUsed, usage.requestsBudget);
+        $("usageTokens").textContent = fmt(usage.tokensUsed, usage.tokensBudget);
+        $("usageNote").textContent = usage.overQuota
+          ? "Share used up — you keep working on overflow capacity until it resets" +
+            (usage.resetAt ? " from " + new Date(usage.resetAt).toLocaleString() : "") + "."
+          : "Everyone gets the same share. Resets on a rolling 24-hour window.";
+        $("acctUsage").hidden = false;
+      } catch {}
+    }
     async function loadAccountSettings() {
       const epoch = accountEpoch;
       try {

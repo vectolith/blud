@@ -211,6 +211,12 @@ export interface ModelRequest {
   messages: ChatMessage[];
   tools: ToolSpec[];
   signal?: AbortSignal;
+  /**
+   * Signed-in account this turn belongs to, for equal per-user quota
+   * slices in ModelChain. Absent = operator/no-account turn, which
+   * routes exactly as before and is never quota-sliced.
+   */
+  accountId?: string;
 }
 
 export interface ModelProvider {
@@ -1598,6 +1604,48 @@ function retryAfterMsOf(error: unknown, now: number): number {
   return 60000; // TPM windows are a minute; assume the worst without a header.
 }
 
+/** One per-account quota ledger entry (rolling 24h window). */
+export interface UserQuotaLedgerEntry {
+  at: number;
+  tokens: number;
+}
+
+/**
+ * Equal per-user quota slices over the shared operator keys. Every
+ * signed-in account — owner included, no exemption — gets the same
+ * daily slice: the chain's scarce daily capacity (lanes with
+ * 0 < requestsPerDay < 1000) divided by the accounts active in the
+ * rolling 24h window, with a floor so a crowd never slices anyone
+ * to zero. Overflow lanes (requestsPerDay >= 1000 or uncapped, the
+ * Gemma/Pollinations class) are not in the sum: an account over its
+ * slice routes only there, so it keeps working without eating
+ * another account's share. dailyRequests/dailyTokens pin fixed
+ * equal budgets instead (0/undefined = auto slice).
+ */
+export interface UserQuotaOptions {
+  dailyRequests?: number;
+  dailyTokens?: number;
+  floorRequests?: number;
+  /** Ledger restored from durable storage at boot. */
+  initialLedger?: Record<string, UserQuotaLedgerEntry[]>;
+  /** Called with a pruned snapshot after every ledger change. */
+  onLedgerChange?: (ledger: Record<string, UserQuotaLedgerEntry[]>) => void;
+}
+
+/** One account's slice usage; null budget = unlimited (no scarce lane). */
+export interface UserQuotaUsage {
+  requestsUsed: number;
+  requestsBudget: number | null;
+  requestsRemaining: number | null;
+  tokensUsed: number;
+  tokensBudget: number | null;
+  tokensRemaining: number | null;
+  activeAccounts: number;
+  overQuota: boolean;
+  /** When the oldest entry leaves the 24h window; null if unused. */
+  resetAt: string | null;
+}
+
 /**
  * Multi-model / multi-provider failover. Each entry keeps its own
  * rolling input-token ledger and cooldown; a request goes to the
@@ -1615,6 +1663,8 @@ export class ModelChain implements StreamingModelProvider {
   private readonly now: () => number;
   private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   private readonly log?: (message: string) => void;
+  private readonly userQuota: UserQuotaOptions;
+  private readonly userLedger = new Map<string, UserQuotaLedgerEntry[]>();
   private cursor = 0;
 
   constructor(
@@ -1623,6 +1673,7 @@ export class ModelChain implements StreamingModelProvider {
       now?: () => number;
       sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
       log?: (message: string) => void;
+      userQuota?: UserQuotaOptions;
     } = {}
   ) {
     if (entries.length === 0) throw new Error("ModelChain needs at least one entry");
@@ -1637,7 +1688,93 @@ export class ModelChain implements StreamingModelProvider {
     this.now = options.now ?? Date.now;
     this.sleep = options.sleep ?? sleep;
     this.log = options.log;
+    this.userQuota = options.userQuota ?? {};
+    for (const [accountId, entries] of Object.entries(this.userQuota.initialLedger ?? {})) {
+      this.userLedger.set(accountId, entries.map((entry) => ({ ...entry })));
+    }
+    this.pruneUserLedger(this.now());
   }
+
+  /** Overflow lanes keep over-slice accounts working (see UserQuotaOptions). */
+  private isOverflow(state: ChainState): boolean {
+    const rpd = state.entry.requestsPerDay ?? 0;
+    return rpd === 0 || rpd >= 1000;
+  }
+
+  private pruneUserLedger(now: number): void {
+    for (const [accountId, entries] of this.userLedger) {
+      const kept = entries.filter((entry) => entry.at > now - 86_400_000);
+      if (kept.length === 0) this.userLedger.delete(accountId);
+      else this.userLedger.set(accountId, kept);
+    }
+  }
+
+  private persistUserLedger(): void {
+    this.pruneUserLedger(this.now());
+    this.userQuota.onLedgerChange?.(
+      Object.fromEntries(
+        [...this.userLedger].map(([accountId, entries]) => [
+          accountId,
+          entries.map((entry) => ({ ...entry }))
+        ])
+      )
+    );
+  }
+
+  /**
+   * Equal slice for one account right now. Active accounts are those
+   * with ledger entries in the window; an account with none counts
+   * itself in, so its displayed slice is the one it would get by
+   * starting. Token slice mirrors the request rule over summed
+   * tokensPerDay, else derives at 8k tokens per request in slice.
+   */
+  userUsage(accountId: string): UserQuotaUsage {
+    const now = this.now();
+    this.pruneUserLedger(now);
+    const entries = this.userLedger.get(accountId) ?? [];
+    const activeAccounts = Math.max(1, this.userLedger.size + (entries.length === 0 ? 1 : 0));
+    const scarceRequests = this.states.reduce((sum, state) => {
+      const rpd = state.entry.requestsPerDay ?? 0;
+      return sum + (rpd > 0 && rpd < 1000 ? rpd : 0);
+    }, 0);
+    const scarceTokens = this.states.reduce(
+      (sum, state) => sum + (state.entry.tokensPerDay ?? 0),
+      0
+    );
+    const requestsBudget =
+      (this.userQuota.dailyRequests ?? 0) > 0
+        ? (this.userQuota.dailyRequests as number)
+        : scarceRequests > 0
+          ? Math.max(this.userQuota.floorRequests ?? 50, Math.floor(scarceRequests / activeAccounts))
+          : null;
+    const tokensBudget =
+      (this.userQuota.dailyTokens ?? 0) > 0
+        ? (this.userQuota.dailyTokens as number)
+        : scarceTokens > 0
+          ? Math.max(400_000, Math.floor(scarceTokens / activeAccounts))
+          : requestsBudget !== null
+            ? requestsBudget * 8000
+            : null;
+    const tokensUsed = entries.reduce((sum, entry) => sum + entry.tokens, 0);
+    return {
+      requestsUsed: entries.length,
+      requestsBudget,
+      requestsRemaining:
+        requestsBudget === null ? null : Math.max(0, requestsBudget - entries.length),
+      tokensUsed,
+      tokensBudget,
+      tokensRemaining: tokensBudget === null ? null : Math.max(0, tokensBudget - tokensUsed),
+      activeAccounts,
+      overQuota:
+        (requestsBudget !== null && entries.length >= requestsBudget) ||
+        (tokensBudget !== null && tokensUsed >= tokensBudget),
+      resetAt:
+        entries.length === 0
+          ? null
+          : new Date(Math.min(...entries.map((entry) => entry.at)) + 86_400_000).toISOString()
+    };
+  }
+
 
   status(): ModelChainEntryStatus[] {
     const now = this.now();
@@ -1702,7 +1839,8 @@ export class ModelChain implements StreamingModelProvider {
   private pick(
     estimatedTokens: number,
     exclude: Set<ChainState>,
-    needsVision = false
+    needsVision = false,
+    overflowOnly = false
   ): ChainState | undefined {
     const now = this.now();
     let best: ChainState | undefined;
@@ -1713,6 +1851,7 @@ export class ModelChain implements StreamingModelProvider {
     for (let offset = 0; offset < this.states.length; offset += 1) {
       const state = this.states[(this.cursor + offset) % this.states.length] as ChainState;
       if (exclude.has(state) || state.cooldownUntil > now) continue;
+      if (overflowOnly && !this.isOverflow(state)) continue;
       const tpm = state.entry.tokensPerMinute ?? 0;
       const rpm = state.entry.requestsPerMinute ?? 0;
       const rpd = state.entry.requestsPerDay ?? 0;
@@ -1767,10 +1906,11 @@ export class ModelChain implements StreamingModelProvider {
   }
 
   /** Shortest wait until some entry can take this request. */
-  private waitMs(estimatedTokens: number): number {
+  private waitMs(estimatedTokens: number, overflowOnly = false): number {
     const now = this.now();
     let shortest = Infinity;
     for (const state of this.states) {
+      if (overflowOnly && !this.isOverflow(state)) continue;
       let wait = Math.max(0, state.cooldownUntil - now);
       const usage = this.usage(state, now);
       // Walk the ledger oldest-first until enough budget frees, per
@@ -1826,6 +1966,7 @@ export class ModelChain implements StreamingModelProvider {
     // payloads as ~750k tokens and wedge the ledger for a minute.
     const estimatedTokens = estimateRequestTokens(request.messages, request.tools);
     const needsVision = messagesNeedVision(request.messages);
+    const accountId = request.accountId;
     let lastError: unknown;
     // Bounded: each round tries every entry at most once; waiting
     // rounds are capped so a permanently-dead chain errors honestly.
@@ -1833,12 +1974,30 @@ export class ModelChain implements StreamingModelProvider {
       const tried = new Set<ChainState>();
       for (;;) {
         if (request.signal?.aborted) throw new Error("aborted");
-        const state = this.pick(estimatedTokens, tried, needsVision);
+        // Recomputed per attempt: crossing the slice mid-turn moves
+        // failover attempts onto overflow lanes immediately.
+        const overflowOnly = accountId !== undefined && this.userUsage(accountId).overQuota;
+        if (overflowOnly && !this.states.some((state) => this.isOverflow(state))) {
+          const usage = this.userUsage(accountId);
+          throw new Error(
+            "Daily quota reached: your equal share (" +
+              (usage.requestsBudget ?? usage.tokensBudget) +
+              ") is used for the last 24 hours and no overflow capacity is configured. " +
+              "It resets from " + usage.resetAt + "."
+          );
+        }
+        const state = this.pick(estimatedTokens, tried, needsVision, overflowOnly);
         if (!state) break;
         tried.add(state);
         state.requests += 1;
         const ledgerItem = { at: this.now(), tokens: estimatedTokens };
         state.ledger.push(ledgerItem);
+        if (accountId !== undefined) {
+          const entries = this.userLedger.get(accountId) ?? [];
+          entries.push(ledgerItem);
+          this.userLedger.set(accountId, entries);
+          this.persistUserLedger();
+        }
         // Text-only fallback for an image request: strip payloads to a
         // metadata note rather than sending image_url parts it will
         // reject. Vision entries get the request untouched.
@@ -1854,6 +2013,7 @@ export class ModelChain implements StreamingModelProvider {
           // overestimate returns real quota to the next request.
           if (completion.usage && !completion.usage.estimated && completion.usage.inputTokens > 0) {
             ledgerItem.tokens = completion.usage.inputTokens;
+            if (accountId !== undefined) this.persistUserLedger();
           }
           return completion;
         } catch (error) {
@@ -1869,6 +2029,13 @@ export class ModelChain implements StreamingModelProvider {
             // entry, or every smaller retry is skipped as "over cap"
             // and the shrink plan never gets a real chance to run.
             state.ledger = state.ledger.filter((item) => item !== ledgerItem);
+            if (accountId !== undefined) {
+              this.userLedger.set(
+                accountId,
+                (this.userLedger.get(accountId) ?? []).filter((item) => item !== ledgerItem)
+              );
+              this.persistUserLedger();
+            }
             state.consecutiveFailures = Math.max(0, state.consecutiveFailures - 1);
             this.log?.(
               "model chain: " + state.entry.label + " rejected (" +
@@ -1902,7 +2069,10 @@ export class ModelChain implements StreamingModelProvider {
       // Every entry exhausted or cooling down: wait the shortest time
       // any entry needs, then go again. This is the ONLY wait.
       if (round === 3) break;
-      const wait = this.waitMs(estimatedTokens);
+      const wait = this.waitMs(
+        estimatedTokens,
+        accountId !== undefined && this.userUsage(accountId).overQuota
+      );
       // Daily caps can push the shortest wait to ~24h. Never pace a
       // turn against that: fail honestly now so the user sees the
       // quota state instead of a day-long stall.

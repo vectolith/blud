@@ -57,6 +57,17 @@ async function harness(): Promise<Harness> {
     health: () => ({
       modelUsage: { calls: 3, inputTokens: 10, outputTokens: 5, cachedTokens: 0, dollars: 0 },
       modelChain: [{ model: "secret-model-name" }]
+    }),
+    userUsage: (accountId: string) => ({
+      requestsUsed: accountId.length,
+      requestsBudget: 50,
+      requestsRemaining: 49,
+      tokensUsed: 10,
+      tokensBudget: 400_000,
+      tokensRemaining: 399_990,
+      activeAccounts: 2,
+      overQuota: false,
+      resetAt: null
     })
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -619,6 +630,30 @@ test("console api: memory/personal panels, artifacts, usage, push subscribe", as
       })).status,
       200
     );
+  } finally {
+    await h.close();
+  }
+});
+
+test("usage endpoint: quota is own-account only, anonymous rejected, no model names", async () => {
+  const h = await harness();
+  try {
+    const anon = await fetch(h.base + "/v1/account/usage");
+    assert.equal(anon.status, 401);
+    const a = await signUp(h, "quota-a@example.com");
+    const own = await fetch(h.base + "/v1/account/usage", { headers: bearer(a.token) });
+    assert.equal(own.status, 200);
+    const body = (await own.json()) as {
+      quota: { requestsUsed: number; requestsBudget: number } | null;
+    };
+    assert.equal(body.quota?.requestsUsed, a.id.length);
+    assert.equal(body.quota?.requestsBudget, 50);
+    assert.ok(!JSON.stringify(body).includes("secret-model-name"));
+    const operator = await fetch(h.base + "/v1/account/usage", {
+      headers: { authorization: "Bearer operator-key" }
+    });
+    assert.equal(operator.status, 200);
+    assert.equal(((await operator.json()) as { quota: unknown }).quota, null);
   } finally {
     await h.close();
   }

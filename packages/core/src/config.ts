@@ -46,6 +46,13 @@ export interface ModelConfig {
    * providers (e.g. Gemini) join only when their key is present.
    */
   chain: ModelChainConfigEntry[];
+  /**
+   * Fixed equal per-account daily budgets (BLUD_USER_DAILY_REQUESTS /
+   * BLUD_USER_DAILY_TOKENS). 0 = auto slice: scarce chain capacity
+   * divided by accounts active in the rolling 24h window.
+   */
+  userDailyRequests: number;
+  userDailyTokens: number;
 }
 
 export interface AgentConfig {
@@ -687,7 +694,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         timerBound(3_600_000),
         { clamp: true }
       ),
-      chain: parseModelChain(str(env, "BLUD_MODEL_CHAIN"), env)
+      chain: parseModelChain(str(env, "BLUD_MODEL_CHAIN"), env),
+      userDailyRequests: intAllowZero(env, "BLUD_USER_DAILY_REQUESTS", 0, 10_000_000),
+      userDailyTokens: intAllowZero(env, "BLUD_USER_DAILY_TOKENS", 0, 1_000_000_000)
     },
     agent: {
       identity: (str(env, "BLUD_IDENTITY") ?? DEFAULT_IDENTITY).slice(0, 8000),

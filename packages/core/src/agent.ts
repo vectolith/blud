@@ -2061,7 +2061,13 @@ export class Agent {
           // Pace against the provider's per-minute input cap before
           // sending: cumulative tool-turn requests are what 413.
           await this.paceInput(lastRequestTokens, signal);
-          const request = { messages, tools: attemptSpecs, signal };
+          const request = {
+            messages,
+            tools: attemptSpecs,
+            signal,
+            // Equal per-user quota slice key; operator turns omit it.
+            ...(session.accountId ? { accountId: session.accountId } : {})
+          };
           const streaming = this.deps.provider as Partial<StreamingModelProvider>;
           const raw =
             typeof streaming.completeStreaming === "function"

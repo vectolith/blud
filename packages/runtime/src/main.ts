@@ -396,6 +396,14 @@ async function main(): Promise<void> {
   // Failover chain when configured: entries rotate/fail over across
   // per-model free quotas instead of pacing against one ceiling.
   // retries: 0 per entry — failover replaces same-endpoint backoff.
+  // Equal per-user quota ledger, restored from the durable store so
+  // slices survive restarts and ride the encrypted snapshots.
+  const quotaRecord = await store
+    .get<{ id: string; accounts?: Record<string, { at: number; tokens: number }[]> }>(
+      "user-quota",
+      "ledger"
+    )
+    .catch(() => undefined);
   const chain =
     config.model.provider !== "echo" && config.model.chain.length > 0
       ? new ModelChain(
@@ -416,7 +424,17 @@ async function main(): Promise<void> {
               retries: 0
             })
           })),
-          { log }
+          {
+            log,
+            userQuota: {
+              dailyRequests: config.model.userDailyRequests,
+              dailyTokens: config.model.userDailyTokens,
+              initialLedger: quotaRecord?.accounts ?? {},
+              onLedgerChange: (accounts) => {
+                void store.put("user-quota", { id: "ledger", accounts }).catch(() => undefined);
+              }
+            }
+          }
         )
       : undefined;
   const provider: ModelProvider =
@@ -1037,6 +1055,7 @@ async function main(): Promise<void> {
     rateLimiter,
     turnGate,
     counters,
+    ...(chain ? { userUsage: (accountId: string) => chain.userUsage(accountId) } : {}),
     health: () => ({
       ...(socketTransport ? { slackSocket: socketTransport.health() } : {}),
       modelUsage: meter.summary(),

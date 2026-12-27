@@ -328,6 +328,20 @@ before adding). Operator `/healthz` (with `BLUD_API_KEY`) reports per-entry usag
 cooldown state as `modelChain` (no keys); the public form is stripped
 to ok/version/uptime (+ deep ok booleans).
 
+**Equal per-user quota.** The chain's keys are the operator's, so
+capacity is shared — but sliced equally: each signed-in account
+(owner included, no exemption) gets the same daily share of the
+scarce lanes (under 1,000 requests/day summed, divided by accounts
+active in the rolling 24h window, floor 50 requests; token slice
+mirrors summed tokens/day). An account over its slice routes only
+to overflow lanes (≥1,000/day or uncapped, e.g. Gemma/Pollinations)
+so it keeps working without eating another account's share; with
+no overflow lane it fails honestly with reset guidance, never
+paces. The ledger persists in the store (rides snapshots), usage
+shows in Settings → Your account, and
+`BLUD_USER_DAILY_REQUESTS` / `BLUD_USER_DAILY_TOKENS` pin fixed
+equal budgets instead of the auto slice.
+
 Google AI Studio (<https://aistudio.google.com>) issues free Gemini
 keys with a Google login, no card; the blueprint already carries a
 Gemini entry (`gemini-2.5-flash-lite`, ~250k tokens/minute and

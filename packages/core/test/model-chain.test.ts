@@ -7,7 +7,8 @@ import {
   ModelHttpError,
   type Completion,
   type ModelRequest,
-  type StreamingModelProvider
+  type StreamingModelProvider,
+  type UserQuotaOptions
 } from "@blud/core/model.js";
 
 /** Scripted streaming provider: each call shifts one behavior. */
@@ -502,4 +503,156 @@ test("daily-exhausted chain fails honestly instead of sleeping a day", async () 
   await assert.rejects(chain.complete(request()), /model chain exhausted/);
   assert.deepEqual(sleeps, []);
   assert.equal(a.calls, 1);
+});
+
+/* ---- equal per-user quota slices ---- */
+
+function quotaChain(
+  userQuota: UserQuotaOptions,
+  nowRef = { now: 1_000_000 }
+) {
+  const scarce = fake("scarce", []);
+  const overflow = fake("overflow", []);
+  const chain = new ModelChain(
+    [
+      { label: "scarce", provider: scarce, tokensPerMinute: 7000, requestsPerDay: 100, tokensPerDay: 200_000 },
+      { label: "overflow", provider: overflow, tokensPerMinute: 14_000, requestsPerDay: 14_400 }
+    ],
+    { now: () => nowRef.now, sleep: async () => undefined, userQuota }
+  );
+  return { chain, scarce, overflow, nowRef };
+}
+
+const asUser = (accountId: string): ModelRequest => ({ ...request(), accountId });
+
+test("equal slices: scarce capacity divided by active accounts, floor applies", async () => {
+  const { chain } = quotaChain({});
+  // One active account: whole scarce slice (100 requests, 200k tokens).
+  assert.equal(chain.userUsage("a").requestsBudget, 100);
+  assert.equal(chain.userUsage("a").tokensBudget, 400_000); // floor over 200k/1
+  await chain.complete(asUser("a"));
+  await chain.complete(asUser("b"));
+  // Two active: each gets half; a third prospective account a third.
+  assert.equal(chain.userUsage("a").requestsBudget, 50);
+  assert.equal(chain.userUsage("b").requestsBudget, 50);
+  assert.equal(chain.userUsage("c").requestsBudget, 50); // floor(100/3)=33 -> floor 50
+  assert.equal(chain.userUsage("a").activeAccounts, 2);
+  assert.equal(chain.userUsage("c").activeAccounts, 3);
+  assert.equal(chain.userUsage("a").requestsUsed, 1);
+  assert.equal(chain.userUsage("a").requestsRemaining, 49);
+  assert.equal(chain.userUsage("a").overQuota, false);
+  assert.ok(chain.userUsage("a").resetAt);
+  assert.equal(chain.userUsage("c").resetAt, null);
+});
+
+test("over-slice account routes only to overflow; others keep scarce lanes", async () => {
+  const { chain, scarce, overflow } = quotaChain({ dailyRequests: 1 });
+  await chain.complete(asUser("a")); // within slice: smallest fitting lane
+  assert.equal(scarce.calls, 1);
+  await chain.complete(asUser("a")); // over slice: overflow only
+  assert.equal(scarce.calls, 1);
+  assert.equal(overflow.calls, 1);
+  assert.equal(chain.userUsage("a").overQuota, true);
+  await chain.complete(asUser("b")); // b still has its own slice
+  assert.equal(scarce.calls, 2);
+  // Operator turns are never sliced.
+  await chain.complete(request());
+  assert.equal(chain.userUsage("a").requestsUsed, 2);
+});
+
+test("env-style fixed budgets pin equal slices regardless of active count", async () => {
+  const { chain } = quotaChain({ dailyRequests: 7, dailyTokens: 123_456 });
+  await chain.complete(asUser("a"));
+  await chain.complete(asUser("b"));
+  assert.equal(chain.userUsage("a").requestsBudget, 7);
+  assert.equal(chain.userUsage("b").tokensBudget, 123_456);
+  const config = loadConfig({
+    BLUD_MODEL_API_KEY: "k",
+    BLUD_USER_DAILY_REQUESTS: "7",
+    BLUD_USER_DAILY_TOKENS: "123456"
+  });
+  assert.equal(config.model.userDailyRequests, 7);
+  assert.equal(config.model.userDailyTokens, 123_456);
+});
+
+test("ledger reconciles with provider usage and refunds deterministic rejects", async () => {
+  const reported = fake("reported", [
+    { content: "ok", toolCalls: [], usage: { inputTokens: 999, outputTokens: 5 } },
+    new ModelHttpError(400, "bad request", null)
+  ]);
+  const fallback = fake("fallback", []);
+  const snapshots: Record<string, { at: number; tokens: number }[]>[] = [];
+  const chain = new ModelChain(
+    [
+      { label: "reported", provider: reported, tokensPerMinute: 7000, requestsPerDay: 100 },
+      { label: "fallback", provider: fallback, tokensPerMinute: 9000, requestsPerDay: 14_400 }
+    ],
+    {
+      now: () => 5_000_000,
+      sleep: async () => undefined,
+      userQuota: { onLedgerChange: (ledger) => snapshots.push(ledger) }
+    }
+  );
+  await chain.complete(asUser("a"));
+  assert.equal(chain.userUsage("a").tokensUsed, 999); // reconciled, not estimate
+  assert.equal(snapshots.at(-1)?.a?.[0]?.tokens, 999); // persisted snapshot matches
+  // Next request is rejected 400 (refunded) then fallback serves: net +1.
+  await chain.complete(asUser("a"));
+  assert.equal(chain.userUsage("a").requestsUsed, 2);
+});
+
+test("initial ledger restores slices; stale entries prune after 24h", async () => {
+  const nowRef = { now: 100_000_000 };
+  const { chain } = quotaChain(
+    {
+      dailyRequests: 1,
+      initialLedger: {
+        a: [{ at: nowRef.now - 1000, tokens: 10 }],
+        gone: [{ at: nowRef.now - 86_400_001, tokens: 10 }]
+      }
+    },
+    nowRef
+  );
+  assert.equal(chain.userUsage("a").overQuota, true);
+  assert.equal(chain.userUsage("gone").requestsUsed, 0);
+  nowRef.now += 86_400_000;
+  assert.equal(chain.userUsage("a").requestsUsed, 0);
+  assert.equal(chain.userUsage("a").overQuota, false);
+});
+
+test("over slice with no overflow lane fails honestly with reset guidance", async () => {
+  const only = fake("only", []);
+  const chain = new ModelChain(
+    [{ label: "only", provider: only, tokensPerMinute: 7000, requestsPerDay: 100 }],
+    {
+      now: () => 2_000_000,
+      sleep: async () => undefined,
+      userQuota: { dailyRequests: 1 }
+    }
+  );
+  await chain.complete(asUser("a"));
+  await assert.rejects(chain.complete(asUser("a")), /Daily quota reached.*resets from/);
+  assert.equal(only.calls, 1);
+});
+
+test("uncapped-only chain has unlimited slice; token budget derives from requests", async () => {
+  const free = fake("free", []);
+  const chain = new ModelChain(
+    [{ label: "free", provider: free, tokensPerMinute: 8000 }],
+    { now: () => 3_000_000, sleep: async () => undefined }
+  );
+  const usage = chain.userUsage("a");
+  assert.equal(usage.requestsBudget, null);
+  assert.equal(usage.requestsRemaining, null);
+  assert.equal(usage.tokensBudget, null);
+  assert.equal(usage.tokensRemaining, null);
+  await chain.complete(asUser("a"));
+  assert.equal(chain.userUsage("a").overQuota, false);
+  const derived = quotaChain({ dailyRequests: 10 }).chain.userUsage("x");
+  assert.equal(derived.tokensBudget, 400_000); // scarce TPD floor wins here
+  const noTpd = new ModelChain(
+    [{ label: "s", provider: fake("s", []), tokensPerMinute: 7000, requestsPerDay: 100 }],
+    { now: () => 3_000_000, sleep: async () => undefined, userQuota: { dailyRequests: 10 } }
+  );
+  assert.equal(noTpd.userUsage("x").tokensBudget, 80_000); // 10 * 8000 derived
 });

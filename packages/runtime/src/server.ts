@@ -16,7 +16,7 @@ import {
   type AgentRunOptions,
   type SessionRecord
 } from "@blud/core/agent.js";
-import type { Attachment } from "@blud/core/model.js";
+import type { Attachment, UserQuotaUsage } from "@blud/core/model.js";
 import type { Config } from "@blud/core/config.js";
 import type { Entity, Store } from "@blud/core/store.js";
 import { ToolError, type ToolContext, type ToolRegistry } from "@blud/core/tools.js";
@@ -209,6 +209,11 @@ export interface ServerDeps {
    * counts every turn source. Defaults to a fresh counters object.
    */
   counters?: MetricsCounters;
+  /**
+   * Equal per-user quota slice usage for one account (no model
+   * names). Absent when no model chain is configured.
+   */
+  userUsage?: (accountId: string) => UserQuotaUsage;
   /** GitHub API seams, injectable for tests. Defaults to the real API. */
   github?: {
     startDeviceFlow(clientId: string, scope: string): Promise<DeviceStart>;
@@ -4981,7 +4986,13 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           uploads: uploads.length,
           uploadsBytes: uploads.reduce((sum, upload) => sum + upload.size, 0),
           modelUsage,
-          modelUsageScope: modelUsage ? "process" : null
+          modelUsageScope: modelUsage ? "process" : null,
+          // Equal per-user quota slice (own account only, no model
+          // names); null for operator scope or no chain configured.
+          quota:
+            who.kind === "account" && deps.userUsage
+              ? deps.userUsage(who.account.id)
+              : null
         });
         return;
       }

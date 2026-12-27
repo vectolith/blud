@@ -183,6 +183,15 @@ export interface UsageEntry {
   messages: number;
   uploads: number;
   uploadsBytes: number;
+  /** Equal per-user daily quota slice; null/absent on older runtimes. */
+  quota?: {
+    requestsUsed: number;
+    requestsBudget: number | null;
+    tokensUsed: number;
+    tokensBudget: number | null;
+    overQuota: boolean;
+    resetAt: string | null;
+  } | null;
 }
 
 export interface JobEntry {

@@ -435,6 +435,15 @@ export function ProfileSheet({
                     {stat("Server chats", String(data.usage.sessions))}
                     {stat("Messages", String(data.usage.messages))}
                     {stat("Uploads", String(data.usage.uploads))}
+                    {data.usage.quota
+                      ? stat(
+                          "Daily share",
+                          data.usage.quota.requestsUsed +
+                            (data.usage.quota.requestsBudget === null
+                              ? " requests"
+                              : " / " + data.usage.quota.requestsBudget + " requests")
+                        )
+                      : null}
                   </View>
                 ) : !loading ? (
                   unavailable("your activity")
