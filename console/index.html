@@ -1415,7 +1415,67 @@ body.isBusy #composerHint{display:none}
 .tabBtn{flex:none}
 .m,.uWrap{max-width:92%}
 img,video,table,pre{max-width:100%}
-</style></head>
+
+    /* ===== Liquid Glass + ambient animation loops (ported from pluco) =====
+       Translucent fills, hairline edges, specular inset sheen and soft shadows,
+       plus slow looping motion: ambient breathe, sheen sweep, send halo,
+       mascot float and status halo. No decorative gradients (guard kept). */
+    :root{
+      --glass-fill:rgba(255,255,255,.07);
+      --glass-fill-2:rgba(38,38,36,.72);
+      --glass-edge:rgba(255,255,255,.14);
+      --glass-sheen:inset 0 1px 0 rgba(255,255,255,.16),inset 0 -1px 0 rgba(255,255,255,.04);
+      --glass-shadow:0 10px 30px rgba(0,0,0,.34);
+      --glass-blur:blur(18px) saturate(160%);
+      --glass-band:rgba(255,255,255,.06);
+      --ambient-surface:color-mix(in srgb,var(--accent) 6%,var(--surface));
+    }
+    :root[data-theme="light"]{
+      --glass-fill:rgba(255,255,255,.78);
+      --glass-fill-2:rgba(255,255,255,.72);
+      --glass-edge:rgba(31,30,27,.10);
+      --glass-sheen:inset 0 1px 0 rgba(255,255,255,.95),inset 0 -1px 0 rgba(31,30,27,.04);
+      --glass-shadow:0 10px 30px rgba(31,30,27,.12);
+      --glass-band:rgba(255,255,255,.55);
+      --ambient-surface:color-mix(in srgb,var(--accent) 5%,var(--surface));
+    }
+    /* glass surfaces */
+    #topbar{background:var(--glass-fill-2);border-bottom:1px solid var(--glass-edge);box-shadow:var(--glass-sheen);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)}
+    #drawer{background:var(--glass-fill-2);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)}
+    #composer{position:relative;overflow:hidden;background:var(--glass-fill-2);border:1px solid var(--glass-edge);box-shadow:var(--glass-sheen),var(--glass-shadow);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)}
+    #composer:focus-within{border-color:color-mix(in srgb,var(--accent) 55%,var(--glass-edge));box-shadow:var(--glass-sheen),0 0 0 4px color-mix(in srgb,var(--accent) 18%,transparent),var(--glass-shadow)}
+    .starter,.topic{background:var(--glass-fill);border:1px solid var(--glass-edge);box-shadow:var(--glass-sheen),0 6px 18px rgba(0,0,0,.20);-webkit-backdrop-filter:blur(14px) saturate(150%);backdrop-filter:blur(14px) saturate(150%)}
+    .u,.toast,#ctxMenu,#confirmCard,.panelCard,.profileCard,.tabBarPill{background:var(--glass-fill-2);border-color:var(--glass-edge);box-shadow:var(--glass-sheen),var(--glass-shadow);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)}
+    /* ambient breathe: the page surface slowly warms toward the accent and back */
+    @keyframes bludBreathe{0%,100%{background-color:var(--surface)}50%{background-color:var(--ambient-surface)}}
+    body{animation:bludBreathe 14s ease-in-out infinite}
+    /* sheen sweep across the composer */
+    @keyframes bludSheen{0%{transform:translateX(-160%) skewX(-18deg)}55%,100%{transform:translateX(420%) skewX(-18deg)}}
+    #composer::after{content:"";position:absolute;top:-50%;bottom:-50%;left:0;width:34%;pointer-events:none;background:var(--glass-band);transform:translateX(-160%) skewX(-18deg);animation:bludSheen 7s ease-in-out infinite}
+    /* send button breathing halo */
+    @keyframes bludSendHalo{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 42%,transparent)}50%{box-shadow:0 0 0 6px transparent}}
+    #composer #send:not(:disabled){animation:bludSendHalo 3.2s ease-in-out infinite}
+    /* mascot idle float + avatar halo (paused while the mascot is busy bobbing) */
+    @keyframes bludFloat{0%,100%{translate:0 0}50%{translate:0 -2.5px}}
+    body:not(.isBusy) .brandAvatarClip img,body:not(.isBusy) .profileAvatarClip img{animation:bludFloat 4.5s ease-in-out infinite}
+    @keyframes bludHalo{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 38%,transparent)}50%{box-shadow:0 0 0 5px transparent}}
+    .brandAvatarClip,.profileAvatarClip{animation:bludHalo 4s ease-in-out infinite}
+    /* status dot pulse on the mascot avatar */
+    @keyframes bludDot{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.55;transform:scale(.82)}}
+    .brandAvatar .statusDot{animation:bludDot 2.4s ease-in-out infinite}
+    /* starter icon halos, staggered */
+    .starter .icwrap{animation:bludHalo 5s ease-in-out infinite}
+    .starter:nth-child(2) .icwrap{animation-delay:.5s}
+    .starter:nth-child(3) .icwrap{animation-delay:1s}
+    .starter:nth-child(4) .icwrap{animation-delay:1.5s}
+    .starter:nth-child(5) .icwrap{animation-delay:2s}
+    .starter:nth-child(6) .icwrap{animation-delay:2.5s}
+    @media (prefers-reduced-motion: reduce){
+      body,#composer::after,#composer #send:not(:disabled),.brandAvatarClip,.profileAvatarClip,
+      .brandAvatar .statusDot,.starter .icwrap,
+      body:not(.isBusy) .brandAvatarClip img,body:not(.isBusy) .profileAvatarClip img{animation:none !important}
+    }
+    </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
 <symbol id="i-back" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></symbol>
