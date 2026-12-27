@@ -2048,6 +2048,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         const base = operator
           ? {
               version: "1.0.0",
+              node: process.version,
               store: config.store.kind,
               model: config.model.model,
               uptimeSeconds: Math.round(process.uptime()),

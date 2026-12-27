@@ -1,10 +1,10 @@
 # Node 26 is required (package.json engines); the exact patch tag is
 # pinned so image builds are reproducible. Bump deliberately: check
 # the new tag exists, rebuild, and run the Docker smoke job in CI.
-# Digest verified against Docker Hub on 2026-12-17; when bumping the
+# Digest verified against Docker Hub on 2026-12-27; when bumping the
 # tag, fetch the new digest from the registry in the same commit —
 # never type one from memory.
-FROM node:26.15.0-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS build
+FROM node:26.15.1-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS build
 WORKDIR /app
 # Manifests first: npm ci's layer then survives source-only changes
 # (copying all of packages/ before ci invalidated it on every edit).
@@ -29,7 +29,7 @@ RUN npm prune --omit=dev --no-audit --no-fund
 RUN rm -rf packages/*/src packages/*/test packages/*/dist/test \
       packages/*/tsconfig.json packages/*/README.md packages/*/LICENSE
 
-FROM node:26.15.0-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
+FROM node:26.15.1-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 WORKDIR /app
 ENV NODE_ENV=production
 # Toolchain on PATH for every shell blud spawns (exec/terminal/dev
