@@ -457,7 +457,7 @@ export async function verifyGitHubToken(token: string): Promise<GitHubUser | nul
  * `repo` stays the default and operators may override with
  * GITHUB_OAUTH_SCOPE when their deployment needs less.
  */
-export const GITHUB_DEFAULT_SCOPE = "repo workflow read:org read:user";
+export const GITHUB_DEFAULT_SCOPE = "repo workflow read:org write:org user gist notifications delete_repo project read:packages";
 
 /** Start the GitHub OAuth device flow (works with only a client id, no secret). */
 export async function startGitHubDeviceFlow(

@@ -268,7 +268,7 @@ test("connectors catalog: OAuth-only hiding, configured offers, auth required", 
       assert.equal("credentialFields" in entry, false, entry.id + " no paste form");
     }
     assert.equal(byId.get("github")?.oauth?.deviceFlow, true);
-    assert.deepEqual(byId.get("notion")?.tools, ["notion_search", "notion_get_page"]);
+    assert.deepEqual(byId.get("notion")?.tools, ["notion_search", "notion_get_page", "notion_create_page", "notion_append_blocks", "notion_query_database", "notion_create_comment", "notion_list_comments"]);
   } finally {
     await configured.close();
   }

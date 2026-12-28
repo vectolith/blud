@@ -127,7 +127,16 @@ export const GITHUB_CONNECTOR_TOOLS = [
   "github_list_pull_requests",
   "github_create_pull_request",
   "github_create_or_update_file",
-  "github_api"
+  "github_api",
+  "github_notifications",
+  "github_mark_notifications_read",
+  "github_list_gists",
+  "github_create_gist",
+  "github_delete_repo",
+  "github_follow_user",
+  "github_packages",
+  "github_projects",
+  "github_invite_org_member"
 ];
 
 export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
@@ -145,10 +154,10 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   {
     id: "notion",
     name: "Notion",
-    description: "Search and read pages in Notion workspaces you share with the integration.",
+    description: "Search, read, create and comment on pages in Notion workspaces you share with the integration.",
     icon: "notion",
     auth: "oauth",
-    tools: ["notion_search", "notion_get_page"],
+    tools: ["notion_search", "notion_get_page", "notion_create_page", "notion_append_blocks", "notion_query_database", "notion_create_comment", "notion_list_comments"],
     setupSteps: [
       "Tap Connect and approve OAuth sign-in on Notion. There is no token or key to paste.",
       "During sign-in, choose the pages and databases blud may see. Unshared pages stay invisible."
@@ -157,10 +166,17 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   {
     id: "slack",
     name: "Slack",
-    description: "List channels, read recent history and post messages as your Slack bot.",
+    description: "Channels, history, posting, reactions, pins, DMs and files as your Slack bot.",
     icon: "slack",
     auth: "oauth",
-    tools: ["slack_list_channels", "slack_channel_history", "slack_post_message"],
+    tools: ["slack_list_channels", "slack_channel_history", "slack_post_message", "slack_create_channel", "slack_react", "slack_pin_message", "slack_list_users", "slack_send_dm", "slack_files_list",
+      "slack_join_channel",
+      "slack_bookmarks",
+      "slack_add_bookmark",
+      "slack_usergroups",
+      "slack_team_info",
+      "slack_upload_file"
+    ],
     setupSteps: [
       "Tap Connect and approve OAuth sign-in on Slack. There is no token or key to paste.",
       "Invite the blud bot to private channels it should read or post in."
@@ -172,7 +188,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     description: "The blud bot messages you on Telegram and shows your recent messages to it.",
     icon: "telegram",
     auth: "oauth",
-    tools: ["telegram_bot_info", "telegram_get_updates", "telegram_send_message"],
+    tools: ["telegram_bot_info", "telegram_get_updates", "telegram_send_message", "telegram_send_photo"],
     setupSteps: [
       "Tap Connect and approve Telegram sign-in, including letting the blud bot message you. There is no token or key to paste.",
       "For privacy, an OAuth connection can only message you — not other chats or channels."
@@ -181,10 +197,15 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   {
     id: "discord",
     name: "Discord",
-    description: "List servers/channels your Discord bot is in and post messages as it.",
+    description: "Servers/channels your Discord bot is in: history, posting, reactions, pins.",
     icon: "discord",
     auth: "oauth",
-    tools: ["discord_list_guilds", "discord_list_channels", "discord_send_message"],
+    tools: ["discord_list_guilds", "discord_list_channels", "discord_send_message", "discord_channel_history", "discord_react", "discord_pin_message", "discord_delete_message",
+      "discord_create_channel",
+      "discord_create_thread",
+      "discord_create_invite",
+      "discord_my_guilds"
+    ],
     setupSteps: [
       "Tap Connect and approve OAuth sign-in on Discord. There is no token or key to paste.",
       "Sign-in installs the operator's Discord bot into your server; the operator must set DISCORD_BOT_TOKEN (the bot token from the Discord developer portal) on the server or Discord is not offered.",
@@ -194,10 +215,13 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   {
     id: "spotify",
     name: "Spotify",
-    description: "Your Spotify profile, top tracks and catalog search.",
+    description: "Spotify profile, playlists, library, playback control and catalog search.",
     icon: "spotify",
     auth: "oauth",
-    tools: ["spotify_me", "spotify_top_tracks", "spotify_search"],
+    tools: ["spotify_me", "spotify_top_tracks", "spotify_search", "spotify_playlists", "spotify_create_playlist", "spotify_add_to_playlist", "spotify_save_track", "spotify_recently_played", "spotify_playback", "spotify_playback_control", "spotify_follow_artist",
+      "spotify_currently_playing",
+      "spotify_playlist_cover"
+    ],
     setupSteps: [
       "Tap Connect and approve OAuth sign-in on Spotify. There is no token or key to paste."
     ]
@@ -205,10 +229,13 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   {
     id: "google_gmail",
     name: "Gmail",
-    description: "Search/read message headers and send mail from your Gmail account.",
+    description: "Search, read, send, draft, label, archive and trash mail in your Gmail account.",
     icon: "gmail",
     auth: "oauth",
-    tools: ["gmail_search", "gmail_send"],
+    tools: ["gmail_search", "gmail_send", "gmail_get_message", "gmail_modify_message", "gmail_create_draft", "gmail_list_labels",
+      "gmail_create_filter",
+      "gmail_vacation"
+    ],
     setupSteps: [
       "Tap Connect and approve Google sign-in granting Gmail API access. Signing in to blud with Google alone only proves identity and grants no Gmail access — this separate approval is what connects Gmail."
     ]
@@ -216,10 +243,10 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   {
     id: "google_calendar",
     name: "Google Calendar",
-    description: "List upcoming events on your primary calendar and create events.",
+    description: "Your Google calendars: list, create, update and delete events and calendars.",
     icon: "google-calendar",
     auth: "oauth",
-    tools: ["google_calendar_list_events", "google_calendar_create_event"],
+    tools: ["google_calendar_list_events", "google_calendar_create_event", "google_calendar_list_calendars", "google_calendar_update_event", "google_calendar_delete_event", "google_calendar_create_calendar"],
     setupSteps: [
       "Tap Connect and approve Google sign-in granting Google Calendar API access. Signing in to blud with Google alone only proves identity and grants no Calendar access — this separate approval is what connects Calendar."
     ]
@@ -227,10 +254,13 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   {
     id: "google_drive",
     name: "Google Drive",
-    description: "Search files in your Google Drive.",
+    description: "Search, upload, organize, share and delete files in your Google Drive.",
     icon: "google-drive",
     auth: "oauth",
-    tools: ["google_drive_search"],
+    tools: ["google_drive_search", "google_drive_upload_file", "google_drive_create_folder", "google_drive_share_file", "google_drive_delete_file",
+      "drive_activity",
+      "drive_appdata_upload"
+    ],
     setupSteps: [
       "Tap Connect and approve Google sign-in granting Google Drive API access. Signing in to blud with Google alone only proves identity and grants no Drive access — this separate approval is what connects Drive."
     ]
@@ -319,7 +349,12 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "instagram_media",
       "instagram_comments",
       "instagram_publish",
-      "instagram_delete_comment"
+      "instagram_delete_comment",
+      "instagram_insights",
+      "instagram_reply_comment",
+      "instagram_hide_comment",
+      "instagram_conversations",
+      "instagram_send_dm"
     ],
     "setupSteps": [
       "Needs an Instagram professional (Business/Creator) account — personal accounts have no API.",
@@ -338,7 +373,10 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "facebook_posts",
       "facebook_post_comments",
       "facebook_create_post",
-      "facebook_delete_post"
+      "facebook_delete_post",
+      "facebook_insights",
+      "facebook_reply_comment",
+      "facebook_like_post"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Facebook. There is no token or key to paste.",
@@ -369,7 +407,11 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "threads_posts",
       "threads_replies",
       "threads_publish",
-      "threads_delete_post"
+      "threads_delete_post",
+      "threads_insights",
+      "threads_mentions",
+      "threads_search",
+      "threads_profile_lookup"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Threads. There is no token or key to paste."
@@ -385,7 +427,10 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "whatsapp_number",
       "whatsapp_templates",
       "whatsapp_send_text",
-      "whatsapp_send_template"
+      "whatsapp_send_template",
+      "whatsapp_create_template",
+      "whatsapp_delete_template",
+      "whatsapp_business_profile"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on WhatsApp. There is no token or key to paste.",
@@ -420,7 +465,8 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "messenger_page",
       "messenger_conversations",
       "messenger_conversation_messages",
-      "messenger_send"
+      "messenger_send",
+      "messenger_profile"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Messenger. There is no token or key to paste.",
@@ -491,7 +537,15 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "shopify_products",
       "shopify_orders",
       "shopify_customers",
-      "shopify_update_product"
+      "shopify_update_product",
+      "shopify_create_discount",
+      "shopify_update_customer",
+      "shopify_locations",
+      "shopify_adjust_inventory",
+      "shopify_create_draft_order",
+      "shopify_create_page",
+      "shopify_discounts",
+      "shopify_cancel_order"
     ],
     "setupSteps": [
       "Enter your permanent shop domain (your-store.myshopify.com), then approve OAuth sign-in on Shopify. There is no access token to paste.",
@@ -525,7 +579,11 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "stripe_payouts",
       "stripe_create_customer",
       "stripe_refund",
-      "stripe_cancel_subscription"
+      "stripe_cancel_subscription",
+      "stripe_create_product",
+      "stripe_create_payment_link",
+      "stripe_disputes",
+      "stripe_send_invoice"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Stripe. There is no token or key to paste."
@@ -542,7 +600,17 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "x_search",
       "x_user_posts",
       "x_post",
-      "x_delete_post"
+      "x_delete_post",
+      "x_like_post",
+      "x_bookmark_post",
+      "x_bookmarks",
+      "x_follow_user",
+      "x_send_dm",
+      "x_dm_events",
+      "x_hide_reply",
+      "x_create_list",
+      "x_mute_user",
+      "x_block_user"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on X. There is no token or key to paste.",
@@ -579,7 +647,16 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "reddit_search",
       "reddit_comments",
       "reddit_submit",
-      "reddit_comment"
+      "reddit_comment",
+      "reddit_vote",
+      "reddit_save",
+      "reddit_saved_posts",
+      "reddit_edit",
+      "reddit_delete_post",
+      "reddit_inbox",
+      "reddit_send_message",
+      "reddit_my_subreddits",
+      "reddit_subscribe"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Reddit. There is no token or key to paste.",
@@ -609,18 +686,25 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   {
     "id": "youtube",
     "name": "YouTube",
-    "description": "YouTube search, videos, channels and comments (read-only).",
+    "description": "YouTube search, videos, channels, comments, playlists, subscriptions and uploads.",
     "icon": "youtube",
     "auth": "oauth",
     "tools": [
       "youtube_search",
       "youtube_video",
       "youtube_channel",
-      "youtube_comments"
+      "youtube_comments",
+      "youtube_like_video",
+      "youtube_subscribe",
+      "youtube_create_playlist",
+      "youtube_add_to_playlist",
+      "youtube_comment",
+      "youtube_upload_video",
+      "youtube_analytics"
     ],
     "setupSteps": [
       "Tap Connect and approve Google sign-in granting YouTube access. There is no API key to paste.",
-      "This reads public data; uploading or commenting is not included. Free quota: about 100 searches a day per project, plus 10,000 units for other calls."
+      "Free quota: about 100 searches a day per project, plus 10,000 units for other calls; uploads cost more quota."
     ]
   },
   {
@@ -633,11 +717,24 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "twitch_user",
       "twitch_streams",
       "twitch_search_channels",
-      "twitch_channel"
+      "twitch_channel",
+      "twitch_follows",
+      "twitch_create_clip",
+      "twitch_update_channel",
+      "twitch_send_chat",
+      "twitch_followers",
+      "twitch_subscribers",
+      "twitch_create_poll",
+      "twitch_start_raid",
+      "twitch_delete_video",
+      "twitch_chatters",
+      "twitch_ban_user",
+      "twitch_delete_chat_message",
+      "twitch_emotes"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Twitch. There is no token or key to paste.",
-      "This reads public channel/stream data; chat and channel management are not included."
+      "Includes follows, clips, channel title/category updates and chat sending."
     ],
     "credentialFields": [
       {
@@ -665,7 +762,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "linear_create_issue",
       "linear_update_issue",
       "linear_comment_issue",
-      "linear_delete_issue"
+      "linear_delete_issue",
+      "linear_create_project",
+      "linear_delete_project"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Linear. There is no token or key to paste."
@@ -686,7 +785,11 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "trello_create_card",
       "trello_update_card",
       "trello_comment_card",
-      "trello_delete_card"
+      "trello_delete_card",
+      "trello_create_board",
+      "trello_create_list",
+      "trello_organizations",
+      "trello_add_board_member"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Trello. There is no token or key to paste."
@@ -714,7 +817,10 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "airtable_list_records",
       "airtable_create_records",
       "airtable_update_records",
-      "airtable_delete_records"
+      "airtable_delete_records",
+      "airtable_create_table",
+      "airtable_record_comments",
+      "airtable_add_comment"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Airtable. There is no token or key to paste.",
@@ -735,7 +841,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "supabase_secrets_list",
       "supabase_pause_project",
       "supabase_restore_project",
-      "supabase_delete_project"
+      "supabase_delete_project",
+      "supabase_organizations",
+      "supabase_buckets"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Supabase. There is no token or key to paste."
@@ -753,7 +861,11 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "vercel_deployments",
       "vercel_deployment",
       "vercel_logs",
-      "vercel_redeploy"
+      "vercel_redeploy",
+      "vercel_env_vars",
+      "vercel_domains",
+      "vercel_create_project",
+      "vercel_add_domain"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Vercel. There is no token or key to paste."
@@ -786,7 +898,11 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "cloudflare_dns_delete",
       "cloudflare_workers",
       "cloudflare_pages",
-      "cloudflare_purge_cache"
+      "cloudflare_purge_cache",
+      "cloudflare_dns_update",
+      "cloudflare_worker_upload",
+      "cloudflare_worker_routes",
+      "cloudflare_pages_projects"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Cloudflare. There is no token or key to paste."
@@ -839,7 +955,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "gitlab_pipelines",
       "gitlab_create_issue",
       "gitlab_comment_issue",
-      "gitlab_merge_mr"
+      "gitlab_merge_mr",
+      "gitlab_create_merge_request",
+      "gitlab_create_branch"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on GitLab. There is no token or key to paste.",
@@ -873,7 +991,10 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "bitbucket_pipelines",
       "bitbucket_create_pr",
       "bitbucket_comment_pr",
-      "bitbucket_merge_pr"
+      "bitbucket_merge_pr",
+      "bitbucket_projects",
+      "bitbucket_trigger_pipeline",
+      "bitbucket_create_branch"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Bitbucket. There is no token or key to paste."
@@ -910,7 +1031,10 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "jira_comment_issue",
       "jira_transitions",
       "jira_transition_issue",
-      "jira_delete_issue"
+      "jira_delete_issue",
+      "jira_projects",
+      "jira_assign_issue",
+      "jira_create_project"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Jira. There is no token or key to paste."
@@ -946,7 +1070,10 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "asana_create_task",
       "asana_update_task",
       "asana_comment_task",
-      "asana_delete_task"
+      "asana_delete_task",
+      "asana_create_project",
+      "asana_task_comments",
+      "asana_task_attachments"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Asana. There is no token or key to paste."
@@ -964,7 +1091,11 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "todoist_filter_tasks",
       "todoist_create_task",
       "todoist_close_task",
-      "todoist_delete_task"
+      "todoist_delete_task",
+      "todoist_update_task",
+      "todoist_reopen_task",
+      "todoist_create_project",
+      "todoist_delete_project"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Todoist. There is no token or key to paste."
@@ -982,7 +1113,11 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "dropbox_search",
       "dropbox_read_file",
       "dropbox_upload_file",
-      "dropbox_delete_file"
+      "dropbox_delete_file",
+      "dropbox_create_folder",
+      "dropbox_move_file",
+      "dropbox_copy_file",
+      "dropbox_share_link"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Dropbox. There is no token or key to paste."
@@ -1015,7 +1150,12 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "box_search",
       "box_read_file",
       "box_upload_file",
-      "box_delete_file"
+      "box_delete_file",
+      "box_create_folder",
+      "box_move_file",
+      "box_share_link",
+      "box_comment_file",
+      "box_share_with_user"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Box. There is no token or key to paste."
@@ -1049,7 +1189,11 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "zoom_get_meeting",
       "zoom_create_meeting",
       "zoom_update_meeting",
-      "zoom_delete_meeting"
+      "zoom_delete_meeting",
+      "zoom_recordings",
+      "zoom_past_participants",
+      "zoom_registrants",
+      "zoom_add_registrant"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Zoom. There is no token or key to paste.",
@@ -1084,7 +1228,11 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "calendly_events",
       "calendly_invitees",
       "calendly_scheduling_link",
-      "calendly_cancel_event"
+      "calendly_cancel_event",
+      "calendly_organization_members",
+      "calendly_availability",
+      "calendly_update_event_type",
+      "calendly_single_use_link"
     ],
     "setupSteps": [
       "Tap Connect and approve OAuth sign-in on Calendly. There is no token or key to paste.",
@@ -1587,7 +1735,7 @@ const NOTION_HEADERS = { "notion-version": "2022-06-28" };
 
 async function notionRequest(
   token: string,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PATCH",
   path: string,
   body: unknown,
   options: ClientOptions
@@ -1730,7 +1878,7 @@ const DISCORD_API = "https://discord.com/api/v10";
 
 async function discordRequest(
   token: string,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body: unknown,
   options: ClientOptions
@@ -1798,7 +1946,7 @@ async function discordList(
 async function bearerApiRequest(
   id: ConnectorId,
   token: string,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   url: string,
   body: unknown,
   options: ClientOptions
@@ -2531,7 +2679,7 @@ async function plaidVerify(credential: DecodedCredential, options: ClientOptions
 async function xRequest(
   credential: DecodedCredential,
   options: ClientOptions,
-  method: "GET" | "POST" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "DELETE",
   url: string,
   body?: unknown
 ): Promise<Record<string, unknown>> {
@@ -2659,14 +2807,17 @@ async function twitchToken(
 async function twitchRequest(
   credential: DecodedCredential,
   options: ClientOptions,
-  path: string
+  path: string,
+  method: "GET" | "POST" | "PATCH" | "DELETE" = "GET",
+  body?: unknown
 ): Promise<Record<string, unknown>> {
   const call = async (force: boolean): Promise<ProviderReply> => {
     const token = await twitchToken(credential, options, force);
     return providerRequest("twitch", options.fetchFn ?? defaultFetch,
       "https://api.twitch.tv/helix" + path, {
-        method: "GET",
+        method,
         headers: { authorization: "Bearer " + token, "client-id": credential.fields.clientId ?? "" },
+        ...(body !== undefined ? { body } : {}),
         ...(options.signal ? { signal: options.signal } : {}),
         maxBytes: 2 * 1024 * 1024
       });
@@ -2776,7 +2927,7 @@ async function gitlabRequest(
 async function jiraRequest(
   credential: DecodedCredential,
   options: ClientOptions,
-  method: "GET" | "POST" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "DELETE",
   path: string,
   body?: unknown
 ): Promise<Record<string, unknown>> {
@@ -8438,7 +8589,7 @@ export function registerConnectorTools(
   const calendlyRequest = async (
     credential: DecodedCredential,
     options: ClientOptions,
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "PATCH",
     path: string,
     body?: unknown
   ): Promise<Record<string, unknown>> => {
@@ -8542,6 +8693,2264 @@ export function registerConnectorTools(
         { ...(reason ? { reason } : {}) }));
       return { canceled: true, uri: str(resource.uri) ?? eventUri,
         status: str(resource.status) ?? null };
+    });
+
+  /* Full useful permissions (2026-12-27): every scope below is
+     backed by a real tool here; destructive/money/external-send
+     tools keep confirm gating. */
+
+  /* Instagram / Facebook / Threads / WhatsApp / Messenger extras */
+  ctool("instagram", "instagram_insights", "Read Instagram account insights (reach, views, interactions) for a period.",
+    { period: { type: "string", description: "day (default), week or days_28." } }, [],
+    async (args, credential, options) => {
+      const period = optionalTextArg(args, "period", 16) ?? "day";
+      if (!["day", "week", "days_28"].includes(period)) throw new ToolError("period must be day, week or days_28");
+      const target = instagramTarget(credential);
+      const json = await metaRequest("instagram", target.token, "GET",
+        target.me + "/insights?metric=reach,views,total_interactions&period=" + period, {}, options);
+      return { period, insights: metaData(json).map((item) => ({
+        name: str(item.name) ?? null,
+        value: num(rows(item.values)[0]?.value) })) };
+    });
+  ctool("instagram", "instagram_reply_comment", "Reply to a comment on your Instagram media. Confirm with the user first.",
+    { commentId: idProp("Instagram comment id."), text: { type: "string", description: "Reply text." } },
+    ["commentId", "text"],
+    async (args, credential, options) => {
+      const commentId = textArg(args, "commentId", 64);
+      const text = textArg(args, "text", 2200);
+      const target = instagramTarget(credential);
+      const created = await metaRequest("instagram", target.token, "POST",
+        target.host + "/" + encodeURIComponent(commentId) + "/replies", { form: { message: text } }, options);
+      return { replied: true, commentId: str(created.id) ?? null };
+    });
+  ctool("instagram", "instagram_hide_comment", "Hide or unhide a comment on your Instagram media.",
+    { commentId: idProp("Instagram comment id."), hide: { type: "boolean", description: "true hides (default), false unhides." } },
+    ["commentId"],
+    async (args, credential, options) => {
+      const commentId = textArg(args, "commentId", 64);
+      const hide = args.hide !== false;
+      const target = instagramTarget(credential);
+      await metaRequest("instagram", target.token, "POST",
+        target.host + "/" + encodeURIComponent(commentId), { form: { hide: String(hide) } }, options);
+      return { commentId, hidden: hide };
+    });
+  ctool("facebook", "facebook_insights", "Read Facebook Page insights (impressions, engaged users, followers) for a period.",
+    { period: { type: "string", description: "day (default), week or days_28." } }, [],
+    async (args, credential, options) => {
+      const period = optionalTextArg(args, "period", 16) ?? "day";
+      if (!["day", "week", "days_28"].includes(period)) throw new ToolError("period must be day, week or days_28");
+      const pageId = await facebookPageId(credential, options);
+      const json = await metaRequest("facebook", metaToken(credential), "GET",
+        GRAPH + "/" + pageId + "/insights?metric=page_impressions,page_engaged_users,page_fans&period=" + period,
+        {}, options);
+      return { period, insights: metaData(json).map((item) => ({
+        name: str(item.name) ?? null, value: num(rows(item.values)[0]?.value) })) };
+    });
+  ctool("facebook", "facebook_reply_comment", "Reply to a comment on a Facebook Page post. Confirm with the user first.",
+    { commentId: idProp("Facebook comment id."), message: { type: "string", description: "Reply text." } },
+    ["commentId", "message"],
+    async (args, credential, options) => {
+      const commentId = textArg(args, "commentId", 64);
+      const message = textArg(args, "message", 8000);
+      const created = await metaRequest("facebook", metaToken(credential), "POST",
+        GRAPH + "/" + encodeURIComponent(commentId) + "/comments", { form: { message } }, options);
+      return { replied: true, commentId: str(created.id) ?? null };
+    });
+  ctool("facebook", "facebook_like_post", "Like a post as the connected Facebook Page.",
+    { postId: idProp("Facebook post id.") }, ["postId"],
+    async (args, credential, options) => {
+      const postId = textArg(args, "postId", 64);
+      await metaRequest("facebook", metaToken(credential), "POST",
+        GRAPH + "/" + encodeURIComponent(postId) + "/likes", { form: {} }, options);
+      return { liked: true, postId };
+    });
+  ctool("threads", "threads_insights", "Read Threads account insights (views, likes, replies, followers).", {}, [],
+    async (_args, credential, options) => {
+      const me = await metaRequest("threads", credential.token, "GET", THREADS_GRAPH + "/me?fields=id", {}, options);
+      const userId = str(me.id);
+      if (!userId) throw new ToolError("Threads did not return a user id");
+      const json = await metaRequest("threads", credential.token, "GET",
+        THREADS_GRAPH + "/" + userId + "/insights?metric=views,likes,replies,reposts,followers_count", {}, options);
+      return { insights: metaData(json).map((item) => ({
+        name: str(item.name) ?? null,
+        value: num((item.total_value as { value?: unknown } | undefined)?.value) })) };
+    });
+  ctool("threads", "threads_mentions", "List Threads posts that mention you.", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const me = await metaRequest("threads", credential.token, "GET", THREADS_GRAPH + "/me?fields=id", {}, options);
+      const userId = str(me.id);
+      if (!userId) throw new ToolError("Threads did not return a user id");
+      const json = await metaRequest("threads", credential.token, "GET",
+        THREADS_GRAPH + "/" + userId + "/mentions?fields=id,text,username,timestamp,permalink&limit=" +
+          limitOf(args, 25, 100), {}, options);
+      return { mentions: metaData(json).map((item) => ({
+        id: str(item.id) ?? null, text: (str(item.text) ?? "").slice(0, 1000),
+        username: str(item.username) ?? null, permalink: str(item.permalink) ?? null })) };
+    });
+  ctool("threads", "threads_search", "Search Threads posts by keyword.",
+    { query: idProp("Search text."), ...limitProp }, ["query"],
+    async (args, credential, options) => {
+      const query = textArg(args, "query", 200);
+      const json = await metaRequest("threads", credential.token, "GET",
+        THREADS_GRAPH + "/keyword_search?q=" + encodeURIComponent(query) +
+          "&fields=id,text,username,timestamp,permalink&limit=" + limitOf(args, 25, 100), {}, options);
+      return { query, posts: metaData(json).map((item) => ({
+        id: str(item.id) ?? null, text: (str(item.text) ?? "").slice(0, 1000),
+        username: str(item.username) ?? null, permalink: str(item.permalink) ?? null })) };
+    });
+  ctool("threads", "threads_profile_lookup", "Look up a public Threads profile by username.",
+    { username: idProp("Threads username without @.") }, ["username"],
+    async (args, credential, options) => {
+      const username = textArg(args, "username", 64).replace(/^@/, "");
+      const json = await metaRequest("threads", credential.token, "GET",
+        THREADS_GRAPH + "/profile_lookup?username=" + encodeURIComponent(username), {}, options);
+      return { username: str(json.username) ?? username, name: str(json.name) ?? null,
+        biography: (str(json.threads_biography) ?? "").slice(0, 500) || null,
+        followers: num(json.follower_count), verified: boolOrNull(json.is_verified) };
+    });
+  ctool("whatsapp", "whatsapp_create_template",
+    "Create a WhatsApp message template for Meta review (approval is Meta's; confirm with the user first).",
+    { name: idProp("Template name (lowercase, underscores)."),
+      category: { type: "string", description: "UTILITY (default), MARKETING or AUTHENTICATION." },
+      language: { type: "string", description: "Language code (default en_US)." },
+      body: { type: "string", description: "Body text; use {{1}} placeholders for parameters." } },
+    ["name", "body"],
+    async (args, credential, options) => {
+      const wabaId = credential.fields.wabaId;
+      if (!wabaId) throw new ToolError("No WhatsApp Business account ID stored — reconnect with it filled in.");
+      const name = textArg(args, "name", 128);
+      const category = (optionalTextArg(args, "category", 32) ?? "UTILITY").toUpperCase();
+      if (!["UTILITY", "MARKETING", "AUTHENTICATION"].includes(category)) {
+        throw new ToolError("category must be UTILITY, MARKETING or AUTHENTICATION");
+      }
+      const language = optionalTextArg(args, "language", 16) ?? "en_US";
+      const body = textArg(args, "body", 1024);
+      const created = await metaRequest("whatsapp", metaToken(credential), "POST",
+        GRAPH + "/" + encodeURIComponent(wabaId) + "/message_templates",
+        { body: { name, category, language,
+            components: [{ type: "BODY", text: body }] } }, options);
+      return { created: true, id: str(created.id) ?? null, status: str(created.status) ?? null, name };
+    });
+  ctool("whatsapp", "whatsapp_delete_template",
+    "Delete a WhatsApp message template by name. Destructive: needs confirm: true.",
+    { name: idProp("Template name."), ...CONFIRM_PROP }, ["name", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that WhatsApp template");
+      const wabaId = credential.fields.wabaId;
+      if (!wabaId) throw new ToolError("No WhatsApp Business account ID stored — reconnect with it filled in.");
+      const name = textArg(args, "name", 128);
+      await metaRequest("whatsapp", metaToken(credential), "DELETE",
+        GRAPH + "/" + encodeURIComponent(wabaId) + "/message_templates?name=" + encodeURIComponent(name),
+        {}, options);
+      return { deleted: true, name };
+    });
+  ctool("whatsapp", "whatsapp_business_profile", "Show or update the WhatsApp Business profile (about text, email, websites).",
+    { about: { type: "string", description: "New about text (omit to just read)." },
+      email: { type: "string", description: "New contact email." },
+      description: { type: "string", description: "New business description." } }, [],
+    async (args, credential, options) => {
+      const phoneNumberId = encodeURIComponent(credential.fields.phoneNumberId ?? "");
+      const about = optionalTextArg(args, "about", 139);
+      const email = optionalTextArg(args, "email", 128);
+      const description = optionalTextArg(args, "description", 512);
+      if (about || email || description) {
+        await metaRequest("whatsapp", metaToken(credential), "POST",
+          GRAPH + "/" + phoneNumberId + "/whatsapp_business_profile",
+          { body: { messaging_product: "whatsapp",
+              ...(about ? { about } : {}), ...(email ? { email } : {}),
+              ...(description ? { description } : {}) } }, options);
+      }
+      const json = await metaRequest("whatsapp", metaToken(credential), "GET",
+        GRAPH + "/" + phoneNumberId + "/whatsapp_business_profile", {}, options);
+      const profile = metaData(json)[0] ?? {};
+      return { about: str(profile.about) ?? null, email: str(profile.email) ?? null,
+        description: str(profile.description) ?? null, vertical: str(profile.vertical) ?? null };
+    });
+  ctool("messenger", "messenger_profile", "Look up a Messenger user's public profile by PSID (from messenger_conversations).",
+    { psid: idProp("Page-scoped user id.") }, ["psid"],
+    async (args, credential, options) => {
+      const psid = textArg(args, "psid", 64);
+      const json = await metaRequest("messenger", metaToken(credential), "GET",
+        GRAPH + "/" + encodeURIComponent(psid) + "?fields=name,profile_pic", {}, options);
+      return { psid, name: str(json.name) ?? null, profilePic: str(json.profile_pic) ?? null };
+    });
+
+  /* Shopify extras (write scopes; GraphQL Admin) */
+  ctool("shopify", "shopify_create_discount",
+    "Create a percentage discount code. Money-adjacent: needs confirm: true naming the code and percent.",
+    { code: idProp("Discount code, e.g. WELCOME10."),
+      percent: { type: "number", description: "Percentage off (1-100)." },
+      ...CONFIRM_PROP }, ["code", "percent", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "create that Shopify discount");
+      const code = textArg(args, "code", 64);
+      const percent = typeof args.percent === "number" ? args.percent : 0;
+      if (!(percent > 0 && percent <= 100)) throw new ToolError("percent must be between 1 and 100");
+      const data = await shopifyGraphql(credential, options,
+        "mutation($input:DiscountCodeBasicInput!){discountCodeBasicCreate(basicCodeDiscount:$input){codeDiscountNode{id}userErrors{message}}}",
+        { input: { title: code, code, startsAt: new Date().toISOString(),
+            customerSelection: { all: true },
+            customerGets: { value: { percentage: percent / 100 }, items: { all: true } } } });
+      const payload = data.discountCodeBasicCreate as Record<string, unknown> | undefined;
+      throwOnUserErrors("shopify", payload);
+      return { created: true, code, percent,
+        id: str((payload?.codeDiscountNode as { id?: unknown } | undefined)?.id) ?? null };
+    });
+  ctool("shopify", "shopify_update_customer", "Update a Shopify customer's name, email or note.",
+    { customerId: idProp("Customer GID from shopify_customers."),
+      firstName: { type: "string", description: "New first name." },
+      lastName: { type: "string", description: "New last name." },
+      email: { type: "string", description: "New email." },
+      note: { type: "string", description: "New note." } }, ["customerId"],
+    async (args, credential, options) => {
+      const customerId = textArg(args, "customerId", 128);
+      const input: Record<string, unknown> = { id: customerId };
+      for (const key of ["firstName", "lastName", "email", "note"] as const) {
+        const value = optionalTextArg(args, key, 500);
+        if (value) input[key] = value;
+      }
+      if (Object.keys(input).length === 1) throw new ToolError("Give at least one field to update");
+      const data = await shopifyGraphql(credential, options,
+        "mutation($input:CustomerInput!){customerUpdate(input:$input){customer{id email}userErrors{message}}}",
+        { input });
+      const payload = data.customerUpdate as Record<string, unknown> | undefined;
+      throwOnUserErrors("shopify", payload);
+      return { updated: true, customerId };
+    });
+  ctool("shopify", "shopify_locations", "List Shopify locations (ids needed for inventory adjustments).", {}, [],
+    async (_args, credential, options) => {
+      const data = await shopifyGraphql(credential, options,
+        "{ locations(first:25){ nodes { id name isActive } } }");
+      return { locations: rows((data.locations as { nodes?: unknown } | undefined)?.nodes).map((loc) => ({
+        id: str(loc.id) ?? null, name: str(loc.name) ?? null, active: boolOrNull(loc.isActive) })) };
+    });
+  ctool("shopify", "shopify_adjust_inventory", "Adjust inventory quantity for an inventory item at a location.",
+    { inventoryItemId: idProp("Inventory item GID."), locationId: idProp("Location GID from shopify_locations."),
+      delta: { type: "number", description: "Quantity change, e.g. 5 or -2." } },
+    ["inventoryItemId", "locationId", "delta"],
+    async (args, credential, options) => {
+      const inventoryItemId = textArg(args, "inventoryItemId", 128);
+      const locationId = textArg(args, "locationId", 128);
+      const delta = typeof args.delta === "number" ? Math.trunc(args.delta) : 0;
+      if (!delta) throw new ToolError("delta must be a non-zero number");
+      const data = await shopifyGraphql(credential, options,
+        "mutation($input:InventoryAdjustQuantitiesInput!){inventoryAdjustQuantities(input:$input){inventoryAdjustmentGroup{id}userErrors{message}}}",
+        { input: { reason: "correction", name: "available",
+            changes: [{ inventoryItemId, locationId, delta }] } });
+      const payload = data.inventoryAdjustQuantities as Record<string, unknown> | undefined;
+      throwOnUserErrors("shopify", payload);
+      return { adjusted: true, delta };
+    });
+  ctool("shopify", "shopify_create_draft_order", "Create a Shopify draft order for a variant (does not charge anyone).",
+    { variantId: idProp("Product variant GID."), quantity: { type: "number", description: "Quantity (default 1)." },
+      email: { type: "string", description: "Optional customer email." } }, ["variantId"],
+    async (args, credential, options) => {
+      const variantId = textArg(args, "variantId", 128);
+      const quantity = typeof args.quantity === "number"
+        ? Math.min(1000, Math.max(1, Math.trunc(args.quantity))) : 1;
+      const email = optionalTextArg(args, "email", 320);
+      const data = await shopifyGraphql(credential, options,
+        "mutation($input:DraftOrderInput!){draftOrderCreate(input:$input){draftOrder{id name invoiceUrl}userErrors{message}}}",
+        { input: { lineItems: [{ variantId, quantity }], ...(email ? { email } : {}) } });
+      const payload = data.draftOrderCreate as Record<string, unknown> | undefined;
+      throwOnUserErrors("shopify", payload);
+      const draft = payload?.draftOrder as Record<string, unknown> | undefined;
+      return { created: true, id: str(draft?.id) ?? null, name: str(draft?.name) ?? null,
+        invoiceUrl: str(draft?.invoiceUrl) ?? null };
+    });
+  ctool("shopify", "shopify_create_page", "Create a Shopify store page (title + HTML body).",
+    { title: idProp("Page title."), body: { type: "string", description: "HTML body." } },
+    ["title", "body"],
+    async (args, credential, options) => {
+      const title = textArg(args, "title", 255);
+      const body = textArg(args, "body", 100_000);
+      const data = await shopifyGraphql(credential, options,
+        "mutation($page:PageCreateInput!){pageCreate(page:$page){page{id title handle}userErrors{message}}}",
+        { page: { title, body } });
+      const payload = data.pageCreate as Record<string, unknown> | undefined;
+      throwOnUserErrors("shopify", payload);
+      const page = payload?.page as Record<string, unknown> | undefined;
+      return { created: true, id: str(page?.id) ?? null, handle: str(page?.handle) ?? null };
+    });
+
+  /* Stripe extras (read_write is the OAuth ceiling) */
+  ctool("stripe", "stripe_create_product", "Create a Stripe product with a one-time price.",
+    { name: idProp("Product name."), amount: { type: "number", description: "Price in minor units (cents)." },
+      currency: { type: "string", description: "Currency code (default usd)." } }, ["name", "amount"],
+    async (args, credential, options) => {
+      const name = textArg(args, "name", 200);
+      const amount = typeof args.amount === "number" ? Math.trunc(args.amount) : 0;
+      if (!(amount > 0)) throw new ToolError("amount must be a positive number of minor units");
+      const currency = (optionalTextArg(args, "currency", 8) ?? "usd").toLowerCase();
+      const headers = { ...bearer(credential.token), "idempotency-key": randomBytes(16).toString("hex") };
+      const product = await apiRequest("stripe", options, "POST", "https://api.stripe.com/v1/products",
+        { headers, form: { name } });
+      const productId = str(product.json.id);
+      if (!productId) throw new ToolError("Stripe did not return a product id");
+      const price = await apiRequest("stripe", options, "POST", "https://api.stripe.com/v1/prices",
+        { headers: { ...bearer(credential.token), "idempotency-key": randomBytes(16).toString("hex") },
+          form: { product: productId, unit_amount: String(amount), currency } });
+      return { productId, priceId: str(price.json.id) ?? null, name, amount, currency };
+    });
+  ctool("stripe", "stripe_create_payment_link", "Create a Stripe payment link for an existing price id.",
+    { priceId: idProp("Price id price_…."), quantity: { type: "number", description: "Quantity (default 1)." } },
+    ["priceId"],
+    async (args, credential, options) => {
+      const priceId = textArg(args, "priceId", 64);
+      const quantity = typeof args.quantity === "number"
+        ? Math.min(1000, Math.max(1, Math.trunc(args.quantity))) : 1;
+      const reply = await apiRequest("stripe", options, "POST", "https://api.stripe.com/v1/payment_links", {
+        headers: { ...bearer(credential.token), "idempotency-key": randomBytes(16).toString("hex") },
+        form: { "line_items[0][price]": priceId, "line_items[0][quantity]": String(quantity) }
+      });
+      return { id: str(reply.json.id) ?? null, url: str(reply.json.url) ?? null };
+    });
+  ctool("stripe", "stripe_disputes", "List Stripe disputes (chargebacks) with status and amount.", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const disputes = await stripeList(credential, options,
+        "/v1/disputes?limit=" + limitOf(args, 25, 100));
+      return { disputes: disputes.map((dispute) => ({
+        id: str(dispute.id) ?? null, amount: num(dispute.amount),
+        currency: str(dispute.currency) ?? null, status: str(dispute.status) ?? null,
+        reason: str(dispute.reason) ?? null, charge: str(dispute.charge) ?? null })) };
+    });
+  ctool("stripe", "stripe_send_invoice",
+    "Send a Stripe invoice to the customer by email. Money movement: needs confirm: true naming the invoice.",
+    { invoiceId: idProp("Invoice id in_…."), ...CONFIRM_PROP }, ["invoiceId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "send that Stripe invoice");
+      const invoiceId = textArg(args, "invoiceId", 64);
+      const reply = await apiRequest("stripe", options, "POST",
+        "https://api.stripe.com/v1/invoices/" + encodeURIComponent(invoiceId) + "/send",
+        { headers: bearer(credential.token), form: {} });
+      return { sent: true, invoiceId, status: str(reply.json.status) ?? null,
+        hostedUrl: str(reply.json.hosted_invoice_url) ?? null };
+    });
+
+  /* X extras */
+  const xMe = async (credential: DecodedCredential, options: ClientOptions): Promise<string> => {
+    const me = await xRequest(credential, options, "GET", "https://api.x.com/2/users/me");
+    const id = str((me.data as { id?: unknown } | undefined)?.id);
+    if (!id) throw new ToolError("X did not return your user id");
+    return id;
+  };
+  ctool("x", "x_like_post", "Like (or unlike) an X post as the connected account. Spends pay-per-use credits.",
+    { postId: idProp("Post id."), unlike: { type: "boolean", description: "true to unlike instead." } }, ["postId"],
+    async (args, credential, options) => {
+      const postId = textArg(args, "postId", 32);
+      const me = await xMe(credential, options);
+      if (args.unlike === true) {
+        await xRequest(credential, options, "DELETE",
+          "https://api.x.com/2/users/" + me + "/likes/" + encodeURIComponent(postId));
+        return { liked: false, postId };
+      }
+      await xRequest(credential, options, "POST",
+        "https://api.x.com/2/users/" + me + "/likes", { tweet_id: postId });
+      return { liked: true, postId };
+    });
+  ctool("x", "x_bookmark_post", "Bookmark (or remove a bookmark from) an X post.",
+    { postId: idProp("Post id."), remove: { type: "boolean", description: "true to remove the bookmark." } }, ["postId"],
+    async (args, credential, options) => {
+      const postId = textArg(args, "postId", 32);
+      const me = await xMe(credential, options);
+      if (args.remove === true) {
+        await xRequest(credential, options, "DELETE",
+          "https://api.x.com/2/users/" + me + "/bookmarks/" + encodeURIComponent(postId));
+        return { bookmarked: false, postId };
+      }
+      await xRequest(credential, options, "POST",
+        "https://api.x.com/2/users/" + me + "/bookmarks", { tweet_id: postId });
+      return { bookmarked: true, postId };
+    });
+  ctool("x", "x_bookmarks", "List your bookmarked X posts. Spends pay-per-use credits.", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const me = await xMe(credential, options);
+      const json = await xRequest(credential, options, "GET",
+        "https://api.x.com/2/users/" + me + "/bookmarks?max_results=" +
+          Math.max(5, limitOf(args, 10, 100)) + "&tweet.fields=created_at,public_metrics,author_id");
+      return { posts: rows(json.data).map(xPostSummary) };
+    });
+  ctool("x", "x_follow_user", "Follow (or unfollow) an X user by id.",
+    { userId: idProp("Numeric X user id."), unfollow: { type: "boolean", description: "true to unfollow." } }, ["userId"],
+    async (args, credential, options) => {
+      const userId = textArg(args, "userId", 32);
+      if (!/^\d+$/.test(userId)) throw new ToolError("userId must be a numeric X user id");
+      const me = await xMe(credential, options);
+      if (args.unfollow === true) {
+        await xRequest(credential, options, "DELETE",
+          "https://api.x.com/2/users/" + me + "/following/" + userId);
+        return { following: false, userId };
+      }
+      await xRequest(credential, options, "POST",
+        "https://api.x.com/2/users/" + me + "/following", { target_user_id: userId });
+      return { following: true, userId };
+    });
+  ctool("x", "x_send_dm", "Send an X direct message to a user id. Confirm with the user first; spends credits.",
+    { userId: idProp("Numeric X user id."), text: { type: "string", description: "Message text." } },
+    ["userId", "text"],
+    async (args, credential, options) => {
+      const userId = textArg(args, "userId", 32);
+      if (!/^\d+$/.test(userId)) throw new ToolError("userId must be a numeric X user id");
+      const text = textArg(args, "text", 10_000);
+      const sent = await xRequest(credential, options, "POST",
+        "https://api.x.com/2/dm_conversations/with/" + userId + "/messages", { text });
+      const data = sent.data as Record<string, unknown> | undefined;
+      return { sent: true, eventId: str(data?.dm_event_id) ?? null,
+        conversationId: str(data?.dm_conversation_id) ?? null };
+    });
+  ctool("x", "x_dm_events", "List recent X direct-message events. Spends pay-per-use credits.", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const json = await xRequest(credential, options, "GET",
+        "https://api.x.com/2/dm_events?max_results=" + limitOf(args, 10, 100) +
+          "&dm_event.fields=id,text,created_at,sender_id,event_type");
+      return { events: rows(json.data).map((event) => ({
+        id: str(event.id) ?? null, text: (str(event.text) ?? "").slice(0, 1000),
+        senderId: str(event.sender_id) ?? null, createdAt: str(event.created_at) ?? null })) };
+    });
+  ctool("x", "x_hide_reply", "Hide (or unhide) a reply to one of your X posts.",
+    { postId: idProp("Reply post id."), unhide: { type: "boolean", description: "true to unhide." } }, ["postId"],
+    async (args, credential, options) => {
+      const postId = textArg(args, "postId", 32);
+      await xRequest(credential, options, "PUT",
+        "https://api.x.com/2/tweets/" + encodeURIComponent(postId) + "/hidden",
+        { hidden: args.unhide !== true });
+      return { postId, hidden: args.unhide !== true };
+    });
+  ctool("x", "x_create_list", "Create an X list.",
+    { name: idProp("List name."), description: { type: "string", description: "Optional description." },
+      private: { type: "boolean", description: "Private list (default false)." } }, ["name"],
+    async (args, credential, options) => {
+      const name = textArg(args, "name", 25);
+      const description = optionalTextArg(args, "description", 100);
+      const created = await xRequest(credential, options, "POST", "https://api.x.com/2/lists", {
+        name, ...(description ? { description } : {}), private: args.private === true
+      });
+      const data = created.data as Record<string, unknown> | undefined;
+      return { created: true, listId: str(data?.id) ?? null, name };
+    });
+  ctool("x", "x_mute_user", "Mute (or unmute) an X user by id.",
+    { userId: idProp("Numeric X user id."), unmute: { type: "boolean", description: "true to unmute." } }, ["userId"],
+    async (args, credential, options) => {
+      const userId = textArg(args, "userId", 32);
+      if (!/^\d+$/.test(userId)) throw new ToolError("userId must be a numeric X user id");
+      const me = await xMe(credential, options);
+      if (args.unmute === true) {
+        await xRequest(credential, options, "DELETE",
+          "https://api.x.com/2/users/" + me + "/muting/" + userId);
+        return { muted: false, userId };
+      }
+      await xRequest(credential, options, "POST",
+        "https://api.x.com/2/users/" + me + "/muting", { target_user_id: userId });
+      return { muted: true, userId };
+    });
+  ctool("x", "x_block_user",
+    "Block (or unblock) an X user by id. Destructive: needs confirm: true.",
+    { userId: idProp("Numeric X user id."), unblock: { type: "boolean", description: "true to unblock." },
+      ...CONFIRM_PROP }, ["userId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "block or unblock that X user");
+      const userId = textArg(args, "userId", 32);
+      if (!/^\d+$/.test(userId)) throw new ToolError("userId must be a numeric X user id");
+      const me = await xMe(credential, options);
+      if (args.unblock === true) {
+        await xRequest(credential, options, "DELETE",
+          "https://api.x.com/2/users/" + me + "/blocking/" + userId);
+        return { blocked: false, userId };
+      }
+      await xRequest(credential, options, "POST",
+        "https://api.x.com/2/users/" + me + "/blocking", { target_user_id: userId });
+      return { blocked: true, userId };
+    });
+
+  /* Reddit extras */
+  const redditThing = (args: Record<string, unknown>): string => {
+    const thingId = textArg(args, "thingId", 32);
+    if (!/^t[13]_[A-Za-z0-9]+$/.test(thingId)) throw new ToolError("thingId must look like t3_abc123");
+    return thingId;
+  };
+  ctool("reddit", "reddit_vote", "Upvote, downvote or clear your vote on a Reddit post/comment.",
+    { thingId: idProp("Fullname like t3_abc123."),
+      direction: { type: "number", description: "1 upvote, -1 downvote, 0 clear." } },
+    ["thingId", "direction"],
+    async (args, credential, options) => {
+      const thingId = redditThing(args);
+      const direction = typeof args.direction === "number" ? Math.trunc(args.direction) : 99;
+      if (![-1, 0, 1].includes(direction)) throw new ToolError("direction must be 1, -1 or 0");
+      await redditRequest(credential, options, "POST", "/api/vote",
+        { id: thingId, dir: String(direction) });
+      return { thingId, direction };
+    });
+  ctool("reddit", "reddit_save", "Save (or unsave) a Reddit post/comment.",
+    { thingId: idProp("Fullname like t3_abc123."), unsave: { type: "boolean", description: "true to unsave." } },
+    ["thingId"],
+    async (args, credential, options) => {
+      const thingId = redditThing(args);
+      await redditRequest(credential, options, "POST",
+        args.unsave === true ? "/api/unsave" : "/api/save", { id: thingId });
+      return { thingId, saved: args.unsave !== true };
+    });
+  ctool("reddit", "reddit_saved_posts", "List your saved Reddit posts.", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const me = await redditRequest(credential, options, "GET", "/api/v1/me");
+      const username = str(me.name);
+      if (!username) throw new ToolError("Reddit did not return your username");
+      const json = await redditRequest(credential, options, "GET",
+        "/user/" + encodeURIComponent(username) + "/saved?limit=" + limitOf(args, 25, 100) + "&raw_json=1");
+      const data = json.data as Record<string, unknown> | undefined;
+      return { posts: rows(data?.children).map(redditPostSummary) };
+    });
+  ctool("reddit", "reddit_edit", "Edit your own Reddit post or comment text. Confirm with the user first.",
+    { thingId: idProp("Fullname like t3_abc123 or t1_abc123."),
+      text: { type: "string", description: "New markdown text." } }, ["thingId", "text"],
+    async (args, credential, options) => {
+      const thingId = redditThing(args);
+      const text = textArg(args, "text", 40_000);
+      await redditRequest(credential, options, "POST", "/api/editusertext",
+        { api_type: "json", thing_id: thingId, text });
+      return { edited: true, thingId };
+    });
+  ctool("reddit", "reddit_delete_post",
+    "Delete your own Reddit post or comment. Destructive: needs confirm: true.",
+    { thingId: idProp("Fullname like t3_abc123."), ...CONFIRM_PROP }, ["thingId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Reddit post");
+      const thingId = redditThing(args);
+      await redditRequest(credential, options, "POST", "/api/del", { id: thingId });
+      return { deleted: true, thingId };
+    });
+  ctool("reddit", "reddit_inbox", "Read your Reddit inbox (replies and private messages).", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const json = await redditRequest(credential, options, "GET",
+        "/message/inbox?limit=" + limitOf(args, 25, 100) + "&raw_json=1");
+      const data = json.data as Record<string, unknown> | undefined;
+      return { messages: rows(data?.children).map((child) => {
+        const item = child.data as Record<string, unknown> | undefined;
+        return { id: str(item?.id) ?? null, author: str(item?.author) ?? null,
+          subject: str(item?.subject) ?? null,
+          body: (str(item?.body) ?? "").slice(0, 1000) };
+      }) };
+    });
+  ctool("reddit", "reddit_send_message", "Send a Reddit private message. Confirm with the user first.",
+    { to: idProp("Reddit username without u/."), subject: idProp("Subject."),
+      text: { type: "string", description: "Markdown body." } }, ["to", "subject", "text"],
+    async (args, credential, options) => {
+      const to = textArg(args, "to", 64).replace(/^u\//, "");
+      const subject = textArg(args, "subject", 100);
+      const text = textArg(args, "text", 10_000);
+      await redditRequest(credential, options, "POST", "/api/compose",
+        { api_type: "json", to, subject, text });
+      return { sent: true, to };
+    });
+  ctool("reddit", "reddit_my_subreddits", "List subreddits you subscribe to.", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const json = await redditRequest(credential, options, "GET",
+        "/subreddits/mine/subscriber?limit=" + limitOf(args, 25, 100) + "&raw_json=1");
+      const data = json.data as Record<string, unknown> | undefined;
+      return { subreddits: rows(data?.children).map((child) => {
+        const item = child.data as Record<string, unknown> | undefined;
+        return { name: str(item?.display_name) ?? null,
+          subscribers: num(item?.subscribers), title: str(item?.title) ?? null };
+      }) };
+    });
+  ctool("reddit", "reddit_subscribe", "Subscribe to (or unsubscribe from) a subreddit.",
+    { subreddit: idProp("Subreddit name without r/."),
+      unsubscribe: { type: "boolean", description: "true to unsubscribe." } }, ["subreddit"],
+    async (args, credential, options) => {
+      const subreddit = textArg(args, "subreddit", 64).replace(/^r\//, "");
+      if (!/^[A-Za-z0-9_]+$/.test(subreddit)) throw new ToolError("subreddit must be a subreddit name");
+      await redditRequest(credential, options, "POST", "/api/subscribe",
+        { action: args.unsubscribe === true ? "unsub" : "sub", sr_name: subreddit });
+      return { subreddit, subscribed: args.unsubscribe !== true };
+    });
+
+  /* Zoom extras */
+  ctool("zoom", "zoom_recordings", "List your Zoom cloud recordings (Pro+ with cloud recording on).",
+    { from: { type: "string", description: "ISO date start (default 30 days ago)." },
+      to: { type: "string", description: "ISO date end (default today)." } }, [],
+    async (args, credential, options) => {
+      const to = optionalTextArg(args, "to", 32) ?? new Date().toISOString().slice(0, 10);
+      const from = optionalTextArg(args, "from", 32) ??
+        new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+      const json = await zoomRequest(credential, options, "GET",
+        "/v2/users/me/recordings?from=" + encodeURIComponent(from) + "&to=" + encodeURIComponent(to));
+      return { recordings: rows(json.meetings).map((meeting) => ({
+        id: num(meeting.id) ?? str(meeting.id) ?? null, topic: str(meeting.topic) ?? null,
+        startTime: str(meeting.start_time) ?? null,
+        files: rows(meeting.recording_files).map((file) => ({
+          type: str(file.file_type) ?? null, downloadUrl: str(file.download_url) ?? null })) })) };
+    });
+  ctool("zoom", "zoom_past_participants", "List participants of a past Zoom meeting (by meeting UUID).",
+    { meetingUuid: idProp("Past meeting UUID.") }, ["meetingUuid"],
+    async (args, credential, options) => {
+      const meetingUuid = textArg(args, "meetingUuid", 128);
+      const json = await zoomRequest(credential, options, "GET",
+        "/v2/past_meetings/" + encodeURIComponent(encodeURIComponent(meetingUuid)) + "/participants?page_size=100");
+      return { participants: rows(json.participants).map((person) => ({
+        name: str(person.name) ?? null, email: str(person.user_email) ?? null,
+        joinTime: str(person.join_time) ?? null, leaveTime: str(person.leave_time) ?? null,
+        durationSeconds: num(person.duration) })) };
+    });
+  ctool("zoom", "zoom_registrants", "List registrants for a Zoom meeting.",
+    { meetingId: idProp("Meeting id.") }, ["meetingId"],
+    async (args, credential, options) => {
+      const meetingId = textArg(args, "meetingId", 32);
+      const json = await zoomRequest(credential, options, "GET",
+        "/v2/meetings/" + encodeURIComponent(meetingId) + "/registrants?page_size=100");
+      return { registrants: rows(json.registrants).map((person) => ({
+        id: str(person.id) ?? null, email: str(person.email) ?? null,
+        name: [str(person.first_name), str(person.last_name)].filter(Boolean).join(" ") || null,
+        status: str(person.status) ?? null })) };
+    });
+  ctool("zoom", "zoom_add_registrant", "Register someone for a Zoom meeting (they get the join link by email).",
+    { meetingId: idProp("Meeting id."), email: idProp("Registrant email."),
+      firstName: idProp("First name."), lastName: { type: "string", description: "Optional last name." } },
+    ["meetingId", "email", "firstName"],
+    async (args, credential, options) => {
+      const meetingId = textArg(args, "meetingId", 32);
+      const email = textArg(args, "email", 320);
+      const firstName = textArg(args, "firstName", 64);
+      const lastName = optionalTextArg(args, "lastName", 64);
+      const created = await zoomRequest(credential, options, "POST",
+        "/v2/meetings/" + encodeURIComponent(meetingId) + "/registrants",
+        { email, first_name: firstName, ...(lastName ? { last_name: lastName } : {}) });
+      return { registered: true, id: str(created.id) ?? null,
+        joinUrl: str(created.join_url) ?? null };
+    });
+
+  ctool("instagram", "instagram_conversations", "List Instagram DM conversations on the connected account.", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const target = instagramTarget(credential);
+      const pageId = credential.fields.pageId;
+      if (!pageId) throw new ToolError("No Facebook Page linked to this Instagram connection — reconnect Instagram.");
+      const json = await metaRequest("instagram", target.token, "GET",
+        GRAPH + "/" + encodeURIComponent(pageId) + "/conversations?platform=instagram&fields=id,updated_time,participants&limit=" +
+          limitOf(args, 25, 100), {}, options);
+      return { conversations: metaData(json).map((item) => ({
+        id: str(item.id) ?? null, updatedTime: str(item.updated_time) ?? null })) };
+    });
+  ctool("instagram", "instagram_send_dm",
+    "Send an Instagram DM to a user who messaged you (24-hour window). Confirm with the user first.",
+    { recipientId: idProp("Instagram-scoped user id from instagram_conversations."),
+      text: { type: "string", description: "Message text." } }, ["recipientId", "text"],
+    async (args, credential, options) => {
+      const recipientId = textArg(args, "recipientId", 64);
+      const text = textArg(args, "text", 1000);
+      const target = instagramTarget(credential);
+      const pageId = credential.fields.pageId;
+      if (!pageId) throw new ToolError("No Facebook Page linked to this Instagram connection — reconnect Instagram.");
+      const sent = await metaRequest("instagram", target.token, "POST",
+        GRAPH + "/" + encodeURIComponent(pageId) + "/messages",
+        { body: { recipient: { id: recipientId }, message: { text } } }, options);
+      return { sent: true, messageId: str(sent.message_id) ?? null };
+    });
+  ctool("shopify", "shopify_discounts", "List Shopify discount codes.", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const data = await shopifyGraphql(credential, options,
+        "query($first:Int!){codeDiscountNodes(first:$first){nodes{id codeDiscount{... on DiscountCodeBasic{title status codes(first:1){nodes{code}}}}}}}",
+        { first: limitOf(args, 25, 100) });
+      return { discounts: rows((data.codeDiscountNodes as { nodes?: unknown } | undefined)?.nodes).map((node) => {
+        const discount = node.codeDiscount as Record<string, unknown> | undefined;
+        const codes = rows((discount?.codes as { nodes?: unknown } | undefined)?.nodes);
+        return { id: str(node.id) ?? null, title: str(discount?.title) ?? null,
+          status: str(discount?.status) ?? null, code: str(codes[0]?.code) ?? null };
+      }) };
+    });
+  ctool("shopify", "shopify_cancel_order",
+    "Cancel a Shopify order (restocks and refunds per Shopify defaults). Destructive: needs confirm: true naming the order.",
+    { orderId: idProp("Order GID from shopify_orders."), ...CONFIRM_PROP }, ["orderId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "cancel that Shopify order");
+      const orderId = textArg(args, "orderId", 128);
+      const data = await shopifyGraphql(credential, options,
+        "mutation($orderId:ID!){orderCancel(orderId:$orderId,reason:CUSTOMER,restock:true){job{id}orderCancelUserErrors{message}}}",
+        { orderId });
+      const payload = data.orderCancel as Record<string, unknown> | undefined;
+      const errors = rows(payload?.orderCancelUserErrors);
+      if (errors.length) {
+        throw new ToolError("Shopify rejected the cancellation: " +
+          errors.map((entry) => str(entry.message) ?? "").filter(Boolean).join("; "));
+      }
+      return { canceled: true, orderId };
+    });
+
+  /* Notion extras (capability toggles: read/update/insert content,
+     read/insert comments, user information — all ON in the app) */
+  ctool("notion", "notion_create_page", "Create a Notion page under a parent page (id from notion_search).",
+    { parentPageId: idProp("Parent page id."), title: idProp("Page title."),
+      text: { type: "string", description: "Optional first paragraph text." } },
+    ["parentPageId", "title"],
+    async (args, credential, options) => {
+      const parentPageId = textArg(args, "parentPageId", 64);
+      const title = textArg(args, "title", 500);
+      const text = optionalTextArg(args, "text", 2000);
+      const created = await notionRequest(credential.token, "POST", "/pages", {
+        parent: { page_id: parentPageId },
+        properties: { title: [{ text: { content: title } }] },
+        ...(text ? { children: [{ object: "block", type: "paragraph",
+            paragraph: { rich_text: [{ text: { content: text } }] } }] } : {})
+      }, options);
+      return { created: true, id: str(created.id) ?? null, url: str(created.url) ?? null, title };
+    });
+  ctool("notion", "notion_append_blocks", "Append a paragraph (or heading) block to a Notion page.",
+    { pageId: idProp("Page id."), text: { type: "string", description: "Block text." },
+      heading: { type: "boolean", description: "Make it a heading_2 instead of a paragraph." } },
+    ["pageId", "text"],
+    async (args, credential, options) => {
+      const pageId = textArg(args, "pageId", 64);
+      const text = textArg(args, "text", 2000);
+      const type = args.heading === true ? "heading_2" : "paragraph";
+      await notionRequest(credential.token, "PATCH",
+        "/blocks/" + encodeURIComponent(pageId) + "/children",
+        { children: [{ object: "block", type, [type]: { rich_text: [{ text: { content: text } }] } }] },
+        options);
+      return { appended: true, pageId, type };
+    });
+  ctool("notion", "notion_query_database", "Query rows in a Notion database (id from notion_search).",
+    { databaseId: idProp("Database id."), ...limitProp }, ["databaseId"],
+    async (args, credential, options) => {
+      const databaseId = textArg(args, "databaseId", 64);
+      const json = await notionRequest(credential.token, "POST",
+        "/databases/" + encodeURIComponent(databaseId) + "/query",
+        { page_size: limitOf(args, 25, 100) }, options);
+      return { rows: rows(json.results).map(notionPageSummary) };
+    });
+  ctool("notion", "notion_create_comment", "Comment on a Notion page. Confirm with the user first.",
+    { pageId: idProp("Page id."), text: { type: "string", description: "Comment text." } },
+    ["pageId", "text"],
+    async (args, credential, options) => {
+      const pageId = textArg(args, "pageId", 64);
+      const text = textArg(args, "text", 2000);
+      const created = await notionRequest(credential.token, "POST", "/comments", {
+        parent: { page_id: pageId },
+        rich_text: [{ text: { content: text } }]
+      }, options);
+      return { commented: true, id: str(created.id) ?? null };
+    });
+  ctool("notion", "notion_list_comments", "List comments on a Notion page.",
+    { pageId: idProp("Page id."), ...limitProp }, ["pageId"],
+    async (args, credential, options) => {
+      const pageId = textArg(args, "pageId", 64);
+      const json = await notionRequest(credential.token, "GET",
+        "/comments?block_id=" + encodeURIComponent(pageId) + "&page_size=" + limitOf(args, 25, 100),
+        undefined, options);
+      return { comments: rows(json.results).map((comment) => ({
+        id: str(comment.id) ?? null,
+        text: (Array.isArray(comment.rich_text) ? comment.rich_text : [])
+          .map((part) => str((part as { plain_text?: unknown }).plain_text) ?? "").join("").slice(0, 1000),
+        createdTime: str(comment.created_time) ?? null })) };
+    });
+
+  /* Slack extras */
+  ctool("slack", "slack_create_channel", "Create a Slack channel (public by default).",
+    { name: idProp("Channel name (lowercase, hyphens)."),
+      private: { type: "boolean", description: "Private channel instead of public." } }, ["name"],
+    async (args, credential, options) => {
+      const name = textArg(args, "name", 80).toLowerCase().replace(/\s+/g, "-");
+      const json = await slackRequest(credential.token, "conversations.create", undefined,
+        { name, is_private: args.private === true }, options);
+      const channel = json.channel as Record<string, unknown> | undefined;
+      return { created: true, id: str(channel?.id) ?? null, name: str(channel?.name) ?? name };
+    });
+  ctool("slack", "slack_react", "Add an emoji reaction to a Slack message.",
+    { channelId: idProp("Channel id."), timestamp: idProp("Message ts from slack_channel_history."),
+      emoji: idProp("Emoji name without colons, e.g. thumbsup.") },
+    ["channelId", "timestamp", "emoji"],
+    async (args, credential, options) => {
+      const channelId = textArg(args, "channelId", 32);
+      const timestamp = textArg(args, "timestamp", 32);
+      const emoji = textArg(args, "emoji", 64).replace(/:/g, "");
+      await slackRequest(credential.token, "reactions.add", undefined,
+        { channel: channelId, timestamp, name: emoji }, options);
+      return { reacted: true, channelId, emoji };
+    });
+  ctool("slack", "slack_pin_message", "Pin a message in a Slack channel.",
+    { channelId: idProp("Channel id."), timestamp: idProp("Message ts.") },
+    ["channelId", "timestamp"],
+    async (args, credential, options) => {
+      const channelId = textArg(args, "channelId", 32);
+      const timestamp = textArg(args, "timestamp", 32);
+      await slackRequest(credential.token, "pins.add", undefined,
+        { channel: channelId, timestamp }, options);
+      return { pinned: true, channelId, timestamp };
+    });
+  ctool("slack", "slack_list_users", "List Slack workspace members (id, name, email).", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const json = await slackRequest(credential.token, "users.list",
+        { limit: String(limitOf(args, 50, 200)) }, undefined, options);
+      return { users: rows(json.members)
+        .filter((member) => member.deleted !== true && member.is_bot !== true)
+        .map((member) => {
+          const profile = member.profile as Record<string, unknown> | undefined;
+          return { id: str(member.id) ?? null, name: str(profile?.real_name) ?? str(member.name) ?? null,
+            email: str(profile?.email) ?? null };
+        }) };
+    });
+  ctool("slack", "slack_send_dm", "Send a Slack direct message to a user id (from slack_list_users). Confirm with the user first.",
+    { userId: idProp("Slack user id."), text: { type: "string", description: "Message text." } },
+    ["userId", "text"],
+    async (args, credential, options) => {
+      const userId = textArg(args, "userId", 32);
+      const text = textArg(args, "text", 4000);
+      const opened = await slackRequest(credential.token, "conversations.open", undefined,
+        { users: userId }, options);
+      const channelId = str((opened.channel as { id?: unknown } | undefined)?.id);
+      if (!channelId) throw new ToolError("Slack did not open a DM channel");
+      const sent = await slackRequest(credential.token, "chat.postMessage", undefined,
+        { channel: channelId, text }, options);
+      return { sent: true, channelId, timestamp: str(sent.ts) ?? null };
+    });
+  ctool("slack", "slack_files_list", "List recent files shared in the Slack workspace.", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const json = await slackRequest(credential.token, "files.list",
+        { count: String(limitOf(args, 25, 100)) }, undefined, options);
+      return { files: rows(json.files).map((file) => ({
+        id: str(file.id) ?? null, name: str(file.name) ?? null,
+        title: str(file.title) ?? null, url: str(file.url_private) ?? null,
+        size: num(file.size) })) };
+    });
+
+  /* Discord extras (bot permissions include Add Reactions + Manage Messages) */
+  const discordChannelPin = async (
+    credential: DecodedCredential, options: ClientOptions, channelId: string
+  ): Promise<void> => {
+    const mine = discordGuild(credential);
+    if (!mine) return;
+    const channel = (await discordRequest(discordToken(credential), "GET",
+      "/channels/" + channelId, undefined, options)) as Record<string, unknown>;
+    if (str(channel.guild_id) !== mine) {
+      throw new ToolError("That channel is not in the server blud was connected to. Reconnect Discord to choose a different server.");
+    }
+  };
+  const discordId = (args: Record<string, unknown>, key: string): string => {
+    const value = textArg(args, key, 32);
+    if (!/^\d{5,25}$/.test(value)) throw new ToolError(key + " must be a numeric Discord id");
+    return value;
+  };
+  ctool("discord", "discord_channel_history", "Read recent messages in a Discord channel.",
+    { channelId: idProp("Channel id from discord_list_channels."), ...limitProp }, ["channelId"],
+    async (args, credential, options) => {
+      const channelId = discordId(args, "channelId");
+      await discordChannelPin(credential, options, channelId);
+      const messages = await discordList(discordToken(credential),
+        "/channels/" + channelId + "/messages?limit=" + limitOf(args, 25, 100), options);
+      return { channelId, messages: messages.map((message) => ({
+        id: str(message.id) ?? null,
+        author: str((message.author as { username?: unknown } | undefined)?.username) ?? null,
+        content: (str(message.content) ?? "").slice(0, 1000),
+        timestamp: str(message.timestamp) ?? null })) };
+    });
+  ctool("discord", "discord_react", "Add an emoji reaction to a Discord message.",
+    { channelId: idProp("Channel id."), messageId: idProp("Message id."),
+      emoji: idProp("Emoji character or name:id for custom emoji.") },
+    ["channelId", "messageId", "emoji"],
+    async (args, credential, options) => {
+      const channelId = discordId(args, "channelId");
+      const messageId = discordId(args, "messageId");
+      const emoji = textArg(args, "emoji", 64);
+      await discordChannelPin(credential, options, channelId);
+      await discordRequest(discordToken(credential), "PUT",
+        "/channels/" + channelId + "/messages/" + messageId + "/reactions/" +
+          encodeURIComponent(emoji) + "/@me", undefined, options);
+      return { reacted: true, channelId, messageId, emoji };
+    });
+  ctool("discord", "discord_pin_message", "Pin a message in a Discord channel.",
+    { channelId: idProp("Channel id."), messageId: idProp("Message id.") },
+    ["channelId", "messageId"],
+    async (args, credential, options) => {
+      const channelId = discordId(args, "channelId");
+      const messageId = discordId(args, "messageId");
+      await discordChannelPin(credential, options, channelId);
+      await discordRequest(discordToken(credential), "PUT",
+        "/channels/" + channelId + "/pins/" + messageId, undefined, options);
+      return { pinned: true, channelId, messageId };
+    });
+  ctool("discord", "discord_delete_message",
+    "Delete a message in a Discord channel. Destructive: needs confirm: true.",
+    { channelId: idProp("Channel id."), messageId: idProp("Message id."), ...CONFIRM_PROP },
+    ["channelId", "messageId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Discord message");
+      const channelId = discordId(args, "channelId");
+      const messageId = discordId(args, "messageId");
+      await discordChannelPin(credential, options, channelId);
+      await discordRequest(discordToken(credential), "DELETE",
+        "/channels/" + channelId + "/messages/" + messageId, undefined, options);
+      return { deleted: true, channelId, messageId };
+    });
+
+  /* Spotify extras */
+  ctool("spotify", "spotify_playlists", "List your Spotify playlists.", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const json = await bearerApiRequest("spotify", credential.token, "GET",
+        SPOTIFY_API + "/me/playlists?limit=" + limitOf(args, 25, 50), undefined, options);
+      return { playlists: rows(json.items).map((playlist) => ({
+        id: str(playlist.id) ?? null, name: str(playlist.name) ?? null,
+        public: boolOrNull(playlist.public),
+        tracks: num((playlist.tracks as { total?: unknown } | undefined)?.total),
+        url: str((playlist.external_urls as { spotify?: unknown } | undefined)?.spotify) ?? null })) };
+    });
+  ctool("spotify", "spotify_create_playlist", "Create a Spotify playlist.",
+    { name: idProp("Playlist name."), description: { type: "string", description: "Optional description." },
+      public: { type: "boolean", description: "Public playlist (default false)." } }, ["name"],
+    async (args, credential, options) => {
+      const name = textArg(args, "name", 100);
+      const description = optionalTextArg(args, "description", 300);
+      const created = await bearerApiRequest("spotify", credential.token, "POST",
+        SPOTIFY_API + "/me/playlists",
+        { name, public: args.public === true, ...(description ? { description } : {}) }, options);
+      return { created: true, id: str(created.id) ?? null, name,
+        url: str((created.external_urls as { spotify?: unknown } | undefined)?.spotify) ?? null };
+    });
+  ctool("spotify", "spotify_add_to_playlist", "Add tracks to a Spotify playlist by track id or URI.",
+    { playlistId: idProp("Playlist id from spotify_playlists."),
+      trackIds: { type: "array", items: { type: "string" }, description: "Track ids or spotify:track: URIs." } },
+    ["playlistId", "trackIds"],
+    async (args, credential, options) => {
+      const playlistId = textArg(args, "playlistId", 64);
+      const raw = Array.isArray(args.trackIds) ? args.trackIds : [];
+      const uris = raw.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+        .slice(0, 100)
+        .map((value) => value.startsWith("spotify:") ? value : "spotify:track:" + value.trim());
+      if (!uris.length) throw new ToolError("trackIds must list at least one track id");
+      const added = await bearerApiRequest("spotify", credential.token, "POST",
+        SPOTIFY_API + "/playlists/" + encodeURIComponent(playlistId) + "/items", { uris }, options);
+      return { added: uris.length, playlistId, snapshotId: str(added.snapshot_id) ?? null };
+    });
+  ctool("spotify", "spotify_save_track", "Save (or unsave) a track to your Spotify library (Liked Songs).",
+    { trackId: idProp("Track id."), unsave: { type: "boolean", description: "true to remove from library." } },
+    ["trackId"],
+    async (args, credential, options) => {
+      const trackId = textArg(args, "trackId", 64);
+      await bearerApiRequest("spotify", credential.token, args.unsave === true ? "DELETE" : "PUT",
+        SPOTIFY_API + "/me/library?uris=" + encodeURIComponent("spotify:track:" + trackId), undefined, options);
+      return { trackId, saved: args.unsave !== true };
+    });
+  ctool("spotify", "spotify_recently_played", "List your recently played Spotify tracks.", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const json = await bearerApiRequest("spotify", credential.token, "GET",
+        SPOTIFY_API + "/me/player/recently-played?limit=" + limitOf(args, 20, 50), undefined, options);
+      return { tracks: rows(json.items).map((item) => ({
+        playedAt: str(item.played_at) ?? null,
+        ...trackSummary((item.track as Record<string, unknown> | undefined) ?? {}) })) };
+    });
+  ctool("spotify", "spotify_playback", "Show current Spotify playback state and track.", {}, [],
+    async (_args, credential, options) => {
+      const json = await bearerApiRequest("spotify", credential.token, "GET",
+        SPOTIFY_API + "/me/player", undefined, options);
+      const item = json.item as Record<string, unknown> | undefined;
+      return { playing: json.is_playing === true,
+        device: str((json.device as { name?: unknown } | undefined)?.name) ?? null,
+        track: item ? trackSummary(item) : null };
+    });
+  ctool("spotify", "spotify_playback_control", "Control Spotify playback: play, pause, next or previous (Premium required).",
+    { action: idProp("play, pause, next or previous.") }, ["action"],
+    async (args, credential, options) => {
+      const action = textArg(args, "action", 16).toLowerCase();
+      if (!["play", "pause", "next", "previous"].includes(action)) {
+        throw new ToolError("action must be play, pause, next or previous");
+      }
+      const method = action === "next" || action === "previous" ? "POST" : "PUT";
+      await bearerApiRequest("spotify", credential.token, method,
+        SPOTIFY_API + "/me/player/" + action, undefined, options);
+      return { action, done: true };
+    });
+  ctool("spotify", "spotify_follow_artist", "Follow (or unfollow) a Spotify artist.",
+    { artistId: idProp("Artist id."), unfollow: { type: "boolean", description: "true to unfollow." } },
+    ["artistId"],
+    async (args, credential, options) => {
+      const artistId = textArg(args, "artistId", 64);
+      await bearerApiRequest("spotify", credential.token, args.unfollow === true ? "DELETE" : "PUT",
+        SPOTIFY_API + "/me/library?uris=" + encodeURIComponent("spotify:artist:" + artistId), undefined, options);
+      return { artistId, following: args.unfollow !== true };
+    });
+
+  /* Gmail extras (gmail.modify) */
+  ctool("google_gmail", "gmail_get_message", "Read one Gmail message in full (headers + plain-text body).",
+    { messageId: idProp("Message id from gmail_search.") }, ["messageId"],
+    async (args, credential, options) => {
+      const messageId = textArg(args, "messageId", 64);
+      const full = await bearerApiRequest("google_gmail", credential.token, "GET",
+        GMAIL_API + "/messages/" + encodeURIComponent(messageId) + "?format=full", undefined, options);
+      const payload = (full.payload as Record<string, unknown> | undefined) ?? {};
+      const headers = (Array.isArray(payload.headers) ? payload.headers : []) as { name?: unknown; value?: unknown }[];
+      const header = (name: string): string | null =>
+        str(headers.find((entry) => str(entry.name)?.toLowerCase() === name)?.value) ?? null;
+      const decode = (data: unknown): string =>
+        typeof data === "string" ? Buffer.from(data, "base64url").toString("utf8") : "";
+      let body = decode((payload.body as { data?: unknown } | undefined)?.data);
+      if (!body) {
+        for (const part of rows(payload.parts)) {
+          if (str(part.mimeType) === "text/plain") {
+            body = decode((part.body as { data?: unknown } | undefined)?.data);
+            if (body) break;
+          }
+        }
+      }
+      return { id: messageId, from: header("from"), to: header("to"),
+        subject: header("subject"), date: header("date"),
+        labels: Array.isArray(full.labelIds) ? full.labelIds : [],
+        body: body.slice(0, 20_000) };
+    });
+  ctool("google_gmail", "gmail_modify_message",
+    "Archive, trash, mark read/unread, star or label a Gmail message. Trash needs confirm: true.",
+    { messageId: idProp("Message id."),
+      action: idProp("archive, trash, mark_read, mark_unread, star, unstar, add_label or remove_label."),
+      labelId: { type: "string", description: "Label id for add_label/remove_label (from gmail_list_labels)." },
+      ...CONFIRM_PROP }, ["messageId", "action"],
+    async (args, credential, options) => {
+      const messageId = textArg(args, "messageId", 64);
+      const action = textArg(args, "action", 32).toLowerCase();
+      if (action === "trash") {
+        requireConfirm(args, "trash that Gmail message");
+        await bearerApiRequest("google_gmail", credential.token, "POST",
+          GMAIL_API + "/messages/" + encodeURIComponent(messageId) + "/trash", {}, options);
+        return { messageId, action, done: true };
+      }
+      const labelId = optionalTextArg(args, "labelId", 128);
+      const changes: Record<string, { addLabelIds?: string[]; removeLabelIds?: string[] }> = {
+        archive: { removeLabelIds: ["INBOX"] },
+        mark_read: { removeLabelIds: ["UNREAD"] },
+        mark_unread: { addLabelIds: ["UNREAD"] },
+        star: { addLabelIds: ["STARRED"] },
+        unstar: { removeLabelIds: ["STARRED"] },
+        add_label: { addLabelIds: labelId ? [labelId] : [] },
+        remove_label: { removeLabelIds: labelId ? [labelId] : [] }
+      };
+      const change = changes[action];
+      if (!change) {
+        throw new ToolError("action must be archive, trash, mark_read, mark_unread, star, unstar, add_label or remove_label");
+      }
+      if ((action === "add_label" || action === "remove_label") && !labelId) {
+        throw new ToolError("labelId is required for " + action);
+      }
+      await bearerApiRequest("google_gmail", credential.token, "POST",
+        GMAIL_API + "/messages/" + encodeURIComponent(messageId) + "/modify", change, options);
+      return { messageId, action, done: true };
+    });
+  ctool("google_gmail", "gmail_create_draft", "Create a Gmail draft (not sent).",
+    { to: idProp("Recipient email."), subject: idProp("Subject."),
+      body: { type: "string", description: "Plain-text body." } }, ["to", "subject", "body"],
+    async (args, credential, options) => {
+      const to = textArg(args, "to", 320);
+      if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(to)) throw new ToolError("to must be an email address");
+      const subject = textArg(args, "subject", 500).replace(/[\r\n]+/g, " ");
+      const body = textArg(args, "body", 20_000);
+      const raw = Buffer.from(
+        "To: " + to + "\r\nSubject: " + subject + "\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n" + body,
+        "utf8").toString("base64url");
+      const created = await bearerApiRequest("google_gmail", credential.token, "POST",
+        GMAIL_API + "/drafts", { message: { raw } }, options);
+      return { created: true, draftId: str(created.id) ?? null, to };
+    });
+  ctool("google_gmail", "gmail_list_labels", "List Gmail labels with unread counts.", {}, [],
+    async (_args, credential, options) => {
+      const json = await bearerApiRequest("google_gmail", credential.token, "GET",
+        GMAIL_API + "/labels", undefined, options);
+      return { labels: rows(json.labels).map((label) => ({
+        id: str(label.id) ?? null, name: str(label.name) ?? null,
+        type: str(label.type) ?? null })) };
+    });
+
+  /* Google Calendar extras (calendar full scope) */
+  ctool("google_calendar", "google_calendar_list_calendars", "List your Google calendars.", {}, [],
+    async (_args, credential, options) => {
+      const json = await bearerApiRequest("google_calendar", credential.token, "GET",
+        CALENDAR_API + "/users/me/calendarList", undefined, options);
+      return { calendars: rows(json.items).map((calendar) => ({
+        id: str(calendar.id) ?? null, summary: str(calendar.summary) ?? null,
+        primary: calendar.primary === true, accessRole: str(calendar.accessRole) ?? null })) };
+    });
+  ctool("google_calendar", "google_calendar_update_event", "Update a Google Calendar event's title, time or location.",
+    { eventId: idProp("Event id from google_calendar_list_events."),
+      summary: { type: "string", description: "New title." },
+      start: { type: "string", description: "New ISO start datetime." },
+      end: { type: "string", description: "New ISO end datetime." },
+      location: { type: "string", description: "New location." } }, ["eventId"],
+    async (args, credential, options) => {
+      const eventId = textArg(args, "eventId", 128);
+      const patch: Record<string, unknown> = {};
+      const summary = optionalTextArg(args, "summary", 500);
+      const location = optionalTextArg(args, "location", 500);
+      const start = optionalTextArg(args, "start", 64);
+      const end = optionalTextArg(args, "end", 64);
+      if (summary) patch.summary = summary;
+      if (location) patch.location = location;
+      if (start) {
+        if (Number.isNaN(Date.parse(start))) throw new ToolError("start must be an ISO datetime");
+        patch.start = { dateTime: new Date(start).toISOString() };
+      }
+      if (end) {
+        if (Number.isNaN(Date.parse(end))) throw new ToolError("end must be an ISO datetime");
+        patch.end = { dateTime: new Date(end).toISOString() };
+      }
+      if (!Object.keys(patch).length) throw new ToolError("Give at least one field to update");
+      const updated = await bearerApiRequest("google_calendar", credential.token, "PATCH",
+        CALENDAR_API + "/calendars/primary/events/" + encodeURIComponent(eventId), patch, options);
+      return { updated: true, id: str(updated.id) ?? eventId, url: str(updated.htmlLink) ?? null };
+    });
+  ctool("google_calendar", "google_calendar_delete_event",
+    "Delete a Google Calendar event. Destructive: needs confirm: true.",
+    { eventId: idProp("Event id."), ...CONFIRM_PROP }, ["eventId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that calendar event");
+      const eventId = textArg(args, "eventId", 128);
+      await bearerApiRequest("google_calendar", credential.token, "DELETE",
+        CALENDAR_API + "/calendars/primary/events/" + encodeURIComponent(eventId), undefined, options);
+      return { deleted: true, eventId };
+    });
+  ctool("google_calendar", "google_calendar_create_calendar", "Create a new Google calendar.",
+    { summary: idProp("Calendar name."), description: { type: "string", description: "Optional description." } },
+    ["summary"],
+    async (args, credential, options) => {
+      const summary = textArg(args, "summary", 200);
+      const description = optionalTextArg(args, "description", 1000);
+      const created = await bearerApiRequest("google_calendar", credential.token, "POST",
+        CALENDAR_API + "/calendars", { summary, ...(description ? { description } : {}) }, options);
+      return { created: true, id: str(created.id) ?? null, summary };
+    });
+
+  /* Google Drive extras (drive full scope) */
+  ctool("google_drive", "google_drive_upload_file", "Upload a text file to Google Drive.",
+    { name: idProp("File name."), content: { type: "string", description: "Text content." },
+      mimeType: { type: "string", description: "MIME type (default text/plain)." } },
+    ["name", "content"],
+    async (args, credential, options) => {
+      const name = textArg(args, "name", 255);
+      const content = textArg(args, "content", 500_000);
+      const mimeType = optionalTextArg(args, "mimeType", 128) ?? "text/plain";
+      const boundary = "blud-" + randomBytes(12).toString("hex");
+      const body =
+        "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" +
+        JSON.stringify({ name, mimeType }) +
+        "\r\n--" + boundary + "\r\nContent-Type: " + mimeType + "\r\n\r\n" + content +
+        "\r\n--" + boundary + "--";
+      const reply = await providerRequest("google_drive", options.fetchFn ?? defaultFetch,
+        "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink",
+        { method: "POST", headers: bearer(credential.token), body,
+          contentType: "multipart/related; boundary=" + boundary,
+          ...(options.signal ? { signal: options.signal } : {}) });
+      if (reply.status < 200 || reply.status >= 300) {
+        throw requestFailed("google_drive", reply.status, providerErrorText(reply.json));
+      }
+      return { uploaded: true, id: str(reply.json.id) ?? null, name,
+        url: str(reply.json.webViewLink) ?? null };
+    });
+  ctool("google_drive", "google_drive_create_folder", "Create a folder in Google Drive.",
+    { name: idProp("Folder name."), parentId: { type: "string", description: "Optional parent folder id." } },
+    ["name"],
+    async (args, credential, options) => {
+      const name = textArg(args, "name", 255);
+      const parentId = optionalTextArg(args, "parentId", 128);
+      const created = await bearerApiRequest("google_drive", credential.token, "POST",
+        DRIVE_API + "/files?fields=id,name,webViewLink",
+        { name, mimeType: "application/vnd.google-apps.folder",
+          ...(parentId ? { parents: [parentId] } : {}) }, options);
+      return { created: true, id: str(created.id) ?? null, name,
+        url: str(created.webViewLink) ?? null };
+    });
+  ctool("google_drive", "google_drive_share_file",
+    "Share a Google Drive file with a person by email. External send: needs confirm: true naming the person.",
+    { fileId: idProp("File id from google_drive_search."), email: idProp("Person's email."),
+      role: { type: "string", description: "reader (default), commenter or writer." },
+      ...CONFIRM_PROP }, ["fileId", "email", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "share that Drive file");
+      const fileId = textArg(args, "fileId", 128);
+      const email = textArg(args, "email", 320);
+      const role = (optionalTextArg(args, "role", 16) ?? "reader").toLowerCase();
+      if (!["reader", "commenter", "writer"].includes(role)) {
+        throw new ToolError("role must be reader, commenter or writer");
+      }
+      const created = await bearerApiRequest("google_drive", credential.token, "POST",
+        DRIVE_API + "/files/" + encodeURIComponent(fileId) + "/permissions",
+        { type: "user", role, emailAddress: email }, options);
+      return { shared: true, fileId, email, role, permissionId: str(created.id) ?? null };
+    });
+  ctool("google_drive", "google_drive_delete_file",
+    "Move a Google Drive file to trash (permanent delete needs confirmPermanent too). Destructive: needs confirm: true.",
+    { fileId: idProp("File id."), permanent: { type: "boolean", description: "Permanently delete instead of trashing." },
+      ...CONFIRM_PROP }, ["fileId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Drive file");
+      const fileId = textArg(args, "fileId", 128);
+      if (args.permanent === true) {
+        await bearerApiRequest("google_drive", credential.token, "DELETE",
+          DRIVE_API + "/files/" + encodeURIComponent(fileId), undefined, options);
+        return { deleted: true, permanent: true, fileId };
+      }
+      await bearerApiRequest("google_drive", credential.token, "PATCH",
+        DRIVE_API + "/files/" + encodeURIComponent(fileId), { trashed: true }, options);
+      return { deleted: true, permanent: false, fileId };
+    });
+
+  /* YouTube extras (youtube + youtube.upload) */
+  const youtubeWrite = async (
+    credential: DecodedCredential, options: ClientOptions,
+    method: "POST" | "PUT" | "DELETE", path: string, body?: unknown
+  ): Promise<Record<string, unknown>> => {
+    if (!credential.oauth) {
+      throw new ToolError("YouTube writes need an OAuth connection — reconnect YouTube in Settings → Connectors.");
+    }
+    return bearerApiRequest("youtube", credential.token, method,
+      "https://www.googleapis.com/youtube/v3" + path, body, options);
+  };
+  ctool("youtube", "youtube_like_video", "Like (or dislike / clear rating on) a YouTube video.",
+    { videoId: idProp("Video id."), rating: { type: "string", description: "like (default), dislike or none." } },
+    ["videoId"],
+    async (args, credential, options) => {
+      const videoId = textArg(args, "videoId", 32);
+      const rating = (optionalTextArg(args, "rating", 16) ?? "like").toLowerCase();
+      if (!["like", "dislike", "none"].includes(rating)) throw new ToolError("rating must be like, dislike or none");
+      await youtubeWrite(credential, options, "POST",
+        "/videos/rate?id=" + encodeURIComponent(videoId) + "&rating=" + rating);
+      return { videoId, rating };
+    });
+  ctool("youtube", "youtube_subscribe", "Subscribe to a YouTube channel by channel id.",
+    { channelId: idProp("Channel id.") }, ["channelId"],
+    async (args, credential, options) => {
+      const channelId = textArg(args, "channelId", 64);
+      const created = await youtubeWrite(credential, options, "POST", "/subscriptions?part=snippet",
+        { snippet: { resourceId: { kind: "youtube#channel", channelId } } });
+      return { subscribed: true, channelId, id: str(created.id) ?? null };
+    });
+  ctool("youtube", "youtube_create_playlist", "Create a YouTube playlist.",
+    { title: idProp("Playlist title."), description: { type: "string", description: "Optional description." },
+      privacy: { type: "string", description: "private (default), unlisted or public." } }, ["title"],
+    async (args, credential, options) => {
+      const title = textArg(args, "title", 150);
+      const description = optionalTextArg(args, "description", 5000);
+      const privacy = (optionalTextArg(args, "privacy", 16) ?? "private").toLowerCase();
+      if (!["private", "unlisted", "public"].includes(privacy)) {
+        throw new ToolError("privacy must be private, unlisted or public");
+      }
+      const created = await youtubeWrite(credential, options, "POST", "/playlists?part=snippet,status",
+        { snippet: { title, ...(description ? { description } : {}) },
+          status: { privacyStatus: privacy } });
+      return { created: true, playlistId: str(created.id) ?? null, title, privacy };
+    });
+  ctool("youtube", "youtube_add_to_playlist", "Add a video to one of your YouTube playlists.",
+    { playlistId: idProp("Playlist id."), videoId: idProp("Video id.") }, ["playlistId", "videoId"],
+    async (args, credential, options) => {
+      const playlistId = textArg(args, "playlistId", 64);
+      const videoId = textArg(args, "videoId", 32);
+      const created = await youtubeWrite(credential, options, "POST", "/playlistItems?part=snippet",
+        { snippet: { playlistId, resourceId: { kind: "youtube#video", videoId } } });
+      return { added: true, playlistId, videoId, id: str(created.id) ?? null };
+    });
+  ctool("youtube", "youtube_comment", "Comment on a YouTube video as your channel. Confirm with the user first.",
+    { videoId: idProp("Video id."), text: { type: "string", description: "Comment text." } },
+    ["videoId", "text"],
+    async (args, credential, options) => {
+      const videoId = textArg(args, "videoId", 32);
+      const text = textArg(args, "text", 10_000);
+      const created = await youtubeWrite(credential, options, "POST", "/commentThreads?part=snippet",
+        { snippet: { videoId, topLevelComment: { snippet: { textOriginal: text } } } });
+      return { commented: true, videoId, id: str(created.id) ?? null };
+    });
+  ctool("youtube", "youtube_upload_video",
+    "Upload a small video to YouTube from base64 content (private by default). Needs confirm: true naming the title.",
+    { title: idProp("Video title."), description: { type: "string", description: "Optional description." },
+      privacy: { type: "string", description: "private (default), unlisted or public." },
+      contentBase64: { type: "string", description: "Base64 video bytes (small files only)." },
+      ...CONFIRM_PROP }, ["title", "contentBase64", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "upload that YouTube video");
+      if (!credential.oauth) {
+        throw new ToolError("YouTube uploads need an OAuth connection — reconnect YouTube in Settings → Connectors.");
+      }
+      const title = textArg(args, "title", 100);
+      const description = optionalTextArg(args, "description", 5000);
+      const privacy = (optionalTextArg(args, "privacy", 16) ?? "private").toLowerCase();
+      if (!["private", "unlisted", "public"].includes(privacy)) {
+        throw new ToolError("privacy must be private, unlisted or public");
+      }
+      const contentBase64 = textArg(args, "contentBase64", 8_000_000);
+      const bytes = Buffer.from(contentBase64, "base64");
+      if (!bytes.length) throw new ToolError("contentBase64 did not decode to any bytes");
+      const boundary = "blud-" + randomBytes(12).toString("hex");
+      const head = Buffer.from(
+        "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" +
+        JSON.stringify({ snippet: { title, ...(description ? { description } : {}) },
+          status: { privacyStatus: privacy } }) +
+        "\r\n--" + boundary + "\r\nContent-Type: video/*\r\n\r\n", "utf8");
+      const tail = Buffer.from("\r\n--" + boundary + "--", "utf8");
+      const reply = await providerRequest("youtube", options.fetchFn ?? defaultFetch,
+        "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=multipart&part=snippet,status",
+        { method: "POST", headers: bearer(credential.token),
+          body: Buffer.concat([head, bytes, tail]).toString("latin1"),
+          contentType: "multipart/related; boundary=" + boundary,
+          ...(options.signal ? { signal: options.signal } : {}),
+          maxBytes: 2 * 1024 * 1024 });
+      if (reply.status < 200 || reply.status >= 300) {
+        throw requestFailed("youtube", reply.status, providerErrorText(reply.json));
+      }
+      return { uploaded: true, videoId: str(reply.json.id) ?? null, title, privacy };
+    });
+
+  /* Twitch extras */
+  const twitchMe = async (credential: DecodedCredential, options: ClientOptions): Promise<string> => {
+    const json = await twitchRequest(credential, options, "/users");
+    const id = str(rows(json.data)[0]?.id);
+    if (!id) throw new ToolError("Twitch did not return your user id — reconnect Twitch.");
+    return id;
+  };
+  ctool("twitch", "twitch_follows", "List channels you follow on Twitch.", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const me = await twitchMe(credential, options);
+      const json = await twitchRequest(credential, options,
+        "/channels/followed?user_id=" + me + "&first=" + limitOf(args, 25, 100));
+      return { follows: rows(json.data).map((channel) => ({
+        id: str(channel.broadcaster_id) ?? null, login: str(channel.broadcaster_login) ?? null,
+        name: str(channel.broadcaster_name) ?? null,
+        followedAt: str(channel.followed_at) ?? null })) };
+    });
+  ctool("twitch", "twitch_create_clip", "Create a clip from a live Twitch channel (broadcaster id).",
+    { broadcasterId: idProp("Broadcaster user id.") }, ["broadcasterId"],
+    async (args, credential, options) => {
+      const broadcasterId = textArg(args, "broadcasterId", 32);
+      const json = await twitchRequest(credential, options,
+        "/clips?broadcaster_id=" + encodeURIComponent(broadcasterId), "POST");
+      const clip = rows(json.data)[0];
+      return { created: true, clipId: str(clip?.id) ?? null, editUrl: str(clip?.edit_url) ?? null };
+    });
+  ctool("twitch", "twitch_update_channel", "Update your Twitch channel title or category (game id).",
+    { title: { type: "string", description: "New stream title." },
+      gameId: { type: "string", description: "Category/game id." } }, [],
+    async (args, credential, options) => {
+      const title = optionalTextArg(args, "title", 140);
+      const gameId = optionalTextArg(args, "gameId", 32);
+      if (!title && !gameId) throw new ToolError("Give a title and/or gameId");
+      const me = await twitchMe(credential, options);
+      await twitchRequest(credential, options, "/channels?broadcaster_id=" + me, "PATCH",
+        { ...(title ? { title } : {}), ...(gameId ? { game_id: gameId } : {}) });
+      return { updated: true, title: title ?? null, gameId: gameId ?? null };
+    });
+  ctool("twitch", "twitch_send_chat", "Send a message to a Twitch channel's chat (broadcaster id). Confirm with the user first.",
+    { broadcasterId: idProp("Channel broadcaster id."), message: { type: "string", description: "Chat message." } },
+    ["broadcasterId", "message"],
+    async (args, credential, options) => {
+      const broadcasterId = textArg(args, "broadcasterId", 32);
+      const message = textArg(args, "message", 500);
+      const me = await twitchMe(credential, options);
+      const json = await twitchRequest(credential, options, "/chat/messages", "POST",
+        { broadcaster_id: broadcasterId, sender_id: me, message });
+      const sent = rows(json.data)[0];
+      return { sent: sent?.is_sent === true, messageId: str(sent?.message_id) ?? null };
+    });
+
+  /* Linear / Trello / Airtable / Asana / Todoist extras */
+  ctool("linear", "linear_create_project", "Create a Linear project in a team.",
+    { teamId: idProp("Linear team id from linear_teams."), name: idProp("Project name."),
+      description: { type: "string", description: "Optional description." } },
+    ["teamId", "name"],
+    async (args, credential, options) => {
+      const teamId = textArg(args, "teamId", 64);
+      const name = textArg(args, "name", 200);
+      const description = optionalTextArg(args, "description", 2000);
+      const data = await linearGraphql(credential, options,
+        "mutation($input:ProjectCreateInput!){projectCreate(input:$input){success project{id name url}}}",
+        { input: { teamIds: [teamId], name, ...(description ? { description } : {}) } });
+      const payload = data.projectCreate as Record<string, unknown> | undefined;
+      const project = payload?.project as Record<string, unknown> | undefined;
+      return { created: payload?.success === true, id: str(project?.id) ?? null,
+        url: str(project?.url) ?? null, name };
+    });
+  ctool("trello", "trello_create_board", "Create a Trello board.",
+    { name: idProp("Board name."), description: { type: "string", description: "Optional description." } },
+    ["name"],
+    async (args, credential, options) => {
+      const name = textArg(args, "name", 200);
+      const description = optionalTextArg(args, "description", 2000);
+      const created = (await trelloRequest(credential, options, "POST", "/boards",
+        { name, ...(description ? { desc: description } : {}) })) as Record<string, unknown>;
+      return { created: true, id: str(created.id) ?? null, name,
+        url: str(created.url) ?? null };
+    });
+  ctool("trello", "trello_create_list", "Create a list (column) on a Trello board.",
+    { boardId: idProp("Board id from trello_boards."), name: idProp("List name.") },
+    ["boardId", "name"],
+    async (args, credential, options) => {
+      const boardId = textArg(args, "boardId", 64);
+      const name = textArg(args, "name", 200);
+      const created = (await trelloRequest(credential, options, "POST", "/lists",
+        { name, idBoard: boardId })) as Record<string, unknown>;
+      return { created: true, id: str(created.id) ?? null, name, boardId };
+    });
+  ctool("airtable", "airtable_create_table", "Create a table in an Airtable base with text fields.",
+    { baseId: idProp("Base id from airtable_bases."), name: idProp("Table name."),
+      fields: { type: "array", items: { type: "string" },
+        description: "Field names (first becomes primary; default Name)." } },
+    ["baseId", "name"],
+    async (args, credential, options) => {
+      const baseId = textArg(args, "baseId", 64);
+      const name = textArg(args, "name", 255);
+      const raw = Array.isArray(args.fields) ? args.fields : [];
+      const fieldNames = raw.filter((value): value is string =>
+        typeof value === "string" && value.trim().length > 0).slice(0, 20);
+      const created = await airtableRequest(credential, options, "POST",
+        "/meta/bases/" + encodeURIComponent(baseId) + "/tables",
+        { name, fields: (fieldNames.length ? fieldNames : ["Name"])
+            .map((fieldName) => ({ name: fieldName, type: "singleLineText" })) });
+      return { created: true, id: str(created.id) ?? null, name };
+    });
+  ctool("airtable", "airtable_record_comments", "List comments on an Airtable record.",
+    { baseId: idProp("Base id."), tableId: idProp("Table id or name."),
+      recordId: idProp("Record id.") }, ["baseId", "tableId", "recordId"],
+    async (args, credential, options) => {
+      const baseId = textArg(args, "baseId", 64);
+      const tableId = textArg(args, "tableId", 128);
+      const recordId = textArg(args, "recordId", 64);
+      const json = await airtableRequest(credential, options, "GET",
+        "/" + encodeURIComponent(baseId) + "/" + encodeURIComponent(tableId) + "/" +
+          encodeURIComponent(recordId) + "/comments");
+      return { comments: rows(json.comments).map((comment) => ({
+        id: str(comment.id) ?? null, text: (str(comment.text) ?? "").slice(0, 2000),
+        author: str((comment.author as { name?: unknown } | undefined)?.name) ?? null,
+        createdTime: str(comment.createdTime) ?? null })) };
+    });
+  ctool("airtable", "airtable_add_comment", "Comment on an Airtable record. Confirm with the user first.",
+    { baseId: idProp("Base id."), tableId: idProp("Table id or name."),
+      recordId: idProp("Record id."), text: { type: "string", description: "Comment text." } },
+    ["baseId", "tableId", "recordId", "text"],
+    async (args, credential, options) => {
+      const baseId = textArg(args, "baseId", 64);
+      const tableId = textArg(args, "tableId", 128);
+      const recordId = textArg(args, "recordId", 64);
+      const text = textArg(args, "text", 5000);
+      const created = await airtableRequest(credential, options, "POST",
+        "/" + encodeURIComponent(baseId) + "/" + encodeURIComponent(tableId) + "/" +
+          encodeURIComponent(recordId) + "/comments", { text });
+      return { commented: true, id: str(created.id) ?? null };
+    });
+  ctool("asana", "asana_create_project", "Create an Asana project in a workspace.",
+    { workspaceGid: idProp("Workspace gid from asana_me."), name: idProp("Project name."),
+      notes: { type: "string", description: "Optional project notes." } },
+    ["workspaceGid", "name"],
+    async (args, credential, options) => {
+      const workspaceGid = textArg(args, "workspaceGid", 64);
+      const name = textArg(args, "name", 200);
+      const notes = optionalTextArg(args, "notes", 5000);
+      const created = (await asanaRequest(credential, options, "POST", "/projects",
+        { workspace: workspaceGid, name, ...(notes ? { notes } : {}) })) as Record<string, unknown>;
+      return { created: true, gid: str(created.gid) ?? null, name,
+        permalink: str(created.permalink_url) ?? null };
+    });
+  ctool("asana", "asana_task_comments", "List comments (stories) on an Asana task.",
+    { taskGid: idProp("Task gid."), ...limitProp }, ["taskGid"],
+    async (args, credential, options) => {
+      const taskGid = textArg(args, "taskGid", 64);
+      const stories = (await asanaRequest(credential, options, "GET",
+        "/tasks/" + encodeURIComponent(taskGid) +
+          "/stories?opt_fields=type,text,created_by.name,created_at&limit=" + limitOf(args, 25, 100))) as unknown;
+      return { comments: rows(stories)
+        .filter((story) => str(story.type) === "comment")
+        .map((story) => ({
+          text: (str(story.text) ?? "").slice(0, 2000),
+          author: str((story.created_by as { name?: unknown } | undefined)?.name) ?? null,
+          createdAt: str(story.created_at) ?? null })) };
+    });
+  ctool("todoist", "todoist_update_task", "Update a Todoist task's content, description or due date.",
+    { taskId: idProp("Task id."), content: { type: "string", description: "New task text." },
+      description: { type: "string", description: "New description." },
+      dueString: { type: "string", description: "Natural-language due, e.g. tomorrow 9am." } },
+    ["taskId"],
+    async (args, credential, options) => {
+      const taskId = textArg(args, "taskId", 64);
+      const content = optionalTextArg(args, "content", 500);
+      const description = optionalTextArg(args, "description", 2000);
+      const dueString = optionalTextArg(args, "dueString", 200);
+      if (!content && !description && !dueString) throw new ToolError("Give at least one field to update");
+      await todoistRequest(credential, options, "POST", "/tasks/" + encodeURIComponent(taskId),
+        { ...(content ? { content } : {}), ...(description ? { description } : {}),
+          ...(dueString ? { due_string: dueString } : {}) });
+      return { updated: true, taskId };
+    });
+  ctool("todoist", "todoist_reopen_task", "Reopen a completed Todoist task.",
+    { taskId: idProp("Task id.") }, ["taskId"],
+    async (args, credential, options) => {
+      const taskId = textArg(args, "taskId", 64);
+      await todoistRequest(credential, options, "POST",
+        "/tasks/" + encodeURIComponent(taskId) + "/reopen", {});
+      return { reopened: true, taskId };
+    });
+  ctool("todoist", "todoist_create_project", "Create a Todoist project.",
+    { name: idProp("Project name."), color: { type: "string", description: "Optional color name." } },
+    ["name"],
+    async (args, credential, options) => {
+      const name = textArg(args, "name", 200);
+      const color = optionalTextArg(args, "color", 32);
+      const reply = await todoistRequest(credential, options, "POST", "/projects",
+        { name, ...(color ? { color } : {}) });
+      return { created: true, id: str(reply.json.id) ?? null, name };
+    });
+
+  /* Dropbox / Box extras */
+  ctool("dropbox", "dropbox_create_folder", "Create a Dropbox folder.",
+    { path: idProp("Folder path, e.g. /Notes/2026.") }, ["path"],
+    async (args, credential, options) => {
+      const path = textArg(args, "path", 512);
+      const created = await dropboxRequest(credential, options, "/files/create_folder_v2",
+        { path, autorename: false });
+      const metadata = created.metadata as Record<string, unknown> | undefined;
+      return { created: true, id: str(metadata?.id) ?? null,
+        path: str(metadata?.path_display) ?? path };
+    });
+  ctool("dropbox", "dropbox_move_file", "Move or rename a Dropbox file/folder.",
+    { fromPath: idProp("Current path."), toPath: idProp("New path.") }, ["fromPath", "toPath"],
+    async (args, credential, options) => {
+      const fromPath = textArg(args, "fromPath", 512);
+      const toPath = textArg(args, "toPath", 512);
+      const moved = await dropboxRequest(credential, options, "/files/move_v2",
+        { from_path: fromPath, to_path: toPath, autorename: false });
+      const metadata = moved.metadata as Record<string, unknown> | undefined;
+      return { moved: true, path: str(metadata?.path_display) ?? toPath };
+    });
+  ctool("dropbox", "dropbox_copy_file", "Copy a Dropbox file/folder.",
+    { fromPath: idProp("Source path."), toPath: idProp("Destination path.") }, ["fromPath", "toPath"],
+    async (args, credential, options) => {
+      const fromPath = textArg(args, "fromPath", 512);
+      const toPath = textArg(args, "toPath", 512);
+      const copied = await dropboxRequest(credential, options, "/files/copy_v2",
+        { from_path: fromPath, to_path: toPath, autorename: false });
+      const metadata = copied.metadata as Record<string, unknown> | undefined;
+      return { copied: true, path: str(metadata?.path_display) ?? toPath };
+    });
+  ctool("dropbox", "dropbox_share_link",
+    "Create a public Dropbox shared link for a path. External exposure: needs confirm: true naming the path.",
+    { path: idProp("File/folder path."), ...CONFIRM_PROP }, ["path", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "create a public Dropbox link");
+      const path = textArg(args, "path", 512);
+      const created = await dropboxRequest(credential, options,
+        "/sharing/create_shared_link_with_settings", { path });
+      return { url: str(created.url) ?? null, path };
+    });
+  ctool("box", "box_create_folder", "Create a Box folder (parent 0 = root).",
+    { name: idProp("Folder name."), parentId: { type: "string", description: "Parent folder id (default 0)." } },
+    ["name"],
+    async (args, credential, options) => {
+      const name = textArg(args, "name", 255);
+      const parentId = optionalTextArg(args, "parentId", 64) ?? "0";
+      const created = await boxRequest(credential, options, "POST", "/2.0/folders",
+        { name, parent: { id: parentId } });
+      return { created: true, id: str(created.id) ?? null, name };
+    });
+  ctool("box", "box_move_file", "Move a Box file to another folder.",
+    { fileId: idProp("File id."), folderId: idProp("Destination folder id.") },
+    ["fileId", "folderId"],
+    async (args, credential, options) => {
+      const fileId = textArg(args, "fileId", 64);
+      const folderId = textArg(args, "folderId", 64);
+      const moved = await boxRequest(credential, options, "PUT",
+        "/2.0/files/" + encodeURIComponent(fileId), { parent: { id: folderId } });
+      return { moved: true, id: str(moved.id) ?? fileId, name: str(moved.name) ?? null };
+    });
+  ctool("box", "box_share_link",
+    "Create a Box shared link for a file. External exposure: needs confirm: true naming the file.",
+    { fileId: idProp("File id."), access: { type: "string", description: "open (default), company or collaborators." },
+      ...CONFIRM_PROP }, ["fileId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "create a Box shared link");
+      const fileId = textArg(args, "fileId", 64);
+      const access = (optionalTextArg(args, "access", 16) ?? "open").toLowerCase();
+      if (!["open", "company", "collaborators"].includes(access)) {
+        throw new ToolError("access must be open, company or collaborators");
+      }
+      const updated = await boxRequest(credential, options, "PUT",
+        "/2.0/files/" + encodeURIComponent(fileId) + "?fields=shared_link",
+        { shared_link: { access } });
+      const link = updated.shared_link as Record<string, unknown> | undefined;
+      return { url: str(link?.url) ?? null, access };
+    });
+
+  /* Jira / Bitbucket / GitLab extras */
+  ctool("jira", "jira_projects", "List Jira projects you can see.", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const json = await jiraRequest(credential, options, "GET",
+        "/rest/api/3/project/search?maxResults=" + limitOf(args, 25, 100));
+      return { projects: rows(json.values).map((project) => ({
+        id: str(project.id) ?? null, key: str(project.key) ?? null,
+        name: str(project.name) ?? null })) };
+    });
+  ctool("jira", "jira_assign_issue", "Assign a Jira issue to a user account id (or unassign with accountId -1).",
+    { issueKey: idProp("Issue key, e.g. ABC-123."), accountId: idProp("Assignee account id, or -1 to unassign.") },
+    ["issueKey", "accountId"],
+    async (args, credential, options) => {
+      const issueKey = textArg(args, "issueKey", 64);
+      const accountId = textArg(args, "accountId", 128);
+      await jiraRequest(credential, options, "PUT",
+        "/rest/api/3/issue/" + encodeURIComponent(issueKey) + "/assignee",
+        { accountId: accountId === "-1" ? null : accountId });
+      return { assigned: accountId !== "-1", issueKey, accountId };
+    });
+  ctool("bitbucket", "bitbucket_projects", "List projects in a Bitbucket workspace.",
+    { workspace: { type: "string", description: "Workspace slug (defaults to stored)." }, ...limitProp }, [],
+    async (args, credential, options) => {
+      const json = await bitbucketRequest(credential, options, "GET",
+        "/workspaces/" + bitbucketWorkspace(credential, args) + "/projects?pagelen=" + limitOf(args, 25, 100));
+      return { projects: rows(json.values).map((project) => ({
+        key: str(project.key) ?? null, name: str(project.name) ?? null,
+        description: str(project.description) ?? null })) };
+    });
+  ctool("bitbucket", "bitbucket_trigger_pipeline",
+    "Trigger a Bitbucket pipeline on a branch. Runs code: needs confirm: true.",
+    { workspace: { type: "string", description: "Workspace slug (defaults to stored)." },
+      repo: idProp("Repo slug."), branch: { type: "string", description: "Branch (default main)." },
+      ...CONFIRM_PROP }, ["repo", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "trigger that Bitbucket pipeline");
+      const branch = optionalTextArg(args, "branch", 200) ?? "main";
+      const created = await bitbucketRequest(credential, options, "POST",
+        bitbucketRepoPath(credential, args) + "/pipelines",
+        { target: { type: "pipeline_ref_target", ref_type: "branch", ref_name: branch } });
+      return { triggered: true, branch, uuid: str(created.uuid) ?? null,
+        buildNumber: num(created.build_number) };
+    });
+  ctool("bitbucket", "bitbucket_create_branch", "Create a branch in a Bitbucket repo from a target commit/branch.",
+    { workspace: { type: "string", description: "Workspace slug (defaults to stored)." },
+      repo: idProp("Repo slug."), name: idProp("New branch name."),
+      target: { type: "string", description: "Target branch/commit (default main)." } },
+    ["repo", "name"],
+    async (args, credential, options) => {
+      const name = textArg(args, "name", 200);
+      const target = optionalTextArg(args, "target", 200) ?? "main";
+      const created = await bitbucketRequest(credential, options, "POST",
+        bitbucketRepoPath(credential, args) + "/refs/branches",
+        { name, target: { hash: target } });
+      return { created: true, name: str(created.name) ?? name, target };
+    });
+  ctool("gitlab", "gitlab_create_merge_request", "Create a GitLab merge request.",
+    { project: idProp("Project id or group/project path."),
+      sourceBranch: idProp("Source branch."), targetBranch: idProp("Target branch."),
+      title: idProp("Merge request title.") },
+    ["project", "sourceBranch", "targetBranch", "title"],
+    async (args, credential, options) => {
+      const project = textArg(args, "project", 256);
+      const sourceBranch = textArg(args, "sourceBranch", 200);
+      const targetBranch = textArg(args, "targetBranch", 200);
+      const title = textArg(args, "title", 255);
+      const created = (await gitlabRequest(credential, options, "POST",
+        "/projects/" + encodeURIComponent(project) + "/merge_requests",
+        { source_branch: sourceBranch, target_branch: targetBranch, title })) as Record<string, unknown>;
+      return { created: true, iid: num(created.iid), url: str(created.web_url) ?? null, title };
+    });
+  ctool("gitlab", "gitlab_create_branch", "Create a branch in a GitLab project.",
+    { project: idProp("Project id or group/project path."), branch: idProp("New branch name."),
+      ref: { type: "string", description: "Ref to branch from (default main)." } },
+    ["project", "branch"],
+    async (args, credential, options) => {
+      const project = textArg(args, "project", 256);
+      const branch = textArg(args, "branch", 200);
+      const ref = optionalTextArg(args, "ref", 200) ?? "main";
+      const created = (await gitlabRequest(credential, options, "POST",
+        "/projects/" + encodeURIComponent(project) + "/repository/branches",
+        { branch, ref })) as Record<string, unknown>;
+      return { created: true, branch: str(created.name) ?? branch, ref };
+    });
+
+  /* Cloudflare / Supabase / Vercel / Telegram extras */
+  ctool("cloudflare", "cloudflare_dns_update", "Update a Cloudflare DNS record's content or TTL.",
+    { zoneId: idProp("Zone id."), recordId: idProp("DNS record id."),
+      content: { type: "string", description: "New record content." },
+      ttl: { type: "number", description: "New TTL seconds (1 = automatic)." } },
+    ["zoneId", "recordId"],
+    async (args, credential, options) => {
+      const zoneId = textArg(args, "zoneId", 64);
+      const recordId = textArg(args, "recordId", 64);
+      const content = optionalTextArg(args, "content", 512);
+      const ttl = typeof args.ttl === "number" ? Math.trunc(args.ttl) : undefined;
+      if (!content && ttl === undefined) throw new ToolError("Give content and/or ttl to update");
+      const json = await cloudflareRequest(credential, options, "PATCH",
+        "/zones/" + encodeURIComponent(zoneId) + "/dns_records/" + encodeURIComponent(recordId),
+        { ...(content ? { content } : {}), ...(ttl !== undefined ? { ttl } : {}) });
+      const result = json.result as Record<string, unknown> | undefined;
+      return { updated: true, id: str(result?.id) ?? recordId,
+        name: str(result?.name) ?? null, content: str(result?.content) ?? content ?? null };
+    });
+  ctool("cloudflare", "cloudflare_worker_upload",
+    "Upload/replace a Cloudflare Worker script. Destructive: needs confirm: true naming the script.",
+    { accountId: idProp("Cloudflare account id."), scriptName: idProp("Worker script name."),
+      code: { type: "string", description: "Worker JavaScript (module syntax)." },
+      ...CONFIRM_PROP }, ["accountId", "scriptName", "code", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "replace that Cloudflare Worker");
+      const accountId = textArg(args, "accountId", 64);
+      const scriptName = textArg(args, "scriptName", 128);
+      const code = textArg(args, "code", 500_000);
+      const boundary = "blud-" + randomBytes(12).toString("hex");
+      const body =
+        "--" + boundary + "\r\nContent-Disposition: form-data; name=\"metadata\"\r\n" +
+        "Content-Type: application/json\r\n\r\n" +
+        JSON.stringify({ main_module: "worker.js", compatibility_date: "2026-01-01" }) +
+        "\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"worker.js\"; filename=\"worker.js\"\r\n" +
+        "Content-Type: application/javascript+module\r\n\r\n" + code +
+        "\r\n--" + boundary + "--";
+      const reply = await providerRequest("cloudflare", options.fetchFn ?? defaultFetch,
+        "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(accountId) +
+          "/workers/scripts/" + encodeURIComponent(scriptName),
+        { method: "PUT", headers: bearer(credential.token), body,
+          contentType: "multipart/form-data; boundary=" + boundary,
+          ...(options.signal ? { signal: options.signal } : {}) });
+      if (reply.json.success !== true) {
+        throw requestFailed("cloudflare", reply.status >= 400 ? reply.status : 400,
+          providerErrorText(reply.json));
+      }
+      return { uploaded: true, scriptName, accountId };
+    });
+  ctool("supabase", "supabase_organizations", "List Supabase organizations on the account.", {}, [],
+    async (_args, credential, options) => {
+      const reply = await supabaseRequest(credential, options, "GET", "/organizations");
+      return { organizations: rows(reply.data).map((org) => ({
+        id: str(org.id) ?? null, name: str(org.name) ?? null,
+        slug: str(org.slug) ?? null })) };
+    });
+  ctool("vercel", "vercel_env_vars", "List environment variable names for a Vercel project (values never returned).",
+    { projectId: idProp("Project id or name.") }, ["projectId"],
+    async (args, credential, options) => {
+      const projectId = textArg(args, "projectId", 128);
+      const json = await vercelRequest(credential, options, "GET",
+        "/v9/projects/" + encodeURIComponent(projectId) + "/env");
+      return { envVars: rows(json.envs).map((env) => ({
+        key: str(env.key) ?? null, type: str(env.type) ?? null,
+        target: Array.isArray(env.target) ? env.target : [] })) };
+    });
+  ctool("vercel", "vercel_domains", "List domains on a Vercel project.",
+    { projectId: idProp("Project id or name.") }, ["projectId"],
+    async (args, credential, options) => {
+      const projectId = textArg(args, "projectId", 128);
+      const json = await vercelRequest(credential, options, "GET",
+        "/v9/projects/" + encodeURIComponent(projectId) + "/domains");
+      return { domains: rows(json.domains).map((domain) => ({
+        name: str(domain.name) ?? null, verified: boolOrNull(domain.verified),
+        redirect: str(domain.redirect) ?? null })) };
+    });
+  ctool("telegram", "telegram_send_photo", "Send a photo (by public URL) as the connected Telegram bot. Confirm with the user first.",
+    { chatId: idProp("Numeric chat id or @channelusername."),
+      photoUrl: idProp("Public https image URL."),
+      caption: { type: "string", description: "Optional caption." } },
+    ["chatId", "photoUrl"],
+    async (args, credential, options) => {
+      const chatIdRaw = textArg(args, "chatId", 64);
+      const photoUrl = textArg(args, "photoUrl", 2000);
+      if (!/^https:\/\//.test(photoUrl)) throw new ToolError("photoUrl must be a public https URL");
+      const caption = optionalTextArg(args, "caption", 1024);
+      const chatId: number | string = /^-?\d+$/.test(chatIdRaw) ? Number(chatIdRaw) : chatIdRaw;
+      if (credential.oauth && String(chatId) !== (credential.fields.chatId ?? "")) {
+        throw new ToolError("This Telegram connection can only message you. Other chats are not available through OAuth sign-in.");
+      }
+      const sent = await telegramRequest(telegramBotToken(credential), "sendPhoto",
+        { chat_id: chatId, photo: photoUrl, ...(caption ? { caption } : {}) }, options);
+      return { sent: true,
+        messageId: typeof sent.message_id === "number" ? sent.message_id : null, chatId };
+    });
+
+  ctool("calendly", "calendly_organization_members", "List members of your Calendly organization.", {}, [],
+    async (_args, credential, options) => {
+      const me = calendlyResource(await calendlyRequest(credential, options, "GET", "/users/me"));
+      const orgUri = str(me.current_organization);
+      if (!orgUri) throw new ToolError("Calendly did not return an organization URI");
+      const json = await calendlyRequest(credential, options, "GET",
+        "/organization_memberships?organization=" + encodeURIComponent(orgUri) + "&count=100");
+      return { members: rows(json.collection).map((member) => {
+        const user = calendlyResource(member as Record<string, unknown>);
+        const nested = (member.user as Record<string, unknown> | undefined) ?? user;
+        return { name: str(nested.name) ?? null, email: str(nested.email) ?? null,
+          role: str(member.role) ?? null };
+      }) };
+    });
+  ctool("calendly", "calendly_availability", "List your Calendly availability schedules.", {}, [],
+    async (_args, credential, options) => {
+      const me = calendlyResource(await calendlyRequest(credential, options, "GET", "/users/me"));
+      const userUri = str(me.uri);
+      if (!userUri) throw new ToolError("Calendly did not return a user URI");
+      const json = await calendlyRequest(credential, options, "GET",
+        "/user_availability_schedules?user=" + encodeURIComponent(userUri));
+      return { schedules: rows(json.collection).map((schedule) => ({
+        uri: str(schedule.uri) ?? null, name: str(schedule.name) ?? null,
+        timezone: str(schedule.timezone) ?? null,
+        default: boolOrNull(schedule.default) })) };
+    });
+  ctool("twitch", "twitch_followers", "List your recent Twitch followers (your own channel).", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const me = await twitchMe(credential, options);
+      const json = await twitchRequest(credential, options,
+        "/channels/followers?broadcaster_id=" + me + "&first=" + limitOf(args, 25, 100));
+      return { total: num(json.total), followers: rows(json.data).map((follower) => ({
+        id: str(follower.user_id) ?? null, login: str(follower.user_login) ?? null,
+        name: str(follower.user_name) ?? null,
+        followedAt: str(follower.followed_at) ?? null })) };
+    });
+  ctool("twitch", "twitch_subscribers", "List your Twitch subscribers (Affiliate/Partner channels).", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const me = await twitchMe(credential, options);
+      const json = await twitchRequest(credential, options,
+        "/subscriptions?broadcaster_id=" + me + "&first=" + limitOf(args, 25, 100));
+      return { total: num(json.total), subscribers: rows(json.data).map((sub) => ({
+        id: str(sub.user_id) ?? null, login: str(sub.user_login) ?? null,
+        name: str(sub.user_name) ?? null, tier: str(sub.tier) ?? null,
+        gift: boolOrNull(sub.is_gift) })) };
+    });
+
+  /* Research-reconciled extras (full useful permissions) */
+  ctool("google_gmail", "gmail_create_filter",
+    "Create a Gmail filter: mail matching a query gets labels added/removed (e.g. archive = remove INBOX).",
+    { query: idProp("Gmail search query to match."),
+      addLabelIds: { type: "array", items: { type: "string" }, description: "Label ids to add." },
+      removeLabelIds: { type: "array", items: { type: "string" }, description: "Label ids to remove (INBOX archives)." } },
+    ["query"],
+    async (args, credential, options) => {
+      const query = textArg(args, "query", 500);
+      const labels = (key: string): string[] =>
+        (Array.isArray(args[key]) ? args[key] as unknown[] : [])
+          .filter((value): value is string => typeof value === "string").slice(0, 20);
+      const created = await bearerApiRequest("google_gmail", credential.token, "POST",
+        GMAIL_API + "/settings/filters",
+        { criteria: { query }, action: { addLabelIds: labels("addLabelIds"),
+          removeLabelIds: labels("removeLabelIds") } }, options);
+      return { created: true, id: str(created.id) ?? null, query };
+    });
+  ctool("google_gmail", "gmail_vacation",
+    "Read or set your Gmail vacation responder. Setting it needs confirm: true.",
+    { enable: { type: "boolean", description: "true/false to turn the responder on/off; omit to just read." },
+      subject: { type: "string", description: "Responder subject." },
+      message: { type: "string", description: "Responder plain-text message." }, ...CONFIRM_PROP }, [],
+    async (args, credential, options) => {
+      if (typeof args.enable !== "boolean") {
+        const current = await bearerApiRequest("google_gmail", credential.token, "GET",
+          GMAIL_API + "/settings/vacation", undefined, options);
+        return { enabled: current.enableAutoReply === true,
+          subject: str(current.responseSubject) ?? null,
+          message: str(current.responseBodyPlainText) ?? null };
+      }
+      requireConfirm(args, "change your Gmail vacation responder");
+      const updated = await bearerApiRequest("google_gmail", credential.token, "PUT",
+        GMAIL_API + "/settings/vacation",
+        { enableAutoReply: args.enable,
+          ...(optionalTextArg(args, "subject", 200) ? { responseSubject: optionalTextArg(args, "subject", 200) } : {}),
+          ...(optionalTextArg(args, "message", 5000) ? { responseBodyPlainText: optionalTextArg(args, "message", 5000) } : {}) },
+        options);
+      return { enabled: updated.enableAutoReply === true };
+    });
+  ctool("google_drive", "drive_activity", "Show recent activity (edits, shares, comments) in your Google Drive.",
+    { ...limitProp }, [],
+    async (args, credential, options) => {
+      const json = await bearerApiRequest("google_drive", credential.token, "POST",
+        "https://driveactivity.googleapis.com/v2/activity:query",
+        { pageSize: limitOf(args, 20, 100) }, options);
+      return { activities: rows(json.activities).map((activity) => {
+        const target = rows(activity.targets)[0] ?? {};
+        const item = (target.driveItem as Record<string, unknown> | undefined) ?? {};
+        return { time: str(activity.timestamp) ?? null,
+          title: str(item.title) ?? null,
+          actions: rows(activity.actions).map((action) =>
+            Object.keys((action.detail as Record<string, unknown> | undefined) ?? {})[0] ?? "action") };
+      }) };
+    });
+  ctool("google_drive", "drive_appdata_upload",
+    "Save a small text file into blud's hidden Drive app-data folder (not visible in your Drive UI).",
+    { name: idProp("File name."), content: { type: "string", description: "Text content." } },
+    ["name", "content"],
+    async (args, credential, options) => {
+      const name = textArg(args, "name", 200);
+      const content = textArg(args, "content", 100_000);
+      const boundary = "blud-" + randomBytes(8).toString("hex");
+      const body = "--" + boundary + "\r\ncontent-type: application/json\r\n\r\n" +
+        JSON.stringify({ name, parents: ["appDataFolder"] }) + "\r\n--" + boundary +
+        "\r\ncontent-type: text/plain\r\n\r\n" + content + "\r\n--" + boundary + "--";
+      const reply = await providerRequest("google_drive", options.fetchFn ?? defaultFetch,
+        "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+        { method: "POST", headers: { ...bearer(credential.token),
+          "content-type": "multipart/related; boundary=" + boundary }, body,
+          ...(options.signal ? { signal: options.signal } : {}) });
+      if (reply.status < 200 || reply.status >= 300) {
+        throw requestFailed("google_drive", reply.status, providerErrorText(reply.json));
+      }
+      return { saved: true, id: str(reply.json.id) ?? null, name };
+    });
+  ctool("youtube", "youtube_analytics", "Show your channel's views/watch-time analytics for the last N days.",
+    { days: { type: "number", description: "Lookback days (default 28)." } }, [],
+    async (args, credential, options) => {
+      const days = Math.min(Math.max(Math.trunc(numberArg(args, "days", 28)), 1), 365);
+      const end = new Date(); const start = new Date(end.getTime() - days * 86_400_000);
+      const fmt = (date: Date): string => date.toISOString().slice(0, 10);
+      const json = await bearerApiRequest("youtube", credential.token, "GET",
+        "https://youtubeanalytics.googleapis.com/v2/reports?ids=channel==MINE&startDate=" +
+          fmt(start) + "&endDate=" + fmt(end) +
+          "&metrics=views,estimatedMinutesWatched,subscribersGained", undefined, options);
+      return { days, columns: rows(json.columnHeaders).map((col) => str(col.name) ?? null),
+        rows: Array.isArray(json.rows) ? json.rows : [] };
+    });
+  ctool("spotify", "spotify_currently_playing", "Show the track currently playing on Spotify, if any.", {}, [],
+    async (_args, credential, options) => {
+      const json = await bearerApiRequest("spotify", credential.token, "GET",
+        SPOTIFY_API + "/me/player/currently-playing", undefined, options);
+      const item = json.item as Record<string, unknown> | undefined;
+      return { playing: json.is_playing === true, track: item ? trackSummary(item) : null,
+        progressMs: num(json.progress_ms) };
+    });
+  ctool("spotify", "spotify_playlist_cover", "Set a Spotify playlist cover image from base64 JPEG.",
+    { playlistId: idProp("Playlist id."), imageBase64: { type: "string", description: "Base64 JPEG (max 256KB)." } },
+    ["playlistId", "imageBase64"],
+    async (args, credential, options) => {
+      const playlistId = textArg(args, "playlistId", 64);
+      const image = textArg(args, "imageBase64", 400_000);
+      const reply = await providerRequest("spotify", options.fetchFn ?? defaultFetch,
+        SPOTIFY_API + "/playlists/" + encodeURIComponent(playlistId) + "/images",
+        { method: "PUT", headers: { ...bearer(credential.token), "content-type": "image/jpeg" },
+          body: image, ...(options.signal ? { signal: options.signal } : {}) });
+      if (reply.status < 200 || reply.status >= 300) {
+        throw requestFailed("spotify", reply.status, providerErrorText(reply.json));
+      }
+      return { updated: true, playlistId };
+    });
+  ctool("slack", "slack_join_channel", "Join a public Slack channel.",
+    { channelId: idProp("Channel id.") }, ["channelId"],
+    async (args, credential, options) => {
+      const channelId = textArg(args, "channelId", 64);
+      await slackRequest(credential.token, "conversations.join", undefined, { channel: channelId }, options);
+      return { joined: true, channelId };
+    });
+  ctool("slack", "slack_bookmarks", "List bookmarks in a Slack channel.",
+    { channelId: idProp("Channel id.") }, ["channelId"],
+    async (args, credential, options) => {
+      const json = await slackRequest(credential.token, "bookmarks.list",
+        { channel_id: textArg(args, "channelId", 64) }, undefined, options);
+      return { bookmarks: rows(json.bookmarks).map((bookmark) => ({
+        id: str(bookmark.id) ?? null, title: str(bookmark.title) ?? null,
+        link: str(bookmark.link) ?? null })) };
+    });
+  ctool("slack", "slack_add_bookmark", "Add a link bookmark to a Slack channel.",
+    { channelId: idProp("Channel id."), title: idProp("Bookmark title."), link: idProp("URL.") },
+    ["channelId", "title", "link"],
+    async (args, credential, options) => {
+      const json = await slackRequest(credential.token, "bookmarks.add", undefined,
+        { channel_id: textArg(args, "channelId", 64), title: textArg(args, "title", 200),
+          type: "link", link: textArg(args, "link", 2000) }, options);
+      const bookmark = (json.bookmark as Record<string, unknown> | undefined) ?? {};
+      return { added: true, id: str(bookmark.id) ?? null };
+    });
+  ctool("slack", "slack_usergroups", "List Slack user groups (e.g. @eng) in the workspace.", {}, [],
+    async (_args, credential, options) => {
+      const json = await slackRequest(credential.token, "usergroups.list", undefined, undefined, options);
+      return { usergroups: rows(json.usergroups).map((group) => ({
+        id: str(group.id) ?? null, name: str(group.name) ?? null,
+        handle: str(group.handle) ?? null, users: num(group.user_count) })) };
+    });
+  ctool("slack", "slack_team_info", "Show Slack workspace info and custom emoji names.", {}, [],
+    async (_args, credential, options) => {
+      const team = await slackRequest(credential.token, "team.info", undefined, undefined, options);
+      const emoji = await slackRequest(credential.token, "emoji.list", undefined, undefined, options);
+      const info = (team.team as Record<string, unknown> | undefined) ?? {};
+      return { name: str(info.name) ?? null, domain: str(info.domain) ?? null,
+        customEmoji: Object.keys((emoji.emoji as Record<string, unknown> | undefined) ?? {}).slice(0, 100) };
+    });
+  ctool("slack", "slack_upload_file", "Upload a small text file to a Slack channel.",
+    { channelId: idProp("Channel id."), filename: idProp("File name."),
+      content: { type: "string", description: "Text content." } },
+    ["channelId", "filename", "content"],
+    async (args, credential, options) => {
+      const channelId = textArg(args, "channelId", 64);
+      const filename = textArg(args, "filename", 200);
+      const content = textArg(args, "content", 200_000);
+      const grant = await slackRequest(credential.token, "files.getUploadURLExternal",
+        { filename, length: String(Buffer.byteLength(content)) }, undefined, options);
+      const uploadUrl = str(grant.upload_url); const fileId = str(grant.file_id);
+      if (!uploadUrl || !fileId) throw new ToolError("Slack did not return an upload URL");
+      const reply = await providerRequest("slack", options.fetchFn ?? defaultFetch, uploadUrl,
+        { method: "POST", headers: { "content-type": "text/plain" }, body: content,
+          ...(options.signal ? { signal: options.signal } : {}) });
+      if (reply.status < 200 || reply.status >= 300) {
+        throw requestFailed("slack", reply.status, providerErrorText(reply.json));
+      }
+      await slackRequest(credential.token, "files.completeUploadExternal", undefined,
+        { files: [{ id: fileId, title: filename }], channel_id: channelId }, options);
+      return { uploaded: true, fileId, filename, channelId };
+    });
+  ctool("discord", "discord_create_channel", "Create a text channel in a Discord server.",
+    { guildId: idProp("Server (guild) id."), name: idProp("Channel name.") }, ["guildId", "name"],
+    async (args, credential, options) => {
+      const guildId = discordId(args, "guildId");
+      const created = (await discordRequest(discordToken(credential), "POST",
+        "/guilds/" + guildId + "/channels", { name: textArg(args, "name", 100), type: 0 }, options)) as Record<string, unknown>;
+      return { created: true, id: str(created.id) ?? null, name: str(created.name) ?? null };
+    });
+  ctool("discord", "discord_create_thread", "Start a public thread in a Discord channel.",
+    { channelId: idProp("Channel id."), name: idProp("Thread name.") }, ["channelId", "name"],
+    async (args, credential, options) => {
+      const channelId = discordId(args, "channelId");
+      await discordChannelPin(credential, options, channelId);
+      const created = (await discordRequest(discordToken(credential), "POST",
+        "/channels/" + channelId + "/threads", { name: textArg(args, "name", 100), type: 11 }, options)) as Record<string, unknown>;
+      return { created: true, id: str(created.id) ?? null, name: str(created.name) ?? null };
+    });
+  ctool("discord", "discord_create_invite", "Create an invite link for a Discord channel.",
+    { channelId: idProp("Channel id.") }, ["channelId"],
+    async (args, credential, options) => {
+      const channelId = discordId(args, "channelId");
+      await discordChannelPin(credential, options, channelId);
+      const invite = (await discordRequest(discordToken(credential), "POST",
+        "/channels/" + channelId + "/invites", { max_age: 86_400, max_uses: 0 }, options)) as Record<string, unknown>;
+      const code = str(invite.code);
+      return { code: code ?? null, url: code ? "https://discord.gg/" + code : null };
+    });
+  ctool("discord", "discord_my_guilds", "List Discord servers you belong to (your account).", {}, [],
+    async (_args, credential, options) => {
+      if (!credential.oauth) {
+        throw new ToolError("Your Discord servers need an OAuth connection — reconnect Discord in Settings → Connectors.");
+      }
+      const guilds = await discordList(credential.token, "/users/@me/guilds", options);
+      return { guilds: guilds.map((guild) => ({ id: str(guild.id) ?? null,
+        name: str(guild.name) ?? null, owner: guild.owner === true })) };
+    });
+  ctool("twitch", "twitch_create_poll", "Create a poll on your Twitch channel.",
+    { title: idProp("Poll title."),
+      choices: { type: "array", items: { type: "string" }, description: "2-5 choices." },
+      durationSeconds: { type: "number", description: "Duration (default 120)." } },
+    ["title", "choices"],
+    async (args, credential, options) => {
+      const me = await twitchMe(credential, options);
+      const choices = (Array.isArray(args.choices) ? args.choices as unknown[] : [])
+        .filter((value): value is string => typeof value === "string").slice(0, 5)
+        .map((title) => ({ title }));
+      if (choices.length < 2) throw new ToolError("choices must list at least two options");
+      const json = await twitchRequest(credential, options, "/polls", "POST",
+        { broadcaster_id: me, title: textArg(args, "title", 60), choices,
+          duration: Math.min(Math.max(Math.trunc(numberArg(args, "durationSeconds", 120)), 15), 1800) });
+      const poll = rows(json.data)[0] ?? {};
+      return { created: true, id: str(poll.id) ?? null, status: str(poll.status) ?? null };
+    });
+  ctool("twitch", "twitch_start_raid", "Raid another Twitch channel from yours. Needs confirm: true.",
+    { targetLogin: idProp("Channel login to raid."), ...CONFIRM_PROP }, ["targetLogin", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "start that Twitch raid");
+      const me = await twitchMe(credential, options);
+      const target = await twitchRequest(credential, options,
+        "/users?login=" + encodeURIComponent(textArg(args, "targetLogin", 64)));
+      const targetId = str((rows(target.data)[0] ?? {}).id);
+      if (!targetId) throw new ToolError("Twitch channel not found");
+      const json = await twitchRequest(credential, options,
+        "/raids?from_broadcaster_id=" + me + "&to_broadcaster_id=" + targetId, "POST");
+      const raid = rows(json.data)[0] ?? {};
+      return { raiding: true, targetId, createdAt: str(raid.created_at) ?? null };
+    });
+  ctool("twitch", "twitch_delete_video", "Delete one of your Twitch VODs/clips. Destructive: needs confirm: true.",
+    { videoId: idProp("Video id."), ...CONFIRM_PROP }, ["videoId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Twitch video");
+      const videoId = textArg(args, "videoId", 64);
+      await twitchRequest(credential, options, "/videos?id=" + encodeURIComponent(videoId), "DELETE");
+      return { deleted: true, videoId };
+    });
+  ctool("twitch", "twitch_chatters", "List users currently in your Twitch chat.", { ...limitProp }, [],
+    async (args, credential, options) => {
+      const me = await twitchMe(credential, options);
+      const json = await twitchRequest(credential, options,
+        "/chat/chatters?broadcaster_id=" + me + "&moderator_id=" + me +
+          "&first=" + limitOf(args, 50, 1000));
+      return { total: num(json.total), chatters: rows(json.data).map((chatter) => ({
+        id: str(chatter.user_id) ?? null, login: str(chatter.user_login) ?? null })) };
+    });
+  ctool("twitch", "twitch_ban_user", "Ban (or timeout) a user in your Twitch chat. Needs confirm: true.",
+    { userLogin: idProp("Login to ban."), durationSeconds: { type: "number", description: "Timeout seconds; omit for permanent ban." },
+      reason: { type: "string", description: "Optional reason." }, ...CONFIRM_PROP },
+    ["userLogin", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "ban that Twitch user");
+      const me = await twitchMe(credential, options);
+      const target = await twitchRequest(credential, options,
+        "/users?login=" + encodeURIComponent(textArg(args, "userLogin", 64)));
+      const targetId = str((rows(target.data)[0] ?? {}).id);
+      if (!targetId) throw new ToolError("Twitch user not found");
+      const duration = Math.trunc(numberArg(args, "durationSeconds", 0));
+      await twitchRequest(credential, options,
+        "/moderation/bans?broadcaster_id=" + me + "&moderator_id=" + me, "POST",
+        { data: { user_id: targetId, ...(duration > 0 ? { duration } : {}),
+          ...(optionalTextArg(args, "reason", 500) ? { reason: optionalTextArg(args, "reason", 500) } : {}) } });
+      return { banned: true, userId: targetId, timeoutSeconds: duration > 0 ? duration : null };
+    });
+  ctool("twitch", "twitch_delete_chat_message", "Delete a message in your Twitch chat. Needs confirm: true.",
+    { messageId: idProp("Message id."), ...CONFIRM_PROP }, ["messageId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Twitch chat message");
+      const me = await twitchMe(credential, options);
+      const messageId = textArg(args, "messageId", 64);
+      await twitchRequest(credential, options,
+        "/moderation/chat?broadcaster_id=" + me + "&moderator_id=" + me +
+          "&message_id=" + encodeURIComponent(messageId), "DELETE");
+      return { deleted: true, messageId };
+    });
+  ctool("twitch", "twitch_emotes", "List emotes you can use on Twitch.", {}, [],
+    async (_args, credential, options) => {
+      const me = await twitchMe(credential, options);
+      const json = await twitchRequest(credential, options, "/chat/emotes/user?user_id=" + me);
+      return { emotes: rows(json.data).slice(0, 100).map((emote) => ({
+        id: str(emote.id) ?? null, name: str(emote.name) ?? null })) };
+    });
+  ctool("trello", "trello_organizations", "List your Trello workspaces (organizations).", {}, [],
+    async (_args, credential, options) => {
+      const orgs = await trelloRequest(credential, options, "GET",
+        "/members/me/organizations?fields=id,name,displayName");
+      return { organizations: (Array.isArray(orgs) ? orgs : []).map((org) => {
+        const record = org as Record<string, unknown>;
+        return { id: str(record.id) ?? null, name: str(record.displayName) ?? str(record.name) ?? null };
+      }) };
+    });
+  ctool("trello", "trello_add_board_member", "Add a member to a Trello board by email or username.",
+    { boardId: idProp("Board id."), member: idProp("Email or username."),
+      admin: { type: "boolean", description: "Make them a board admin." } },
+    ["boardId", "member"],
+    async (args, credential, options) => {
+      const boardId = textArg(args, "boardId", 64);
+      const member = textArg(args, "member", 200);
+      await trelloRequest(credential, options, "PUT",
+        "/boards/" + encodeURIComponent(boardId) + "/members",
+        { email: member.includes("@") ? member : undefined,
+          username: member.includes("@") ? undefined : member,
+          type: args.admin === true ? "admin" : "normal" });
+      return { added: true, boardId, member };
+    });
+  ctool("asana", "asana_task_attachments", "List attachments on an Asana task.",
+    { taskGid: idProp("Task gid.") }, ["taskGid"],
+    async (args, credential, options) => {
+      const data = await asanaRequest(credential, options, "GET",
+        "/tasks/" + encodeURIComponent(textArg(args, "taskGid", 64)) +
+          "/attachments?opt_fields=name,download_url,host");
+      return { attachments: (Array.isArray(data) ? data : []).map((entry) => {
+        const record = entry as Record<string, unknown>;
+        return { gid: str(record.gid) ?? null, name: str(record.name) ?? null,
+          downloadUrl: str(record.download_url) ?? null };
+      }) };
+    });
+  ctool("calendly", "calendly_update_event_type", "Activate or deactivate a Calendly event type.",
+    { eventTypeUri: idProp("Event type URI from calendly_event_types."),
+      active: { type: "boolean", description: "true to activate, false to deactivate." } },
+    ["eventTypeUri", "active"],
+    async (args, credential, options) => {
+      const uri = textArg(args, "eventTypeUri", 300);
+      const uuid = uri.split("/").pop() ?? uri;
+      const json = await calendlyRequest(credential, options, "PATCH",
+        "/event_types/" + encodeURIComponent(uuid), { active: args.active === true });
+      const resource = calendlyResource(json);
+      return { updated: true, name: str(resource.name) ?? null, active: resource.active === true };
+    });
+  ctool("calendly", "calendly_single_use_link", "Create a single-use Calendly scheduling link for an event type.",
+    { eventTypeUri: idProp("Event type URI.") }, ["eventTypeUri"],
+    async (args, credential, options) => {
+      const me = calendlyResource(await calendlyRequest(credential, options, "GET", "/users/me"));
+      const owner = str(me.uri);
+      if (!owner) throw new ToolError("Calendly did not return a user URI");
+      const json = await calendlyRequest(credential, options, "POST", "/shares",
+        { event_type: textArg(args, "eventTypeUri", 300), owner, owner_type: "User",
+          max_event_count: 1 });
+      const resource = calendlyResource(json);
+      return { created: true, bookingUrl: str(resource.booking_url) ?? null };
+    });
+  ctool("jira", "jira_create_project", "Create a Jira project.",
+    { key: idProp("Project key (e.g. ENG)."), name: idProp("Project name."),
+      leadAccountId: { type: "string", description: "Lead account id (defaults to you)." } },
+    ["key", "name"],
+    async (args, credential, options) => {
+      const key = textArg(args, "key", 32).toUpperCase();
+      const name = textArg(args, "name", 200);
+      let lead = optionalTextArg(args, "leadAccountId", 128);
+      if (!lead) {
+        const me = await jiraRequest(credential, options, "GET", "/rest/api/3/myself");
+        lead = str(me.accountId);
+      }
+      const created = await jiraRequest(credential, options, "POST", "/rest/api/3/project",
+        { key, name, projectTypeKey: "software", leadAccountId: lead });
+      return { created: true, id: str(created.id) ?? null, key, name };
+    });
+  ctool("cloudflare", "cloudflare_worker_routes", "List Worker routes in a Cloudflare zone.",
+    { zoneId: idProp("Zone id from cloudflare_zones.") }, ["zoneId"],
+    async (args, credential, options) => {
+      const json = await cloudflareRequest(credential, options, "GET",
+        "/zones/" + encodeURIComponent(textArg(args, "zoneId", 64)) + "/workers/routes");
+      return { routes: rows(json.result).map((route) => ({
+        id: str(route.id) ?? null, pattern: str(route.pattern) ?? null,
+        script: str(route.script) ?? null })) };
+    });
+  ctool("cloudflare", "cloudflare_pages_projects", "List Cloudflare Pages projects in an account.",
+    { accountId: idProp("Account id from cloudflare_accounts.") }, ["accountId"],
+    async (args, credential, options) => {
+      const json = await cloudflareRequest(credential, options, "GET",
+        "/accounts/" + encodeURIComponent(textArg(args, "accountId", 64)) + "/pages/projects");
+      return { projects: rows(json.result).map((project) => ({
+        name: str(project.name) ?? null, subdomain: str(project.subdomain) ?? null })) };
+    });
+  ctool("supabase", "supabase_buckets", "List storage buckets in a Supabase project.",
+    { projectRef: idProp("Project ref.") }, ["projectRef"],
+    async (args, credential, options) => {
+      const reply = await supabaseRequest(credential, options, "GET",
+        "/projects/" + encodeURIComponent(textArg(args, "projectRef", 64)) + "/storage/buckets");
+      const list = Array.isArray(reply.data) ? reply.data : [];
+      return { buckets: list.map((entry) => {
+        const record = entry as Record<string, unknown>;
+        return { id: str(record.id) ?? null, name: str(record.name) ?? null,
+          public: record.public === true };
+      }) };
+    });
+  ctool("vercel", "vercel_create_project", "Create a Vercel project.",
+    { name: idProp("Project name."), framework: { type: "string", description: "Framework preset (optional)." } },
+    ["name"],
+    async (args, credential, options) => {
+      const name = textArg(args, "name", 100);
+      const framework = optionalTextArg(args, "framework", 64);
+      const created = await vercelRequest(credential, options, "POST", "/v11/projects",
+        { name, ...(framework ? { framework } : {}) });
+      return { created: true, id: str(created.id) ?? null, name };
+    });
+  ctool("vercel", "vercel_add_domain", "Add a domain to a Vercel project.",
+    { projectId: idProp("Project id or name."), domain: idProp("Domain to add.") },
+    ["projectId", "domain"],
+    async (args, credential, options) => {
+      const domain = textArg(args, "domain", 253);
+      const added = await vercelRequest(credential, options, "POST",
+        "/v10/projects/" + encodeURIComponent(textArg(args, "projectId", 128)) + "/domains",
+        { name: domain });
+      return { added: true, domain, verified: added.verified === true };
+    });
+  ctool("todoist", "todoist_delete_project", "Delete a Todoist project. Destructive: needs confirm: true.",
+    { projectId: idProp("Project id."), ...CONFIRM_PROP }, ["projectId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Todoist project");
+      const projectId = textArg(args, "projectId", 64);
+      await todoistRequest(credential, options, "DELETE",
+        "/projects/" + encodeURIComponent(projectId));
+      return { deleted: true, projectId };
+    });
+  ctool("linear", "linear_delete_project", "Delete a Linear project. Destructive: needs confirm: true.",
+    { projectId: idProp("Project id."), ...CONFIRM_PROP }, ["projectId", "confirm"],
+    async (args, credential, options) => {
+      requireConfirm(args, "delete that Linear project");
+      const projectId = textArg(args, "projectId", 64);
+      const data = await linearGraphql(credential, options,
+        "mutation($id:String!){ projectDelete(id:$id){ success } }", { id: projectId });
+      const result = (data.projectDelete as Record<string, unknown> | undefined) ?? {};
+      return { deleted: result.success === true, projectId };
+    });
+  ctool("box", "box_comment_file", "Add a comment to a Box file.",
+    { fileId: idProp("File id."), message: { type: "string", description: "Comment text." } },
+    ["fileId", "message"],
+    async (args, credential, options) => {
+      const created = await boxRequest(credential, options, "POST", "/2.0/comments",
+        { item: { type: "file", id: textArg(args, "fileId", 64) },
+          message: textArg(args, "message", 2000) });
+      return { commented: true, id: str(created.id) ?? null };
+    });
+  ctool("box", "box_share_with_user", "Share a Box file/folder with a person by email.",
+    { itemId: idProp("File or folder id."), email: idProp("Email to share with."),
+      role: { type: "string", description: "viewer (default) or editor." },
+      folder: { type: "boolean", description: "true if itemId is a folder." } },
+    ["itemId", "email"],
+    async (args, credential, options) => {
+      const email = textArg(args, "email", 200);
+      const role = (optionalTextArg(args, "role", 16) ?? "viewer").toLowerCase();
+      if (!["viewer", "editor"].includes(role)) throw new ToolError("role must be viewer or editor");
+      const created = await boxRequest(credential, options, "POST", "/2.0/collaborations",
+        { item: { type: args.folder === true ? "folder" : "file", id: textArg(args, "itemId", 64) },
+          accessible_by: { type: "user", login: email }, role });
+      return { shared: true, id: str(created.id) ?? null, email, role };
     });
 
 }

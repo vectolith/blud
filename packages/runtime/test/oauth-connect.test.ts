@@ -93,7 +93,7 @@ function mockFetch(calls: Call[], state: MockState): ConnectorFetch {
         access_token: isRefresh ? "spot-access-2" : "spot-access",
         ...(isRefresh && state.refreshKeepsToken ? {} : { refresh_token: isRefresh ? "spot-refresh-2" : "spot-refresh" }),
         expires_in: 3600,
-        ...(isRefresh && state.refreshOmitsScope ? {} : { scope: "user-read-private user-read-email user-top-read" })
+        ...(isRefresh && state.refreshOmitsScope ? {} : { scope: "user-read-private user-read-email user-top-read playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private user-library-read user-library-modify user-read-recently-played user-read-playback-state user-read-currently-playing user-read-playback-position user-modify-playback-state user-follow-read user-follow-modify ugc-image-upload" })
       });
     }
     if (url === "https://oauth2.googleapis.com/token") {
@@ -104,7 +104,7 @@ function mockFetch(calls: Call[], state: MockState): ConnectorFetch {
         expires_in: 3600,
         ...(isRefresh && state.refreshOmitsScope
           ? {}
-          : { scope: "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send" })
+          : { scope: "https://www.googleapis.com/auth/gmail.modify" })
       });
     }
     if (url === "https://api.notion.com/v1/oauth/token") {
@@ -417,7 +417,7 @@ test("oauth start: authorize URL, PKCE, state, shop, classified failures", async
     assert.equal(url.searchParams.get("client_id"), "cid");
     assert.equal(url.searchParams.get("redirect_uri"), REDIRECT);
     assert.equal(url.searchParams.get("response_type"), "code");
-    assert.equal(url.searchParams.get("scope"), "user-read-private user-read-email user-top-read");
+    assert.equal(url.searchParams.get("scope"), "user-read-private user-read-email user-top-read playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private user-library-read user-library-modify user-read-recently-played user-read-playback-state user-read-currently-playing user-read-playback-position user-modify-playback-state user-follow-read user-follow-modify ugc-image-upload");
     const state = url.searchParams.get("state") ?? "";
     assert.ok(state.length >= 43, "32 random bytes, base64url");
     assert.ok(url.searchParams.get("code_challenge"), "PKCE challenge present");
@@ -525,9 +525,12 @@ test("oauth callback: exchange, PKCE verifier, verify, encrypted store, replay",
     assert.equal(parsed?.refreshToken, "spot-refresh");
     assert.ok((parsed?.expiresAt ?? 0) > Date.now());
     assert.deepEqual(h.connections.get("acct-1", "spotify")?.scopes, [
-      "user-read-private",
-      "user-read-email",
-      "user-top-read"
+      "user-read-private", "user-read-email", "user-top-read", "playlist-read-private",
+      "playlist-read-collaborative",
+      "playlist-modify-public", "playlist-modify-private", "user-library-read",
+      "user-library-modify", "user-read-recently-played", "user-read-playback-state",
+      "user-read-currently-playing", "user-read-playback-position",
+      "user-modify-playback-state", "user-follow-read", "user-follow-modify", "ugc-image-upload"
     ]);
     // The grant bound to acct-1 only.
     assert.equal(h.service.entry("acct-2", "spotify").status, "available");
@@ -750,8 +753,7 @@ test("oauth freshToken: passthrough cases and refresh rotation", async () => {
     assert.equal(h.connections.token("acct", "google_gmail"), fresh, "rotated credential re-stored");
     assert.equal(h.connections.get("acct", "google_gmail")?.login, "a@example.com");
     assert.deepEqual(h.connections.get("acct", "google_gmail")?.scopes, [
-      "https://www.googleapis.com/auth/gmail.readonly",
-      "https://www.googleapis.com/auth/gmail.send"
+      "https://www.googleapis.com/auth/gmail.modify"
     ]);
 
     // Provider does not rotate the refresh token / omits scope: keep both.

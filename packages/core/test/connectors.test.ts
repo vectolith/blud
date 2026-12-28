@@ -1885,6 +1885,7 @@ test("long-tail sweep: every new tool + verify shapes against a kitchen-sink moc
     next_cursor: "cursor", has_more: false, hasMore: false,
     success: true, result: { status: "active", id: "r1", name: "x" },
     resource: { uri: "https://api.calendly.com/users/U1", name: "Ganiyu",
+      current_organization: "https://api.calendly.com/organizations/O1",
       email: "g@example.com", slug: "g", scheduling_url: "https://calendly.com/g",
       timezone: "America/New_York", booking_url: "https://calendly.com/g/30min",
       owner: "https://api.calendly.com/event_types/E1", status: "canceled" },
@@ -2008,7 +2009,7 @@ test("long-tail sweep: every new tool + verify shapes against a kitchen-sink moc
   });
 
   const credentials: Record<string, string> = {
-    instagram: "ig-token", threads: "th-token", youtube: "yt-key", linear: "lin_api_x",
+    instagram: encodeOAuthCredential({ accessToken: "ig-token" }, { pageId: "11111", instagramBusinessAccountId: "22222" }), threads: "th-token", youtube: encodeOAuthCredential({ accessToken: "yt-token" }), linear: "lin_api_x",
     airtable: "patX", supabase: "sbp_token", render: "rnd_key", asana: "asana-pat",
     todoist: "todoist-token", calendly: "cal-token",
     stripe: encodeConnectorCredential("stripe", { token: "rk_test_123" }),
@@ -2093,7 +2094,13 @@ test("long-tail sweep: every new tool + verify shapes against a kitchen-sink moc
     trello_update_card: { name: "New name" },
     asana_tasks: { workspaceGid: "w1" },
     asana_update_task: { completed: true },
-    zoom_update_meeting: { topic: "New topic" }
+    zoom_update_meeting: { topic: "New topic" },
+    shopify_update_customer: { firstName: "Ada" },
+    twitch_update_channel: { title: "Live now" },
+    cloudflare_dns_update: { content: "5.6.7.8" },
+    todoist_update_task: { content: "Updated" },
+    youtube_upload_video: { contentBase64: "Zm9v" },
+    twitch_create_poll: { choices: ["A", "B"] }
   };
   const failures: string[] = [];
   for (const definition of CONNECTOR_CATALOG) {

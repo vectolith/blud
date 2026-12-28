@@ -132,7 +132,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   github: {
     authorizeUrl: "https://github.com/login/oauth/authorize",
     tokenUrl: "https://github.com/login/oauth/access_token",
-    scopes: "repo workflow read:org read:user",
+    scopes: "repo workflow read:org write:org user gist notifications delete_repo project read:packages",
     // GitHub supports PKCE (S256) on the web flow since 2025-07; the
     // device flow ignores it. Confidential secret still sent.
     pkce: true,
@@ -158,7 +158,8 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   slack: {
     authorizeUrl: "https://slack.com/oauth/v2/authorize",
     tokenUrl: "https://slack.com/api/oauth.v2.access",
-    scopes: "channels:read,groups:read,channels:history,groups:history,chat:write,chat:write.public,users:read",
+    scopes:
+      "channels:read,groups:read,channels:history,groups:history,chat:write,chat:write.public,users:read,users:read.email,users.profile:read,channels:manage,channels:join,groups:write,reactions:read,reactions:write,pins:read,pins:write,im:read,im:history,im:write,mpim:read,mpim:history,mpim:write,files:read,files:write,bookmarks:read,bookmarks:write,usergroups:read,usergroups:write,team:read,emoji:read",
     pkce: false,
     appUrl: "https://api.slack.com/apps",
     clientIdEnv: "SLACK_OAUTH_CLIENT_ID",
@@ -168,13 +169,15 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   discord: {
     authorizeUrl: "https://discord.com/oauth2/authorize",
     tokenUrl: "https://discord.com/api/oauth2/token",
-    scopes: "bot identify",
+    scopes: "bot identify guilds guilds.members.read",
     pkce: true,
     appUrl: "https://discord.com/developers/applications",
     clientIdEnv: "DISCORD_OAUTH_CLIENT_ID",
     clientSecretEnv: "DISCORD_OAUTH_CLIENT_SECRET",
-    // View Channel + Send Messages + Embed Links + Read Message History.
-    extraAuthParams: { permissions: "84992" },
+    // View/send/embed/history/reactions/attach + manage
+    // messages/channels/threads + invite + external emoji/stickers.
+    // No admin/kick/ban/roles/mention-everyone (consent poison).
+    extraAuthParams: { permissions: "532576332881" },
     revokeUrl: "https://discord.com/api/oauth2/token/revoke"
   },
   telegram: {
@@ -195,7 +198,8 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   spotify: {
     authorizeUrl: "https://accounts.spotify.com/authorize",
     tokenUrl: "https://accounts.spotify.com/api/token",
-    scopes: "user-read-private user-read-email user-top-read",
+    scopes:
+      "user-read-private user-read-email user-top-read playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private user-library-read user-library-modify user-read-recently-played user-read-playback-state user-read-currently-playing user-read-playback-position user-modify-playback-state user-follow-read user-follow-modify ugc-image-upload",
     pkce: true,
     appUrl: "https://developer.spotify.com/dashboard/create",
     clientIdEnv: "SPOTIFY_OAUTH_CLIENT_ID",
@@ -205,24 +209,25 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   },
   google_gmail: {
     ...GOOGLE,
-    scopes:
-      "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send"
+    // gmail.modify covers read/compose/send/labels/trash (not
+    // permanent delete); same restricted tier as readonly.
+    scopes: "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.settings.basic"
   },
   google_calendar: {
     ...GOOGLE,
-    scopes:
-      "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+    // Full calendar scope: events CRUD + calendar list/create.
+    scopes: "https://www.googleapis.com/auth/calendar"
   },
   google_drive: {
     ...GOOGLE,
-    scopes: "https://www.googleapis.com/auth/drive.readonly"
+    scopes: "https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/drive.activity.readonly https://www.googleapis.com/auth/drive.appdata"
   },
   huggingface: {
     authorizeUrl: "https://huggingface.co/oauth/authorize",
     tokenUrl: "https://huggingface.co/oauth/token",
     // Hub read/write/manage + collections/discussions/memberships — never inference.
     scopes:
-      "openid profile read-memberships read-repos gated-repos write-repos manage-repos write-collections write-discussions",
+      "openid profile email read-memberships read-repos gated-repos write-repos manage-repos write-collections write-discussions webhooks",
     pkce: true,
     appUrl: "https://huggingface.co/settings/applications/new",
     clientIdEnv: "HUGGINGFACE_OAUTH_CLIENT_ID",
@@ -232,20 +237,20 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     ...META_DIALOG,
     configIdEnv: "META_INSTAGRAM_CONFIG_ID",
     scopes:
-      "instagram_basic,instagram_content_publish,instagram_manage_comments,pages_show_list,pages_read_engagement,pages_read_user_content"
+      "instagram_basic,instagram_content_publish,instagram_manage_comments,instagram_manage_insights,instagram_manage_messages,pages_show_list,pages_read_engagement,pages_read_user_content"
   },
   facebook: {
     ...META_DIALOG,
     configIdEnv: "META_FACEBOOK_CONFIG_ID",
     scopes:
-      "pages_show_list,pages_read_engagement,pages_read_user_content,pages_manage_posts,pages_manage_engagement"
+      "pages_show_list,pages_read_engagement,pages_read_user_content,pages_manage_posts,pages_manage_engagement,pages_manage_metadata,read_insights"
   },
   threads: {
     // Threads has its own app id/secret, separate from the Meta app.
     authorizeUrl: "https://threads.com/oauth/authorize",
     tokenUrl: "https://graph.threads.net/oauth/access_token",
     scopes:
-      "threads_basic,threads_content_publish,threads_read_replies,threads_manage_replies,threads_delete",
+      "threads_basic,threads_content_publish,threads_read_replies,threads_manage_replies,threads_delete,threads_manage_insights,threads_manage_mentions,threads_keyword_search,threads_profile_discovery",
     pkce: false,
     appUrl: "https://developers.facebook.com/apps/creation/",
     clientIdEnv: "THREADS_OAUTH_CLIENT_ID",
@@ -267,7 +272,8 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   shopify: {
     authorizeUrl: "https://{shop}/admin/oauth/authorize",
     tokenUrl: "https://{shop}/admin/oauth/access_token",
-    scopes: "read_products,write_products,read_orders,read_customers,read_inventory",
+    scopes:
+      "read_products,write_products,read_orders,write_orders,read_customers,write_customers,read_inventory,write_inventory,read_locations,write_draft_orders,read_discounts,write_discounts,write_content",
     pkce: false,
     appUrl: "https://dev.shopify.com/dashboard",
     clientIdEnv: "SHOPIFY_OAUTH_CLIENT_ID",
@@ -290,7 +296,8 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   x: {
     authorizeUrl: "https://x.com/i/oauth2/authorize",
     tokenUrl: "https://api.x.com/2/oauth2/token",
-    scopes: "tweet.read tweet.write users.read offline.access",
+    scopes:
+      "tweet.read tweet.write tweet.moderate.write users.read follows.read follows.write like.read like.write bookmark.read bookmark.write list.read list.write mute.read mute.write block.read block.write dm.read dm.write offline.access",
     pkce: true,
     appUrl: "https://console.x.com",
     clientIdEnv: "X_OAUTH_CLIENT_ID",
@@ -301,7 +308,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   reddit: {
     authorizeUrl: "https://www.reddit.com/api/v1/authorize",
     tokenUrl: "https://www.reddit.com/api/v1/access_token",
-    scopes: "identity read submit",
+    scopes: "identity read submit vote save edit subscribe history privatemessages mysubreddits",
     pkce: false,
     appUrl: "https://www.reddit.com/prefs/apps",
     clientIdEnv: "REDDIT_OAUTH_CLIENT_ID",
@@ -312,12 +319,14 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   },
   youtube: {
     ...GOOGLE,
-    scopes: "https://www.googleapis.com/auth/youtube.readonly"
+    scopes:
+      "https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/yt-analytics.readonly"
   },
   twitch: {
     authorizeUrl: "https://id.twitch.tv/oauth2/authorize",
     tokenUrl: "https://id.twitch.tv/oauth2/token",
-    scopes: "user:read:email",
+    scopes:
+      "user:read:email user:read:follows user:read:subscriptions user:read:emotes clips:edit channel:manage:broadcast channel:manage:videos channel:manage:polls channel:manage:raids user:write:chat moderator:read:followers moderator:read:chatters moderator:manage:banned_users moderator:manage:chat_messages channel:read:subscriptions",
     pkce: true,
     appUrl: "https://dev.twitch.tv/console/apps/create",
     clientIdEnv: "TWITCH_OAUTH_CLIENT_ID",
@@ -344,7 +353,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     // credential is an OAuth envelope (legacy key+token still works).
     authorizeUrl: "https://auth.atlassian.com/authorize",
     tokenUrl: "https://auth.atlassian.com/oauth/token",
-    scopes: "read:member:trello read:board:trello write:board:trello offline_access",
+    scopes: "read:member:trello write:member:trello read:board:trello write:board:trello read:organization:trello write:organization:trello write:board:membership:trello offline_access",
     pkce: true,
     appUrl: "https://trello.com/power-ups/admin",
     clientIdEnv: "TRELLO_OAUTH_CLIENT_ID",
@@ -355,7 +364,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     authorizeUrl: "https://airtable.com/oauth2/v1/authorize",
     tokenUrl: "https://airtable.com/oauth2/v1/token",
     scopes:
-      "data.records:read data.records:write schema.bases:read workspacesAndBases:read user.email:read",
+      "data.records:read data.records:write data.recordComments:read data.recordComments:write schema.bases:read schema.bases:write workspacesAndBases:read user.email:read",
     pkce: true,
     appUrl: "https://airtable.com/create/oauth",
     clientIdEnv: "AIRTABLE_OAUTH_CLIENT_ID",
@@ -391,7 +400,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     authorizeUrl: "https://dash.cloudflare.com/oauth2/auth",
     tokenUrl: "https://dash.cloudflare.com/oauth2/token",
     scopes:
-      "account-settings.read zone.read dns.read dns.write workers-scripts.read page.read cache.purge offline_access",
+      "user-details.read account-settings.read memberships.read zone.read dns.read dns.write workers-scripts.read workers-scripts.write workers-routes.read workers-routes.write page.read page.write cache.purge offline_access",
     pkce: true,
     appUrl: "https://dash.cloudflare.com/?to=/:account/oauth-clients",
     clientIdEnv: "CLOUDFLARE_OAUTH_CLIENT_ID",
@@ -415,7 +424,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   bitbucket: {
     authorizeUrl: "https://bitbucket.org/site/oauth2/authorize",
     tokenUrl: "https://bitbucket.org/site/oauth2/access_token",
-    scopes: "account repository pullrequest pullrequest:write pipeline",
+    scopes: "account email repository repository:write pullrequest pullrequest:write pipeline pipeline:write project",
     pkce: false,
     appUrl: "https://bitbucket.org/workspace/settings/oauth-consumers",
     clientIdEnv: "BITBUCKET_OAUTH_CLIENT_ID",
@@ -425,7 +434,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   jira: {
     authorizeUrl: "https://auth.atlassian.com/authorize",
     tokenUrl: "https://auth.atlassian.com/oauth/token",
-    scopes: "read:jira-work write:jira-work read:jira-user offline_access",
+    scopes: "read:jira-work write:jira-work read:jira-user manage:jira-project offline_access",
     pkce: false,
     appUrl: "https://developer.atlassian.com/console/myapps/",
     clientIdEnv: "JIRA_OAUTH_CLIENT_ID",
@@ -437,7 +446,8 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     tokenUrl: "https://app.asana.com/-/oauth_token",
     // Granular scopes; the operator creates a granular app and
     // selects the same set there.
-    scopes: "users:read projects:read tasks:read tasks:write tasks:delete stories:write",
+    scopes:
+      "users:read projects:read projects:write tasks:read tasks:write tasks:delete stories:read stories:write attachments:read",
     pkce: true,
     appUrl: "https://app.asana.com/0/my-apps",
     clientIdEnv: "ASANA_OAUTH_CLIENT_ID",
@@ -447,7 +457,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   todoist: {
     authorizeUrl: "https://app.todoist.com/oauth/authorize",
     tokenUrl: "https://api.todoist.com/oauth/access_token",
-    scopes: "data:read_write,data:delete",
+    scopes: "data:read_write,data:delete,project:delete",
     pkce: false,
     appUrl: "https://developer.todoist.com/appconsole.html",
     clientIdEnv: "TODOIST_OAUTH_CLIENT_ID",
@@ -457,7 +467,8 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   dropbox: {
     authorizeUrl: "https://www.dropbox.com/oauth2/authorize",
     tokenUrl: "https://api.dropboxapi.com/oauth2/token",
-    scopes: "account_info.read files.metadata.read files.content.read files.content.write",
+    scopes:
+      "account_info.read files.metadata.read files.metadata.write files.content.read files.content.write sharing.read sharing.write",
     pkce: false,
     appUrl: "https://www.dropbox.com/developers/apps/create",
     clientIdEnv: "DROPBOX_OAUTH_CLIENT_ID",
@@ -484,7 +495,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     // Granular scopes for new Marketplace apps; also selected in
     // the app config (Zoom reads scopes from there).
     scopes:
-      "user:read:user meeting:read:list_meetings meeting:read:meeting meeting:write:meeting meeting:update:meeting meeting:delete:meeting",
+      "user:read:user meeting:read:list_meetings meeting:read:meeting meeting:write:meeting meeting:update:meeting meeting:delete:meeting meeting:read:list_past_participants meeting:read:list_registrants meeting:write:registrant cloud_recording:read:list_user_recordings cloud_recording:read:list_recording_files",
     pkce: false,
     appUrl: "https://marketplace.zoom.us/develop/create",
     clientIdEnv: "ZOOM_OAUTH_CLIENT_ID",
@@ -498,7 +509,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     // Calendly requires S256 PKCE and scoped apps get no API access
     // until scopes are both selected on the app and requested.
     scopes:
-      "users:read event_types:read scheduled_events:read scheduled_events:write scheduling_links:write",
+      "users:read organizations:read event_types:read event_types:write availability:read scheduled_events:read scheduled_events:write scheduling_links:write shares:write",
     pkce: true,
     appUrl: "https://developer.calendly.com",
     clientIdEnv: "CALENDLY_OAUTH_CLIENT_ID",

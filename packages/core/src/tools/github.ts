@@ -785,4 +785,239 @@ export function registerGitHubTools(registry: ToolRegistry): void {
       return { status: result.status, body: parsed };
     }
   });
+
+  registry.register({
+    name: "github_notifications",
+    group: "github",
+    keywords: ["github", "notifications", "inbox"],
+    description: "List unread GitHub notifications for the connected account.",
+    parameters: {
+      type: "object",
+      properties: { limit: { type: "number", description: "Max notifications (default 25, max 100)." } },
+      required: []
+    },
+    async run(args, ctx) {
+      const token = await tokenOf(ctx);
+      const limit = Math.min(100, Math.max(1, Math.trunc(numberArg(args, "limit", 25))));
+      const items = await gh(token, "GET", "/notifications?per_page=" + limit, undefined, ctx) as
+        { id?: string; reason?: string; unread?: boolean; updated_at?: string;
+          subject?: { title?: string; type?: string; url?: string };
+          repository?: { full_name?: string } }[];
+      return { notifications: (Array.isArray(items) ? items : []).map((item) => ({
+        id: item.id ?? null, reason: item.reason ?? null, unread: item.unread ?? null,
+        title: item.subject?.title ?? null, type: item.subject?.type ?? null,
+        repo: item.repository?.full_name ?? null, updatedAt: item.updated_at ?? null })) };
+    }
+  });
+
+  registry.register({
+    name: "github_mark_notifications_read",
+    group: "github",
+    keywords: ["github", "notifications", "mark read"],
+    description: "Mark all GitHub notifications as read.",
+    parameters: { type: "object", properties: {}, required: [] },
+    async run(_args, ctx) {
+      const token = await tokenOf(ctx);
+      await gh(token, "PUT", "/notifications", { read: true }, ctx);
+      return { markedRead: true };
+    }
+  });
+
+  registry.register({
+    name: "github_list_gists",
+    group: "github",
+    keywords: ["github", "gist", "snippet"],
+    description: "List your GitHub gists.",
+    parameters: {
+      type: "object",
+      properties: { limit: { type: "number", description: "Max gists (default 25, max 100)." } },
+      required: []
+    },
+    async run(args, ctx) {
+      const token = await tokenOf(ctx);
+      const limit = Math.min(100, Math.max(1, Math.trunc(numberArg(args, "limit", 25))));
+      const items = await gh(token, "GET", "/gists?per_page=" + limit, undefined, ctx) as
+        { id?: string; description?: string | null; public?: boolean; html_url?: string;
+          files?: Record<string, unknown> }[];
+      return { gists: (Array.isArray(items) ? items : []).map((gist) => ({
+        id: gist.id ?? null, description: gist.description ?? null,
+        public: gist.public ?? null, url: gist.html_url ?? null,
+        files: gist.files ? Object.keys(gist.files) : [] })) };
+    }
+  });
+
+  registry.register({
+    name: "github_create_gist",
+    group: "github",
+    keywords: ["github", "gist", "snippet"],
+    description: "Create a GitHub gist with one file (secret by default).",
+    parameters: {
+      type: "object",
+      properties: {
+        filename: { type: "string", description: "File name, e.g. note.md" },
+        content: { type: "string", description: "File content." },
+        description: { type: "string", description: "Optional gist description." },
+        public: { type: "boolean", description: "Public gist (default false = secret)." }
+      },
+      required: ["filename", "content"]
+    },
+    async run(args, ctx) {
+      const token = await tokenOf(ctx);
+      const filename = stringArg(args, "filename").trim();
+      if (!filename || filename.includes("/") || filename.includes("\\")) {
+        throw new ToolError("filename must be a plain file name");
+      }
+      const content = stringArg(args, "content");
+      if (!content || content.length > 1_000_000) {
+        throw new ToolError("content is required (max 1000000 chars)");
+      }
+      const description = typeof args.description === "string" ? args.description : undefined;
+      const created = await gh(token, "POST", "/gists", {
+        ...(description ? { description } : {}),
+        public: args.public === true,
+        files: { [filename]: { content } }
+      }, ctx) as { id?: string; html_url?: string };
+      return { created: true, id: created.id ?? null, url: created.html_url ?? null };
+    }
+  });
+
+  registry.register({
+    name: "github_delete_repo",
+    group: "github",
+    keywords: ["github", "delete repository", "repo"],
+    description: "Delete a GitHub repository permanently. Destructive: needs confirm: true AND confirmRepo exactly matching owner/name, only after explicit user confirmation.",
+    parameters: {
+      type: "object",
+      properties: {
+        repo: { type: "string", description: "owner/name" },
+        confirm: { type: "boolean", description: "Must be true; only after explicit user confirmation." },
+        confirmRepo: { type: "string", description: "Must exactly repeat owner/name." }
+      },
+      required: ["repo", "confirm", "confirmRepo"]
+    },
+    async run(args, ctx) {
+      const repo = stringArg(args, "repo").trim();
+      if (args.confirm !== true || args.confirmRepo !== repo) {
+        throw new ToolError(
+          "Refusing to delete " + repo + ": needs confirm: true and confirmRepo exactly matching.",
+          { code: "confirmation_required", retryable: false }
+        );
+      }
+      const token = await tokenOf(ctx);
+      await gh(token, "DELETE", repoPath(args), undefined, ctx);
+      return { deleted: true, repo };
+    }
+  });
+  registry.register({
+    name: "github_follow_user",
+    group: "github",
+    keywords: ["github", "follow", "user"],
+    description: "Follow (or unfollow) a GitHub user.",
+    parameters: {
+      type: "object",
+      properties: {
+        username: { type: "string", description: "GitHub username." },
+        unfollow: { type: "boolean", description: "true to unfollow." }
+      },
+      required: ["username"]
+    },
+    async run(args, ctx) {
+      const username = stringArg(args, "username").trim();
+      if (!/^[A-Za-z0-9-]{1,39}$/.test(username)) throw new ToolError("invalid GitHub username");
+      const token = await tokenOf(ctx);
+      await gh(token, args.unfollow === true ? "DELETE" : "PUT",
+        "/user/following/" + encodeURIComponent(username), undefined, ctx);
+      return { username, following: args.unfollow !== true };
+    }
+  });
+
+  registry.register({
+    name: "github_packages",
+    group: "github",
+    keywords: ["github", "packages", "registry"],
+    description: "List GitHub Packages owned by the connected user.",
+    parameters: {
+      type: "object",
+      properties: {
+        packageType: { type: "string", description: "npm, container, maven, nuget, rubygems or docker (default npm)." }
+      },
+      required: []
+    },
+    async run(args, ctx) {
+      const type = (typeof args.packageType === "string" ? args.packageType : "npm").toLowerCase();
+      if (!["npm", "container", "maven", "nuget", "rubygems", "docker"].includes(type)) {
+        throw new ToolError("packageType must be npm, container, maven, nuget, rubygems or docker");
+      }
+      const token = await tokenOf(ctx);
+      const items = await gh(token, "GET",
+        "/user/packages?package_type=" + type + "&per_page=50", undefined, ctx) as
+        { name?: string; visibility?: string; html_url?: string }[];
+      return { packages: (Array.isArray(items) ? items : []).map((item) => ({
+        name: item.name ?? null, visibility: item.visibility ?? null,
+        url: item.html_url ?? null })) };
+    }
+  });
+
+  registry.register({
+    name: "github_projects",
+    group: "github",
+    keywords: ["github", "projects", "board"],
+    description: "List GitHub Projects (v2) for the connected user or an organization.",
+    parameters: {
+      type: "object",
+      properties: {
+        org: { type: "string", description: "Organization login; omit for your own projects." }
+      },
+      required: []
+    },
+    async run(args, ctx) {
+      const token = await tokenOf(ctx);
+      const org = typeof args.org === "string" && args.org.trim() ? args.org.trim() : undefined;
+      const query = org
+        ? "query($login:String!){ organization(login:$login){ projectsV2(first:30){ nodes{ id number title url closed } } } }"
+        : "{ viewer{ projectsV2(first:30){ nodes{ id number title url closed } } } }";
+      const data = await gh(token, "POST", "/graphql",
+        { query, ...(org ? { variables: { login: org } } : {}) }, ctx) as
+        { data?: { viewer?: { projectsV2?: { nodes?: unknown[] } };
+          organization?: { projectsV2?: { nodes?: unknown[] } } } };
+      const nodes = (org ? data.data?.organization : data.data?.viewer)?.projectsV2?.nodes ?? [];
+      return { projects: (nodes as { id?: string; number?: number; title?: string;
+        url?: string; closed?: boolean }[]).map((node) => ({
+        id: node.id ?? null, number: node.number ?? null, title: node.title ?? null,
+        url: node.url ?? null, closed: node.closed ?? null })) };
+    }
+  });
+
+  registry.register({
+    name: "github_invite_org_member",
+    group: "github",
+    keywords: ["github", "organization", "invite", "member"],
+    description: "Invite a user to a GitHub organization. Needs confirm: true.",
+    parameters: {
+      type: "object",
+      properties: {
+        org: { type: "string", description: "Organization login." },
+        username: { type: "string", description: "GitHub username to invite." },
+        confirm: { type: "boolean", description: "Must be true; only after explicit user confirmation." }
+      },
+      required: ["org", "username", "confirm"]
+    },
+    async run(args, ctx) {
+      if (args.confirm !== true) {
+        throw new ToolError("Refusing to invite without confirm: true.",
+          { code: "confirmation_required", retryable: false });
+      }
+      const org = stringArg(args, "org").trim();
+      const username = stringArg(args, "username").trim();
+      if (!/^[A-Za-z0-9-]{1,39}$/.test(org) || !/^[A-Za-z0-9-]{1,39}$/.test(username)) {
+        throw new ToolError("invalid org or username");
+      }
+      const token = await tokenOf(ctx);
+      const result = await gh(token, "PUT",
+        "/orgs/" + encodeURIComponent(org) + "/memberships/" + encodeURIComponent(username),
+        { role: "member" }, ctx) as { state?: string };
+      return { invited: true, org, username, state: result.state ?? null };
+    }
+  });
+
 }

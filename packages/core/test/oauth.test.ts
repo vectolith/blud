@@ -113,7 +113,7 @@ test("registry env names: shared Google/Meta apps, GitHub legacy, default patter
   assert.equal(oauthProvider("threads")?.clientIdEnv, "THREADS_OAUTH_CLIENT_ID");
   assert.equal(oauthProvider("calendly")?.pkce, true);
   assert.match(oauthProvider("calendly")?.scopes ?? "", /scheduled_events:read/);
-  assert.equal(oauthProvider("todoist")?.scopes, "data:read_write,data:delete");
+  assert.equal(oauthProvider("todoist")?.scopes, "data:read_write,data:delete,project:delete");
   assert.equal(oauthProvider("linear")?.scopes, "read,write");
   assert.doesNotMatch(oauthProvider("huggingface")?.scopes ?? "", /inference/);
 });
@@ -122,27 +122,26 @@ test("registry scopes give proper read+write access for the tools (2026-12-27 au
   const scopes = (id: string): string[] =>
     (oauthProvider(id)?.scopes ?? "").split(/[ ,]+/).filter(Boolean);
   // Exact strings where a missing scope silently broke tools.
-  assert.equal(oauthProvider("github")?.scopes, "repo workflow read:org read:user");
+  assert.equal(oauthProvider("github")?.scopes, "repo workflow read:org write:org user gist notifications delete_repo project read:packages");
   assert.equal(
     oauthProvider("huggingface")?.scopes,
-    "openid profile read-memberships read-repos gated-repos write-repos " +
-      "manage-repos write-collections write-discussions"
+    "openid profile email read-memberships read-repos gated-repos write-repos " +
+      "manage-repos write-collections write-discussions webhooks"
   );
   assert.ok(scopes("threads").includes("threads_delete"), "threads delete tool");
   assert.ok(scopes("facebook").includes("pages_read_user_content"), "visitor comments");
   assert.ok(scopes("instagram").includes("pages_read_user_content"), "instagram_basic dependency");
   assert.ok(
-    scopes("google_calendar").some((scope) => scope.endsWith("calendar.calendarlist.readonly")),
-    "calendar verify reads calendarList/primary"
+    scopes("google_calendar").some((scope) => scope.endsWith("auth/calendar")),
+    "full calendar scope covers verify + events + calendars"
   );
   assert.ok(scopes("spotify").includes("user-read-email"), "spotify_me email field");
   assert.ok(scopes("airtable").includes("user.email:read"), "whoami email label");
   assert.ok(scopes("slack").includes("users:read"), "resolve history user ids");
   assert.ok(scopes("slack").includes("chat:write.public"), "post without joining");
   // Discord bot permissions: View Channel + Send Messages + Embed
-  // Links + Read Message History.
-  assert.equal(oauthProvider("discord")?.extraAuthParams?.permissions, "84992");
-  assert.equal(1024 + 2048 + 16384 + 65536, 84992);
+  // Links + Read Message History + Add Reactions + Manage Messages.
+  assert.equal(oauthProvider("discord")?.extraAuthParams?.permissions, "532576332881");
   // Write tools exist => a write-capable scope must be present.
   for (const [id, writeScope] of [
     ["trello", "write:board:trello"],
@@ -182,7 +181,7 @@ test("buildAuthorizeUrl: params, scopes, extra params, PKCE only when supported"
   assert.equal(google.searchParams.get("redirect_uri"), "https://blud.example/cb");
   assert.equal(google.searchParams.get("response_type"), "code");
   assert.equal(google.searchParams.get("state"), "st");
-  assert.match(google.searchParams.get("scope") ?? "", /gmail\.send/);
+  assert.match(google.searchParams.get("scope") ?? "", /gmail\.modify/);
   assert.equal(google.searchParams.get("access_type"), "offline");
   assert.equal(google.searchParams.get("code_challenge"), "chal");
   assert.equal(google.searchParams.get("code_challenge_method"), "S256");

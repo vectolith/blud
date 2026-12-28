@@ -8,12 +8,39 @@ and the mobile app.
 ## Unreleased
 
 ### Added
+- Full useful permissions for every connector: each platform now
+  requests every genuinely useful read/write permission, backed by
+  real tools (Gmail modify/drafts/labels, Drive upload/share,
+  Calendar CRUD, YouTube playlists/comments/uploads, Spotify
+  playlists/library/playback, Twitch follows/clips/chat, Slack
+  channels/reactions/pins/DMs, Discord history/reactions/pins,
+  Notion create/comment, GitHub notifications/gists, Instagram and
+  Facebook insights/replies, Threads insights/mentions/search,
+  WhatsApp templates/profile, Shopify discounts/inventory/draft
+  orders, Stripe products/payment links/disputes, X likes/
+  bookmarks/follows/DMs/lists, Reddit vote/save/edit/inbox, Zoom
+  recordings/registrants, Airtable tables/comments, Asana projects,
+  Dropbox/Box sharing, Bitbucket projects/pipelines, Cloudflare DNS
+  updates/Worker uploads, and more). Destructive, money and
+  external-send tools stay confirmation-gated. Existing connections
+  keep their granted scopes until reconnected. Hugging Face still
+  never requests inference access.
 - Trello and Telegram connect with OAuth sign-in like every other
   connector: Trello via Atlassian OAuth 2.0, Telegram via Telegram
   Login (the blud bot messages you; it cannot message other chats
   through an OAuth connection). Every connector env var name is now
   listed in `.env.example` and `render.yaml`, so wiring a connector
   is registering its app and filling in two values on the host.
+
+### Changed
+- Modernized icon system across web and mobile: blud's own original
+  blob-geometry glyphs (squircle corners, curved chevrons, filled
+  blob-dot accents) replace the generic stroke set, with one stroke
+  weight, optical sizing for small glyphs, larger live area for
+  sharper rendering at 13-20px, polished active-tab states, and
+  identical path data on both platforms. No emoji or text-glyph
+  icons remain in UI chrome; mascot and connector brand logos are
+  unchanged.
 
 ### Fixed
 - Connector scope-access audit (proper read+write everywhere): Hugging
