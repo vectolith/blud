@@ -1,7 +1,7 @@
 /**
  * OAuth 2.0 authorization-code layer for connectors: the provider
- * registry (authorize/token endpoints, minimal scopes matching the
- * tools in connectors.ts, operator env names, developer-app page),
+ * registry (authorize/token endpoints, proper read+write scopes
+ * matching the tools in connectors.ts, operator env names, developer-app page),
  * authorize-URL building (PKCE S256, Shopify {shop} substitution),
  * code exchange / refresh / revoke over the ConnectorFetch seam, and
  * the v3 stored-credential envelope ({v:3, oauth:{...}, fields})
@@ -54,7 +54,9 @@
  *   Connect, Todoist, Meta). refreshOAuthToken still attempts the
  *   standard grant and surfaces the provider's refusal as a
  *   classified ConnectorProblem rather than guessing.
- * - Scopes are minimal for the existing tools. Where a platform
+ * - Scopes give proper read+write access for the existing tools
+ *   (audited tool-by-tool 2026-12-27); read-only connectors stay
+ *   read-only where no write tool exists. Where a platform
  *   fixes permissions on the app/integration itself (Notion,
  *   Vercel, Asana, Calendly, Supabase) scopes is empty or advisory
  *   and the operator selects the matching permissions when
@@ -130,7 +132,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   github: {
     authorizeUrl: "https://github.com/login/oauth/authorize",
     tokenUrl: "https://github.com/login/oauth/access_token",
-    scopes: "repo read:user",
+    scopes: "repo workflow read:org read:user",
     // GitHub supports PKCE (S256) on the web flow since 2025-07; the
     // device flow ignores it. Confidential secret still sent.
     pkce: true,
@@ -156,7 +158,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   slack: {
     authorizeUrl: "https://slack.com/oauth/v2/authorize",
     tokenUrl: "https://slack.com/api/oauth.v2.access",
-    scopes: "channels:read,groups:read,channels:history,groups:history,chat:write,chat:write.public",
+    scopes: "channels:read,groups:read,channels:history,groups:history,chat:write,chat:write.public,users:read",
     pkce: false,
     appUrl: "https://api.slack.com/apps",
     clientIdEnv: "SLACK_OAUTH_CLIENT_ID",
@@ -171,8 +173,8 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     appUrl: "https://discord.com/developers/applications",
     clientIdEnv: "DISCORD_OAUTH_CLIENT_ID",
     clientSecretEnv: "DISCORD_OAUTH_CLIENT_SECRET",
-    // View Channel + Send Messages + Read Message History.
-    extraAuthParams: { permissions: "68608" },
+    // View Channel + Send Messages + Embed Links + Read Message History.
+    extraAuthParams: { permissions: "84992" },
     revokeUrl: "https://discord.com/api/oauth2/token/revoke"
   },
   telegram: {
@@ -193,7 +195,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   spotify: {
     authorizeUrl: "https://accounts.spotify.com/authorize",
     tokenUrl: "https://accounts.spotify.com/api/token",
-    scopes: "user-read-private user-top-read",
+    scopes: "user-read-private user-read-email user-top-read",
     pkce: true,
     appUrl: "https://developer.spotify.com/dashboard/create",
     clientIdEnv: "SPOTIFY_OAUTH_CLIENT_ID",
@@ -208,7 +210,8 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   },
   google_calendar: {
     ...GOOGLE,
-    scopes: "https://www.googleapis.com/auth/calendar.events"
+    scopes:
+      "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly"
   },
   google_drive: {
     ...GOOGLE,
@@ -217,8 +220,9 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   huggingface: {
     authorizeUrl: "https://huggingface.co/oauth/authorize",
     tokenUrl: "https://huggingface.co/oauth/token",
-    // Hub read/write/manage only — never inference.
-    scopes: "openid profile read-repos write-repos manage-repos",
+    // Hub read/write/manage + collections/discussions/memberships — never inference.
+    scopes:
+      "openid profile read-memberships read-repos gated-repos write-repos manage-repos write-collections write-discussions",
     pkce: true,
     appUrl: "https://huggingface.co/settings/applications/new",
     clientIdEnv: "HUGGINGFACE_OAUTH_CLIENT_ID",
@@ -228,19 +232,20 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     ...META_DIALOG,
     configIdEnv: "META_INSTAGRAM_CONFIG_ID",
     scopes:
-      "instagram_basic,instagram_content_publish,instagram_manage_comments,pages_show_list,pages_read_engagement"
+      "instagram_basic,instagram_content_publish,instagram_manage_comments,pages_show_list,pages_read_engagement,pages_read_user_content"
   },
   facebook: {
     ...META_DIALOG,
     configIdEnv: "META_FACEBOOK_CONFIG_ID",
-    scopes: "pages_show_list,pages_read_engagement,pages_manage_posts,pages_manage_engagement"
+    scopes:
+      "pages_show_list,pages_read_engagement,pages_read_user_content,pages_manage_posts,pages_manage_engagement"
   },
   threads: {
     // Threads has its own app id/secret, separate from the Meta app.
     authorizeUrl: "https://threads.com/oauth/authorize",
     tokenUrl: "https://graph.threads.net/oauth/access_token",
     scopes:
-      "threads_basic,threads_content_publish,threads_read_replies,threads_manage_replies",
+      "threads_basic,threads_content_publish,threads_read_replies,threads_manage_replies,threads_delete",
     pkce: false,
     appUrl: "https://developers.facebook.com/apps/creation/",
     clientIdEnv: "THREADS_OAUTH_CLIENT_ID",
@@ -349,7 +354,8 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   airtable: {
     authorizeUrl: "https://airtable.com/oauth2/v1/authorize",
     tokenUrl: "https://airtable.com/oauth2/v1/token",
-    scopes: "data.records:read data.records:write schema.bases:read workspacesAndBases:read",
+    scopes:
+      "data.records:read data.records:write schema.bases:read workspacesAndBases:read user.email:read",
     pkce: true,
     appUrl: "https://airtable.com/create/oauth",
     clientIdEnv: "AIRTABLE_OAUTH_CLIENT_ID",

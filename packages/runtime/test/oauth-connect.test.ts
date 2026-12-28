@@ -93,7 +93,7 @@ function mockFetch(calls: Call[], state: MockState): ConnectorFetch {
         access_token: isRefresh ? "spot-access-2" : "spot-access",
         ...(isRefresh && state.refreshKeepsToken ? {} : { refresh_token: isRefresh ? "spot-refresh-2" : "spot-refresh" }),
         expires_in: 3600,
-        ...(isRefresh && state.refreshOmitsScope ? {} : { scope: "user-read-private user-top-read" })
+        ...(isRefresh && state.refreshOmitsScope ? {} : { scope: "user-read-private user-read-email user-top-read" })
       });
     }
     if (url === "https://oauth2.googleapis.com/token") {
@@ -417,7 +417,7 @@ test("oauth start: authorize URL, PKCE, state, shop, classified failures", async
     assert.equal(url.searchParams.get("client_id"), "cid");
     assert.equal(url.searchParams.get("redirect_uri"), REDIRECT);
     assert.equal(url.searchParams.get("response_type"), "code");
-    assert.equal(url.searchParams.get("scope"), "user-read-private user-top-read");
+    assert.equal(url.searchParams.get("scope"), "user-read-private user-read-email user-top-read");
     const state = url.searchParams.get("state") ?? "";
     assert.ok(state.length >= 43, "32 random bytes, base64url");
     assert.ok(url.searchParams.get("code_challenge"), "PKCE challenge present");
@@ -526,6 +526,7 @@ test("oauth callback: exchange, PKCE verifier, verify, encrypted store, replay",
     assert.ok((parsed?.expiresAt ?? 0) > Date.now());
     assert.deepEqual(h.connections.get("acct-1", "spotify")?.scopes, [
       "user-read-private",
+      "user-read-email",
       "user-top-read"
     ]);
     // The grant bound to acct-1 only.

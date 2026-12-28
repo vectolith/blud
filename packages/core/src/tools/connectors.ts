@@ -2727,7 +2727,7 @@ async function cloudflareRequest(
   if (reply.status === 401 || code === 10000) {
     // 10000 covers both bad token and missing scope; verify distinguishes
     // at connect time, tools surface the permission copy.
-    if (path === "/user/tokens/verify") throw reconnectProblem("cloudflare", detail);
+    if (path === "/accounts") throw reconnectProblem("cloudflare", detail);
     throw new ConnectorProblem(
       "cloudflare_missing_permission",
       "That Cloudflare token is invalid or lacks the permission this needs. Check its scopes in Settings → Connectors → Cloudflare, then reconnect.",
@@ -2983,13 +2983,13 @@ async function boxRequest(
   if (reply.status === 403) {
     throw new ConnectorProblem(
       "box_missing_permission",
-      "Box refused that — the app may lack the scope, or the folder is not shared with the service account. Share it with the AutomationUser login shown in Settings.",
+      "Box refused that — the connected account may lack permission for it. Reconnect Box in Settings → Connectors if access changed.",
       { action: "reconnect_box", retryable: false, detail: "Box answered 403" }
     );
   }
   if (reply.status === 404) {
     throw new ConnectorProblem("box_not_found",
-      "Box could not find that — check the id, or share the folder with the service account first.",
+      "Box could not find that — check the id.",
       { retryable: false, detail: "Box answered 404" });
   }
   if (reply.status === 409) {
@@ -3381,12 +3381,15 @@ export async function verifyConnectorCredential(
       return { accountLabel: str(user?.username) ?? str(user?.email) ?? "Vercel", scopes: [] };
     }
     case "cloudflare": {
-      const reply = await cloudflareRequest(credential, options, "GET", "/user/tokens/verify");
-      const result = reply.result as Record<string, unknown> | undefined;
-      if (str(result?.status) !== "active") {
-        throw reconnectProblem("cloudflare", "Cloudflare token status is " + (str(result?.status) ?? "unknown"));
+      // /user/tokens/verify only verifies API tokens and always
+      // rejects OAuth grants; /accounts works for both (OAuth scope
+      // account-settings.read, already captured at connect time).
+      const reply = await cloudflareRequest(credential, options, "GET", "/accounts");
+      const account = rows(reply.result)[0];
+      if (!account) {
+        throw reconnectProblem("cloudflare", "Cloudflare returned no account for this connection");
       }
-      return { accountLabel: "Cloudflare (active)", scopes: [] };
+      return { accountLabel: str(account.name) ?? "Cloudflare", scopes: [] };
     }
     case "render": {
       const reply = await apiRequest("render", options, "GET", "https://api.render.com/v1/owners?limit=20",
@@ -7067,11 +7070,14 @@ export function registerConnectorTools(
     });
 
   /* Cloudflare */
-  ctool("cloudflare", "cloudflare_verify", "Verify the Cloudflare token is active.", {}, [],
+  ctool("cloudflare", "cloudflare_verify",
+    "Verify the Cloudflare connection works and show the account it can access.", {}, [],
     async (_args, credential, options) => {
-      const json = await cloudflareRequest(credential, options, "GET", "/user/tokens/verify");
-      const result = json.result as Record<string, unknown> | undefined;
-      return { status: str(result?.status) ?? null, expiresOn: str(result?.expires_on) ?? null };
+      const json = await cloudflareRequest(credential, options, "GET", "/accounts");
+      const accounts = rows(json.result);
+      return { status: accounts.length > 0 ? "active" : "no_account",
+        accounts: accounts.map((account) => ({
+          id: str(account.id) ?? null, name: str(account.name) ?? null })) };
     });
   ctool("cloudflare", "cloudflare_zones", "List Cloudflare zones (domains) the token can see.",
     { name: { type: "string", description: "Optional exact domain filter." }, ...limitProp }, [],
@@ -8244,13 +8250,13 @@ export function registerConnectorTools(
     type: str(entry.type) ?? null, id: str(entry.id) ?? null, name: str(entry.name) ?? null,
     size: num(entry.size), modified: str(entry.modified_at) ?? null
   });
-  ctool("box", "box_me", "Show the Box service account blud acts as (share folders with its login).", {}, [],
+  ctool("box", "box_me", "Show the Box account blud acts as.", {}, [],
     async (_args, credential, options) => {
       const me = await boxRequest(credential, options, "GET", "/2.0/users/me");
       return { id: str(me.id) ?? null, name: str(me.name) ?? null,
         login: str(me.login) ?? null, role: str(me.role) ?? null };
     });
-  ctool("box", "box_list", "List a Box folder (0 = root; empty until folders are shared with the service account).",
+  ctool("box", "box_list", "List a Box folder (0 = root).",
     { folderId: { type: "string", description: "Folder id (default 0 = root)." }, ...limitProp }, [],
     async (args, credential, options) => {
       const folderId = optionalTextArg(args, "folderId", 64) ?? "0";
@@ -8260,7 +8266,7 @@ export function registerConnectorTools(
       return { folderId, entries: rows(json.entries).map(boxEntrySummary),
         total: num(json.total_count) };
     });
-  ctool("box", "box_search", "Search Box content the service account can see.",
+  ctool("box", "box_search", "Search Box content in the connected account.",
     { query: idProp("Search text."), ...limitProp }, ["query"],
     async (args, credential, options) => {
       const query = textArg(args, "query", 500);
@@ -8285,7 +8291,7 @@ export function registerConnectorTools(
       }
       if (reply.status < 200 || reply.status >= 300) {
         throw new ConnectorProblem("box_error",
-          "Box could not download that file (HTTP " + reply.status + "). It may not be shared with the service account.",
+          "Box could not download that file (HTTP " + reply.status + ").",
           { retryable: reply.status >= 500 });
       }
       return { fileId, content: reply.text.slice(0, 100_000),

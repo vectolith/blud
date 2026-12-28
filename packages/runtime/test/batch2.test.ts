@@ -357,7 +357,7 @@ test("github device flow: device code never leaves the server, poll is account-b
     connections,
     github: {
       async startDeviceFlow(_clientId, scope) {
-        assert.equal(scope, "repo read:user");
+        assert.equal(scope, "repo workflow read:org read:user");
         return {
           deviceCode: "secret-device-code",
           userCode: "ABCD-1234",

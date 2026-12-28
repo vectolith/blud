@@ -16,6 +16,15 @@ and the mobile app.
   is registering its app and filling in two values on the host.
 
 ### Fixed
+- Connector scope-access audit (proper read+write everywhere): Hugging
+  Face collections/discussions/memberships scopes, Google Calendar
+  calendar-list scope (connect verification was broken), Threads
+  delete, Facebook/Instagram visitor-comments permission, Spotify and
+  Airtable email scopes, GitHub workflow/org scopes (OAuth and device
+  sign-in), Slack user-name scope, Discord Embed Links permission.
+  Cloudflare verification now uses the accounts endpoint, which works
+  for OAuth connections (the token endpoint only accepts API tokens).
+  Existing connections keep their granted scopes until reconnected.
 - Connector OAuth perfection pass: Calendly (PKCE + scopes), Linear
   (Bearer + comma scopes), Todoist (current endpoints + comma
   scopes), Threads (its own app id/secret), Zoom/Asana granular

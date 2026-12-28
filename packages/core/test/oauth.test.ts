@@ -118,6 +118,56 @@ test("registry env names: shared Google/Meta apps, GitHub legacy, default patter
   assert.doesNotMatch(oauthProvider("huggingface")?.scopes ?? "", /inference/);
 });
 
+test("registry scopes give proper read+write access for the tools (2026-12-27 audit)", () => {
+  const scopes = (id: string): string[] =>
+    (oauthProvider(id)?.scopes ?? "").split(/[ ,]+/).filter(Boolean);
+  // Exact strings where a missing scope silently broke tools.
+  assert.equal(oauthProvider("github")?.scopes, "repo workflow read:org read:user");
+  assert.equal(
+    oauthProvider("huggingface")?.scopes,
+    "openid profile read-memberships read-repos gated-repos write-repos " +
+      "manage-repos write-collections write-discussions"
+  );
+  assert.ok(scopes("threads").includes("threads_delete"), "threads delete tool");
+  assert.ok(scopes("facebook").includes("pages_read_user_content"), "visitor comments");
+  assert.ok(scopes("instagram").includes("pages_read_user_content"), "instagram_basic dependency");
+  assert.ok(
+    scopes("google_calendar").some((scope) => scope.endsWith("calendar.calendarlist.readonly")),
+    "calendar verify reads calendarList/primary"
+  );
+  assert.ok(scopes("spotify").includes("user-read-email"), "spotify_me email field");
+  assert.ok(scopes("airtable").includes("user.email:read"), "whoami email label");
+  assert.ok(scopes("slack").includes("users:read"), "resolve history user ids");
+  assert.ok(scopes("slack").includes("chat:write.public"), "post without joining");
+  // Discord bot permissions: View Channel + Send Messages + Embed
+  // Links + Read Message History.
+  assert.equal(oauthProvider("discord")?.extraAuthParams?.permissions, "84992");
+  assert.equal(1024 + 2048 + 16384 + 65536, 84992);
+  // Write tools exist => a write-capable scope must be present.
+  for (const [id, writeScope] of [
+    ["trello", "write:board:trello"],
+    ["airtable", "data.records:write"],
+    ["asana", "tasks:write"],
+    ["asana", "tasks:delete"],
+    ["calendly", "scheduled_events:write"],
+    ["todoist", "data:delete"],
+    ["linear", "write"],
+    ["dropbox", "files.content.write"],
+    ["box", "root_readwrite"],
+    ["jira", "write:jira-work"],
+    ["bitbucket", "pullrequest:write"],
+    ["gitlab", "api"],
+    ["stripe", "read_write"],
+    ["x", "tweet.write"],
+    ["reddit", "submit"],
+    ["shopify", "write_products"],
+    ["cloudflare", "dns.write"],
+    ["zoom", "meeting:delete:meeting"]
+  ] as const) {
+    assert.ok(scopes(id).includes(writeScope), id + " needs " + writeScope);
+  }
+});
+
 test("buildAuthorizeUrl: params, scopes, extra params, PKCE only when supported", () => {
   const google = new URL(
     buildAuthorizeUrl("google_gmail", {

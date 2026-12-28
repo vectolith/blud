@@ -1530,8 +1530,9 @@ test("dev platforms: vercel/cloudflare/render/gitlab/bitbucket/supabase", async 
       return { status: 200, json: { projects: [{ id: "p1", name: "blud", framework: "nextjs",
         latestDeployments: [{ uid: "d1", url: "blud.vercel.app", readyState: "READY", target: "production" }] }] } };
     }
-    if (call.url.includes("cloudflare.com/client/v4/user/tokens/verify")) {
-      return { status: 200, json: { success: true, result: { status: "active" } } };
+    if (call.url.includes("cloudflare.com/client/v4/accounts")) {
+      return { status: 200, json: { success: true,
+        result: [{ id: "acct1", name: "Vectolith" }] } };
     }
     if (call.url.includes("cloudflare.com/client/v4/zones")) {
       if (call.method === "POST") return { status: 200, json: { success: true, result: { id: "rec1" } } };
@@ -1953,8 +1954,8 @@ test("long-tail sweep: every new tool + verify shapes against a kitchen-sink moc
       return { status: 200, json: row };
     }
     if (url.includes("cloudflare.com")) {
-      if (url.includes("/tokens/verify")) {
-        return { status: 200, json: { success: true, result: { status: "active" } } };
+      if (url.endsWith("/accounts")) {
+        return { status: 200, json: { success: true, result: [row] } };
       }
       if (call.method === "GET") return { status: 200, json: { success: true, result: [row] } };
       return { status: 200, json: { success: true, result: row } };
