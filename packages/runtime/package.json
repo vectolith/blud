@@ -43,10 +43,10 @@
     "./package.json": "./package.json"
   },
   "dependencies": {
-    "@blud/core": "1.0.0",
-    "@blud/skills": "1.0.0",
-    "@blud/computer": "1.0.0",
-    "@blud/transport": "1.0.0",
-    "@blud/transports": "1.0.0"
+    "@blud/core": "1.1.0",
+    "@blud/skills": "1.1.0",
+    "@blud/computer": "1.1.0",
+    "@blud/transport": "1.1.0",
+    "@blud/transports": "1.1.0"
   }
 }
