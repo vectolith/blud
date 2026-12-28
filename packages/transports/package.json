@@ -1,6 +1,6 @@
 {
   "name": "@blud/transports",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": false,
   "description": "Webhook and messaging transports for Blud, including Slack, Discord, Google Chat, Microsoft Teams, WhatsApp, Twilio, Telegram, Linear, and Sendblue iMessage.",
   "license": "MIT",

@@ -150,6 +150,9 @@ function scrubbedEnv(cwd: string, extra?: Record<string, string | undefined>): R
   // replace or delete the constructed PATH. (HOME/TMPDIR keep
   // explicit-deletion semantics; only PATH is pinned.)
   env.PATH = scrubbedPath();
+  // Never leak the runtime's coverage dir into tenant children: a
+  // node child would write V8 coverage into it (and pollute gates).
+  env.NODE_V8_COVERAGE = "";
   return env;
 }
 

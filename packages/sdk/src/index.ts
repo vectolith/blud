@@ -458,15 +458,6 @@ export class BludClient {
     return this.json<ConnectionsResult>("/v1/connections");
   }
 
-  /** Connect GitHub with a personal access token; returns the GitHub login. */
-  async connectGitHubToken(token: string): Promise<string> {
-    const result = await this.json<{ connected: boolean; login: string }>("/v1/connections/github/token", {
-      method: "POST",
-      body: JSON.stringify({ token })
-    });
-    return result.login;
-  }
-
   /** Forget the account's GitHub connection. */
   async disconnectGitHub(): Promise<void> {
     await this.response("/v1/connections/github", { method: "DELETE" });

@@ -203,6 +203,8 @@ export interface ServerDeps {
   /** Shared abuse-limit state (main.ts shares with the socket pump). */
   rateLimiter?: RateLimiter;
   turnGate?: TurnGate;
+  /** How long an idle queue drain queues for a turn slot (default 5 min). */
+  gateWaitMs?: number;
   /**
    * Shared operator counters. main.ts creates one object and passes it
    * here, to the cron runner and to the socket pump, so /v1/metrics
@@ -1108,7 +1110,12 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     // Connect/test make live provider calls with a user-supplied
     // credential/endpoint: bound credential guessing and endpoint
     // probing per account.
-    connectorPerMinute: envLimit(config.env, "BLUD_RATE_CONNECTOR_PER_MINUTE", 20)
+    connectorPerMinute: envLimit(config.env, "BLUD_RATE_CONNECTOR_PER_MINUTE", 20),
+    // Aggregate login ceilings: per-(email+IP) alone allows password
+    // spraying (many emails, one IP) and distributed guessing (one
+    // email, many IPs). Generous caps, failures only.
+    loginIpPer15Minutes: envLimit(config.env, "BLUD_RATE_LOGIN_IP_PER_15_MINUTES", 60),
+    loginEmailPer15Minutes: envLimit(config.env, "BLUD_RATE_LOGIN_EMAIL_PER_15_MINUTES", 30)
   };
   const turnGate =
     deps.turnGate ??
@@ -1672,6 +1679,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       tool: string;
       args: Record<string, unknown>;
       classification: { category: string; gated: boolean; action: string };
+      signal?: AbortSignal;
     }): Promise<"approve" | "reject" | "expire"> => {
       const scope = scopeOf(who);
       const decision = await approvals.request(
@@ -1685,7 +1693,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         async (approval) => {
           emitExtra?.("approval_required", { type: "approval_required", approval });
           await activityFor(who, "approval_requested", "Approval requested: " + approval.action + " (" + approval.target + ")", sessionId);
-        }
+        },
+        request.signal
       );
       await activityFor(who, "approval_decided", "Approval " + decision + ": " + request.classification.action, sessionId);
       return decision;
@@ -1716,14 +1725,18 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   /**
    * Run one turn, then drain the session queue deterministically
    * (steer before task, FIFO within kind) as follow-up turns in the
-   * same stream/response. Steering text is prefixed as a steering
-   * update. An aborted turn stops the drain — queued items remain
-   * until a later turn drains them or they are deleted.
+   * same stream/response. With no first text, the queue itself is
+   * drained from the top (idle-enqueue drain). Queued turns are
+   * their own turns: the first turn's attachments and mode never
+   * ride along. A steer item runs as a follow-up turn after the
+   * current one — it is NOT injected mid-turn — and its prefix says
+   * exactly that. An aborted turn stops the drain — queued items
+   * remain until a later turn drains them or they are deleted.
    */
   const runWithQueue = async (input: {
     who: Principal;
     sessionId: string;
-    text: string;
+    text?: string;
     emit: (event: AgentEvent) => void;
     emitExtra?: ExtraEmit;
     options: ExtendedRunOptions;
@@ -1740,27 +1753,38 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     queues.setRunning(sessionId, true);
     emitQueueState(sessionId);
     const events: AgentEvent[] = [];
+    // Queued turns get the turn's plumbing (signal, gate, caution,
+    // instructions) but never its attachments or research mode.
+    const queuedOptions: ExtendedRunOptions = {
+      ...input.options,
+      attachments: undefined,
+      mode: undefined
+    };
     try {
       let text = input.text;
-      let queued = false;
+      let queued = text === undefined;
       for (;;) {
+        if (text === undefined) {
+          const next = queues.takeNext(sessionId);
+          if (!next) break;
+          emitQueueState(sessionId);
+          text =
+            next.kind === "steer"
+              ? "[Queued steering update from the user, sent during the previous turn — apply it now]\n" +
+                next.text
+              : next.text;
+        }
         const turnEvents = await runTurn(
           sessionId,
           text,
           input.emit,
-          input.options as Parameters<Agent["run"]>[3]
+          (queued ? queuedOptions : input.options) as Parameters<Agent["run"]>[3]
         );
         events.push(...turnEvents);
         await activityFor(who, "turn_completed", queued ? "Queued turn completed" : "Turn completed", sessionId);
         if (input.options.signal?.aborted) break;
-        const next = queues.takeNext(sessionId);
-        if (!next) break;
-        emitQueueState(sessionId);
+        text = undefined;
         queued = true;
-        text =
-          next.kind === "steer"
-            ? "[Steering update from the user while you were working — adjust accordingly]\n" + next.text
-            : next.text;
       }
     } finally {
       queues.setRunning(sessionId, false);
@@ -1768,6 +1792,81 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       if (input.emitExtra) queueListeners.get(sessionId)?.delete(input.emitExtra);
     }
     return events;
+  };
+
+  /**
+   * Drain the queue now when no turn is running: an item enqueued
+   * while idle must run promptly, not sit until the NEXT message
+   * and then run after it (out of order). The running flag and the
+   * session-lock position are claimed synchronously, before the
+   * enqueue response returns, so a message sent right after cannot
+   * overtake the queued item. The caller checks idle synchronously
+   * in the same tick, so the claim cannot race another drain.
+   */
+  const startQueueDrain = (
+    req: IncomingMessage,
+    who: Principal,
+    session: SessionRecord
+  ): void => {
+    const sessionId = session.id;
+    const callerKey = who.kind === "account" ? who.account.id : "operator";
+    queues.setRunning(sessionId, true);
+    emitQueueState(sessionId);
+    const controller = new AbortController();
+    let controllers = activeTurns.get(callerKey);
+    if (!controllers) { controllers = new Set(); activeTurns.set(callerKey, controllers); }
+    controllers.add(controller);
+    void withSessionLock(sessionId, async () => {
+      // Same admission as a chat turn (rate limit + turn gate), just
+      // not tied to a response that has already returned. A deferred
+      // drain leaves the item queued for the next turn's drain.
+      let drained = false;
+      let release: (() => void) | null = null;
+      try {
+        if (!limiter.check("chat|" + callerKey, limits.chatPerMinute).allowed) {
+          deps.log("queue drain deferred: chat rate limit for " + callerKey);
+          return;
+        }
+        release = await turnGate.acquireAsync(callerKey, {
+          signal: controller.signal,
+          timeoutMs: deps.gateWaitMs ?? 5 * 60 * 1000
+        });
+        if (!release) {
+          deps.log("queue drain deferred: turn gate full for " + callerKey);
+          return;
+        }
+        limiter.record("chat|" + callerKey, 60 * 1000);
+        const row = await sessionMeta(sessionId);
+        const options = await turnOptionsFor(req, who, session, {
+          signal: controller.signal,
+          projectId: row?.projectId
+        });
+        drained = true;
+        await runWithQueue({
+          who,
+          sessionId,
+          emit: () => undefined,
+          options
+        });
+      } finally {
+        release?.();
+        // runWithQueue clears running in its own finally; deferred
+        // or failed paths clear the claim here, inside the lock, so
+        // a later turn's flag is never touched.
+        if (!drained) {
+          queues.setRunning(sessionId, false);
+          emitQueueState(sessionId);
+        }
+      }
+    })
+      .catch((error) => {
+        deps.log(
+          "queue drain failed: " + (error instanceof Error ? error.message : String(error))
+        );
+      })
+      .finally(() => {
+        controllers.delete(controller);
+      });
   };
 
   const sessionKindOf = (
@@ -2052,7 +2151,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
         const base = operator
           ? {
-              version: "1.0.0",
+              version: "1.1.0",
               node: process.version,
               store: config.store.kind,
               model: config.model.model,
@@ -2060,7 +2159,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               ...extra
             }
           : {
-              version: "1.0.0",
+              version: "1.1.0",
               // Store kind is harmless (and the CI smoke greps it);
               // model/chain/backup/socket detail stays operator-only.
               store: config.store.kind,
@@ -2277,11 +2376,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               json(res, 200, { pending: true, message: "if that account needs verification, a new code is on its way" });
               return;
             }
-            try {
-              await sendVerificationCode(email, started.code);
-            } catch (error) {
-              deps.log("verification email failed: " + (error instanceof Error ? error.message : String(error)));
-            }
+            // Fire-and-forget: awaiting SMTP only when the account
+            // exists would make response time enumerate accounts.
+            void sendVerificationCode(email, started.code).catch((error) => deps.log("verification email failed: " + (error instanceof Error ? error.message : String(error))));
             json(res, 200, { pending: true, message: "if that account needs verification, a new code is on its way" });
             return;
           }
@@ -2316,11 +2413,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             const code = accounts.startPasswordReset(email);
             if (code) {
               limiter.record("reset|" + email, 24 * 60 * 60 * 1000);
-              try {
-                await sendPasswordResetCode(email, code);
-              } catch (error) {
-                deps.log("password reset email failed: " + (error instanceof Error ? error.message : String(error)));
-              }
+              void sendPasswordResetCode(email, code).catch((error) => deps.log("password reset email failed: " + (error instanceof Error ? error.message : String(error))));
             }
             json(res, 200, generic);
             return;
@@ -2376,9 +2469,14 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
             const password = typeof body.password === "string" ? body.password : "";
             const key = "login|" + email + "|" + clientIp(req);
+            const ipKey = "login-ip|" + clientIp(req);
+            const emailKey = "login-email|" + email;
             const attempt = limiter.check(key, LOGIN_MAX_ATTEMPTS);
-            if (!attempt.allowed) {
-              tooMany(res, attempt.retryAfterMs, "too many attempts, try again later");
+            const ipAttempt = limiter.check(ipKey, limits.loginIpPer15Minutes);
+            const emailAttempt = limiter.check(emailKey, limits.loginEmailPer15Minutes);
+            if (!attempt.allowed || !ipAttempt.allowed || !emailAttempt.allowed) {
+              const retry = Math.max(attempt.retryAfterMs, ipAttempt.retryAfterMs, emailAttempt.retryAfterMs);
+              tooMany(res, retry, "too many attempts, try again later");
               return;
             }
             const result = await accounts.login(email, password);
@@ -2407,10 +2505,13 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                 return;
               }
               limiter.record(key, LOGIN_WINDOW_MS);
+              limiter.record(ipKey, LOGIN_WINDOW_MS);
+              limiter.record(emailKey, LOGIN_WINDOW_MS);
               json(res, 401, { error: "email or password is wrong" });
               return;
             }
             limiter.clear(key);
+            limiter.clear(emailKey);
             deps.onSessionIssued?.();
             json(res, 200, result.session, { "set-cookie": sessionCookieHeader(req, result.session.token) });
             return;
@@ -2624,6 +2725,12 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             const ownUploads = owned(await store.list<UploadRecord>(UPLOADS_TABLE));
             const ownMeta = owned(await store.list<SessionMetaRecord>(SESSION_META_TABLE));
             const ownSettings = await store.get<SettingsRecord>(SETTINGS_TABLE, account.id);
+            const ownTodos = owned(await store.list<{ id: string; accountId?: string }>("todos"));
+            const ownGoals = owned(await store.list<{ id: string; accountId?: string }>("goals"));
+            const ownTracking = owned(await store.list<{ id: string; accountId?: string }>("tracking"));
+            const ownPeople = owned(await store.list<{ id: string; accountId?: string }>("people"));
+            const ownNotes = owned(await store.list<{ id: string; accountId?: string }>("notes"));
+            const ownActivity = owned(await store.list<{ id: string; accountId?: string }>(ACTIVITY_TABLE));
             json(res, 200, {
               schemaVersion: 1,
               exportedAt: nowIso(),
@@ -2645,6 +2752,12 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               // files, excluded like the rest (see note below). The
               // extracted text is included so the export stays useful.
               uploads: ownUploads,
+              todos: ownTodos,
+              goals: ownGoals,
+              tracking: ownTracking,
+              people: ownPeople,
+              notes: ownNotes,
+              activity: ownActivity,
               note: "Server-side data only. Phone-app transcripts live on the phone and are exported by the app itself; workspace files and connection tokens are not included."
             });
             return;
@@ -2795,37 +2908,27 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             return;
           }
 
+          // Pasted-token connect is gone (OAuth only): refuse with a
+          // classified 410 and store nothing. GitHub connects via
+          // device sign-in below (or OAuth); an already-stored
+          // credential is untouched.
           if (path === "/v1/connections/github/token" && method === "POST") {
             const account = accounts.authenticate(authToken(req));
             if (!account) {
               json(res, 401, { error: "sign in first" });
               return;
             }
-            let body: { token?: unknown };
-            try {
-              body = await readJson(req) as { token?: unknown };
-            } catch {
-              json(res, 400, { error: "invalid JSON body" });
-              return;
-            }
-            const token = typeof body.token === "string" ? body.token.trim() : "";
-            if (token.length === 0) {
-              json(res, 400, { error: "token is required" });
-              return;
-            }
-            const user = await github.verifyToken(token);
-            if (!user) {
-              json(res, 400, {
-                error: "GitHub rejected that token — check it and try again, or reconnect in Settings.",
-                message: "GitHub rejected that token — check it and try again, or reconnect in Settings.",
-                code: "github_token_rejected",
-                action: "reconnect_github",
-                retryable: false
-              });
-              return;
-            }
-            const connection = connections.set(account.id, "github", token, user.login, user.scopes);
-            json(res, 200, { provider: "github", connected: true, login: connection.login });
+            await readJson(req).catch(() => undefined);
+            const message =
+              "GitHub connects with sign-in only — pasted tokens are no longer accepted. " +
+              "Use Connect GitHub in Settings → Connectors.";
+            json(res, 410, {
+              error: message,
+              message,
+              code: "oauth_only",
+              action: "connect_github",
+              retryable: false
+            });
             return;
           }
 
@@ -2836,7 +2939,16 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               return;
             }
             if (!githubClientId) {
-              json(res, 503, { error: "GitHub sign-in isn't set up on this server — connect with a personal access token instead." });
+              json(res, 503, { error: "GitHub sign-in isn't set up on this server" });
+              return;
+            }
+            const deviceLimit = limiter.hit(
+              "connector|" + account.id,
+              limits.connectorPerMinute,
+              60 * 1000
+            );
+            if (!deviceLimit.allowed) {
+              tooMany(res, deviceLimit.retryAfterMs, "too many connector attempts, try again later");
               return;
             }
             try {
@@ -2920,7 +3032,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             return;
           }
 
-          /* ---- connectors catalog: every platform, real status ---- */
+          /* ---- connectors catalog: offered platforms, real status ---- */
 
           const connectorMatch =
             /^\/v1\/connectors(?:\/([a-z0-9_]+)(?:\/(connect|test|oauth\/start|oauth\/callback))?)?$/.exec(path);
@@ -3027,32 +3139,11 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                   json(res, 200, { authorizeUrl: started.authorizeUrl, redirectUri });
                   return;
                 }
-                let body: { token?: unknown; apiKey?: unknown; baseUrl?: unknown; fields?: unknown };
-                try {
-                  body = (await readJson(req)) as typeof body;
-                } catch {
-                  json(res, 400, { error: "invalid JSON body" });
-                  return;
-                }
-                const text = (value: unknown): string | undefined =>
-                  typeof value === "string" && value.trim() ? value : undefined;
-                // Multi-field credentials (e.g. Shopify shop + token).
-                // Only string values, capped; never logged.
-                const fields: Record<string, string> = {};
-                if (body.fields && typeof body.fields === "object" && !Array.isArray(body.fields)) {
-                  for (const [key, value] of Object.entries(body.fields as Record<string, unknown>)) {
-                    if (Object.keys(fields).length >= 12) break;
-                    if (/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(key) && typeof value === "string" && value.trim()) {
-                      fields[key] = value.slice(0, 8192);
-                    }
-                  }
-                }
-                const connector = await connectorService.connect(account.id, connectorId, {
-                  ...(text(body.token) ? { token: text(body.token) } : {}),
-                  ...(text(body.apiKey) ? { apiKey: text(body.apiKey) } : {}),
-                  ...(text(body.baseUrl) ? { baseUrl: text(body.baseUrl) } : {}),
-                  ...(Object.keys(fields).length ? { fields } : {})
-                });
+                // Pasted-credential connect is gone (OAuth only):
+                // drain whatever was sent, then the service refuses
+                // with 410 oauth_only and stores nothing.
+                await readJson(req).catch(() => undefined);
+                const connector = await connectorService.connect(account.id, connectorId);
                 json(res, 200, { connector });
                 return;
               }
@@ -3716,11 +3807,16 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           json(res, 400, { error: "kind must be steer or task" });
           return;
         }
+        const wasRunning = queues.state(sessionId).running;
         const queued = queues.enqueue(sessionId, body.text, body.kind);
         if (!queued) {
           json(res, 429, { error: "queue is full (max 20) — let some items run first" });
           return;
         }
+        // Idle: drain now (synchronous claim, before any await) so
+        // the item runs in order instead of after the next message.
+        // Running: the current turn's drain picks it up.
+        if (!wasRunning) startQueueDrain(req, who, session);
         await activityFor(
           who,
           "queued",
@@ -3731,7 +3827,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         json(res, 201, {
           item: queued.item,
           position: queued.position,
-          queued: queues.state(sessionId).running
+          // True when it waits behind a running turn; false when the
+          // idle drain started it immediately.
+          queued: wasRunning
         });
         return;
       }
@@ -4845,6 +4943,18 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         const existing = await stat(target).catch(() => undefined);
         if (existing && !existing.isFile()) {
           json(res, 404, { error: "unknown artifact" });
+          return;
+        }
+        // Workspace disk quota, like uploads/tools: only the growth
+        // over the file being replaced counts as additional bytes.
+        const quotaProblem = await workspaceQuotaProblem(
+          config.env,
+          root,
+          Math.max(0, Buffer.byteLength(body.content, "utf8") - (existing?.size ?? 0)),
+          { excludeAccountsDir: who.kind !== "account" }
+        );
+        if (quotaProblem) {
+          json(res, 413, { error: quotaProblem });
           return;
         }
         await mkdir(join(target, ".."), { recursive: true });

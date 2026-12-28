@@ -10,6 +10,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -83,6 +84,18 @@ export function AuthScreen() {
   }, [resendCooldown]);
 
   const baseUrl = config.baseUrl.trim().replace(/\/+$/, "");
+
+  // Privacy/Terms live on the runtime; fall back to the baked-in
+  // default, then the public server, so the links always open.
+  const openLegal = useCallback(
+    (path: "/privacy.html" | "/terms.html") => {
+      const origin = baseUrl || defaultBaseUrl || "https://blud-yzae.onrender.com";
+      void Linking.openURL(origin + path).catch(() =>
+        setError("Couldn't open that page — check your connection.")
+      );
+    },
+    [baseUrl]
+  );
 
   const serverProblem = useCallback((): string | null => {
     if (baseUrl.length === 0) { setShowServer(true); return "Set your server first \u2014 the server field is open below."; }
@@ -746,6 +759,25 @@ export function AuthScreen() {
             ) : null}
           </>
         )}
+        <View style={styles.legalRow}>
+          <Pressable
+            onPress={() => openLegal("/privacy.html")}
+            accessibilityRole="link"
+            accessibilityLabel="Privacy policy"
+            style={withPressed(styles.legalLink)}
+          >
+            <Text style={[typography.caption, { color: palette.accent }]}>Privacy policy</Text>
+          </Pressable>
+          <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>·</Text>
+          <Pressable
+            onPress={() => openLegal("/terms.html")}
+            accessibilityRole="link"
+            accessibilityLabel="Terms of use"
+            style={withPressed(styles.legalLink)}
+          >
+            <Text style={[typography.caption, { color: palette.accent }]}>Terms</Text>
+          </Pressable>
+        </View>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -777,6 +809,18 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignSelf: "flex-end",
     paddingHorizontal: spacing.lg
+  },
+  legalRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
+    marginTop: spacing.lg
+  },
+  legalLink: {
+    minHeight: 44,
+    justifyContent: "center",
+    paddingHorizontal: spacing.sm
   },
   serverToggle: {
     minHeight: 44,

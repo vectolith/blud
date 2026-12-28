@@ -328,39 +328,32 @@ for (const [pattern, label] of [
   [/function syncLiveStatus\(\)/, "live status sync"],
   [/streamOut \? "Writing" : workingVerb\(\)/, "live verb from real working state"],
   [/body\.isBusy \.brandAvatarClip img/, "header mascot animates while busy"],
-  // Connectors hub: catalog API + honest GitHub fallback + safe keys.
+  // Connectors hub: OAuth-only. The server filters the catalog to
+  // OAuth-ready connectors plus already-connected accounts (legacy
+  // included); connecting is one tap, nothing to paste, and a
+  // Connect/Reconnect button appears only when oauth.ready.
   [/apiJson\("\/v1\/connectors"\)/, "connectors catalog endpoint"],
-  [/\/v1\/connectors\/" \+ encodeURIComponent\(entry\.id\) \+ "\/connect"/, "connector connect endpoint"],
   [/\/v1\/connectors\/" \+ encodeURIComponent\(entry\.id\) \+ "\/test"/, "connector test endpoint"],
   [/method: "DELETE" \}\)/, "connector disconnect endpoint"],
   [/full connectors catalog isn't available on this server yet/, "honest fallback when catalog absent"],
-  [/input\.type = field\.secret \? "password" : "text"/, "api-key connect uses password input for secret fields"],
-  [/if \(field\.secret\) input\.value = ""; \/\/ clear secrets immediately/, "api key cleared, never stored on device"],
-  [/setupSteps/, "needs-setup steps from payload"],
+  [/No connectors are available yet on this server\./, "honest empty catalog state"],
   [/Search connectors/, "connectors hub search"],
-  // One-tap connect: OAuth primary only when the server is ready,
-  // honest operator setup until then, token paste demoted, key/bot
-  // platforms say plainly that no sign-in flow exists.
-  [/\["oauth", "key", "bot"\]\.includes\(raw\.connectMethod\)/, "connectMethod parsed from catalog"],
-  [/entry\.oauth && entry\.oauth\.ready\s*\? connectorOAuthConnect\(entry, ctx\)\s*: connectorOperatorSetup\(entry\)/, "Connect button only when oauth.ready (no fake buttons)"],
+  [/raw\.stale === true \|\| raw\.needsReconnect === true/, "stale/needsReconnect parsed from catalog"],
+  [/const oauthReady = !!\(entry\.oauth && entry\.oauth\.ready\)/, "oauth.ready gates the connect action"],
+  [/connectorOAuthConnect\(entry, ctx, "Connect"\)/, "available entry: one-tap OAuth Connect"],
+  [/connectorOAuthConnect\(entry, ctx, "Reconnect"\)/, "stale entry: one-tap OAuth Reconnect"],
+  [/Previously connected account/, "legacy connected account labelled honestly"],
+  [/entry\.stale \? "Reconnect"/, "stale pill says Reconnect"],
   [/"btnPrimary oauthConnectBtn"/, "oauth Connect is the big primary button"],
-  [/btn\.append\(connectorLogoEl\(entry\), el\("span", "", "Connect " \+ entry\.name\)\)/, "Connect button carries logo + label"],
+  [/btn\.append\(connectorLogoEl\(entry\), el\("span", "", verb \+ " " \+ entry\.name\)\)/, "Connect/Reconnect button carries logo + label"],
   [/encodeURIComponent\(entry\.id\) \+ "\/oauth\/start"/, "oauth start endpoint"],
-  [/entry\.oauth\.needsShop/, "shop-domain field for needsShop flows"],
+  [/entry\.oauth\.needsShop/, "shop-domain field for needsShop flows (part of OAuth)"],
   [/window\.open\("about:blank", "_blank"\)/, "authorize opens in a popup (blocker-safe)"],
   [/function watchConnectorOAuth\(entry, popup, ctx\)/, "popup completion is watched"],
+  [/!\(entry\.stale && now\.stale\)/, "reconnect completes when stale clears"],
   [/addEventListener\("visibilitychange", onVisible\)/, "catalog refetch on visibility return"],
   [/reload\(true\)/, "focus/visibility refetch only re-renders on change"],
-  [/"One-time setup by the operator"/, "operator setup card copy"],
-  [/a\.textContent = "Create the " \+ entry\.name \+ " app"/, "operator card links app creation"],
-  [/a\.target = "_blank"; a\.rel = "noopener"/, "app-creation link opens safely"],
-  [/const redirectUri = location\.origin \+/, "redirect URI is origin + redirectPath"],
-  [/copyText\(redirectUri, copy\)/, "redirect URI copy button"],
-  [/for \(const name of oauth\.env\)/, "operator card lists env var names"],
-  [/el\("details", "advancedToken"\)/, "token paste collapsed for oauth platforms"],
-  [/"Advanced: connect with a token instead"/, "advanced token summary copy"],
-  [/it has no sign-in flow\. Follow the steps, then paste it below\./, "key/bot plain no-sign-in copy"],
-  [/entry\.connectMethod !== "oauth" && entry\.setupSteps\.length/, "oauth platforms never show key setup steps"],
+  [/Sign-in for " \+ entry\.name \+ " isn't available on this server yet\./, "unavailable sign-in stated plainly, no fake path"],
   // Realness audit guards.
   [/if \(researchMode\) return "Researching";/, "research verb is measured, not cycling phases"],
   [/>Try a topic</, "topics are suggestions, not fake popularity"],
@@ -378,6 +371,14 @@ for (const [pattern, label] of [
   [/Popular topics/, "no fake popularity claim"],
   [/id="voiceBtn"/, "no permanently hidden voice button"],
   [/Forecast near me/, "weather starter does not claim location it does not have"],
+  // OAuth-only connectors: no token/API-key paste UI anywhere.
+  [/ghToken|ghPat/, "no GitHub PAT paste in Settings"],
+  [/connectorAdvancedToken|connectorCredentialForm|connectorOperatorSetup/, "no token-paste or operator-setup connector UI"],
+  [/Advanced: connect with a token/, "no advanced token section"],
+  [/connect with a token below|Use a token instead|Paste a token/, "no token-paste hints"],
+  [/credentialFields|setupSteps|tokenPaste/, "no credential-field/setup-step rendering"],
+  [/\/connections\/github\/token/, "no GitHub token endpoint call"],
+  [/connectorKeyForm|advancedToken|operatorSetup/, "no dead paste-form CSS/classes"],
 ]) {
   if (pattern.test(html)) { console.error(`console navigation invariant broken: ${label}`); process.exit(1); }
 }
@@ -390,10 +391,11 @@ if (!(html.indexOf('data-tab="chat"') < html.indexOf('id="drawerList"') &&
 
 
 // The one-tap OAuth button is constructed in exactly one place and
-// called only from the oauth.ready branch above — no fake Connect
-// button can appear for a platform the server cannot sign in to.
-if ((html.match(/connectorOAuthConnect\(/g) || []).length !== 2) {
-  console.error("console invariant broken: oauth Connect button must have one guarded call site");
+// called only from the two oauth.ready branches above (Connect for
+// available, Reconnect for stale) — no fake button can appear for a
+// platform the server cannot sign in to.
+if ((html.match(/connectorOAuthConnect\(/g) || []).length !== 3) {
+  console.error("console invariant broken: oauth Connect/Reconnect must have two guarded call sites");
   process.exit(1);
 }
 
@@ -404,7 +406,7 @@ if ((html.match(/connectorOAuthConnect\(/g) || []).length !== 2) {
   const logoBlock = html.slice(html.indexOf("const BRAND_LOGOS ="), html.indexOf("const BRAND_MONOGRAMS ="));
   const monoBlock = html.slice(html.indexOf("const BRAND_MONOGRAMS ="), html.indexOf("function connectorLogoEl"));
   const missing = catalogIds.filter((id) => !logoBlock.includes(`"${id}":`) && !monoBlock.includes(`"${id}":`));
-  if (catalogIds.length !== 39 || missing.length) {
+  if (catalogIds.length === 0 || missing.length) {
     console.error(`console invariant broken: connector logos missing for ${missing.join(",")} (catalog ${catalogIds.length})`);
     process.exit(1);
   }
@@ -422,8 +424,9 @@ if ((html.match(/connectorOAuthConnect\(/g) || []).length !== 2) {
 
 // Settings is a grouped-card list (icon + label + chevron rows) with
 // subpages inside the sheet. Every row is real and wired: subpage
-// rows show the moved section blocks, Connectors/Browser/Reminders
-// hand off to the surfaces that own them, Log out is the signOutBtn
+// rows show the moved section blocks, Connectors/Browser
+// hand off to the surfaces that own them, Reminders is a real
+// subpage over /v1/jobs, Log out is the signOutBtn
 // row itself. No Wallet or App lock rows — blud has neither.
 for (const [pattern, label] of [
   [/\.setGroup\{background:var\(--raised\);border:1px solid var\(--hairline\);border-radius:20px/, "settings groups are raised 20px-radius cards"],
@@ -442,12 +445,17 @@ for (const [pattern, label] of [
   [/if \(row\.id === "signOutBtn"\) continue;/, "row wiring never overwrites the sign-out handler"],
   [/page === "connectors"\) openConnectorsPanel\(\)/, "Connectors row opens the connectors hub"],
   [/page === "browser"\) openProfileSheet\("browser"\)/, "Browser row opens the profile Browser tab"],
-  [/page === "reminders"\) openGoalsPanel\(\)/, "Reminders row opens the goals panel"],
+  [/data-settings-view="reminders"/, "Reminders is a real settings subpage (not the goals panel)"],
+  [/reminders: "Reminders"/, "Reminders subpage title"],
+  [/if \(settingsPage === "reminders"\) loadSettingsReminders\(\);/, "Reminders subpage loads on open"],
+  [/apiJson\("\/v1\/jobs"\)/, "Reminders lists scheduled jobs from /v1/jobs"],
+  [/apiJson\("\/v1\/jobs\/" \+ encodeURIComponent\(String\(job\.id\)\), \{ method: "DELETE" \}\)/, "Reminders cancel deletes the job"],
   [/else showSettingsPage\(page\)/, "subpage rows show their subpage"],
   [/apiJson\("\/v1\/channels"\)/, "Messaging channels reads the real channels endpoint"],
   [/channel\.configured === false \? "Not set up"/, "channels status is honest about unconfigured adapters"],
   [/github\.com\/vectolith\/blud\/issues/, "Report an issue links the real GitHub issues"],
   [/href="\/privacy\.html">Privacy policy/, "Legal info links the privacy policy"],
+  [/href="\/terms\.html">Terms of use/, "Legal info links the terms"],
   [/open source under the MIT License/, "Legal info states the MIT license"],
   [/if \(settingsPage\) showSettingsPage\(null\); else closeSettings\(\);/, "Escape/back returns home before closing settings"],
 ]) {
@@ -470,7 +478,7 @@ for (const [pattern, label] of [
   // Every subpage row has exactly one matching view, and every view
   // is reachable from a row; external rows have no dead view.
   const views = [...settingsRegion.matchAll(/data-settings-view="([a-z-]+)"/g)].map((m) => m[1]);
-  const external = new Set(["connectors", "browser", "reminders", "logout"]);
+  const external = new Set(["connectors", "browser", "logout"]);
   const subpages = expectedRows.filter((r) => !external.has(r));
   if (JSON.stringify(views) !== JSON.stringify(subpages)) {
     console.error(`console settings invariant broken: subpage views are ${views.join(",")}`);
@@ -480,7 +488,7 @@ for (const [pattern, label] of [
   for (const id of ["acctEmail", "shareChats", "changePwBtn", "acctSessions", "revokeOthersBtn",
     "exportBtn", "deleteAcctBtn", "assistantName", "mascotSeg", "proactivitySeg", "cautionSeg",
     "morningBriefing", "savePersonalBtn", "settingsMemoryBtn", "pushBtn", "usageBox", "themeSeg",
-    "shortcutsBtn", "sVersion", "sOrigin", "ghStatus", "ghConnectBtn", "ghTokenBtn",
+    "shortcutsBtn", "sVersion", "sOrigin", "ghStatus", "ghConnectBtn",
     "ghDisconnectBtn", "signOutBtn", "settingsClose"]) {
     const count = (settingsRegion.match(new RegExp(`id="${id}"`, "g")) || []).length;
     if (count !== 1) {
@@ -516,6 +524,122 @@ for (const [pattern, label] of [
       console.error(`console shell invariant missing: ${label}`);
       process.exit(1);
     }
+  }
+}
+
+// Public surface: strangers landing on the sign-in page learn what
+// blud is and that it is free, social previews carry real meta, a
+// sleeping free server shows an honest waking state (never a login
+// flash), and the terms page ships linked from sign-in + Settings
+// and cached by the service worker like privacy.
+for (const [pattern, label] of [
+  [/<title>blud — your personal AI assistant<\/title>/, "descriptive page title"],
+  [/property="og:description" content="Chat, search the web, set reminders and more\. Free to use; create an account in seconds\."/, "og:description"],
+  [/property="og:type" content="website"/, "og:type website"],
+  [/property="og:url" content="https:\/\/blud-yzae\.onrender\.com\/"/, "og:url canonical"],
+  [/name="twitter:title" content="blud — your personal AI assistant"/, "twitter:title"],
+  [/name="twitter:description" content="Chat, search the web, set reminders and more\. Free to use; create an account in seconds\."/, "twitter:description"],
+  [/Your personal AI assistant — chat, search, reminders and more\. Free to use; create an account in seconds\./, "sign-in lede says what blud is + free"],
+  [/Free to use; a 6-digit code will confirm your email\./, "register lede keeps free + code note"],
+  [/href="\/privacy\.html">Privacy policy<\/a> · <a href="\/terms\.html">Terms<\/a>/, "sign-in legal line links privacy + terms"],
+  [/id="bootMsg" hidden>Waking blud up — the free server can take a moment to start…/, "boot waking message"],
+  [/function armBootWake\(\)/, "boot wake timer armed at bootstrap"],
+  [/bootWakeTimer = setTimeout\(showBootWake, 2500\)/, "waking copy after a short grace period"],
+  [/clearTimeout\(bootWakeTimer\); bootWakeTimer = null;/, "boot wake timer cleared on first show"],
+  [/blud's server is taking a while to wake up/, "honest sign-in note after wake retries"],
+]) {
+  if (!pattern.test(html)) { console.error(`console public-surface invariant missing: ${label}`); process.exit(1); }
+}
+{
+  const terms = readFileSync(join(root, "console", "terms.html"), "utf8");
+  for (const [pattern, label] of [
+    [/<title>blud terms<\/title>/, "terms title"],
+    [/Free, with shared limits/, "terms: free/shared limits"],
+    [/fair-use quotas/, "terms: fair-use quotas"],
+    [/AI output can be wrong/, "terms: AI output disclaimer"],
+    [/Acceptable use/, "terms: acceptable use"],
+    [/through that service(?:'s|&#x27;s) own sign-in \(OAuth\)/, "terms: connectors are OAuth"],
+    [/disconnect a service at any time/, "terms: disconnect anytime"],
+    [/may sleep when nobody is using it/, "terms: free server may sleep"],
+    [/no warranty of any kind/, "terms: no warranty"],
+    [/href="\/privacy\.html"/, "terms links privacy (export/deletion)"],
+    [/github\.com\/vectolith\/blud\/issues/, "terms contact via GitHub repo"],
+    [/prefers-color-scheme: light/, "terms matches privacy dark/light style"],
+  ]) {
+    if (!pattern.test(terms)) { console.error(`console terms invariant missing: ${label}`); process.exit(1); }
+  }
+  const swText = readFileSync(join(root, "console", "sw.js"), "utf8");
+  if (!swText.includes('"/terms.html",') ||
+      !swText.includes('"/index.html", "/privacy.html", "/terms.html"')) {
+    console.error("console invariant broken: sw.js must cache /terms.html in SHELL and NAV_PATHS");
+    process.exit(1);
+  }
+}
+
+// UI audit guards: bubble cascade, one mascot per state, contrast,
+// mascot shell assets, privacy connectors section.
+// Cascade-aware: after the bubble rules (.u blue / .b gray), no later
+// rule whose selector list mentions .u or .b may set background —
+// that is how the glass layer once repainted user bubbles glass.
+{
+  for (const cls of ["u", "b"]) {
+    const bubbleAt = html.indexOf(`.${cls}{background:var(--bubble-${cls})`);
+    if (bubbleAt < 0) {
+      console.error(`console invariant broken: .${cls} bubble rule missing`);
+      process.exit(1);
+    }
+    const after = html.slice(bubbleAt).replace(/\/\*[\s\S]*?\*\//g, ""); // comments are not rules
+    const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
+    let first = true;
+    for (const m of after.matchAll(ruleRe)) {
+      if (first) { first = false; continue; } // the bubble rule itself
+      const selector = m[1];
+      if (selector.includes("</style>")) break;
+      // Only when .u/.b is the subject (last compound) of a selector
+      // in the list — descendant rules like ".b .md code" are fine.
+      const mentions = selector.split(",").some((part) => {
+        const subject = part.trim().split(/[\s>+~]+/).pop() || "";
+        return new RegExp(`\\.${cls}(?![\\w-])`).test(subject);
+      });
+      if (mentions && /background\s*:/.test(m[2])) {
+        console.error(`console invariant broken: later .${cls} background override after bubble rule: ${selector.trim().slice(0, 120)}`);
+        process.exit(1);
+      }
+    }
+  }
+  for (const [pattern, label] of [
+    [/body\.homeMode \.brandAvatarClip,body\.workingMascot \.brandAvatarClip,body\.drawerOpen \.brandAvatarClip\{visibility:hidden\}/, "header mascot hides for home/working/drawer (one mascot per state)"],
+    [/body\.homeMode \.drawerMascot,body\.workingMascot \.drawerMascot\{display:none\}/, "sidebar mascot hides for home/working"],
+    [/body\.drawerOpen #homeMascot,body\.drawerOpen \.working\{visibility:hidden\}/, "drawer mascot replaces home/working behind scrim"],
+    [/classList\.toggle\("workingMascot", streamText === ""\)/, "workingMascot tracks the blinking indicator exactly"],
+    [/\.newChatBtn\{[^}]*background:var\(--accent\);color:var\(--accentContrast\)/, "newChatBtn uses accentContrast (no white on light accent)"],
+    [/\.modeChip\[aria-pressed="true"\]\{background:var\(--accent\);color:var\(--accentContrast\)/, "pressed mode chip uses accentContrast"],
+  ]) {
+    if (!pattern.test(html)) { console.error(`console audit invariant missing: ${label}`); process.exit(1); }
+  }
+  if (/background:var\(--grad\);color:#fff/.test(html)) {
+    console.error("console invariant broken: white text on --grad/accent (contrast)");
+    process.exit(1);
+  }
+  const swText2 = readFileSync(join(root, "console", "sw.js"), "utf8");
+  for (const asset of ["/mascot.png", "/mascot-blob.png",
+    ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => `/mascot-blink/frame-${i}.png`)]) {
+    if (!swText2.includes(`"${asset}",`)) {
+      console.error(`console invariant broken: sw.js SHELL missing ${asset}`);
+      process.exit(1);
+    }
+  }
+  const privacy = readFileSync(join(root, "console", "privacy.html"), "utf8");
+  for (const [pattern, label] of [
+    [/<meta name="description" content="[^"]*connectors[^"]*">/, "privacy description meta"],
+    [/<a href="\/">← Back to blud<\/a>/, "privacy back link to /"],
+    [/<h2>Connectors<\/h2>/, "privacy Connectors section"],
+    [/connect by OAuth sign-in only/, "privacy connectors OAuth only"],
+    [/stored encrypted server-side/, "privacy connectors encrypted server-side"],
+    [/excluded from data exports, and deleted when you disconnect/, "privacy connectors excluded from export, disconnect deletes"],
+    [/every other connector connection/, "privacy deletion list includes connectors"],
+  ]) {
+    if (!pattern.test(privacy)) { console.error(`console privacy invariant missing: ${label}`); process.exit(1); }
   }
 }
 

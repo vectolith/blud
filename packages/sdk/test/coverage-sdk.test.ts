@@ -316,7 +316,7 @@ test("sendMessage id resolution: messageId, then message.id, then last message e
   assert.equal(await client.sendMessage("sess", "e"), "sess");
 });
 
-test("connections: list, token connect, disconnect, device start and poll shapes", async () => {
+test("connections: list, disconnect, device start and poll shapes (no token connect)", async () => {
   await withServer(
     (req, res) => {
       if (req.method === "GET" && req.url === "/v1/connections") {
@@ -325,7 +325,6 @@ test("connections: list, token connect, disconnect, device start and poll shapes
           githubClientId: "client-123"
         });
       }
-      if (req.url === "/v1/connections/github/token") return replyJson(res, 200, { connected: true, login: "octo" });
       if (req.method === "DELETE" && req.url === "/v1/connections/github") return replyJson(res, 200, { ok: true });
       if (req.url === "/v1/connections/github/device/start") {
         return replyJson(res, 200, {
@@ -347,7 +346,7 @@ test("connections: list, token connect, disconnect, device start and poll shapes
         providers: [{ provider: "github", connected: true, login: "octo" }],
         githubClientId: "client-123"
       });
-      assert.equal(await client.connectGitHubToken("ghp_secret"), "octo");
+      assert.equal("connectGitHubToken" in client, false, "OAuth-only: no token connect method");
       await client.disconnectGitHub();
       assert.deepEqual(await client.startGitHubDevice(), {
         flowId: "flow-1",
@@ -362,7 +361,6 @@ test("connections: list, token connect, disconnect, device start and poll shapes
         requests.map((r) => r.method + " " + r.url + " " + r.body),
         [
           "GET /v1/connections ",
-          'POST /v1/connections/github/token {"token":"ghp_secret"}',
           "DELETE /v1/connections/github ",
           "POST /v1/connections/github/device/start {}",
           'POST /v1/connections/github/device/poll {"flowId":"flow-1"}'

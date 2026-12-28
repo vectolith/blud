@@ -69,7 +69,15 @@ export interface BackupConfig {
 
 export interface BackupStatus {
   enabled: boolean;
-  /** Deep-health verdict: disabled is ok; blocked/failed is not. */
+  /**
+   * Deep-health verdict. Unconfigured (no BLUD_BACKUP_* set) is ok —
+   * a self-hoster without backup must not 503 — with the detail
+   * saying so; partially/invalidly configured is not ok (the
+   * operator clearly meant to have backup). Enabled is ok only
+   * while a snapshot succeeded within ~2x the interval (the first
+   * gets the same grace from process start) and no failure has
+   * landed since that success; blocked/stale/failing is not ok.
+   */
   ok: boolean;
   detail: string;
   repo?: string;
@@ -591,8 +599,13 @@ export class GithubBackup {
   private inFlight: Promise<boolean> | undefined;
   private lastBackupMs = 0;
   private lastBackupAt: string | undefined;
+  /** When the last snapshot succeeded (upload or skip-unchanged). */
+  private lastSuccessMs: number | undefined;
+  /** Construction time: the first snapshot's staleness grace runs from here. */
+  private readonly startedMs: number;
   private lastRestoreAt: string | undefined;
   private lastError: string | undefined;
+  private lastErrorMs: number | undefined;
   private blocked = false;
   private loggedDisabled = false;
   private readonly workspaceDir: string | undefined;
@@ -609,23 +622,54 @@ export class GithubBackup {
     this.log = options.log;
     this.fetchFn = options.fetchFn ?? fetch;
     this.now = options.now ?? Date.now;
+    this.startedMs = this.now();
     this.workspaceDir =
       options.workspaceDir ?? deriveWorkspaceDir(options.files, options.env ?? process.env);
+  }
+
+  private recordError(message: string): void {
+    this.lastError = message;
+    this.lastErrorMs = this.now();
+  }
+
+  private recordSuccess(atMs: number, atIso: string): void {
+    this.lastBackupMs = atMs;
+    this.lastSuccessMs = atMs;
+    this.lastBackupAt = atIso;
+    this.lastError = undefined;
+    this.lastErrorMs = undefined;
   }
 
   status(): BackupStatus {
     const { config } = this;
     if (!config.enabled) {
+      const reason = config.disabledReason ?? "not configured";
       return {
         enabled: false,
-        ok: true,
-        detail: "disabled (" + (config.disabledReason ?? "not configured") + ")",
+        // Simply unconfigured, or explicitly off for the file store
+        // (main.ts): ok, detail says so. Partial/invalid config
+        // means backup was intended and is broken: not ok.
+        ok: reason === "not configured" || reason.startsWith("BLUD_STORE=file"),
+        detail: "disabled (" + reason + ")",
         path: config.path,
         intervalMs: config.intervalMs,
         blocked: false
       };
     }
-    const ok = !this.blocked && !(this.lastError && !this.lastBackupAt);
+    // Freshness: a success within ~2x the snapshot interval (the
+    // first snapshot gets the same grace from process start, so a
+    // just-booted runtime is pending, not failing). One success
+    // long ago must not keep deep health green forever while every
+    // later snapshot fails or the timer wedges.
+    const staleAfterMs = 2 * config.intervalMs;
+    const stale = this.now() - (this.lastSuccessMs ?? this.startedMs) > staleAfterMs;
+    // A failure since the last success (recordSuccess clears the
+    // error, so a standing error is by construction the newer one;
+    // the timestamp check keeps that explicit).
+    const failing =
+      this.lastError !== undefined &&
+      (this.lastSuccessMs === undefined || (this.lastErrorMs ?? 0) >= this.lastSuccessMs);
+    const ok = !this.blocked && !stale && !failing;
     const filesDetail =
       this.lastWorkspaceFiles !== undefined
         ? "; workspace files " + this.lastWorkspaceFiles + " (" + (this.lastWorkspaceBytes ?? 0) + " bytes)"
@@ -638,11 +682,19 @@ export class GithubBackup {
       detail:
         (this.blocked
           ? "blocked: remote snapshot exists but restore failed; snapshots paused to protect it"
-          : this.lastError && !this.lastBackupAt
+          : failing && !this.lastBackupAt
             ? "enabled, no successful snapshot yet: " + this.lastError
-            : this.lastBackupAt
-              ? "enabled, last snapshot " + this.lastBackupAt
-              : "enabled, first snapshot pending") + filesDetail,
+            : failing
+              ? "enabled, last snapshot " + this.lastBackupAt + ", latest snapshot failed: " + this.lastError
+              : stale && this.lastBackupAt
+                ? "enabled, last snapshot " + this.lastBackupAt + " is stale (over " +
+                  Math.round(staleAfterMs / 1000) + "s old)"
+                : stale
+                  ? "enabled, no successful snapshot within " + Math.round(staleAfterMs / 1000) +
+                    "s of start"
+                  : this.lastBackupAt
+                    ? "enabled, last snapshot " + this.lastBackupAt
+                    : "enabled, first snapshot pending") + filesDetail,
       ...(config.repo ? { repo: config.repo } : {}),
       path: config.path,
       intervalMs: config.intervalMs,
@@ -755,7 +807,7 @@ export class GithubBackup {
       // created; that state must survive restarts, or the next boot
       // (DBs now present) would snapshot over the only good copy.
       this.blocked = true;
-      this.lastError = marker.reason ?? "restore previously failed";
+      this.recordError(marker.reason ?? "restore previously failed");
       this.log(
         "backup: BLOCKED by persisted restore-failure marker (" + this.markerPath() +
           ", snapshot " + (marker.repo ?? "?") + "/" + (marker.path ?? "?") +
@@ -851,7 +903,7 @@ export class GithubBackup {
       // worst outcome is overwriting it with the fresh databases, so
       // block snapshots until an operator fixes this and restarts.
       this.blocked = true;
-      this.lastError = message;
+      this.recordError(message);
       this.writeMarker(message, this.knownRemoteSha);
       this.log(
         "backup: ERROR restore failed (" + this.lastError + "); continuing with fresh databases " +
@@ -973,6 +1025,7 @@ export class GithubBackup {
     if (!config.enabled || !config.key || this.blocked) return false;
     if (this.readMarker()) {
       this.blocked = true;
+      this.recordError("persisted restore-failure marker present");
       this.log("backup: snapshot refused: persisted restore-failure marker present");
       return false;
     }
@@ -1023,7 +1076,14 @@ export class GithubBackup {
         }
         const fingerprint = fingerprintHash.digest("hex");
         if (fingerprint === this.lastFingerprint && this.knownRemoteSha) {
-          this.lastBackupMs = this.now();
+          // The remote already holds exactly this state, so this is
+          // a successful snapshot for health purposes: refresh the
+          // freshness timestamp (and clear any standing error) or a
+          // quiet, unchanged deployment would read as stale.
+          const atMs = this.now();
+          this.recordSuccess(atMs, new Date(atMs).toISOString());
+          this.lastWorkspaceFiles = workspaceFileCount;
+          this.lastWorkspaceBytes = workspaceBytes;
           this.log("backup: snapshot unchanged since last upload; skipping");
           return true;
         }
@@ -1093,10 +1153,8 @@ export class GithubBackup {
           const parsed = JSON.parse(raw.toString("utf8")) as { content?: { sha?: string } };
           if (typeof parsed.content?.sha === "string") this.knownRemoteSha = parsed.content.sha;
         } catch { /* sha tracking is best-effort; next snapshot re-reads */ }
-        this.lastBackupMs = this.now();
+        this.recordSuccess(this.now(), createdAt);
         this.lastFingerprint = fingerprint;
-        this.lastBackupAt = createdAt;
-        this.lastError = undefined;
         this.lastWorkspaceFiles = workspaceFileCount;
         this.lastWorkspaceBytes = workspaceBytes;
         this.log(
@@ -1106,7 +1164,7 @@ export class GithubBackup {
         );
         return true;
       } catch (error) {
-        this.lastError = error instanceof Error ? error.message : String(error);
+        this.recordError(error instanceof Error ? error.message : String(error));
         this.log("backup: snapshot failed: " + this.lastError);
         return false;
       } finally {

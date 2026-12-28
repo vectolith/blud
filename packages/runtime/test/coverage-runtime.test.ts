@@ -739,6 +739,68 @@ test("github device flow poll: every documented state", async () => {
   });
 });
 
+test("github fetches: timeout signal on every call, JSON body capped", async () => {
+  const signals: unknown[] = [];
+  await withFetch(
+    async (_url, init) => {
+      signals.push(init?.signal);
+      return jsonResponse({ login: "octocat" });
+    },
+    async () => {
+      assert.equal((await verifyGitHubToken("ghp_x"))?.login, "octocat");
+    }
+  );
+  await withFetch(
+    async (_url, init) => {
+      signals.push(init?.signal);
+      return jsonResponse({ device_code: "dev-1" });
+    },
+    async () => {
+      assert.equal((await startGitHubDeviceFlow("client-1")).deviceCode, "dev-1");
+    }
+  );
+  await withFetch(
+    async (_url, init) => {
+      signals.push(init?.signal);
+      return jsonResponse({ error: "authorization_pending" });
+    },
+    async () => {
+      assert.deepEqual(await pollGitHubDeviceFlow("c", "d"), { state: "pending" });
+    }
+  );
+  assert.equal(signals.length, 3);
+  for (const signal of signals) assert.ok(signal instanceof AbortSignal);
+
+  // Declared-oversized body: rejected before reading it.
+  await withFetch(
+    async () =>
+      new Response("{}", { status: 200, headers: { "content-length": String(1024 * 1024) } }),
+    async () => {
+      await assert.rejects(verifyGitHubToken("ghp_x"), /exceeds 262144 byte cap \(declared/);
+    }
+  );
+  // Streamed-oversized body (no honest content-length): cut off mid-read.
+  await withFetch(
+    async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"login":"' + "x".repeat(300 * 1024) + '"}'));
+            controller.close();
+          }
+        }),
+        { status: 200 }
+      ),
+    async () => {
+      await assert.rejects(startGitHubDeviceFlow("client-1"), /exceeds 262144 byte cap$/);
+    }
+  );
+  // No body at all: unparseable, rejects like response.json() did.
+  await withFetch(async () => new Response(null, { status: 200 }), async () => {
+    await assert.rejects(pollGitHubDeviceFlow("c", "d"));
+  });
+});
+
 /* --------------------------------------------------------------- supabase */
 
 const b64urlJson = (value: unknown): string =>

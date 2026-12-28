@@ -7,7 +7,41 @@ and the mobile app.
 
 ## Unreleased
 
+## 1.1.0 — 2026-12-27
+
+Public-use hardening and modernization pass.
+
 ### Added
+- Terms page served at `/terms.html`, linked from sign-in and
+  Settings beside the privacy policy.
+- Quota-aware model routing across many free lanes with instant
+  failover, equal per-account daily quota slices with overflow
+  routing, and honest usage reporting in Settings.
+- Large attachments inline up to the context budget instead of
+  truncating early.
+
+### Changed
+- Connectors are OAuth-only: one-tap sign-in, no API-key or token
+  paste anywhere. Connectors without OAuth are no longer offered;
+  accounts that already connected one keep it working and can still
+  disconnect it. OAuth connectors appear only once the operator has
+  configured them, so the catalog never shows a dead Connect button.
+- Approval gating can no longer be self-approved: a model-supplied
+  `confirm` is stripped, and only the user's approval decision runs
+  a gated destructive or money-moving action.
+- Sign-in page explains blud plainly for new visitors; social/SEO
+  meta completed.
+
+### Fixed
+- Graceful shutdown no longer lets open streaming/keep-alive
+  connections block the final state flush and backup snapshot.
+- Backup health reports stale or failing snapshots honestly instead
+  of staying green after the first success.
+- GitHub connection requests time out instead of hanging.
+- Toolchain PATH finds npm/npx even when they live outside the Node
+  binary's directory.
+
+### Added (earlier in this cycle)
 - Muse-design backend: assistant name/mascot/proactivity/caution/
   morning-briefing settings, one persistent main chat plus side chats,
   steer/task queue with deterministic drain, approval cards for gated

@@ -27,7 +27,7 @@ no settings to learn. You open it, you sign in, and you chat.
 
 ## Get blud
 
-Current release: **1.0.0** (2026-12-18) — see
+Current release: **1.1.0** (2026-12-27) — see
 [CHANGELOG.md](./CHANGELOG.md).
 
 - **On the web:** <https://blud-yzae.onrender.com> — open it, sign
@@ -71,13 +71,15 @@ requests; disconnecting removes it.
   delivered by email and web push.
 - **Documents and data** — create documents, spreadsheets, charts
   and images, and analyze uploaded data.
-- **Coding** — a full developer workspace in the browser: file
-  explorer, editor, terminal, live preview and git, with blud
-  mapping, editing, testing and iterating on your code with you.
+- **Coding** — ask blud to map, edit, test and iterate on code with
+  you; its computer (files, terminal, git) works behind the scenes
+  and results land in chat.
 - **Computer** — its own workspace for files and sandboxed code
   runs, isolated per account.
-- **GitHub** — work with your connected repos, issues and pull
-  requests.
+- **Connectors** — connect services like GitHub with one-tap OAuth
+  sign-in (no API keys to paste); only services set up on the server
+  appear, and you can disconnect any time. Destructive or
+  money-moving actions ask for your approval first.
 - **Channels** — optional chat adapters (such as Slack and
   Telegram) for talking to blud from elsewhere.
 
@@ -88,7 +90,8 @@ chats never leave the phone; web chats are stored on the server
 under your account. Sharing chats to help improve blud is opt-in
 and off by default, and you can export or delete your data from
 Settings. There are no ads, analytics or trackers. The full policy
-is in [PRIVACY.md](./PRIVACY.md).
+is in [PRIVACY.md](./PRIVACY.md); the web app also serves a plain
+[terms page](https://blud-yzae.onrender.com/terms.html).
 
 ## Repository layout
 
@@ -124,7 +127,7 @@ for a production checklist. Developer notes are in
 
 ## Support
 
-blud 1.0.0 is out and still changing quickly. Questions and bug
+blud 1.1.0 is out and still changing quickly. Questions and bug
 reports go through the
 [GitHub repository](https://github.com/vectolith/blud); see
 [CHANGELOG.md](./CHANGELOG.md) for what has changed.

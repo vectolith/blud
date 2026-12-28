@@ -3,8 +3,9 @@
  * CC0; trademarks belong to their owners, nominative use). Embedded
  * paths only — no hotlinks. Near-black marks render in the theme
  * foreground. Slack pinwheel is constructed geometry in brand
- * colors. Plaid and OpenAI-compatible have no clear single mark:
- * monogram fallback.
+ * colors. Plaid and OpenAI-compatible use monogram fallbacks.
+ * Marks for legacy connectors stay: a connection wired before
+ * OAuth-only still renders with its original logo.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */

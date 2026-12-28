@@ -13,21 +13,37 @@
  *   its authorize flow is OAuth 1.0a-style token approval, not an
  *   authorization-code exchange) and render (API keys only — Render
  *   offers no third-party OAuth for API access; its CLI device flow
- *   is first-party) have no registry entry. They connect by pasted
- *   credential, exactly as the catalog describes.
+ *   is first-party) have no registry entry. Connectors are OAuth
+ *   only, so those five are legacyOnly in the catalog: they take no
+ *   new connections, and an already-stored credential keeps working
+ *   until disconnected. Every other catalog connector has an entry
+ *   here and is offered only when its operator env is configured
+ *   (GitHub also via device sign-in with GITHUB_CLIENT_ID alone).
  * - Meta (facebook/instagram/messenger/whatsapp) tokens from the
- *   dialog are short-lived user tokens. Exchanging one for a
- *   long-lived token (GET graph.facebook.com/oauth/access_token
- *   with grant_type=fb_exchange_token) and then for Page tokens is
- *   a separate step the caller performs; this layer stays generic
- *   and does not pretend the dialog token is durable. WhatsApp's
- *   real onboarding is Embedded Signup (needs a config_id and
- *   returns a code for the same token endpoint); the registry
- *   entry registers the Facebook dialog with WhatsApp scopes as
- *   the closest plain-OAuth shape.
+ *   dialog are short-lived user tokens. enrichOAuthGrant (below,
+ *   called by the runtime callback before verify/store) exchanges
+ *   one for a long-lived token (fb_exchange_token), then captures
+ *   what the tools actually use into credential fields: the Page
+ *   token + pageId (facebook/messenger), plus the
+ *   instagram_business_account id (instagram), or the discovered
+ *   WhatsApp phoneNumberId/wabaId (whatsapp, via debug_token
+ *   granular scopes, falling back to /me/businesses). When no Page
+ *   or WhatsApp number exists the connect fails honestly and
+ *   nothing is stored. WhatsApp's real onboarding is Embedded
+ *   Signup; the registry entry registers the Facebook dialog with
+ *   WhatsApp scopes as the closest plain-OAuth shape, and the
+ *   discovery above is what makes that grant usable. Threads
+ *   short-lived tokens are likewise exchanged (th_exchange_token).
  * - Discord's exchange returns a user token plus the guild the bot
- *   was installed into; the bot token the tools use still comes
- *   from the developer portal. Slack's top-level access_token is
+ *   was installed into; it does not return the bot token the tools
+ *   use. The operator must set DISCORD_BOT_TOKEN (the bot token
+ *   from the Discord developer portal, same app as
+ *   DISCORD_OAUTH_CLIENT_ID/SECRET) on the server: the catalog
+ *   only offers Discord when it is set, and the callback stores it
+ *   (encrypted at rest with the rest of the credential) in
+ *   fields.botToken beside the guild id. Without it Discord is
+ *   hidden, never a dead Connect. Slack's
+ *   top-level access_token is
  *   the bot token (what the tools use); authed_user.access_token
  *   is only a fallback when no bot token was granted.
  * - Several providers issue non-expiring tokens with no refresh
@@ -315,7 +331,8 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     revokeUrl: "https://dash.cloudflare.com/oauth2/revoke"
   },
   gitlab: {
-    // gitlab.com only; self-hosted instances keep the pasted token.
+    // gitlab.com only; self-hosted instances cannot connect (an
+    // already-stored legacy token for one keeps working).
     authorizeUrl: "https://gitlab.com/oauth/authorize",
     tokenUrl: "https://gitlab.com/oauth/token",
     scopes: "api read_user",
@@ -375,8 +392,8 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     extraAuthParams: { token_access_type: "offline" }
   },
   box: {
-    // User-context OAuth; the catalog's service-account (CCG) paste
-    // flow remains for enterprise installs.
+    // User-context OAuth. An already-stored service-account (CCG)
+    // credential keeps working through the legacy decode path.
     authorizeUrl: "https://account.box.com/api/oauth2/authorize",
     tokenUrl: "https://api.box.com/oauth2/token",
     scopes: "root_readwrite",
@@ -687,6 +704,306 @@ export async function revokeOAuthToken(
     throw oauthProblem(id, "network", true);
   }
   return reply.status >= 200 && reply.status < 300;
+}
+
+
+/* Grant enrichment -------------------------------------------------------- */
+
+/**
+ * What enrichOAuthGrant returns: possibly-replaced tokens (Meta /
+ * Threads long-lived exchange) plus credential fields captured at
+ * connect time (Page token/id, WhatsApp ids, Jira cloudId, Twitch
+ * client id, Discord bot token) that verify/tools read beside the
+ * envelope token.
+ */
+export interface OAuthGrantEnrichment {
+  tokens: OAuthTokens;
+  fields: Record<string, string>;
+}
+
+function grantRefusal(id: string, message: string, detail: string): ConnectorProblem {
+  return new ConnectorProblem(id + "_oauth_failed", message, {
+    action: "connect_" + id,
+    retryable: false,
+    detail
+  });
+}
+
+function grantStr(value: unknown): string | undefined {
+  return typeof value === "string" && value ? value : undefined;
+}
+
+function grantRows(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value)
+    ? value.filter(
+        (entry): entry is Record<string, unknown> =>
+          Boolean(entry) && typeof entry === "object" && !Array.isArray(entry)
+      )
+    : [];
+}
+
+/** One enrichment GET. Detail carries status only — never the URL
+ * (Meta exchange URLs carry tokens in the query by Meta's design). */
+async function grantGet(
+  id: string,
+  fetchFn: ConnectorFetch,
+  url: string,
+  token?: string
+): Promise<{ status: number; data: unknown; payload: Record<string, unknown> }> {
+  let reply;
+  try {
+    reply = await fetchFn(url, {
+      timeoutMs: 15000,
+      maxBytes: 262144,
+      method: "GET",
+      headers: {
+        accept: "application/json",
+        ...(token ? { authorization: "Bearer " + token } : {})
+      }
+    });
+  } catch {
+    throw oauthProblem(id, "network", true);
+  }
+  let data: unknown = null;
+  try {
+    data = JSON.parse(reply.text) as unknown;
+  } catch {
+    data = null;
+  }
+  return { status: reply.status, data, payload: asRecord(data) };
+}
+
+const META_GRAPH = "https://graph.facebook.com/v22.0";
+
+/**
+ * Make an exchanged grant usable by the connector tools, before
+ * verify-before-store. Platforms whose tools need more than the
+ * dialog token capture it here; a grant that cannot be made usable
+ * (no Page, no WhatsApp number, no Jira site, no Discord bot token
+ * configured) throws a classified ConnectorProblem and the caller
+ * stores nothing. Every other platform passes through unchanged.
+ */
+export async function enrichOAuthGrant(
+  id: string,
+  tokens: OAuthTokens,
+  opts: {
+    clientId: string;
+    clientSecret: string;
+    fetchFn?: ConnectorFetch;
+    /** Operator bot token (DISCORD_BOT_TOKEN), Discord only. */
+    discordBotToken?: string;
+  }
+): Promise<OAuthGrantEnrichment> {
+  const fetchFn = opts.fetchFn ?? defaultFetch;
+  const fields: Record<string, string> = {};
+  if (id === "twitch") {
+    // Helix requires Client-Id beside the Bearer token; the client
+    // id is public, so it rides in credential fields.
+    fields.clientId = opts.clientId;
+    return { tokens, fields };
+  }
+  if (id === "discord") {
+    if (!opts.discordBotToken) {
+      throw grantRefusal(
+        id,
+        "Discord needs the operator bot token (DISCORD_BOT_TOKEN) set on the server before it can connect.",
+        "DISCORD_BOT_TOKEN not configured"
+      );
+    }
+    fields.botToken = opts.discordBotToken;
+    if (tokens.extra?.guild_id) fields.guildId = tokens.extra.guild_id;
+    return { tokens, fields };
+  }
+  if (id === "jira") {
+    const resources = await grantGet(
+      id,
+      fetchFn,
+      "https://api.atlassian.com/oauth/token/accessible-resources",
+      tokens.accessToken
+    );
+    const first = grantRows(resources.data)[0];
+    const cloudId = grantStr(first?.id);
+    if (!cloudId) {
+      throw grantRefusal(
+        id,
+        "No Jira site was granted in that sign-in — try again and choose your Jira site.",
+        "accessible-resources returned no site (status " + resources.status + ")"
+      );
+    }
+    fields.cloud_id = cloudId;
+    fields.cloudId = cloudId;
+    const siteUrl = grantStr(first?.url);
+    if (siteUrl) fields.site = siteUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    return { tokens, fields };
+  }
+  if (id === "threads") {
+    const url =
+      "https://graph.threads.net/access_token?" +
+      new URLSearchParams({
+        grant_type: "th_exchange_token",
+        client_secret: opts.clientSecret,
+        access_token: tokens.accessToken
+      }).toString();
+    const reply = await grantGet(id, fetchFn, url);
+    const longLived = grantStr(reply.payload.access_token);
+    if (!longLived) {
+      throw oauthProblem(id, "status " + reply.status + " long-lived exchange failed", reply.status >= 500);
+    }
+    const expiresIn = Number(reply.payload.expires_in);
+    return {
+      tokens: {
+        ...tokens,
+        accessToken: longLived,
+        ...(Number.isFinite(expiresIn) && expiresIn > 0
+          ? { expiresAt: Date.now() + expiresIn * 1000 }
+          : {})
+      },
+      fields
+    };
+  }
+  if (!["facebook", "instagram", "messenger", "whatsapp"].includes(id)) {
+    return { tokens, fields };
+  }
+  // Meta: short-lived dialog token -> long-lived user token.
+  const exchangeUrl =
+    META_GRAPH +
+    "/oauth/access_token?" +
+    new URLSearchParams({
+      grant_type: "fb_exchange_token",
+      client_id: opts.clientId,
+      client_secret: opts.clientSecret,
+      fb_exchange_token: tokens.accessToken
+    }).toString();
+  const exchange = await grantGet(id, fetchFn, exchangeUrl);
+  const longLived = grantStr(exchange.payload.access_token);
+  if (!longLived) {
+    throw oauthProblem(
+      id,
+      "status " + exchange.status + " long-lived exchange failed",
+      exchange.status >= 500
+    );
+  }
+  const expiresIn = Number(exchange.payload.expires_in);
+  const next: OAuthTokens = {
+    ...tokens,
+    accessToken: longLived,
+    ...(Number.isFinite(expiresIn) && expiresIn > 0
+      ? { expiresAt: Date.now() + expiresIn * 1000 }
+      : {})
+  };
+  if (id === "whatsapp") {
+    return { tokens: next, fields: await discoverWhatsApp(id, fetchFn, longLived, opts) };
+  }
+  // Facebook / Messenger / Instagram act as a Page: capture the
+  // Page token (which does not expire while the grant lives).
+  const accounts = await grantGet(
+    id,
+    fetchFn,
+    META_GRAPH + "/me/accounts?fields=id,name,access_token,instagram_business_account{id,username}",
+    longLived
+  );
+  const pages = grantRows(accounts.payload.data);
+  const page =
+    id === "instagram"
+      ? pages.find((entry) => grantStr(asRecord(entry.instagram_business_account).id))
+      : pages[0];
+  const pageId = grantStr(page?.id);
+  const pageToken = grantStr(page?.access_token);
+  if (!pageId || !pageToken) {
+    throw grantRefusal(
+      id,
+      id === "instagram"
+        ? "No Instagram professional account linked to a Facebook Page was found in that sign-in. Link one to your Page, then try again."
+        : "No Facebook Page was granted in that sign-in — try again and choose your Page.",
+      "me/accounts returned no usable page (status " + accounts.status + ")"
+    );
+  }
+  fields.pageId = pageId;
+  fields.pageToken = pageToken;
+  fields.token = pageToken;
+  if (id === "instagram") {
+    const igId = grantStr(asRecord(page?.instagram_business_account).id) as string;
+    fields.instagramBusinessAccountId = igId;
+    fields.igId = igId;
+  }
+  return { tokens: next, fields };
+}
+
+/**
+ * Find the WhatsApp Business phone number behind a grant:
+ * debug_token granular scopes name the granted WABA ids; failing
+ * that, /me/businesses lists them. First phone number wins.
+ */
+async function discoverWhatsApp(
+  id: string,
+  fetchFn: ConnectorFetch,
+  longLived: string,
+  opts: { clientId: string; clientSecret: string }
+): Promise<Record<string, string>> {
+  const wabaIds: string[] = [];
+  try {
+    const debug = await grantGet(
+      id,
+      fetchFn,
+      META_GRAPH +
+        "/debug_token?" +
+        new URLSearchParams({
+          input_token: longLived,
+          access_token: opts.clientId + "|" + opts.clientSecret
+        }).toString()
+    );
+    for (const scope of grantRows(asRecord(debug.payload.data).granular_scopes)) {
+      if ((grantStr(scope.scope) ?? "").startsWith("whatsapp_")) {
+        for (const target of Array.isArray(scope.target_ids) ? scope.target_ids : []) {
+          if (typeof target === "string" && target) wabaIds.push(target);
+        }
+      }
+    }
+  } catch {
+    /* debug_token is best-effort; businesses below is the fallback */
+  }
+  if (!wabaIds.length) {
+    const businesses = await grantGet(
+      id,
+      fetchFn,
+      META_GRAPH +
+        "/me/businesses?fields=id,name,whatsapp_business_accounts{id,name}," +
+        "owned_whatsapp_business_accounts{id,name},client_whatsapp_business_accounts{id,name}",
+      longLived
+    );
+    for (const business of grantRows(businesses.payload.data)) {
+      for (const key of [
+        "whatsapp_business_accounts",
+        "owned_whatsapp_business_accounts",
+        "client_whatsapp_business_accounts"
+      ]) {
+        for (const account of grantRows(asRecord(business[key]).data)) {
+          const wabaId = grantStr(account.id);
+          if (wabaId) wabaIds.push(wabaId);
+        }
+      }
+    }
+  }
+  for (const wabaId of [...new Set(wabaIds)]) {
+    const phones = await grantGet(
+      id,
+      fetchFn,
+      META_GRAPH +
+        "/" +
+        encodeURIComponent(wabaId) +
+        "/phone_numbers?fields=id,display_phone_number,verified_name",
+      longLived
+    );
+    const phoneNumberId = grantStr(grantRows(phones.payload.data)[0]?.id);
+    if (phoneNumberId) {
+      return { phoneNumberId, wabaId, token: longLived };
+    }
+  }
+  throw grantRefusal(
+    id,
+    "No WhatsApp Business phone number was found for that sign-in. Add a number to your WhatsApp Business account in Meta Business settings, then try again.",
+    "whatsapp discovery found no phone number"
+  );
 }
 
 /** Stored form: JSON {v:3, oauth:{...}, fields} (encrypted at rest). */

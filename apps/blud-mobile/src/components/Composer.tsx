@@ -2,10 +2,12 @@
  * The composer: a slim single-line pill (48px) pinned to the bottom.
  * "+" on the left only when an attach handler exists; on the right the
  * mic (when a dictation handler exists) sits beside the 36px send disc
- * once there is text. While responding the composer stays usable:
- * typing and sending queues a follow-up (the caller decides steer vs
- * task), and the stop disc sits beside send in the same spot it
- * always occupies. No handler, no button — nothing dead renders. It
+ * once there is text. While responding the composer stays usable and
+ * the single disc morphs send -> stop in the same spot; queueing a
+ * follow-up (the caller decides steer vs task) moves to a Queue chip
+ * above the pill, shown only while busy with text. No handler, no
+ * button — nothing dead renders (no dictation handler exists in the
+ * app yet, so no mic renders; Settings says so honestly). It
  * grows line by line up to 5 lines, then scrolls inside; the radius
  * relaxes from full pill to 24px when multiline.
  *
@@ -14,7 +16,7 @@
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { LayoutAnimation, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { LayoutAnimation, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { useTheme } from "../theme/theme";
 import { radii, typography } from "../theme/tokens";
@@ -70,7 +72,30 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
   }, [multiline]);
 
+  const showQueueChip = busy && !!onStop && hasText;
   return (
+    <View style={styles.outer}>
+      {showQueueChip ? (
+        <Pressable
+          onPress={onSend}
+          disabled={!canSend}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel="Queue message"
+          accessibilityHint="Queues this message for after the current reply"
+          accessibilityState={{ disabled: !canSend }}
+          style={withPressed(
+            [
+              styles.queueChip,
+              { backgroundColor: palette.surfaceRaised, borderColor: palette.border }
+            ],
+            !canSend
+          )}
+        >
+          <Icon name="queue" size={15} color={palette.accent} />
+          <Text style={[typography.label, { color: palette.onSurface }]}>Queue message</Text>
+        </Pressable>
+      ) : null}
     <View
       style={[
         styles.wrap,
@@ -124,7 +149,22 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           <Icon name="mic" size={21} color={palette.onSurface} />
         </Pressable>
       ) : null}
-      {hasText ? (
+      {busy && onStop ? (
+        /* The one disc morphs send -> stop in place while responding;
+           queueing lives on the chip above, never a second disc. */
+        <Pressable
+          onPress={onStop}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Stop reply"
+          accessibilityHint={
+            hasText ? "Queue this message with the Queue chip above instead" : undefined
+          }
+          style={withPressed([styles.send, { backgroundColor: palette.onSurface }])}
+        >
+          <Icon name="stop" size={16} color={palette.surface} />
+        </Pressable>
+      ) : hasText ? (
         <Pressable
           onPress={onSend}
           disabled={!canSend}
@@ -147,22 +187,26 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           />
         </Pressable>
       ) : null}
-      {busy && onStop ? (
-        <Pressable
-          onPress={onStop}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="Stop reply"
-          style={withPressed([styles.send, { backgroundColor: palette.onSurface }])}
-        >
-          <Icon name="stop" size={16} color={palette.surface} />
-        </Pressable>
-      ) : null}
+    </View>
     </View>
   );
 });
 
 const styles = StyleSheet.create({
+  outer: {
+    flexDirection: "column",
+    gap: 6
+  },
+  queueChip: {
+    alignSelf: "flex-end",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderRadius: radii.pill
+  },
   wrap: {
     flexDirection: "row",
     alignItems: "flex-end",

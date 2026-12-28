@@ -414,3 +414,33 @@ test("unhandled model failure emits one classified retryable error", async () =>
     await h.cleanup();
   }
 });
+
+test("daily quota / all-lanes-exhausted classify as quota_reached, non-retryable", () => {
+  const daily = classifyModelError(
+    new Error(
+      "Daily quota reached: your equal share (50) is used for the last 24 hours " +
+        "and no overflow capacity is configured. It resets from 2026-12-28T12:00:00.000Z."
+    )
+  );
+  assert.equal(daily?.code, "quota_reached");
+  assert.equal(daily?.retryable, false);
+  assert.match(daily?.message ?? "", /today's usage limit/);
+  assert.match(daily?.message ?? "", /resets from 2026-12-28T12:00:00\.000Z/);
+
+  for (const message of [
+    "model chain exhausted",
+    "all model lanes exhausted",
+    "429 quota exceeded for requests per day",
+    "RESOURCE_EXHAUSTED: daily quota exceeded"
+  ]) {
+    const info = classifyModelError(new Error(message));
+    assert.equal(info?.code, "quota_reached", message);
+    assert.equal(info?.retryable, false, message);
+    assert.match(info?.message ?? "", /resets within 24 hours/, message);
+  }
+
+  // A plain minute rate limit stays retryable rate_limited.
+  const minute = classifyModelError(new ModelHttpError(429, "rate limit, retry in 30s", "30"));
+  assert.equal(minute?.code, "rate_limited");
+  assert.equal(minute?.retryable, true);
+});

@@ -467,3 +467,43 @@ test("step limit wraps up gracefully even if synthesis is rejected", async () =>
     await h.cleanup();
   }
 });
+
+test("fitRequestBudget truncates attachment text oldest-first, newest last, sent copy only", () => {
+  const oldText = "o".repeat(60_000);
+  const newText = "n".repeat(60_000);
+  const messages: ChatMessage[] = [
+    { role: "system", content: "sys" },
+    {
+      role: "user",
+      content: "old upload",
+      attachments: [{ id: "a1", name: "old.txt", mime: "text/plain", kind: "text", text: oldText }]
+    },
+    { role: "assistant", content: "seen" },
+    {
+      role: "user",
+      content: "new upload",
+      attachments: [{ id: "a2", name: "new.txt", mime: "text/plain", kind: "text", text: newText }]
+    }
+  ];
+  // Room for roughly one attachment: the older one truncates, the
+  // newest stays whole.
+  const fitted = fitRequestBudget(messages, [], 20_000);
+  assert.ok(requestTokens(fitted, []) <= 20_000, "fitted under budget");
+  const fittedOld = fitted[1]?.attachments?.[0]?.text ?? "";
+  const fittedNew = fitted[3]?.attachments?.[0]?.text ?? "";
+  assert.ok(fittedOld.length < oldText.length, "oldest attachment truncated");
+  assert.match(fittedOld, /\[truncated: attachment text shortened/);
+  assert.equal(fittedNew, newText, "newest attachment preserved longest");
+  // Stored/original messages are untouched.
+  assert.equal(messages[1]?.attachments?.[0]?.text, oldText);
+  assert.equal(messages[3]?.attachments?.[0]?.text, newText);
+
+  // A shrink retry at a much smaller budget actually shrinks the
+  // newest attachment too, instead of resending it at full size.
+  const shrunk = fitRequestBudget(messages, [], 2_000);
+  assert.ok(requestTokens(shrunk, []) <= 2_000, "shrink retry fits");
+  const shrunkNew = shrunk[3]?.attachments?.[0]?.text ?? "";
+  assert.ok(shrunkNew.length < newText.length, "newest truncates when nothing else can");
+  assert.match(shrunkNew, /\[truncated: attachment text shortened/);
+  assert.equal(messages[3]?.attachments?.[0]?.text, newText, "original still intact");
+});

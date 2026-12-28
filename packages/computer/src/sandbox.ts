@@ -167,6 +167,7 @@ export async function runInSandbox(options: SandboxOptions): Promise<SandboxResu
     }
   }
   env.PATH = scrubbedPath();
+  env.NODE_V8_COVERAGE = "";
   env.HOME = wrapped.workspaceDir;
   env.TMPDIR = "/tmp";
 

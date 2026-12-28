@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { basename, delimiter, dirname, join } from "node:path";
 
 /**
  * Bubblewrap jail for model-run processes (exec shell, run_code child).
@@ -80,6 +80,12 @@ let loggedMode = false;
  * The realpath'd Node bin dir comes first (node/npm/corepack, on
  * Render's Docker image that is /usr/local/bin, already under the
  * /usr bind), then the standard system dirs the jail binds.
+ * npm/npx do not always live beside node, though (a distro node in
+ * /usr/bin with npm from a separate prefix on the host PATH), so
+ * the dirs that actually contain npm/npx on the host PATH follow
+ * nodeBin, deduped. Inside the jail an unbound dir is harmless
+ * (nothing resolves there); unjailed, those dirs were already on
+ * the host PATH the operator gave this process.
  */
 export function scrubbedPath(): string {
   let nodeBin = dirname(process.execPath);
@@ -88,15 +94,21 @@ export function scrubbedPath(): string {
   } catch {
     // Keep the unresolved execPath dir; best effort.
   }
+  const toolNames = process.platform === "win32" ? ["npm.cmd", "npx.cmd"] : ["npm", "npx"];
+  const toolDirs = toolNames
+    .map((name) => findOnPath(name))
+    .filter((found): found is string => found !== undefined)
+    .map((found) => dirname(found));
   const dirs =
     process.platform === "win32"
       ? [
           nodeBin,
+          ...toolDirs,
           ...(process.env.SystemRoot
             ? [join(process.env.SystemRoot, "System32"), process.env.SystemRoot]
             : [])
         ]
-      : [nodeBin, "/usr/local/bin", "/usr/bin", "/bin"];
+      : [nodeBin, ...toolDirs, "/usr/local/bin", "/usr/bin", "/bin"];
   return [...new Set(dirs)].join(delimiter);
 }
 
@@ -106,7 +118,10 @@ function findOnPath(name: string): string | undefined {
     if (!dir) continue;
     const candidate = join(dir, name);
     try {
-      if (lstatSync(candidate).isFile()) return candidate;
+      // statSync, not lstatSync: npm/npx (and often bwrap) are
+      // symlinks into a package prefix, and a symlink to a regular
+      // file is exactly what PATH lookup would execute.
+      if (statSync(candidate).isFile()) return candidate;
     } catch {
       // Not here; keep looking.
     }
@@ -427,6 +442,42 @@ export interface JailArgsOptions {
 }
 
 /**
+ * Binds that make npm/npx resolve inside the jail when they live
+ * outside /usr and away from node (distro node in /usr/bin, npm
+ * from a separate prefix on the host PATH — scrubbedPath advertises
+ * that dir, so the jail must actually populate it or `npm: command
+ * not found` in dev servers). Narrow on purpose: only the npm
+ * package root (the cli's ../..) is bound read-only, never the
+ * whole bin dir it shares with unrelated host tools, and the shim
+ * symlink is recreated as a symlink (bind-mounting it would follow
+ * it and break the cli's relative requires). Only the standard
+ * layout qualifies — a symlink to <root>/bin/(npm|npx)-cli.js;
+ * anything else is left unbound rather than guessed at.
+ */
+function npmToolBindArgs(): string[] {
+  const args: string[] = [];
+  const boundRoots = new Set<string>();
+  for (const name of ["npm", "npx"]) {
+    const found = findOnPath(name);
+    if (!found || found.startsWith("/usr/")) continue;
+    // findOnPath just stat'd it, so these cannot race in practice.
+    if (!lstatSync(found).isSymbolicLink()) continue;
+    const linkTarget = readlinkSync(found);
+    const real = realpathSync(found);
+    if (real.startsWith("/usr/")) continue;
+    if (basename(real) !== name + "-cli.js" || basename(dirname(real)) !== "bin") continue;
+    const root = dirname(dirname(real));
+    if (root === "/" || !existsSync(root)) continue;
+    if (!boundRoots.has(root)) {
+      boundRoots.add(root);
+      args.push("--ro-bind-try", root, root);
+    }
+    args.push("--symlink", linkTarget, found);
+  }
+  return args;
+}
+
+/**
  * The bwrap argv (without the bwrap binary itself and without the
  * command to run). Pure apart from stat-ing the host layout, so unit
  * tests can pin the confinement shape.
@@ -471,6 +522,8 @@ export function buildJailArgs(options: JailArgsOptions): string[] {
       args.push("--ro-bind", nodeReal, nodeReal);
     }
   }
+
+  args.push(...npmToolBindArgs());
 
   // The few /etc entries legitimate tools need: TLS roots, resolver
   // and hosts for the network-enabled exec case, timezone. Anything

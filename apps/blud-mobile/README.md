@@ -243,12 +243,8 @@ phoned home.
   no file URL and there is no `expo-sharing` dependency, so exports up to
   512 KB share as text and larger ones stay in the app cache with a notice
   to export from the web console instead. Adding `expo-sharing` is the fix.
-- **GitHub connect** is the OAuth device flow, or a pasted token in
-  Settings. The paste UI steers to a fine-grained PAT (selected repositories
-  only; Contents, Issues, Pull requests read & write; Metadata read) at
-  github.com/settings/personal-access-tokens/new. The client sends only the
-  token; the connections API exposes no `tokenType`/scopes field to record
-  or display (see the GitHub App plan in `docs/DEVELOPMENT.md`).
+- **GitHub connect** is the OAuth device flow only; connectors are
+  OAuth-only with no token paste (see `docs/DEVELOPMENT.md`).
 
 
 ## Licence

@@ -426,30 +426,21 @@ certificate validation on, proxies bypassed), re-validating every redirect.
 
 `npm run check:coverage` builds, then runs the full test suite under Node's
 built-in coverage (`--experimental-test-coverage`) with
-`--test-coverage-lines=94`, so it exits non-zero when line coverage of the
+`--test-coverage-lines=100`, so it exits non-zero when line coverage of the
 `packages/*/dist/src/**` code (tests excluded, same glob as
-`npm run test:coverage`) drops under 94%. `test:coverage` remains the
+`npm run test:coverage`) drops under 100%. `test:coverage` remains the
 report-only variant. Wiring `check:coverage` into CI is pending workflow
 permission (`.github/workflows/*` is owner-edited); until then it is a local
 gate to run before pushing changes that touch `packages/**`.
 
-## GitHub connection: fine-grained PATs today, GitHub App next
+## GitHub connection: OAuth only, GitHub App next
 
-Today an account connects GitHub two ways: the OAuth device flow, or a
-pasted personal access token (`POST /v1/connections/github/token`). The
-console and mobile paste UIs steer users to a **fine-grained** PAT created
-at <https://github.com/settings/personal-access-tokens/new> with
-**selected repositories only** and exactly: Contents read & write, Issues
-read & write, Pull requests read & write, Metadata read. Classic tokens
-still work but are discouraged in the copy because they grant every repo
-the user can reach. The client sends only `{token}`; the runtime records
-the token's scopes server-side. The connections API
-(`GET /v1/connections`, `ProviderConnection` in the SDK) exposes only
-`provider`/`connected`/`login` — there is no `tokenType` or scopes field
-for clients to send or display, so neither client records token type.
-Exposing `tokenType: "fine-grained" | "classic" | "oauth"` (derived
-server-side from the token prefix/scopes) on that endpoint is a small,
-compatible addition when the UI wants to warn about classic tokens.
+Connectors are OAuth-only. An account connects GitHub through the
+OAuth device flow; there is no token-paste path in the console,
+mobile app or API. Accounts that connected with a pasted token
+before this change keep that stored connection working until they
+disconnect or reconnect with OAuth. The connections API
+(`GET /v1/connections`) exposes only `provider`/`connected`/`login`.
 
 The durable fix is a **GitHub App**, which removes user tokens entirely:
 
@@ -467,13 +458,11 @@ The durable fix is a **GitHub App**, which removes user tokens entirely:
   stores a user credential. Disconnect = delete the stored installation id
   (and optionally deep-link to GitHub's uninstall page). The private key
   and webhook secret are operator secrets, like the model key.
-- **Migration**: keep device flow and PAT connect working; when an account
+- **Migration**: keep device flow working; when an account
   with either installs the App, the installation replaces the stored token
-  (one connection row, `kind: "app" | "oauth" | "pat"`). New connects
+  (one connection row, `kind: "app" | "oauth"`). New connects
   default to the App once `BLUD_GITHUB_APP_ID`/private key are configured;
-  self-hosted runtimes without an App keep today's flows. Token scopes
-  recorded for PATs make it possible to nudge classic-token users to
-  migrate first.
+  self-hosted runtimes without an App keep the device flow.
 - **Why**: per-repository selection enforced by GitHub, tokens that expire
   in an hour and are minted server-side, no credential for the user to
   paste or leak, and an audit trail under the App's identity.

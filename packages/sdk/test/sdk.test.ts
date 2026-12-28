@@ -255,7 +255,7 @@ test("SDK surfaces classified error code/action/retryable from stream and HTTP",
       )
   });
   await assert.rejects(
-    () => http.connectGitHubToken("dead"),
+    () => http.disconnectGitHub(),
     (error: unknown) =>
       error instanceof BludError &&
       error.code === "github_token_rejected" &&

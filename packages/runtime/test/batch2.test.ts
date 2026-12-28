@@ -417,28 +417,26 @@ test("github device flow: device code never leaves the server, poll is account-b
     });
     assert.equal(again.status, 400);
 
-    // PAT connect records the scopes GitHub reports.
-    const pat = await fetch(h.base + "/v1/connections/github/token", {
-      method: "POST",
-      headers: jsonHeaders(b.token),
-      body: JSON.stringify({ token: "ghp_pat" })
-    });
-    assert.equal(pat.status, 200);
+    // Pasted-token connect is gone (OAuth only): 410 oauth_only,
+    // nothing stored, whatever token is supplied.
+    for (const token of ["ghp_pat", "ghp_dead"]) {
+      const pat = await fetch(h.base + "/v1/connections/github/token", {
+        method: "POST",
+        headers: jsonHeaders(b.token),
+        body: JSON.stringify({ token })
+      });
+      assert.equal(pat.status, 410, token);
+      const patBody = (await pat.json()) as Record<string, unknown>;
+      assert.equal(patBody.code, "oauth_only");
+      assert.equal(patBody.action, "connect_github");
+      assert.equal(patBody.retryable, false);
+      assert.doesNotMatch(JSON.stringify(patBody), new RegExp(token));
+      assert.equal(connections.get(b.id, "github"), undefined);
+    }
+    // An already-wired credential (stored before OAuth-only) is
+    // what the stale-status check below exercises.
+    connections.set(b.id, "github", "ghp_pat", "octo", ["repo"]);
     assert.deepEqual(connections.get(b.id, "github")?.scopes, ["repo"]);
-
-    // A rejected token is a classified, non-retryable payload — no
-    // raw provider status headlined to the client.
-    const badPat = await fetch(h.base + "/v1/connections/github/token", {
-      method: "POST",
-      headers: jsonHeaders(b.token),
-      body: JSON.stringify({ token: "ghp_dead" })
-    });
-    assert.equal(badPat.status, 400);
-    const badBody = (await badPat.json()) as Record<string, unknown>;
-    assert.equal(badBody.code, "github_token_rejected");
-    assert.equal(badBody.action, "reconnect_github");
-    assert.equal(badBody.retryable, false);
-    assert.doesNotMatch(String(badBody.error), /401|Bad credentials/);
 
     // Once the stored token is marked stale (GitHub 401 in a turn),
     // connection status says needsReconnect instead of healthy.

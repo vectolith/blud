@@ -357,9 +357,11 @@ test("requests/minute cap skips, and wait accounts for it", async () => {
   const solo = fake("solo", []);
   const single = harness([{ label: "solo", provider: solo, rpm: 1 }]);
   await single.chain.complete(request());
-  await single.chain.complete(request());
-  assert.equal(solo.calls, 2);
-  assert.deepEqual(single.sleeps, [60000]);
+  // A 60s minute-window wait exceeds the ~30s total chain wait cap:
+  // fail honestly instead of pacing the turn.
+  await assert.rejects(single.chain.complete(request()), /model chain exhausted/);
+  assert.equal(solo.calls, 1);
+  assert.deepEqual(single.sleeps, []);
 });
 
 test("tokens/day cap skips, oversized prefers fitting lane", async () => {
@@ -655,4 +657,74 @@ test("uncapped-only chain has unlimited slice; token budget derives from request
     { now: () => 3_000_000, sleep: async () => undefined, userQuota: { dailyRequests: 10 } }
   );
   assert.equal(noTpd.userUsage("x").tokensBudget, 80_000); // 10 * 8000 derived
+});
+
+test("user quota charges once per served request across failover attempts", async () => {
+  // 429 then 503 then success: three lane attempts, one user charge.
+  const a = fake("a", [new ModelHttpError(429, "rate limited", "30")]);
+  const b = fake("b", [new ModelHttpError(503, "unavailable", null)]);
+  const c = fake("c", [{ content: "from c", toolCalls: [] }]);
+  const chain = new ModelChain(
+    [
+      { label: "a", provider: a, tokensPerMinute: 7000, requestsPerDay: 100 },
+      { label: "b", provider: b, tokensPerMinute: 8000, requestsPerDay: 100 },
+      { label: "c", provider: c, tokensPerMinute: 9000, requestsPerDay: 14_400 }
+    ],
+    { now: () => 6_000_000, sleep: async () => undefined, userQuota: {} }
+  );
+  assert.equal((await chain.complete(asUser("u"))).content, "from c");
+  assert.equal(a.calls + b.calls + c.calls, 3);
+  assert.equal(chain.userUsage("u").requestsUsed, 1);
+  // Lane ledgers stay per-attempt.
+  assert.deepEqual(
+    chain.status().map((entry) => entry.requestsLastDay),
+    [1, 1, 1]
+  );
+});
+
+test("user quota charges once when every attempt fails; none when none attempted", async () => {
+  const a = fake("a", [new ModelHttpError(429, "rate limited", "30")]);
+  const b = fake("b", [new ModelHttpError(500, "boom", null)]);
+  const chain = new ModelChain(
+    [
+      { label: "a", provider: a, tokensPerMinute: 7000, requestsPerDay: 100 },
+      { label: "b", provider: b, tokensPerMinute: 8000, requestsPerDay: 100 }
+    ],
+    { now: () => 7_000_000, sleep: async () => undefined, userQuota: {} }
+  );
+  await assert.rejects(chain.complete(asUser("u")), /boom|rate limited/);
+  assert.equal(chain.userUsage("u").requestsUsed, 1, "one charge, not one per lane");
+
+  // Every lane capped before serving: no attempt, no charge.
+  const capped = fake("capped", []);
+  const cappedChain = new ModelChain(
+    [{ label: "capped", provider: capped, tokensPerMinute: 7000, requestsPerDay: 1 }],
+    { now: () => 7_000_000, sleep: async () => undefined, userQuota: {} }
+  );
+  await cappedChain.complete(asUser("v"));
+  assert.equal(cappedChain.userUsage("v").requestsUsed, 1);
+  await assert.rejects(cappedChain.complete(asUser("v")), /model chain exhausted/);
+  assert.equal(cappedChain.userUsage("v").requestsUsed, 1, "unattempted request is free");
+});
+
+test("chain wait cap is cumulative across rounds (~30s total)", async () => {
+  let now = 1_000_000;
+  const sleeps: number[] = [];
+  // Each round the only lane 429s with a 20s retry-after: first wait
+  // fits the cap, the second would push total waiting past 30s.
+  const a = fake("a", [
+    new ModelHttpError(429, "rate limited", "20"),
+    new ModelHttpError(429, "rate limited", "20"),
+    new ModelHttpError(429, "rate limited", "20")
+  ]);
+  const chain = new ModelChain([{ label: "a", provider: a, tokensPerMinute: 7000 }], {
+    now: () => now,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      now += ms;
+    }
+  });
+  await assert.rejects(chain.complete(request()), /rate limited/);
+  assert.deepEqual(sleeps, [20000]);
+  assert.equal(a.calls, 2);
 });

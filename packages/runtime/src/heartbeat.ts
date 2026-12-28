@@ -142,6 +142,33 @@ export interface HeartbeatDeps {
   /** Deliver one grouped notification to a scope. Failures are logged. */
   notify: (accountId: string | undefined, title: string, body: string) => Promise<void>;
   now?: () => number;
+  /**
+   * IANA timezone the morning-briefing window is read in. Defaults
+   * to BLUD_TZ (the config timezone) when set, else America/New_York
+   * — blud's clock is a US timezone, never the host's.
+   */
+  timeZone?: string;
+}
+
+/** Local wall-clock parts (date key + hour) of `now` in `timeZone`. */
+export function briefingLocalTime(
+  now: number,
+  timeZone: string
+): { dateKey: string; hour: number } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    hourCycle: "h23"
+  }).formatToParts(new Date(now));
+  const part = (type: string): string =>
+    parts.find((entry) => entry.type === type)?.value ?? "";
+  return {
+    dateKey: part("year") + "-" + part("month") + "-" + part("day"),
+    hour: Number(part("hour")) % 24
+  };
 }
 
 /**
@@ -160,6 +187,20 @@ export interface HeartbeatDeps {
  */
 export async function runHeartbeat(deps: HeartbeatDeps): Promise<number> {
   const now = deps.now?.() ?? Date.now();
+  // Morning briefing fires only 06:00-11:00 local (configured TZ);
+  // outside that window the briefing waits for a morning pass
+  // instead of landing at whatever hour the heartbeat woke. The
+  // dedupe key is the LOCAL date, so a briefing near midnight UTC
+  // still counts for the local day it was read on.
+  const timeZone =
+    deps.timeZone ?? (process.env.BLUD_TZ?.trim() || "America/New_York");
+  let local: { dateKey: string; hour: number };
+  try {
+    local = briefingLocalTime(now, timeZone);
+  } catch {
+    local = briefingLocalTime(now, "America/New_York");
+  }
+  const briefingWindowOpen = local.hour >= 6 && local.hour < 11;
   const [candidates, settingsRows] = await Promise.all([
     heartbeatCandidates(deps.store, now),
     deps.store.list<SettingsRecord>(SETTINGS_TABLE)
@@ -171,7 +212,11 @@ export async function runHeartbeat(deps: HeartbeatDeps): Promise<number> {
     settingsByScope.get(accountId ?? "")?.proactivity ?? "quiet";
   const briefingFor = (accountId: string | undefined): boolean => {
     const settings = settingsByScope.get(accountId ?? "");
-    return settings?.morningBriefing === true && settings.proactivity === "proactive";
+    return (
+      briefingWindowOpen &&
+      settings?.morningBriefing === true &&
+      settings.proactivity === "proactive"
+    );
   };
   const byScope = new Map<string, { accountId?: string; items: HeartbeatItem[] }>();
   const groupFor = (accountId: string | undefined) => {
@@ -210,7 +255,7 @@ export async function runHeartbeat(deps: HeartbeatDeps): Promise<number> {
       if (now - (Date.parse(at) || 0) > PRUNE_AFTER_MS) delete state.notified[key];
     }
     const fresh = group.items.filter((item) => !(item.key in state.notified));
-    const briefingKey = "briefing:" + new Date(now).toISOString().slice(0, 10);
+    const briefingKey = "briefing:" + local.dateKey;
     const briefingDue = briefingFor(group.accountId) && !(briefingKey in state.notified);
     state.lastRunAt = new Date(now).toISOString();
     if (fresh.length === 0 && !briefingDue) {

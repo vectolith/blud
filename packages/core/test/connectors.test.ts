@@ -122,11 +122,27 @@ test("catalog: every connector has real registered tools, unique ids, honest set
       assert.equal(tools.get(tool)?.group, definition.id === "github" ? "github" : definition.id);
     }
   }
-  // OAuth-app platforms name the exact operator env they need.
-  for (const id of ["spotify", "google_gmail", "google_calendar", "google_drive"]) {
-    const definition = CONNECTOR_CATALOG.find((entry) => entry.id === id);
-    assert.ok(definition?.operatorEnv?.length, id + " operator env");
-    assert.match(definition?.setupSteps.join(" ") ?? "", /expire/i, id + " token expiry honesty");
+  // OAuth only: every non-legacy definition is an OAuth connector
+  // whose setup steps describe sign-in and never invite a paste;
+  // the legacy set is exactly the five platforms with no OAuth flow.
+  const legacy = CONNECTOR_CATALOG.filter((definition) => definition.legacyOnly).map(
+    (definition) => definition.id
+  );
+  assert.deepEqual(legacy.sort(), ["openai_compatible", "plaid", "render", "telegram", "trello"]);
+  for (const definition of CONNECTOR_CATALOG) {
+    const steps = definition.setupSteps.join(" ");
+    if (definition.legacyOnly) {
+      assert.match(steps, /no OAuth sign-in/, definition.id + " legacy honesty");
+      assert.match(steps, /existing connection keeps working/, definition.id);
+    } else {
+      assert.equal(definition.auth, "oauth", definition.id + " auth");
+      assert.match(steps, /sign-in/i, definition.id + " oauth steps");
+      assert.doesNotMatch(
+        steps,
+        /paste (the|it|your|a) (token|key|secret)|copy (its|the|your)/i,
+        definition.id + " no paste instructions"
+      );
+    }
   }
   // Google sign-in identity is not API access; steps must say so.
   const gmail = CONNECTOR_CATALOG.find((entry) => entry.id === "google_gmail");
@@ -640,7 +656,11 @@ test("agent: connector tools offered only when connected; manifest names the rea
     assert.ok(!offered.some((name) => name.startsWith("spotify_")), "unconnected spotify withheld");
     const system = model.systems[0] ?? "";
     assert.match(system, /Connected platforms for this account: Notion\./);
-    assert.match(system, /NOT connected: GitHub, Slack, Telegram, Discord, Spotify/);
+    // Not-connected platforms are never named (some are not offered
+    // at all under the OAuth-only catalog).
+    assert.match(system, /Other platforms are not connected/);
+    assert.doesNotMatch(system, /NOT connected:|These platforms are NOT connected/);
+    assert.match(system, /Settings → Connectors/);
     assert.doesNotMatch(system, /More tools exist than are shown \(code\/git, browser/);
 
     // Nothing connected: manifest says so plainly, no connector tools.
@@ -658,6 +678,10 @@ test("agent: connector tools offered only when connected; manifest names the rea
     });
     assert.ok(!(model2.offered[0] ?? []).includes("notion_search"));
     assert.match(model2.systems[0] ?? "", /No external platforms are connected for this account/);
+    assert.doesNotMatch(
+      model2.systems[0] ?? "",
+      /No external platforms are connected for this account \(not/
+    );
   } finally {
     await store.close();
     await rm(dir, { recursive: true, force: true });
@@ -889,6 +913,7 @@ test("huggingface: whoami verify + access level, hub search/info/write, gating, 
     (error: unknown) => error instanceof ConnectorProblem && /hf_/.test(error.message)
   );
   assert.equal(encodeConnectorCredential("huggingface", { token: " hf_secret " }), "hf_secret");
+  assert.throws(() => encodeConnectorCredential("github", {}), /A token is required/);
 
   const verified = await verifyConnectorCredential("huggingface", "hf_secret", { fetchFn });
   assert.equal(verified.accountLabel, "vectolith (user) · admin access");
@@ -1483,8 +1508,16 @@ test("x + reddit + twitch + youtube: signed/minted auth and shaping", async () =
     { results: { title: string }[] };
   assert.equal(videos.results[0]?.title, "Video");
   const ytCall = calls.find((call) => call.url.includes("youtube/v3/search"));
-  assert.equal(ytCall?.headers["x-goog-api-key"], "yt-key");
+  assert.equal(ytCall?.headers["x-goog-api-key"], "yt-key", "legacy stored API key still works");
   assert.ok(!ytCall?.url.includes("yt-key"), "key never in URL");
+  // An OAuth access token rides as a bearer instead, at verify and tool time.
+  assert.equal(
+    (await verifyConnectorCredential("youtube", "ya29.oauth-token", { fetchFn })).accountLabel,
+    "YouTube"
+  );
+  const ytVerify = calls.filter((call) => call.url.includes("youtube/v3/channels")).at(-1);
+  assert.equal(ytVerify?.headers.authorization, "Bearer ya29.oauth-token");
+  assert.equal(ytVerify?.headers["x-goog-api-key"], undefined);
 });
 
 test("dev platforms: vercel/cloudflare/render/gitlab/bitbucket/supabase", async () => {

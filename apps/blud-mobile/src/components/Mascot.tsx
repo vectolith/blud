@@ -178,11 +178,16 @@ export function MascotAvatar({
 export function MascotHeader({
   size = 44,
   busy = false,
-  status
+  status,
+  hideAvatar = false
 }: {
   size?: number;
   busy?: boolean;
   status?: string | null;
+  /** Hide the avatar (keeping its space) while another mascot is on
+      screen — e.g. the blinking working indicator — so exactly one
+      mascot shows per state. Name/status stay. */
+  hideAvatar?: boolean;
 }) {
   const { palette } = useTheme();
   const identity = useAssistantIdentity();
@@ -214,7 +219,13 @@ export function MascotHeader({
       ]}
       accessibilityLabel={status ? identity.name + ", " + status : identity.name}
     >
-      <MascotAvatar size={32} busy={busy} />
+      <View
+        style={hideAvatar ? styles.avatarHidden : undefined}
+        accessibilityElementsHidden={hideAvatar}
+        importantForAccessibility={hideAvatar ? "no-hide-descendants" : "auto"}
+      >
+        <MascotAvatar size={32} busy={busy} />
+      </View>
       <View style={styles.rowText}>
         <Text numberOfLines={1} style={[styles.rowName, { color: palette.onSurface }]}>
           {identity.name}
@@ -262,5 +273,6 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
     zIndex: 1
   },
-  liveDot: { width: 7, height: 7, borderRadius: 4 }
+  liveDot: { width: 7, height: 7, borderRadius: 4 },
+  avatarHidden: { opacity: 0 }
 });

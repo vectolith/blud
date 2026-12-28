@@ -622,7 +622,7 @@ test("connectors: unknown entry, unreadable stored credential, vanished row", as
   }
 });
 
-test("connectors: GitHub unreachable at connect stores nothing; DB errors are not masked", async () => {
+test("connectors: GitHub unreachable at test is classified; DB errors are not masked", async () => {
   const dir = await tempDir("blud-connectors-unreachable-");
   const path = join(dir, "connections.db");
   try {
@@ -634,16 +634,23 @@ test("connectors: GitHub unreachable at connect stores nothing; DB errors are no
         throw new Error("socket hang up");
       }
     });
+    // Paste connect refuses before any verification is attempted.
     await assert.rejects(
       unreachable.connect("acct-1", "github", { token: "ghp_example" }),
       (error: unknown) =>
         error instanceof ConnectorServiceError &&
-        error.status === 502 &&
-        error.code === "github_unreachable" &&
-        error.retryable === true &&
-        /socket hang up/.test(error.detail ?? "")
+        error.status === 410 &&
+        error.code === "oauth_only"
     );
-    assert.equal(connections.get("acct-1", "github"), undefined, "nothing persisted on failure");
+    assert.equal(connections.get("acct-1", "github"), undefined, "nothing persisted on refusal");
+    // A wired credential whose re-verification cannot reach GitHub
+    // is a classified, retryable failure — not stale, not a crash.
+    connections.set("acct-1", "github", "ghp_example", "octo", []);
+    const unreachableTest = await unreachable.test("acct-1", "github");
+    assert.equal(unreachableTest.ok, false);
+    assert.equal(unreachableTest.code, "github_unreachable");
+    assert.equal(unreachableTest.retryable, true);
+    assert.equal(unreachableTest.stale, false);
 
     // A storage failure while recording a successful re-verification is
     // an internal error, not a connector verdict: it propagates as-is.

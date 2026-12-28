@@ -188,7 +188,6 @@ const auth = (token: string) => ({
 });
 
 interface CatalogEntry {
-  credentialFields?: { key: string; label: string; secret?: boolean; optional?: boolean }[];
   id: string;
   name: string;
   description: string;
@@ -200,9 +199,15 @@ interface CatalogEntry {
   accessLevel?: string;
   accessWarning?: string;
   tools: string[];
-  tokenPaste: boolean;
+  legacy: boolean;
   connectMethod: string;
-  oauth: { ready: boolean; appUrl: string; redirectPath: string; env: string[] } | null;
+  oauth: {
+    ready: boolean;
+    deviceFlow?: boolean;
+    appUrl: string;
+    redirectPath: string;
+    env: string[];
+  } | null;
   stale: boolean;
   needsReconnect: boolean;
 }
@@ -213,78 +218,93 @@ async function catalog(h: Harness, token: string): Promise<CatalogEntry[]> {
   return ((await response.json()) as { connectors: CatalogEntry[] }).connectors;
 }
 
-test("connectors catalog: shape, needs_setup honesty, auth required", async () => {
+test("connectors catalog: OAuth-only hiding, configured offers, auth required", async () => {
   const h = await harness();
   try {
     const anon = await fetch(h.base + "/v1/connectors");
     assert.equal(anon.status, 401);
 
+    // No operator OAuth env, nothing connected: the catalog is
+    // empty. Unconfigured OAuth and legacyOnly platforms are hidden
+    // entirely — no needs_setup entries, no paste forms.
     const account = await signUp(h, "a@example.com");
-    const entries = await catalog(h, account.token);
-    assert.equal(entries.length, 39);
-    const byId = new Map(entries.map((entry) => [entry.id, entry]));
-    for (const entry of entries) {
-      assert.ok(entry.name && entry.description && entry.icon, entry.id);
-      assert.ok(["oauth", "api_key", "token", "bot_token"].includes(entry.auth), entry.id);
-      assert.ok(entry.setupSteps.length >= 1, entry.id);
-      assert.ok(entry.tools.length >= 1, entry.id);
-      assert.equal(entry.accountLabel, undefined, entry.id + " not connected, no label");
-      assert.equal(entry.stale, false);
-    }
-    // Key/bot-only platforms are connectable today; OAuth platforms
-    // without operator app env are needs_setup (token fallback stays).
-    for (const id of ["telegram", "openai_compatible"]) {
-      assert.equal(byId.get(id)?.status, "available", id);
-    }
-    for (const id of ["github", "notion", "slack", "discord", "huggingface"]) {
-      assert.equal(byId.get(id)?.status, "needs_setup", id);
-      assert.equal(byId.get(id)?.connectMethod, "oauth", id);
-      assert.equal(byId.get(id)?.oauth?.ready, false, id);
-      assert.equal(byId.get(id)?.tokenPaste, true, id);
-    }
-    // Operator OAuth app not configured: needs_setup, never available/connected.
-    for (const id of ["spotify", "google_gmail", "google_calendar", "google_drive"]) {
-      assert.equal(byId.get(id)?.status, "needs_setup", id);
-      assert.match(byId.get(id)?.setupSteps.join(" ") ?? "", /operator/i, id);
-    }
-    assert.equal(byId.get("notion")?.auth, "token");
-    assert.equal(byId.get("slack")?.auth, "bot_token");
-    assert.deepEqual(byId.get("notion")?.tools, ["notion_search", "notion_get_page"]);
+    assert.deepEqual(await catalog(h, account.token), []);
   } finally {
     await h.close();
   }
+
+  const configured = await harness({
+    env: {
+      GITHUB_CLIENT_ID: "gh-cid",
+      NOTION_OAUTH_CLIENT_ID: "cid",
+      NOTION_OAUTH_CLIENT_SECRET: "csecret",
+      SPOTIFY_OAUTH_CLIENT_ID: "cid",
+      SPOTIFY_OAUTH_CLIENT_SECRET: "csecret"
+    }
+  });
+  try {
+    const account = await signUp(configured, "a@example.com");
+    const entries = await catalog(configured, account.token);
+    // Exactly the configured OAuth connectors; GitHub is ready with
+    // the client id alone (device sign-in needs no secret).
+    assert.deepEqual(
+      entries.map((entry) => entry.id),
+      ["github", "notion", "spotify"]
+    );
+    const byId = new Map(entries.map((entry) => [entry.id, entry]));
+    for (const entry of entries) {
+      assert.ok(entry.name && entry.description && entry.icon, entry.id);
+      assert.equal(entry.auth, "oauth", entry.id);
+      assert.equal(entry.status, "available", entry.id);
+      assert.equal(entry.connectMethod, "oauth", entry.id);
+      assert.equal(entry.legacy, false, entry.id);
+      assert.equal(entry.oauth?.ready, true, entry.id);
+      assert.ok(entry.setupSteps.length >= 1, entry.id);
+      assert.match(entry.setupSteps.join(" "), /sign-in/i, entry.id);
+      assert.ok(entry.tools.length >= 1, entry.id);
+      assert.equal(entry.accountLabel, undefined, entry.id + " not connected, no label");
+      assert.equal(entry.stale, false);
+      assert.equal("tokenPaste" in entry, false, entry.id + " no paste field");
+      assert.equal("credentialFields" in entry, false, entry.id + " no paste form");
+    }
+    assert.equal(byId.get("github")?.oauth?.deviceFlow, true);
+    assert.deepEqual(byId.get("notion")?.tools, ["notion_search", "notion_get_page"]);
+  } finally {
+    await configured.close();
+  }
 });
 
-test("connect/test/disconnect: verified live, encrypted at rest, per-account isolation", async () => {
+test("wired notion: paste refused, stored credential visible/testable, isolation, disconnect", async () => {
   const h = await harness();
   try {
     const a = await signUp(h, "a@example.com");
     const b = await signUp(h, "b@example.com");
 
-    // A rejected token stores nothing and never shows connected.
-    const rejected = await fetch(h.base + "/v1/connectors/notion/connect", {
-      method: "POST",
-      headers: auth(a.token),
-      body: JSON.stringify({ token: "ntn_bad" })
-    });
-    assert.equal(rejected.status, 400);
-    const rejectedBody = (await rejected.json()) as Record<string, unknown>;
-    assert.equal(rejectedBody.code, "notion_reconnect");
-    assert.equal(rejectedBody.retryable, false);
-    assert.doesNotMatch(JSON.stringify(rejectedBody), /ntn_bad|401/);
-    assert.equal(h.connections.get(a.id, "notion"), undefined);
+    // Paste connect is refused (410 oauth_only) and stores nothing,
+    // whatever token is supplied.
+    for (const token of ["ntn_bad", "ntn_good"]) {
+      const rejected = await fetch(h.base + "/v1/connectors/notion/connect", {
+        method: "POST",
+        headers: auth(a.token),
+        body: JSON.stringify({ token })
+      });
+      assert.equal(rejected.status, 410, token);
+      const rejectedBody = (await rejected.json()) as Record<string, unknown>;
+      assert.equal(rejectedBody.code, "oauth_only");
+      assert.equal(rejectedBody.retryable, false);
+      assert.match(String(rejectedBody.message), /OAuth sign-in only/);
+      assert.doesNotMatch(JSON.stringify(rejectedBody), new RegExp(token));
+      assert.equal(h.connections.get(a.id, "notion"), undefined);
+    }
 
-    // Good token: verified, connected, label from the provider.
-    const connected = await fetch(h.base + "/v1/connectors/notion/connect", {
-      method: "POST",
-      headers: auth(a.token),
-      body: JSON.stringify({ token: "ntn_good" })
-    });
-    assert.equal(connected.status, 200);
-    const connectedBody = (await connected.json()) as { connector: CatalogEntry };
-    assert.equal(connectedBody.connector.status, "connected");
-    assert.equal(connectedBody.connector.accountLabel, "Blud integration");
-    assert.doesNotMatch(JSON.stringify(connectedBody), /ntn_good/);
+    // An already-stored credential (wired before OAuth-only) stays
+    // in the catalog even with no operator env configured.
+    h.connections.set(a.id, "notion", "ntn_good", "Blud integration", []);
+    const aEntry = (await catalog(h, a.token)).find((entry) => entry.id === "notion");
+    assert.equal(aEntry?.status, "connected");
+    assert.equal(aEntry?.accountLabel, "Blud integration");
+    assert.equal(aEntry?.oauth?.ready, false);
+    assert.doesNotMatch(JSON.stringify(aEntry), /ntn_good/);
 
     // Encrypted at rest: ciphertext in the row, no plaintext in the file.
     const db = new DatabaseSync(join(h.root, "connections.db"), { readOnly: true });
@@ -295,10 +315,10 @@ test("connect/test/disconnect: verified live, encrypted at rest, per-account iso
     assert.ok(row.token.startsWith("enc:v1:"));
     assert.ok(!(await readFile(join(h.root, "connections.db"))).includes(Buffer.from("ntn_good")));
 
-    // Isolation: B sees notion available, cannot test A's connection,
-    // and B's disconnect does not touch A's row.
+    // Isolation: B's catalog hides notion, B cannot test A's
+    // connection, and B's disconnect does not touch A's row.
     const bEntries = await catalog(h, b.token);
-    assert.equal(bEntries.find((entry) => entry.id === "notion")?.status, "needs_setup");
+    assert.equal(bEntries.find((entry) => entry.id === "notion"), undefined);
     const bTest = await fetch(h.base + "/v1/connectors/notion/test", {
       method: "POST",
       headers: auth(b.token),
@@ -309,7 +329,12 @@ test("connect/test/disconnect: verified live, encrypted at rest, per-account iso
       method: "DELETE",
       headers: auth(b.token)
     });
-    assert.equal(((await bDisconnect.json()) as { removed: boolean }).removed, false);
+    const bDisconnectBody = (await bDisconnect.json()) as {
+      removed: boolean;
+      connector: CatalogEntry;
+    };
+    assert.equal(bDisconnectBody.removed, false);
+    assert.equal(bDisconnectBody.connector.status, "needs_setup", "direct entry stays truthful");
     assert.ok(h.connections.get(a.id, "notion"));
 
     // Test endpoint: live ok, then provider rejection marks stale.
@@ -337,7 +362,8 @@ test("connect/test/disconnect: verified live, encrypted at rest, per-account iso
     assert.equal(staleEntry?.stale, true);
     assert.equal(staleEntry?.needsReconnect, true);
 
-    // Disconnect deletes the credential; catalog returns to available.
+    // Disconnect deletes the credential; the connector leaves the
+    // catalog (no operator env to offer it again).
     const removed = await fetch(h.base + "/v1/connectors/notion", {
       method: "DELETE",
       headers: auth(a.token)
@@ -347,25 +373,61 @@ test("connect/test/disconnect: verified live, encrypted at rest, per-account iso
     assert.equal(removedBody.connector.status, "needs_setup");
     assert.equal(h.connections.token(a.id, "notion"), undefined);
     assert.equal(h.connections.get(a.id, "notion"), undefined);
+    assert.equal(
+      (await catalog(h, a.token)).find((entry) => entry.id === "notion"),
+      undefined
+    );
   } finally {
     await h.close();
   }
 });
 
-test("github surfaces in the catalog; google token paste connects despite needs_setup", async () => {
+test("github/gmail wired stay visible; token paste routes refuse with 410", async () => {
   const h = await harness();
   try {
     const account = await signUp(h, "a@example.com");
-    const github = await fetch(h.base + "/v1/connectors/github/connect", {
+
+    const paste = await fetch(h.base + "/v1/connectors/github/connect", {
       method: "POST",
       headers: auth(account.token),
       body: JSON.stringify({ token: "ghp_good" })
     });
-    assert.equal(github.status, 200);
-    const githubEntry = ((await github.json()) as { connector: CatalogEntry }).connector;
-    assert.equal(githubEntry.status, "connected");
-    assert.equal(githubEntry.accountLabel, "octo");
-    assert.ok(githubEntry.tools.includes("github_whoami"));
+    assert.equal(paste.status, 410);
+    assert.equal(((await paste.json()) as Record<string, unknown>).code, "oauth_only");
+    assert.equal(h.connections.get(account.id, "github"), undefined);
+
+    // The legacy GitHub token route refuses the same way (device
+    // sign-in stays); anonymous still gets 401 first.
+    const anonToken = await fetch(h.base + "/v1/connections/github/token", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: "ghp_good" })
+    });
+    assert.equal(anonToken.status, 401);
+    const tokenRoute = await fetch(h.base + "/v1/connections/github/token", {
+      method: "POST",
+      headers: auth(account.token),
+      body: JSON.stringify({ token: "ghp_good" })
+    });
+    assert.equal(tokenRoute.status, 410);
+    const tokenBody = (await tokenRoute.json()) as Record<string, unknown>;
+    assert.equal(tokenBody.code, "oauth_only");
+    assert.equal(tokenBody.action, "connect_github");
+    assert.doesNotMatch(JSON.stringify(tokenBody), /ghp_good/);
+    assert.equal(h.connections.get(account.id, "github"), undefined);
+
+    // Already-wired GitHub + Gmail credentials stay in the catalog
+    // and keep verifying, with no operator env at all.
+    h.connections.set(account.id, "github", "ghp_good", "octo", ["repo"]);
+    h.connections.set(account.id, "google_gmail", "ya29.pasted", "a@example.com", []);
+    const entries = await catalog(h, account.token);
+    const githubEntry = entries.find((entry) => entry.id === "github");
+    assert.equal(githubEntry?.status, "connected");
+    assert.equal(githubEntry?.accountLabel, "octo");
+    assert.ok(githubEntry?.tools.includes("github_whoami"));
+    const gmailEntry = entries.find((entry) => entry.id === "google_gmail");
+    assert.equal(gmailEntry?.status, "connected");
+    assert.equal(gmailEntry?.accountLabel, "a@example.com");
 
     // Legacy connections status still reports github (existing clients).
     const legacy = await fetch(h.base + "/v1/connections", { headers: auth(account.token) });
@@ -375,40 +437,35 @@ test("github surfaces in the catalog; google token paste connects despite needs_
       { provider: "github", connected: true, login: "octo", stale: false, needsReconnect: false }
     ]);
 
-    // Gmail is needs_setup for durable OAuth, but a pasted access
-    // token verified live connects (and says so honestly).
-    const gmail = await fetch(h.base + "/v1/connectors/google_gmail/connect", {
+    const gmailTest = await fetch(h.base + "/v1/connectors/google_gmail/test", {
       method: "POST",
       headers: auth(account.token),
-      body: JSON.stringify({ token: "ya29.pasted" })
+      body: "{}"
     });
-    assert.equal(gmail.status, 200);
-    const gmailEntry = ((await gmail.json()) as { connector: CatalogEntry }).connector;
-    assert.equal(gmailEntry.status, "connected");
-    assert.equal(gmailEntry.accountLabel, "a@example.com");
+    assert.equal(((await gmailTest.json()) as { ok: boolean }).ok, true);
   } finally {
     await h.close();
   }
 });
 
-test("openai-compatible connect: SSRF endpoints rejected, public endpoint connects", async () => {
+test("legacy openai-compatible: paste refused, wired endpoint stays and verifies", async () => {
   const h = await harness();
   try {
     const account = await signUp(h, "a@example.com");
+    // No new connections at all — SSRF-shaped or public alike.
     for (const baseUrl of [
       "https://127.0.0.1/v1",
       "https://169.254.169.254/latest",
       "http://api.example.com/v1",
-      "https://localhost/v1"
+      "https://api.example.com/v1"
     ]) {
       const response = await fetch(h.base + "/v1/connectors/openai_compatible/connect", {
         method: "POST",
         headers: auth(account.token),
         body: JSON.stringify({ baseUrl, apiKey: "sk-test" })
       });
-      assert.equal(response.status, 400, baseUrl);
-      const body = (await response.json()) as Record<string, unknown>;
-      assert.equal(body.code, "connector_endpoint_blocked", baseUrl);
+      assert.equal(response.status, 410, baseUrl);
+      assert.equal(((await response.json()) as Record<string, unknown>).code, "oauth_only");
       assert.equal(h.connections.get(account.id, "openai_compatible"), undefined);
     }
     assert.equal(
@@ -417,20 +474,33 @@ test("openai-compatible connect: SSRF endpoints rejected, public endpoint connec
       "no fetch to a blocked endpoint"
     );
 
-    const ok = await fetch(h.base + "/v1/connectors/openai_compatible/connect", {
-      method: "POST",
-      headers: auth(account.token),
-      body: JSON.stringify({ baseUrl: "https://api.example.com/v1", apiKey: "sk-test" })
-    });
-    assert.equal(ok.status, 200);
-    const entry = ((await ok.json()) as { connector: CatalogEntry }).connector;
-    assert.equal(entry.status, "connected");
-    assert.equal(entry.accountLabel, "api.example.com (1 models)");
+    // The already-wired endpoint stays visible as legacy, verifies
+    // live through test, and its key stays inside the encrypted blob.
+    h.connections.set(
+      account.id,
+      "openai_compatible",
+      JSON.stringify({ v: 1, baseUrl: "https://api.example.com/v1", apiKey: "sk-test" }),
+      "api.example.com (1 models)",
+      []
+    );
+    const entry = (await catalog(h, account.token)).find(
+      (item) => item.id === "openai_compatible"
+    );
+    assert.equal(entry?.status, "connected");
+    assert.equal(entry?.legacy, true);
+    assert.equal(entry?.connectMethod, "legacy");
+    assert.equal(entry?.oauth, null);
+    assert.equal(entry?.accountLabel, "api.example.com (1 models)");
     assert.doesNotMatch(JSON.stringify(entry), /sk-test/);
-    // Key + base URL are inside the encrypted blob, not plaintext.
     assert.ok(
       !(await readFile(join(h.root, "connections.db"))).includes(Buffer.from("sk-test"))
     );
+    const tested = await fetch(h.base + "/v1/connectors/openai_compatible/test", {
+      method: "POST",
+      headers: auth(account.token),
+      body: "{}"
+    });
+    assert.equal(((await tested.json()) as { ok: boolean }).ok, true);
 
     const unknown = await fetch(h.base + "/v1/connectors/nope/connect", {
       method: "POST",
@@ -456,11 +526,7 @@ test("reality surfaces: /v1/tools and /v1/channels claim only what exists", asyn
     assert.ok(!namesBefore.includes("notion_search"));
     assert.ok(!namesBefore.includes("github_whoami"));
 
-    await fetch(h.base + "/v1/connectors/notion/connect", {
-      method: "POST",
-      headers: auth(account.token),
-      body: JSON.stringify({ token: "ntn_good" })
-    });
+    h.connections.set(account.id, "notion", "ntn_good", "Blud integration", []);
     const toolsAfter = await fetch(h.base + "/v1/tools", { headers: auth(account.token) });
     const namesAfter = ((await toolsAfter.json()) as { tools: { name: string }[] }).tools.map(
       (tool) => tool.name
@@ -495,7 +561,7 @@ test("reality surfaces: /v1/tools and /v1/channels claim only what exists", asyn
   }
 });
 
-test("connector errors: missing credential, unknown id, bad github token", async () => {
+test("connector errors: paste refused, unknown id classified", async () => {
   const h = await harness();
   try {
     const account = await signUp(h, "a@example.com");
@@ -504,11 +570,8 @@ test("connector errors: missing credential, unknown id, bad github token", async
       headers: auth(account.token),
       body: "{}"
     });
-    assert.equal(missing.status, 400);
-    assert.equal(
-      ((await missing.json()) as Record<string, unknown>).code,
-      "connector_credential_required"
-    );
+    assert.equal(missing.status, 410);
+    assert.equal(((await missing.json()) as Record<string, unknown>).code, "oauth_only");
 
     const unknownTest = await fetch(h.base + "/v1/connectors/nope/test", {
       method: "POST",
@@ -522,9 +585,9 @@ test("connector errors: missing credential, unknown id, bad github token", async
       headers: auth(account.token),
       body: JSON.stringify({ token: "ghp_bad" })
     });
-    assert.equal(badGithub.status, 400);
+    assert.equal(badGithub.status, 410);
     const badBody = (await badGithub.json()) as Record<string, unknown>;
-    assert.equal(badBody.code, "github_reconnect");
+    assert.equal(badBody.code, "oauth_only");
     assert.doesNotMatch(JSON.stringify(badBody), /ghp_bad/);
     assert.equal(h.connections.get(account.id, "github"), undefined);
   } finally {
@@ -532,15 +595,41 @@ test("connector errors: missing credential, unknown id, bad github token", async
   }
 });
 
-test("huggingface: whoami-verified connect, encrypted at rest, isolation, test/disconnect", async () => {
+test("huggingface: OAuth-only, wired access levels, isolation, test/disconnect", async () => {
   const h = await harness();
   try {
     const a = await signUp(h, "a@example.com");
     const b = await signUp(h, "b@example.com");
 
+    // Unconfigured and unconnected: hidden from the catalog.
+    assert.equal(
+      (await catalog(h, a.token)).find((item) => item.id === "huggingface"),
+      undefined
+    );
+
+    // Paste is refused and stores nothing, shaped or not.
+    for (const token of ["not-a-token", "hf_bad", "hf_good"]) {
+      const rejected = await fetch(h.base + "/v1/connectors/huggingface/connect", {
+        method: "POST",
+        headers: auth(a.token),
+        body: JSON.stringify({ token })
+      });
+      assert.equal(rejected.status, 410, token);
+      assert.doesNotMatch(JSON.stringify(await rejected.json()), new RegExp(token));
+      assert.equal(h.connections.get(a.id, "huggingface"), undefined);
+    }
+
+    // Already-wired write access stays visible with its real level.
+    h.connections.set(a.id, "huggingface", "hf_good", "vectolith (user) · write access", [
+      "access:write"
+    ]);
     const entry = (await catalog(h, a.token)).find((item) => item.id === "huggingface");
-    assert.equal(entry?.status, "needs_setup");
-    assert.equal(entry?.auth, "token");
+    assert.equal(entry?.status, "connected");
+    assert.equal(entry?.auth, "oauth");
+    assert.equal(entry?.accountLabel, "vectolith (user) · write access");
+    assert.equal(entry?.accessLevel, "write");
+    assert.equal(entry?.accessWarning, undefined);
+    assert.doesNotMatch(JSON.stringify(entry), /hf_good/);
     assert.deepEqual(entry?.tools, [
       "hf_search_models",
       "hf_model_info",
@@ -593,31 +682,6 @@ test("huggingface: whoami-verified connect, encrypted at rest, isolation, test/d
       new RegExp(["infer" + "ence", "credit", "\\bPRO\\b"].join("|"), "i")
     );
 
-    // Wrong-shaped and rejected tokens store nothing, leak nothing.
-    for (const token of ["not-a-token", "hf_bad"]) {
-      const rejected = await fetch(h.base + "/v1/connectors/huggingface/connect", {
-        method: "POST",
-        headers: auth(a.token),
-        body: JSON.stringify({ token })
-      });
-      assert.equal(rejected.status, 400, token);
-      assert.doesNotMatch(JSON.stringify(await rejected.json()), new RegExp(token));
-      assert.equal(h.connections.get(a.id, "huggingface"), undefined);
-    }
-
-    const connected = await fetch(h.base + "/v1/connectors/huggingface/connect", {
-      method: "POST",
-      headers: auth(a.token),
-      body: JSON.stringify({ token: "hf_good" })
-    });
-    assert.equal(connected.status, 200);
-    const connectedEntry = ((await connected.json()) as { connector: CatalogEntry }).connector;
-    assert.equal(connectedEntry.status, "connected");
-    assert.equal(connectedEntry.accountLabel, "vectolith (user) · write access");
-    assert.equal(connectedEntry.accessLevel, "write");
-    assert.equal(connectedEntry.accessWarning, undefined);
-    assert.doesNotMatch(JSON.stringify(connectedEntry), /hf_good/);
-
     // Encrypted at rest; plaintext absent from the database file.
     const db = new DatabaseSync(join(h.root, "connections.db"), { readOnly: true });
     const row = db
@@ -628,9 +692,10 @@ test("huggingface: whoami-verified connect, encrypted at rest, isolation, test/d
     assert.ok(!(await readFile(join(h.root, "connections.db"))).includes(Buffer.from("hf_good")));
 
     // Isolation + tool listing follow the connection, per account.
-    const bEntry = (await catalog(h, b.token)).find((item) => item.id === "huggingface");
-    assert.equal(bEntry?.status, "needs_setup");
-    assert.equal(bEntry?.accountLabel, undefined);
+    assert.equal(
+      (await catalog(h, b.token)).find((item) => item.id === "huggingface"),
+      undefined
+    );
     const toolsA = ((await (await fetch(h.base + "/v1/tools", { headers: auth(a.token) })).json()) as {
       tools: { name: string }[];
     }).tools.map((tool) => tool.name);
@@ -640,23 +705,23 @@ test("huggingface: whoami-verified connect, encrypted at rest, isolation, test/d
     }).tools.map((tool) => tool.name);
     assert.ok(!toolsB.includes("hf_search_models"));
 
-    // Read-only token connects but is plainly warned.
-    const readConnected = await fetch(h.base + "/v1/connectors/huggingface/connect", {
-      method: "POST",
-      headers: auth(b.token),
-      body: JSON.stringify({ token: "hf_" + "read" })
-    });
-    assert.equal(readConnected.status, 200);
-    const readEntry = ((await readConnected.json()) as { connector: CatalogEntry }).connector;
-    assert.equal(readEntry.accessLevel, "read");
-    assert.match(readEntry.accessWarning ?? "", /read-only/);
-    assert.match(readEntry.accountLabel ?? "", /read access/);
+    // A wired read-only connection is plainly warned, with OAuth
+    // reconnect copy (never "reconnect with a write token").
+    h.connections.set(b.id, "huggingface", "hf_read", "vectolith (user) · read access", [
+      "access:read"
+    ]);
+    const readEntry = (await catalog(h, b.token)).find((item) => item.id === "huggingface");
+    assert.equal(readEntry?.accessLevel, "read");
+    assert.match(readEntry?.accessWarning ?? "", /read-only/);
+    assert.match(readEntry?.accessWarning ?? "", /Reconnect via OAuth granting write\/admin/);
+    assert.match(readEntry?.accountLabel ?? "", /read access/);
     await fetch(h.base + "/v1/connectors/huggingface", {
       method: "DELETE",
       headers: auth(b.token)
     });
 
-    // Test re-verifies live; disconnect deletes the credential.
+    // Test re-verifies live; disconnect deletes the credential and
+    // the connector leaves the catalog.
     const okTest = await fetch(h.base + "/v1/connectors/huggingface/test", {
       method: "POST",
       headers: auth(a.token),
@@ -670,61 +735,60 @@ test("huggingface: whoami-verified connect, encrypted at rest, isolation, test/d
     assert.equal(((await removed.json()) as { removed: boolean }).removed, true);
     assert.equal(h.connections.token(a.id, "huggingface"), undefined);
     assert.equal(
-      (await catalog(h, a.token)).find((item) => item.id === "huggingface")?.status,
-      "needs_setup"
+      (await catalog(h, a.token)).find((item) => item.id === "huggingface"),
+      undefined
     );
   } finally {
     await h.close();
   }
 });
 
-test("multi-field connect: shopify fields verified, encrypted, isolated, catalog form exposed", async () => {
+test("wired multi-field shopify: paste refused, stored fields verify, isolated", async () => {
   const h = await harness();
   try {
     const a = await signUp(h, "a@example.com");
     const b = await signUp(h, "b@example.com");
-    const entries = await catalog(h, a.token);
-    const shopify = entries.find((entry) => entry.id === "shopify");
-    assert.ok(shopify, "shopify in catalog");
-    assert.deepEqual(
-      shopify.credentialFields?.map((field) => field.key),
-      ["shop", "token"]
+    // Hidden while unconfigured and unconnected; no form fields exposed.
+    assert.equal(
+      (await catalog(h, a.token)).find((entry) => entry.id === "shopify"),
+      undefined
     );
-    assert.equal(shopify.status, "needs_setup");
-    // Missing a required field stores nothing.
-    const missing = await fetch(h.base + "/v1/connectors/shopify/connect", {
-      method: "POST",
-      headers: auth(a.token),
-      body: JSON.stringify({ fields: { shop: "demo.myshopify.com" } })
-    });
-    assert.equal(missing.status, 400);
-    assert.equal(h.connections.get(a.id, "shopify"), undefined);
-    // Bad token: verified live, rejected, nothing stored.
-    const bad = await fetch(h.base + "/v1/connectors/shopify/connect", {
-      method: "POST",
-      headers: auth(a.token),
-      body: JSON.stringify({ fields: { shop: "demo.myshopify.com", token: "shpat_bad" } })
-    });
-    assert.notEqual(bad.status, 200);
-    assert.equal(h.connections.get(a.id, "shopify"), undefined);
-    // Good fields connect; label is real; secrets never echoed or plaintext.
-    const ok = await fetch(h.base + "/v1/connectors/shopify/connect", {
-      method: "POST",
-      headers: auth(a.token),
-      body: JSON.stringify({ fields: { shop: "demo.myshopify.com", token: "shpat_good" } })
-    });
-    assert.equal(ok.status, 200);
-    const entry = ((await ok.json()) as { connector: CatalogEntry }).connector;
-    assert.equal(entry.status, "connected");
-    assert.match(entry.accountLabel ?? "", /Demo/);
+    for (const fields of [
+      { shop: "demo.myshopify.com" },
+      { shop: "demo.myshopify.com", token: "shpat_bad" },
+      { shop: "demo.myshopify.com", token: "shpat_good" }
+    ]) {
+      const rejected = await fetch(h.base + "/v1/connectors/shopify/connect", {
+        method: "POST",
+        headers: auth(a.token),
+        body: JSON.stringify({ fields })
+      });
+      assert.equal(rejected.status, 410);
+      assert.equal(h.connections.get(a.id, "shopify"), undefined);
+    }
+    // Already-stored multi-field credential stays visible and
+    // verifies; secrets never echoed or plaintext.
+    h.connections.set(
+      a.id,
+      "shopify",
+      JSON.stringify({ v: 2, fields: { shop: "demo.myshopify.com", token: "shpat_good" } }),
+      "Demo (demo.myshopify.com)",
+      []
+    );
+    const entry = (await catalog(h, a.token)).find((item) => item.id === "shopify");
+    assert.equal(entry?.status, "connected");
+    assert.match(entry?.accountLabel ?? "", /Demo/);
+    assert.equal("credentialFields" in (entry ?? {}), false);
     assert.doesNotMatch(JSON.stringify(entry), /shpat_good/);
     assert.ok(
       !(await readFile(join(h.root, "connections.db"))).includes(Buffer.from("shpat_good")),
       "multi-field secret encrypted at rest"
     );
-    // Per-account isolation: B still sees shopify as available.
-    const bEntries = await catalog(h, b.token);
-    assert.equal(bEntries.find((e) => e.id === "shopify")?.status, "needs_setup");
+    // Per-account isolation: B's catalog hides shopify.
+    assert.equal(
+      (await catalog(h, b.token)).find((item) => item.id === "shopify"),
+      undefined
+    );
     // Test + disconnect lifecycle.
     const tested = await fetch(h.base + "/v1/connectors/shopify/test", {
       method: "POST",
@@ -732,6 +796,7 @@ test("multi-field connect: shopify fields verified, encrypted, isolated, catalog
       body: "{}"
     });
     assert.equal(tested.status, 200);
+    assert.equal(((await tested.json()) as { ok: boolean }).ok, true);
     const removed = await fetch(h.base + "/v1/connectors/shopify", {
       method: "DELETE",
       headers: auth(a.token)

@@ -512,15 +512,49 @@ test("fs: failed atomic write cleans up its tmp file and rethrows", async () => 
 // ------------------------------------------------------------------ jail
 
 test("jail: scrubbedPath survives an unresolvable execPath and builds the win32 PATH", async () => {
-  await withExecPath("/nonexistent-dir/node", async () => {
-    assert.equal(
-      scrubbedPath(),
-      ["/nonexistent-dir", "/usr/local/bin", "/usr/bin", "/bin"].join(delimiter)
+  // Empty host PATH: no npm/npx dirs to add, exact system PATH.
+  await withEnv({ PATH: "" }, () =>
+    withExecPath("/nonexistent-dir/node", async () => {
+      assert.equal(
+        scrubbedPath(),
+        ["/nonexistent-dir", "/usr/local/bin", "/usr/bin", "/bin"].join(delimiter)
+      );
+    })
+  );
+
+  // npm/npx living away from node (distro node, separate npm prefix):
+  // their dirs join right after nodeBin, deduped when they coincide.
+  // npm as a symlink (the usual layout) must be found, not skipped.
+  await withWorkspace(async (dir) => {
+    const npmDir = join(dir, "npm-bin");
+    const npxDir = join(dir, "npx-bin");
+    await mkdir(npmDir);
+    await mkdir(npxDir);
+    await writeExecutable(join(dir, "npm-real"), "#!/bin/sh\n");
+    await symlink(join(dir, "npm-real"), join(npmDir, "npm"));
+    await writeExecutable(join(npxDir, "npx"), "#!/bin/sh\n");
+    await withEnv({ PATH: [npmDir, npxDir, npmDir].join(delimiter) }, () =>
+      withExecPath("/nonexistent-dir/node", async () => {
+        assert.equal(
+          scrubbedPath(),
+          ["/nonexistent-dir", npmDir, npxDir, "/usr/local/bin", "/usr/bin", "/bin"].join(delimiter)
+        );
+      })
+    );
+    // Both tools in one dir: the dir appears once.
+    await writeExecutable(join(npmDir, "npx"), "#!/bin/sh\n");
+    await withEnv({ PATH: npmDir }, () =>
+      withExecPath("/nonexistent-dir/node", async () => {
+        assert.equal(
+          scrubbedPath(),
+          ["/nonexistent-dir", npmDir, "/usr/local/bin", "/usr/bin", "/bin"].join(delimiter)
+        );
+      })
     );
   });
 
   const nodeBin = dirname(await realpath(process.execPath));
-  await withEnv({ SystemRoot: "/opt/windows" }, () =>
+  await withEnv({ PATH: "", SystemRoot: "/opt/windows" }, () =>
     withPlatform("win32", async () => {
       assert.equal(
         scrubbedPath(),
@@ -528,11 +562,20 @@ test("jail: scrubbedPath survives an unresolvable execPath and builds the win32 
       );
     })
   );
-  await withEnv({ SystemRoot: undefined }, () =>
+  await withEnv({ PATH: "", SystemRoot: undefined }, () =>
     withPlatform("win32", async () => {
       assert.equal(scrubbedPath(), nodeBin);
     })
   );
+  // win32 looks for the .cmd shims npm ships there.
+  await withWorkspace(async (dir) => {
+    await writeFile(join(dir, "npm.cmd"), "@echo off\r\n");
+    await withEnv({ PATH: dir, SystemRoot: undefined }, () =>
+      withPlatform("win32", async () => {
+        assert.equal(scrubbedPath(), [nodeBin, dir].join(delimiter));
+      })
+    );
+  });
 });
 
 test("jail: system layout recreates dirs as binds, symlinks as symlinks, skips absent", async () => {
@@ -594,6 +637,63 @@ test("jail: probe is Linux-only and reports fake-bwrap outcomes faithfully", asy
       assert.match(failed.reason ?? "", /probe failed/);
       delete process.env.FAKE_BWRAP_MODE;
     });
+  });
+});
+
+test("jail: npm/npx outside /usr bind only the package root + shim symlink", async () => {
+  await withWorkspace(async (dir) => {
+    const binDir = join(dir, "host-bin");
+    const pkgRoot = join(dir, "npm-package");
+    await mkdir(binDir);
+    await mkdir(join(pkgRoot, "bin"), { recursive: true });
+    await writeExecutable(join(pkgRoot, "bin", "npm-cli.js"), "#!/usr/bin/env node\n");
+    await writeExecutable(join(pkgRoot, "bin", "npx-cli.js"), "#!/usr/bin/env node\n");
+    await symlink(join("..", "npm-package", "bin", "npm-cli.js"), join(binDir, "npm"));
+    await symlink(join("..", "npm-package", "bin", "npx-cli.js"), join(binDir, "npx"));
+    const args = await withEnv({ PATH: binDir }, async () =>
+      buildJailArgs({ workspaceDir: dir, network: false, proc: false })
+    );
+    const joined = args.join(" ");
+    // Package root bound once (npm and npx share it), shims recreated
+    // as symlinks, and the shared host bin dir itself never bound.
+    assert.equal(args.filter((arg) => arg === pkgRoot).length, 2, joined);
+    assert.ok(joined.includes("--ro-bind-try " + pkgRoot + " " + pkgRoot), joined);
+    assert.ok(
+      joined.includes("--symlink " + join("..", "npm-package", "bin", "npm-cli.js") + " " + join(binDir, "npm")),
+      joined
+    );
+    assert.ok(
+      joined.includes("--symlink " + join("..", "npm-package", "bin", "npx-cli.js") + " " + join(binDir, "npx")),
+      joined
+    );
+    assert.ok(!joined.includes("--ro-bind-try " + binDir), joined);
+
+    // Non-standard layouts are left unbound, not guessed at: a plain
+    // file shim, and a symlink that is not the npm cli layout.
+    const plainDir = join(dir, "plain-bin");
+    await mkdir(plainDir);
+    await writeExecutable(join(plainDir, "npm"), "#!/bin/sh\n");
+    await writeExecutable(join(dir, "other.js"), "");
+    await symlink(join(dir, "other.js"), join(plainDir, "npx"));
+    const plain = await withEnv({ PATH: plainDir }, async () =>
+      buildJailArgs({ workspaceDir: dir, network: false, proc: false })
+    );
+    assert.ok(!plain.join(" ").includes(plainDir), plain.join(" "));
+
+    // A shim resolving under /usr is already covered by the /usr bind.
+    const usrDir = join(dir, "usr-bin");
+    await mkdir(usrDir);
+    await symlink("/usr/bin/true", join(usrDir, "npm"));
+    const usr = await withEnv({ PATH: usrDir }, async () =>
+      buildJailArgs({ workspaceDir: dir, network: false, proc: false })
+    );
+    assert.ok(!usr.join(" ").includes(usrDir), usr.join(" "));
+
+    // No npm/npx on PATH at all: no tool binds.
+    const none = await withEnv({ PATH: "" }, async () =>
+      buildJailArgs({ workspaceDir: dir, network: false, proc: false })
+    );
+    assert.ok(!none.join(" ").includes("npm-package"), none.join(" "));
   });
 });
 

@@ -1352,7 +1352,7 @@ function chainProvider(
   };
 }
 
-test("model chain ledger wait walks the minute window, then serves", async () => {
+test("model chain wait cap: minute-window wait fails honestly, no pacing", async () => {
   let now = 1_700_000_000_000;
   const waits: number[] = [];
   let calls = 0;
@@ -1376,15 +1376,18 @@ test("model chain ledger wait walks the minute window, then serves", async () =>
     }
   );
   assert.equal((await chain.complete(modelRequest())).content, "served 1");
-  assert.equal((await chain.complete(modelRequest())).content, "served 2");
-  assert.deepEqual(waits, [60_000], "waited exactly until the ledger entry aged out");
-  assert.equal(calls, 2);
+  // The ledger entry ages out in 60s, past the ~30s total wait cap:
+  // the second request fails honestly instead of pacing.
+  await assert.rejects(chain.complete(modelRequest()), /model chain exhausted/);
+  assert.deepEqual(waits, []);
+  assert.equal(calls, 1);
 });
 
 test("model chain abort landing before the ledger wait rejects instead of waiting", async () => {
   const controller = new AbortController();
   const logs: string[] = [];
   let calls = 0;
+  let nowRef = 1_700_000_000_000;
   const chain = new ModelChain(
     [
       {
@@ -1397,6 +1400,7 @@ test("model chain abort landing before the ledger wait rejects instead of waitin
       }
     ],
     {
+      now: () => nowRef,
       log: (message) => {
         logs.push(message);
         if (message.includes("all entries exhausted")) controller.abort();
@@ -1404,6 +1408,7 @@ test("model chain abort landing before the ledger wait rejects instead of waitin
     }
   );
   assert.equal((await chain.complete(modelRequest())).content, "served");
+  nowRef += 40_000; // 20s of window left: inside the wait cap
   const started = Date.now();
   await assert.rejects(() => chain.complete(modelRequest(controller.signal)), /aborted/);
   assert.ok(Date.now() - started < 2_000, "did not sit out the minute window");

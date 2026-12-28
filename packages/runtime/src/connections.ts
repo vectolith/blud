@@ -394,13 +394,53 @@ export class Connections {
   }
 }
 
+/** Every GitHub call here is small JSON: bound time and body size. */
+const GITHUB_FETCH_TIMEOUT_MS = 10_000;
+const GITHUB_JSON_MAX_BYTES = 256 * 1024;
+
+/**
+ * Read a GitHub JSON body with a hard byte cap (streaming, never
+ * unbounded — same discipline as backup.ts/supabase.ts). Throws on
+ * an oversized or unparseable body, as response.json() did.
+ */
+async function readGitHubJson(response: Response): Promise<Record<string, unknown>> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > GITHUB_JSON_MAX_BYTES) {
+    throw new Error("GitHub response exceeds " + GITHUB_JSON_MAX_BYTES + " byte cap (declared " + declared + ")");
+  }
+  let raw = "";
+  if (response.body) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > GITHUB_JSON_MAX_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error("GitHub response exceeds " + GITHUB_JSON_MAX_BYTES + " byte cap");
+      }
+      raw += decoder.decode(value, { stream: true });
+    }
+    raw += decoder.decode();
+  } else {
+    raw = await response.text();
+  }
+  return JSON.parse(raw) as Record<string, unknown>;
+}
+
 /** GET /user with a token: resolves the GitHub login, or null when GitHub rejects it. */
 export async function verifyGitHubToken(token: string): Promise<GitHubUser | null> {
   const response = await fetch(GITHUB_API + "/user", {
-    headers: { ...GITHUB_HEADERS, authorization: "Bearer " + token }
+    headers: { ...GITHUB_HEADERS, authorization: "Bearer " + token },
+    signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS)
   });
-  if (!response.ok) return null;
-  const body = (await response.json()) as Omit<GitHubUser, "scopes">;
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  const body = (await readGitHubJson(response)) as Omit<GitHubUser, "scopes">;
   if (typeof body.login !== "string" || body.login.length === 0) return null;
   // Classic OAuth/PAT tokens report their scopes here; fine-grained
   // tokens send no header, which records as an empty scope list.
@@ -427,9 +467,10 @@ export async function startGitHubDeviceFlow(
   const response = await fetch("https://github.com/login/device/code", {
     method: "POST",
     headers: { ...GITHUB_HEADERS, "content-type": "application/json" },
-    body: JSON.stringify({ client_id: clientId, scope })
+    body: JSON.stringify({ client_id: clientId, scope }),
+    signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS)
   });
-  const body = (await response.json()) as Record<string, unknown>;
+  const body = await readGitHubJson(response);
   if (!response.ok || typeof body.device_code !== "string") {
     const reason = typeof body.error_description === "string" ? body.error_description : String(body.error ?? response.status);
     throw new Error("GitHub device flow could not start: " + reason);
@@ -452,9 +493,10 @@ export async function pollGitHubDeviceFlow(clientId: string, deviceCode: string)
       client_id: clientId,
       device_code: deviceCode,
       grant_type: "urn:ietf:params:oauth:grant-type:device_code"
-    })
+    }),
+    signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS)
   });
-  const body = (await response.json()) as Record<string, unknown>;
+  const body = await readGitHubJson(response);
   const error = typeof body.error === "string" ? body.error : "";
   if (error === "authorization_pending") return { state: "pending" };
   if (error === "slow_down") return { state: "slow_down" };

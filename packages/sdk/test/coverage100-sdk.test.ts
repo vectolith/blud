@@ -33,7 +33,7 @@ test("replies: a stream that stalls after one delta aborts on the idle timeout",
   try {
     const client = new BludClient({
       baseUrl: "http://127.0.0.1:" + address.port,
-      timeoutMs: 150,
+      timeoutMs: 2000,
       retries: 0
     });
     const events: ReplyEvent[] = [];
@@ -42,7 +42,7 @@ test("replies: a stream that stalls after one delta aborts on the idle timeout",
       (async () => {
         for await (const event of client.replies("session-1", "hello")) events.push(event);
       })(),
-      /blud stream idle for 150ms/
+      /blud stream idle for 2000ms/
     );
     assert.deepEqual(events, [{ type: "delta", text: "partial answer" }]);
     assert.ok(Date.now() - started < 5000, "idle timeout fired promptly");

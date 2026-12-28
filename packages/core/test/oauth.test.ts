@@ -55,13 +55,24 @@ async function problem(promise: Promise<unknown>): Promise<ConnectorProblem> {
 }
 
 test("registry covers every OAuth-capable connector and only those", () => {
+  // Invariant: the legacyOnly set is exactly the five platforms with
+  // no OAuth flow, and every non-legacy catalog definition has an
+  // OAuth provider (so the OAuth-only catalog can offer it once the
+  // operator env is configured).
   const excluded = new Set(["telegram", "openai_compatible", "plaid", "trello", "render"]);
+  assert.deepEqual(
+    CONNECTOR_CATALOG.filter((definition) => definition.legacyOnly)
+      .map((definition) => definition.id)
+      .sort(),
+    [...excluded].sort()
+  );
   for (const definition of CONNECTOR_CATALOG) {
     const provider = oauthProvider(definition.id);
     if (excluded.has(definition.id)) {
-      assert.equal(provider, undefined, definition.id + " must stay key/token-only");
+      assert.equal(provider, undefined, definition.id + " must stay legacy-only");
       continue;
     }
+    assert.equal(definition.legacyOnly, undefined, definition.id + " not legacy");
     assert.ok(provider, definition.id + " missing from OAUTH_PROVIDERS");
     assert.ok(provider.authorizeUrl.startsWith("https://"), definition.id);
     assert.ok(provider.tokenUrl.startsWith("https://"), definition.id);
@@ -609,17 +620,18 @@ test("decodeConnectorCredential understands the v3 OAuth envelope", () => {
   // Extra (from the token response) wins over stored fields.
   assert.deepEqual(decodeConnectorCredential("shopify", stored), {
     token: "shpat_x",
-    fields: { shop: "real.myshopify.com", note: "kept" }
+    fields: { shop: "real.myshopify.com", note: "kept" },
+    oauth: true
   });
 
   // Single-token and OpenAI-compatible connectors decode v3 too.
   assert.deepEqual(
     decodeConnectorCredential("notion", encodeOAuthCredential({ accessToken: "ntn_x" })),
-    { token: "ntn_x", fields: {} }
+    { token: "ntn_x", fields: {}, oauth: true }
   );
   assert.deepEqual(
     decodeConnectorCredential("openai_compatible", encodeOAuthCredential({ accessToken: "sk-x" })),
-    { token: "sk-x", fields: {} }
+    { token: "sk-x", fields: {}, oauth: true }
   );
 
   // Non-string field/extra values are dropped; missing maps are fine.
@@ -630,11 +642,12 @@ test("decodeConnectorCredential understands the v3 OAuth envelope", () => {
   });
   assert.deepEqual(decodeConnectorCredential("facebook", messy), {
     token: "at",
-    fields: { pageId: "9", team_id: "T1" }
+    fields: { pageId: "9", team_id: "T1" },
+    oauth: true
   });
   assert.deepEqual(
     decodeConnectorCredential("slack", json({ v: 3, oauth: { accessToken: "xoxb" } })),
-    { token: "xoxb", fields: {} }
+    { token: "xoxb", fields: {}, oauth: true }
   );
 
   // Older shapes are untouched: plain token, JSON null, v3 w/o token.

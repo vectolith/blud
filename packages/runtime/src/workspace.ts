@@ -1052,7 +1052,8 @@ export class WorkspaceApi {
       ...extras,
       PATH: scrubbedPath(),
       HOME: root,
-      TMPDIR: join(root, ".tmp")
+      TMPDIR: join(root, ".tmp"),
+      NODE_V8_COVERAGE: ""
     };
     for (const name of ["LANG", "LC_ALL", "TZ"]) {
       const value = process.env[name];

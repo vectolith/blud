@@ -277,8 +277,8 @@ test("account export is own-data only; deletion cascades everything", async () =
     assert.equal(jobRes.status, 201);
     const jobId = ((await jobRes.json()) as { job: { id: string } }).job.id;
     assert.ok(h.scheduler.list().some((entry) => entry.id === jobId));
-    const connect = await h.post("/v1/connections/github/token", { token: "ghp_test" }, mine.token);
-    assert.equal(connect.status, 200);
+    // Already-wired credential (paste connect is OAuth-only now).
+    h.connections.set(mine.account.id, "github", "ghp_test", "octo", ["repo"]);
     const workspace = h.agent.workspaceDirFor(mine.account.id);
     mkdirSync(workspace, { recursive: true });
     writeFileSync(join(workspace, "note.txt"), "hello");

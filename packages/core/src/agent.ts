@@ -102,6 +102,8 @@ export interface ApprovalGateRequest {
   sessionId: string;
   accountId?: string;
   classification: ToolCallClassification;
+  /** Turn abort signal: the gate should expire promptly when it fires. */
+  signal?: AbortSignal;
 }
 
 export type ApprovalDecision = "approve" | "reject" | "expire";
@@ -141,12 +143,13 @@ export interface AgentRunOptions {
   /** Approval dial for this turn. Default "balanced". */
   caution?: Caution;
   /**
-   * Approval gate: called before a gated tool call (per caution) that
-   * does not already carry confirm:true. "approve" runs it with
-   * confirm:true injected; "reject"/"expire" refuse it with a
-   * non-retryable approval_rejected/approval_expired tool error.
-   * Absent = no gate (cron/channel turns; confirm-gated tools still
-   * refuse on their own without confirm:true).
+   * Approval gate: called before a gated tool call (per caution).
+   * A model-supplied confirm:true is always stripped — only the
+   * user's "approve" decision injects it; "reject"/"expire" refuse
+   * with a non-retryable approval_rejected/approval_expired error.
+   * Absent = no gate (cron/channel turns): gated calls then run
+   * without confirm, so confirm-gated tools refuse on their own
+   * rather than letting the model approve itself unattended.
    */
   approvalGate?: (request: ApprovalGateRequest) => Promise<ApprovalDecision>;
   /** Per-turn step cap override (background tasks run longer than chat). */
@@ -303,13 +306,63 @@ const READ_ONLY_TOOLS = new Set([
 ]);
 
 /**
- * Classify one tool call for approval gating. Reads (including
- * browser reads) are never gated. Money movement and irreversible
- * deletes gate at every caution level; destructive and external-send
- * also gate when balanced; cautious gates every non-read (writes and
- * other external actions too); autonomous lets the rest run.
- * Classification is by tool name, the call's action/operation/method
- * argument, a delete:true argument, and the tool description's own
+ * Shell/code payloads that are destructive on their face. exec and
+ * run_code are NOT gated wholesale at balanced (that would card
+ * every shell command); only these deterministic patterns gate, as
+ * "destructive". Ordinary commands (ls, npm test, rm one file) run.
+ */
+const DESTRUCTIVE_COMMAND_PATTERNS: RegExp[] = [
+  // rm with recursive+force, any flag order/spelling.
+  /\brm\s+(?:-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*)\b/i,
+  /\brm\b[^|;&\n]*--recursive\b[^|;&\n]*--force\b/i,
+  /\brm\b[^|;&\n]*--force\b[^|;&\n]*--recursive\b/i,
+  /\bmkfs(?:\.[a-z0-9]+)?\b/i,
+  /\bdd\b[^|;&\n]*\bof=\/dev\//i,
+  />\s*\/dev\/(?:sd|nvme|hd|vd)[a-z0-9]/i,
+  /\b(?:shutdown|poweroff|halt)\b/i,
+  /\breboot\b/i,
+  /\binit\s+[06]\b/i,
+  // curl/wget piped straight into a shell.
+  /\b(?:curl|wget)\b[^|;&\n]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash)\b/i,
+  /\bshred\b/i,
+  /\bwipefs\b/i,
+  /:\(\)\s*\{\s*:\|:&\s*\}\s*;/,
+  /\bgit\s+reset\s+--hard\b/i,
+  /\bgit\s+clean\s+-[a-z]*f[a-z]*d/i,
+  /\bgit\s+push\b[^|;&\n]*(?:--force(?![-\w])|-f)\b/i,
+  /\bterraform\s+destroy\b/i,
+  /\bkubectl\s+delete\b/i,
+  /\bdocker\s+(?:system\s+prune|volume\s+(?:rm|prune))\b/i,
+  /\bdrop\s+(?:table|database|schema)\b/i,
+  // Code-level recursive deletes.
+  /\bshutil\.rmtree\b/i,
+  /\bfs\.rmSync\b[^)\n]*recursive\s*:\s*true/i,
+  /\brmSync\b[^)\n]*recursive\s*:\s*true/i
+];
+
+/** Label-ish browser args: what the click/type targets, never typed text. */
+const BROWSER_LABEL_KEYS = [
+  "text", "label", "selector", "name", "title", "ariaLabel",
+  "aria_label", "placeholder", "id", "ref", "role"
+];
+const BROWSER_RISK_PATTERN =
+  /\b(?:pay|payment|purchase|checkout|buy now|place order|delete|send)\b|pay[-_ ]?now|check[-_ ]?out|place[-_ ]?order/i;
+
+/**
+ * Classify one tool call for approval gating. Destructive signals
+ * are checked BEFORE the read-name regex (a "delete_search_history"
+ * or a read-named tool whose description says destructive/needs
+ * confirm must never slip through as a read). Reads (including
+ * browser reads) are otherwise never gated. Money movement and
+ * irreversible deletes gate at every caution level; destructive and
+ * external-send also gate when balanced; cautious gates every
+ * non-read (writes and other external actions too); autonomous lets
+ * the rest run. exec/run_code gate at balanced only when the
+ * command/code matches a destructive pattern; browser_click/type
+ * stay "external" but gate at balanced when their label/selector
+ * targets pay/purchase/checkout/delete/send. Classification is by
+ * tool name, the call's action/operation/method argument, a
+ * delete:true argument, and the tool description's own
  * confirm/money wording — deterministic, no model judgment.
  */
 export function classifyToolCall(
@@ -325,36 +378,48 @@ export function classifyToolCall(
   const hay = (name + " " + actionArg).trim().toLocaleLowerCase();
   const desc = description.toLocaleLowerCase();
   const action = name.replace(/_/g, " ");
-  let category: ToolCallCategory;
-  if (
+  const readName =
     READ_ONLY_TOOLS.has(name) ||
     /(^|_)(list|get|search|read|info|status|history|whoami|snapshot|view|show|count)(_|$)/.test(name) ||
     name === "browser_open" ||
     name === "browser_screenshot" ||
-    (name === "http_fetch" && !/^(post|put|patch|delete)$/.test(actionArg))
-  ) {
-    category = "read";
-  } else if (
-    /(refund|payout|purchase|checkout|place_order|create_charge|create_payment|pay_invoice|transfer_money)/.test(hay) ||
-    desc.includes("money movement")
-  ) {
-    category = "money";
-  } else if (
+    (name === "http_fetch" && !/^(post|put|patch|delete)$/.test(actionArg));
+  const moneyName =
+    /(refund|payout|purchase|checkout|place_order|create_charge|create_payment|pay_invoice|transfer_money)/.test(hay);
+  const commandText = [args.command, args.code, args.script, args.cmd, args.input]
+    .filter((value): value is string => typeof value === "string")
+    .join("\n");
+  const destructiveCommand =
+    (name === "exec" || name === "run_code") &&
+    DESTRUCTIVE_COMMAND_PATTERNS.some((pattern) => pattern.test(commandText));
+  const browserRisk =
+    (name === "browser_click" || name === "browser_type") &&
+    BROWSER_LABEL_KEYS.some((key) => {
+      const value = args[key];
+      return typeof value === "string" && BROWSER_RISK_PATTERN.test(value);
+    });
+  let category: ToolCallCategory;
+  if (
     args.delete === true ||
     /(^|_)(delete|destroy|purge|drop|wipe|erase)(_|$)/.test(hay) ||
     actionArg === "delete"
   ) {
     category = "irreversible-delete";
+  } else if (desc.includes("money movement") || (moneyName && !readName)) {
+    category = "money";
   } else if (
+    destructiveCommand ||
     /(cancel|archive|suspend|merge|redeploy|deploy|disconnect|revoke|reset|truncate|overwrite|terminate|unsubscribe|remove)/.test(hay) ||
     desc.includes("destructive") ||
     desc.includes("needs confirm") ||
     desc.includes("confirm: true")
   ) {
     category = "destructive";
+  } else if (readName) {
+    category = "read";
   } else if (
-    /(^|_)(send|publish|reply|tweet)(_|$)/.test(hay) ||
-    /(post_message|post_comment|add_comment|send_message|send_email)/.test(hay) ||
+    /(^|_)(send|publish|reply|tweet|post)(_|$)/.test(hay) ||
+    /(post_message|post_comment|add_comment|send_message|send_email|create_post)/.test(hay) ||
     (name === "http_fetch" && /^(post|put|patch)$/.test(actionArg))
   ) {
     category = "external-send";
@@ -371,7 +436,8 @@ export function classifyToolCall(
   const gated =
     category === "money" ||
     category === "irreversible-delete" ||
-    (caution === "balanced" && (category === "destructive" || category === "external-send")) ||
+    (caution === "balanced" &&
+      (category === "destructive" || category === "external-send" || browserRisk)) ||
     (caution === "cautious" && category !== "read");
   return { category, gated, action };
 }
@@ -495,6 +561,52 @@ export function fitRequestBudget(
   };
   dropImages(true);
 
+  // Phase 0.5: truncate attachment text in the SENT copy, oldest
+  // message/attachment first, newest last. Without this a huge
+  // attachment inlines at full size on every shrink retry and each
+  // retry 413s identically. Stored history keeps the original text;
+  // only the copy handed to the provider shrinks, with a note.
+  const ATTACHMENT_TRUNCATED_NOTE =
+    "\n[truncated: attachment text shortened to fit the context budget]";
+  const truncateAttachments = (onlyBeforeLastUser: boolean): void => {
+    for (let guard = 0; guard < 200 && total() > budget; guard += 1) {
+      const lastUserIndex = out.map((m) => m.role).lastIndexOf("user");
+      let changed = false;
+      for (let i = 0; i < out.length; i += 1) {
+        if (onlyBeforeLastUser && i >= lastUserIndex) break;
+        const message = out[i] as ChatMessage;
+        const attachments = message.attachments ?? [];
+        const index = attachments.findIndex((a) => {
+          if (!a.text) return false;
+          const base = a.text.endsWith(ATTACHMENT_TRUNCATED_NOTE)
+            ? a.text.slice(0, -ATTACHMENT_TRUNCATED_NOTE.length)
+            : a.text;
+          return base.length > 0;
+        });
+        if (index === -1) continue;
+        const attachment = attachments[index] as Attachment;
+        const text = attachment.text as string;
+        const base = text.endsWith(ATTACHMENT_TRUNCATED_NOTE)
+          ? text.slice(0, -ATTACHMENT_TRUNCATED_NOTE.length)
+          : text;
+        // Halve the oldest remaining attachment text; repeated
+        // passes reach any budget, and newer attachments stay whole
+        // until every older one is exhausted.
+        const next = Math.floor(base.length / 2);
+        out[i] = {
+          ...message,
+          attachments: attachments.map((a, at) =>
+            at === index ? { ...a, text: base.slice(0, next) + ATTACHMENT_TRUNCATED_NOTE } : a
+          )
+        };
+        changed = true;
+        break;
+      }
+      if (!changed) break;
+    }
+  };
+  truncateAttachments(true);
+
   // Phase 1: progressively truncate oldest tool results.
   for (let round = 0; round < 6 && total() > budget; round += 1) {
     const indexes = toolIndexes();
@@ -555,8 +667,10 @@ export function fitRequestBudget(
   }
 
   // Final phase: even the newest message's images go (oldest first)
-  // rather than sending a request the provider will reject outright.
+  // rather than sending a request the provider will reject outright,
+  // and the newest message's attachment text truncates last of all.
   if (total() > budget) dropImages(false);
+  if (total() > budget) truncateAttachments(false);
   // Last resort: a single huge newest user message (a big paste) must
   // shrink in the SENT copy — stored history keeps the original — or
   // every shrink retry 413s identically and the turn just errors.
@@ -807,6 +921,25 @@ export function classifyModelError(error: unknown): ToolErrorInfo | undefined {
       retryable: false
     };
   }
+  // Daily quota / every lane exhausted: not a transient rate limit.
+  // Retrying now cannot succeed, so no Retry affordance; the copy
+  // says when it resets (the chain's reset time when it named one).
+  if (
+    /daily quota|quota (?:reached|exceeded|exhausted)|quota[^.]{0,40}(?:per day|daily)|(?:per day|daily)[^.]{0,40}quota|requests per day|all (?:model )?lanes exhausted|all entries exhausted|model chain exhausted/i.test(
+      message
+    )
+  ) {
+    const reset = /resets (?:from|at) ([0-9TZ:.\-+]+)/i.exec(message)?.[1]?.replace(/\.$/, "");
+    return {
+      code: "quota_reached",
+      message:
+        "You've reached today's usage limit, so I can't reply right now. " +
+        (reset
+          ? "It resets from " + reset + " — try again after that."
+          : "It resets within 24 hours — try again tomorrow."),
+      retryable: false
+    };
+  }
   if (isTooLarge(error, message)) {
     return {
       code: "request_too_large",
@@ -870,10 +1003,11 @@ export function classifyModelError(error: unknown): ToolErrorInfo | undefined {
       retryable: true
     };
   }
-  // Every lane exhausted/cooling down (after rate limits, auth
-  // failures or outages — the chain rethrows the last error, so this
-  // bare form is ambiguous): neutral wait copy, no claim about load.
-  if (/model chain exhausted|all entries exhausted|cooling down|cooldown|model request failed/i.test(message)) {
+  // Lanes cooling down (after rate limits, auth failures or
+  // outages — the chain rethrows the last error, so this bare form
+  // is ambiguous): neutral wait copy, no claim about load. The
+  // exhausted forms are quota_reached above.
+  if (/cooling down|cooldown|model request failed/i.test(message)) {
     return {
       code: "reply_unavailable",
       message: "I can't reply right now — wait a minute and try again.",
@@ -1485,26 +1619,23 @@ export class Agent {
     }
     if (extras.connectedConnectors !== undefined) {
       // The connection reality for this account, stated exactly:
-      // connected platforms may be claimed, everything else must not.
+      // connected platforms may be claimed, everything else must
+      // not. Not-connected platforms are never named — some are not
+      // offered on this server at all (OAuth-only catalog), so
+      // listing them would invite the model to suggest connections
+      // the user cannot make.
       parts.push(
         "",
         extras.connectedConnectors.length > 0
           ? "Connected platforms for this account: " +
               extras.connectedConnectors.join(", ") +
-              ". Their tools are available (activate via tool_search if not shown)." +
-              (() => {
-                const missing = CONNECTOR_CATALOG.map((definition) => definition.name).filter(
-                  (name) => !extras.connectedConnectors?.includes(name)
-                );
-                return missing.length > 0
-                  ? " These platforms are NOT connected: " +
-                      missing.join(", ") +
-                      " — never claim access to them or invent their data; tell the user to connect them in Settings → Connectors."
-                  : "";
-              })()
-          : "No external platforms are connected for this account (not " +
-              CONNECTOR_CATALOG.map((definition) => definition.name).join(", ") +
-              "). Never claim access to any of them or invent their data — if asked, tell the user to connect the platform in Settings → Connectors."
+              ". Their tools are available (activate via tool_search if not shown). " +
+              "Other platforms are not connected — never claim access to them or invent " +
+              "their data; if the user wants one, tell them to connect it in " +
+              "Settings → Connectors."
+          : "No external platforms are connected for this account. Never claim access " +
+              "to any platform or invent its data — if asked, tell the user to connect " +
+              "the platform in Settings → Connectors."
       );
     }
     // Per-turn blocks, after the stable prefix: relevant memories,
@@ -2562,11 +2693,15 @@ export class Agent {
       }
     }
 
-    // Approval gate: a gated call without confirm:true waits for the
-    // user's decision (runtime approval record + card). Approval runs
-    // it with confirm:true injected, so confirm-gated tools accept;
+    // The model can never approve its own gated call: a confirm:true
+    // in tool arguments is stripped unconditionally. Only the user's
+    // approval decision below re-injects it.
+    delete args.confirm;
+    // Approval gate: a gated call waits for the user's decision
+    // (runtime approval record + card). Approval runs it with
+    // confirm:true injected, so confirm-gated tools accept;
     // reject/expire refuse without running anything.
-    if (options.approvalGate && args.confirm !== true) {
+    if (options.approvalGate) {
       const classification = classifyToolCall(
         call.name,
         args,
@@ -2574,13 +2709,26 @@ export class Agent {
         this.deps.tools.get(call.name)?.description ?? ""
       );
       if (classification.gated) {
-        const decision = await options.approvalGate({
-          tool: call.name,
-          args,
-          sessionId: ctx.sessionId ?? "",
-          ...(ctx.accountId ? { accountId: ctx.accountId } : {}),
-          classification
-        });
+        // Race the gate against the turn signal: a stopped turn must
+        // not sit in the approval wait (holding its turn slot) until
+        // the approval timeout. Abort resolves as "expire" promptly;
+        // the gate also receives the signal so the runtime can expire
+        // the persisted record at the same moment.
+        const gateSignal = ctx.signal as AbortSignal;
+        const decision = await Promise.race([
+          options.approvalGate({
+            tool: call.name,
+            args,
+            sessionId: ctx.sessionId ?? "",
+            ...(ctx.accountId ? { accountId: ctx.accountId } : {}),
+            classification,
+            signal: gateSignal
+          }),
+          new Promise<ApprovalDecision>((resolve) => {
+            if (gateSignal.aborted) resolve("expire");
+            else gateSignal.addEventListener("abort", () => resolve("expire"), { once: true });
+          })
+        ]);
         if (decision !== "approve") {
           const code = decision === "expire" ? "approval_expired" : "approval_rejected";
           const message =

@@ -1968,36 +1968,64 @@ export class ModelChain implements StreamingModelProvider {
     const needsVision = messagesNeedVision(request.messages);
     const accountId = request.accountId;
     let lastError: unknown;
+    // Per-user quota is charged ONCE per served request (this run),
+    // however many lanes fail over underneath it; lane ledgers stay
+    // per-attempt. The charge is reserved on the first attempt (so
+    // concurrent turns see it), refunded when an attempt is rejected
+    // without serving (413/400/429/5xx — the next attempt re-charges),
+    // and settled exactly once: on the first success, or once at the
+    // end when every attempt failed. Overflow routing is decided
+    // before the first attempt, so this request's own charge crossing
+    // the slice never pushes its failover attempts onto overflow
+    // lanes or into a mid-run quota refusal.
+    const overflowOnly = accountId !== undefined && this.userUsage(accountId).overQuota;
+    if (overflowOnly && !this.states.some((state) => this.isOverflow(state))) {
+      const usage = this.userUsage(accountId);
+      throw new Error(
+        "Daily quota reached: your equal share (" +
+          (usage.requestsBudget ?? usage.tokensBudget) +
+          ") is used for the last 24 hours and no overflow capacity is configured. " +
+          "It resets from " + usage.resetAt + "."
+      );
+    }
+    const userItem = { at: this.now(), tokens: estimatedTokens };
+    let userCharged = false;
+    let attempted = false;
+    const chargeUser = (): void => {
+      if (accountId === undefined || userCharged) return;
+      const entries = this.userLedger.get(accountId) ?? [];
+      entries.push(userItem);
+      this.userLedger.set(accountId, entries);
+      userCharged = true;
+      this.persistUserLedger();
+    };
+    const refundUser = (): void => {
+      if (accountId === undefined || !userCharged) return;
+      this.userLedger.set(
+        accountId,
+        (this.userLedger.get(accountId) ?? []).filter((item) => item !== userItem)
+      );
+      userCharged = false;
+      this.persistUserLedger();
+    };
+    // Total chain wait cap: failover is instant, and waiting is not
+    // pacing — past ~30s cumulative the turn fails honestly instead
+    // of stalling against a minute/day quota window.
+    let waitedMs = 0;
     // Bounded: each round tries every entry at most once; waiting
     // rounds are capped so a permanently-dead chain errors honestly.
     for (let round = 0; round < 4; round += 1) {
       const tried = new Set<ChainState>();
       for (;;) {
         if (request.signal?.aborted) throw new Error("aborted");
-        // Recomputed per attempt: crossing the slice mid-turn moves
-        // failover attempts onto overflow lanes immediately.
-        const overflowOnly = accountId !== undefined && this.userUsage(accountId).overQuota;
-        if (overflowOnly && !this.states.some((state) => this.isOverflow(state))) {
-          const usage = this.userUsage(accountId);
-          throw new Error(
-            "Daily quota reached: your equal share (" +
-              (usage.requestsBudget ?? usage.tokensBudget) +
-              ") is used for the last 24 hours and no overflow capacity is configured. " +
-              "It resets from " + usage.resetAt + "."
-          );
-        }
         const state = this.pick(estimatedTokens, tried, needsVision, overflowOnly);
         if (!state) break;
         tried.add(state);
+        attempted = true;
         state.requests += 1;
         const ledgerItem = { at: this.now(), tokens: estimatedTokens };
         state.ledger.push(ledgerItem);
-        if (accountId !== undefined) {
-          const entries = this.userLedger.get(accountId) ?? [];
-          entries.push(ledgerItem);
-          this.userLedger.set(accountId, entries);
-          this.persistUserLedger();
-        }
+        chargeUser();
         // Text-only fallback for an image request: strip payloads to a
         // metadata note rather than sending image_url parts it will
         // reject. Vision entries get the request untouched.
@@ -2013,6 +2041,7 @@ export class ModelChain implements StreamingModelProvider {
           // overestimate returns real quota to the next request.
           if (completion.usage && !completion.usage.estimated && completion.usage.inputTokens > 0) {
             ledgerItem.tokens = completion.usage.inputTokens;
+            userItem.tokens = completion.usage.inputTokens;
             if (accountId !== undefined) this.persistUserLedger();
           }
           return completion;
@@ -2029,13 +2058,7 @@ export class ModelChain implements StreamingModelProvider {
             // entry, or every smaller retry is skipped as "over cap"
             // and the shrink plan never gets a real chance to run.
             state.ledger = state.ledger.filter((item) => item !== ledgerItem);
-            if (accountId !== undefined) {
-              this.userLedger.set(
-                accountId,
-                (this.userLedger.get(accountId) ?? []).filter((item) => item !== ledgerItem)
-              );
-              this.persistUserLedger();
-            }
+            refundUser();
             state.consecutiveFailures = Math.max(0, state.consecutiveFailures - 1);
             this.log?.(
               "model chain: " + state.entry.label + " rejected (" +
@@ -2043,6 +2066,11 @@ export class ModelChain implements StreamingModelProvider {
                 "), failing over without cooldown"
             );
           } else if (isRateLimitError(error)) {
+            // The lane ledger keeps the attempt (its quota window is
+            // real), but the user is not charged for a 429 attempt:
+            // the serving attempt re-charges, so one served request
+            // costs the user exactly one slice entry.
+            refundUser();
             const cooldown = retryAfterMsOf(error, this.now());
             state.cooldownUntil = this.now() + cooldown;
             this.log?.(
@@ -2050,6 +2078,11 @@ export class ModelChain implements StreamingModelProvider {
                 Math.round(cooldown / 1000) + "s, failing over"
             );
           } else if (isFailoverError(error)) {
+            // 5xx attempts refund the user like 429s (provider-side
+            // failure served nothing); other failover errors (auth,
+            // network) keep the single charge, which the serving
+            // attempt then settles — never a second one.
+            if (error instanceof ModelHttpError && error.status >= 500) refundUser();
             // Exponential cooldown: a dead/unauthorized model must not
             // tax every turn with a doomed first attempt.
             const cooldown = Math.min(30000 * 2 ** (state.consecutiveFailures - 1), 300000);
@@ -2069,17 +2102,21 @@ export class ModelChain implements StreamingModelProvider {
       // Every entry exhausted or cooling down: wait the shortest time
       // any entry needs, then go again. This is the ONLY wait.
       if (round === 3) break;
-      const wait = this.waitMs(
-        estimatedTokens,
-        accountId !== undefined && this.userUsage(accountId).overQuota
-      );
-      // Daily caps can push the shortest wait to ~24h. Never pace a
-      // turn against that: fail honestly now so the user sees the
-      // quota state instead of a day-long stall.
-      if (wait > 120000) break;
+      const wait = this.waitMs(estimatedTokens, overflowOnly);
+      // Daily caps can push the shortest wait to ~24h, minute caps to
+      // 60s. Never pace a turn against either: total waiting across
+      // rounds caps at ~30s, then the turn fails honestly so the
+      // user sees the quota state instead of a stall.
+      if (waitedMs + wait > 30_000) break;
+      waitedMs += wait;
       this.log?.("model chain: all entries exhausted, waiting " + Math.round(wait / 1000) + "s");
       await this.sleep(wait, request.signal);
     }
+    // Every attempt failed: the user still pays exactly once for the
+    // request that was worked (refunded attempts re-charge here) —
+    // never once per lane tried. No attempt at all (every lane
+    // capped before serving) charges nothing.
+    if (attempted) chargeUser();
     throw lastError ?? new Error("model chain exhausted");
   }
 

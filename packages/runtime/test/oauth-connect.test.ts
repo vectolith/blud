@@ -238,13 +238,15 @@ async function assertServiceError(
 
 /* ------------------------------------------------------------------ catalog */
 
-test("oauth catalog: connectMethod/oauth fields and needs_setup semantics", async () => {
+test("oauth catalog: connectMethod/oauth fields and entry semantics", async () => {
   const h = await serviceHarness({});
   try {
     const spotify = h.service.entry("acct", "spotify");
     assert.equal(spotify.connectMethod, "oauth");
-    assert.equal(spotify.status, "needs_setup", "oauth app unconfigured");
-    assert.equal(spotify.tokenPaste, true, "pasted-key fallback stays available");
+    assert.equal(spotify.status, "needs_setup", "direct entry: oauth app unconfigured");
+    assert.equal(spotify.legacy, false);
+    assert.equal("tokenPaste" in spotify, false, "no paste field anywhere");
+    assert.equal("credentialFields" in spotify, false, "no paste form fields");
     assert.deepEqual(spotify.oauth, {
       ready: false,
       appUrl: "https://developer.spotify.com/dashboard/create",
@@ -256,13 +258,15 @@ test("oauth catalog: connectMethod/oauth fields and needs_setup semantics", asyn
     assert.equal(shopify.status, "needs_setup");
 
     const telegram = h.service.entry("acct", "telegram");
-    assert.equal(telegram.connectMethod, "bot");
+    assert.equal(telegram.connectMethod, "legacy");
+    assert.equal(telegram.legacy, true);
     assert.equal(telegram.oauth, null);
-    assert.equal(telegram.status, "available");
+    assert.equal(telegram.status, "needs_setup", "legacyOnly takes no new connections");
     const openai = h.service.entry("acct", "openai_compatible");
-    assert.equal(openai.connectMethod, "key");
+    assert.equal(openai.connectMethod, "legacy");
+    assert.equal(openai.legacy, true);
     assert.equal(openai.oauth, null);
-    assert.equal(openai.status, "available");
+    assert.equal(openai.status, "needs_setup");
 
     // Half-configured (id only) is still not ready.
     h.env.SPOTIFY_OAUTH_CLIENT_ID = "cid";
@@ -272,8 +276,10 @@ test("oauth catalog: connectMethod/oauth fields and needs_setup semantics", asyn
     assert.equal(ready.oauth?.ready, true);
     assert.equal(ready.status, "available");
 
-    // A pasted-token connection beats needs_setup: connected is connected.
-    const notion = await h.service.connect("acct", "notion", { token: "ntn_paste" });
+    // An already-stored credential beats needs_setup: connected is
+    // connected, even with the operator env absent.
+    h.connections.set("acct", "notion", "ntn_paste", "Notion Bot", []);
+    const notion = h.service.entry("acct", "notion");
     assert.equal(notion.status, "connected");
     assert.equal(notion.oauth?.ready, false);
     assert.equal(notion.connectMethod, "oauth");
@@ -283,12 +289,104 @@ test("oauth catalog: connectMethod/oauth fields and needs_setup semantics", asyn
     const hfRead = h.service.entry("acct", "huggingface");
     assert.equal(hfRead.accessLevel, "read");
     assert.match(hfRead.accessWarning ?? "", /read-only/);
+    assert.match(hfRead.accessWarning ?? "", /Reconnect via OAuth granting write\/admin/);
+    assert.doesNotMatch(hfRead.accessWarning ?? "", /write\/admin token/);
     h.connections.set("acct", "huggingface", "hf_admin", "vectolith", ["access:admin"]);
     const hfAdmin = h.service.entry("acct", "huggingface");
     assert.equal(hfAdmin.accessLevel, "admin");
     assert.equal(hfAdmin.accessWarning, undefined);
     h.connections.set("acct", "huggingface", "hf_write", "vectolith", ["access:write"]);
     assert.equal(h.service.entry("acct", "huggingface").accessLevel, "write");
+  } finally {
+    await h.close();
+  }
+});
+
+test("oauth-only catalog: hiding, legacy wired stays, paste refused, github id-only", async () => {
+  const h = await serviceHarness({});
+  try {
+    // Nothing configured, nothing connected: catalog is empty — no
+    // needs_setup entries, no legacyOnly entries.
+    assert.deepEqual(h.service.catalog("acct"), []);
+
+    // Configuring one operator app offers exactly that connector.
+    h.env.SPOTIFY_OAUTH_CLIENT_ID = "cid";
+    assert.deepEqual(h.service.catalog("acct"), [], "half-configured stays hidden");
+    h.env.SPOTIFY_OAUTH_CLIENT_SECRET = "csecret";
+    const offered = h.service.catalog("acct");
+    assert.deepEqual(offered.map((entry) => entry.id), ["spotify"]);
+    assert.equal(offered[0]?.status, "available");
+
+    // GitHub is ready with the client id alone (device sign-in).
+    h.env.GITHUB_CLIENT_ID = "gh-cid";
+    const github = h.service.entry("acct", "github");
+    assert.equal(github.oauth?.ready, true);
+    assert.equal(github.oauth?.deviceFlow, true);
+    assert.equal(github.status, "available");
+    assert.deepEqual(
+      h.service.catalog("acct").map((entry) => entry.id),
+      ["github", "spotify"]
+    );
+    // ...but the authorization-code start still needs the secret,
+    // and says device sign-in is the way instead.
+    const githubStart = await assertServiceError(
+      () => h.service.startOAuth("acct", "github", { redirectUri: redirectFor("github") }),
+      409,
+      "oauth_not_configured"
+    );
+    assert.match(githubStart.message, /device sign-in is available instead/);
+    assert.doesNotMatch(githubStart.message, /pasted token/);
+
+    // Legacy wired: a stored telegram credential stays in the
+    // catalog, testable via freshToken, and disconnectable — then
+    // it leaves the catalog again.
+    h.connections.set("acct", "telegram", "123:bot-token", "@bludbot", []);
+    const withLegacy = h.service.catalog("acct");
+    const telegram = withLegacy.find((entry) => entry.id === "telegram");
+    assert.equal(telegram?.status, "connected");
+    assert.equal(telegram?.legacy, true);
+    assert.equal(telegram?.connectMethod, "legacy");
+    assert.equal(await h.service.freshToken("acct", "telegram"), "123:bot-token");
+    // Another account does not see it.
+    assert.equal(
+      h.service.catalog("other").some((entry) => entry.id === "telegram"),
+      false
+    );
+    const removed = h.service.disconnect("acct", "telegram");
+    assert.equal(removed.removed, true);
+    assert.equal(removed.connector.status, "needs_setup", "direct entry stays truthful");
+    assert.equal(
+      h.service.catalog("acct").some((entry) => entry.id === "telegram"),
+      false
+    );
+
+    // A pasted credential on an OAuth platform (stored before the
+    // OAuth-only rule) also stays visible with env absent.
+    h.connections.set("acct", "notion", "ntn_paste", "Notion Bot", []);
+    const notion = h.service.catalog("acct").find((entry) => entry.id === "notion");
+    assert.equal(notion?.status, "connected");
+    assert.equal(notion?.oauth?.ready, false);
+    assert.equal(await h.service.freshToken("acct", "notion"), "ntn_paste");
+
+    // Paste connect is refused for OAuth and legacy platforms alike,
+    // stores nothing, and leaves the wired credential untouched.
+    const pasteOauth = await assertServiceError(
+      h.service.connect("acct", "spotify", { token: "spot-paste" }),
+      410,
+      "oauth_only"
+    );
+    assert.match(pasteOauth.message, /OAuth sign-in only/);
+    assert.equal(h.connections.get("acct", "spotify"), undefined);
+    const pasteLegacy = await assertServiceError(
+      h.service.connect("acct", "telegram", { token: "123:bot-token" }),
+      410,
+      "oauth_only"
+    );
+    assert.match(pasteLegacy.message, /no OAuth sign-in/);
+    assert.equal(h.connections.get("acct", "telegram"), undefined);
+    await assertServiceError(h.service.connect("acct", "notion", { token: "ntn_new" }), 410, "oauth_only");
+    assert.equal(await h.service.freshToken("acct", "notion"), "ntn_paste", "wired credential untouched");
+    await assertServiceError(h.service.connect("acct", "nope", { token: "x" }), 404, "connector_unknown");
   } finally {
     await h.close();
   }
@@ -943,9 +1041,14 @@ test("oauth routes: start, callback page, catalog, disconnect over HTTP", async 
       redirectPath: "/v1/connectors/spotify/oauth/callback",
       env: ["SPOTIFY_OAUTH_CLIENT_ID", "SPOTIFY_OAUTH_CLIENT_SECRET"]
     });
-    const telegram = entries.find((entry) => entry.id === "telegram");
-    assert.equal(telegram?.connectMethod, "bot");
-    assert.equal(telegram?.oauth, null);
+    // Unconfigured OAuth and unconnected legacyOnly connectors are
+    // hidden: only spotify (connected) and shopify (configured) show.
+    assert.deepEqual(
+      entries.map((entry) => entry.id).sort(),
+      ["shopify", "spotify"]
+    );
+    assert.equal(entries.find((entry) => entry.id === "telegram"), undefined);
+    assert.ok(entries.every((entry) => entry.status !== "needs_setup"));
 
     // Bad state and provider denial render friendly error pages.
     const badState = await fetch(h.base + "/v1/connectors/spotify/oauth/callback?code=x&state=bogus");

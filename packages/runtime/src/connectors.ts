@@ -1,13 +1,26 @@
 /**
  * Connectors service: the catalog/API logic behind /v1/connectors.
  *
+ * OAuth only. The catalog offers exactly two kinds of entry:
+ * (a) OAuth connectors whose operator app env is configured
+ * (oauth.ready; GitHub is also ready with GITHUB_CLIENT_ID alone,
+ * because device sign-in needs no secret), and (b) any connector
+ * this account already has stored — a legacyOnly platform, a pasted
+ * credential on an OAuth platform from before the OAuth-only rule,
+ * or an OAuth platform whose operator env was later removed — so a
+ * wired connection stays visible, testable, disconnectable and its
+ * tools keep working. Everything else is hidden entirely: there are
+ * no needs_setup entries in the catalog and no paste form anywhere.
+ *
  * Status is derived, never stored as a claim: an entry is "connected"
  * only when an encrypted credential row exists for THIS account (it
- * got there only after a live verification), "needs_setup" when a
- * durable OAuth sign-in needs operator env that is not set, else
- * "available". A stale row (provider rejected the credential) stays
- * "connected" in the enum but carries stale/needsReconnect so clients
- * prompt a reconnect instead of presenting a healthy link.
+ * got there only after a live verification), else "available" when a
+ * sign-in can start now, else "needs_setup". needs_setup only ever
+ * appears on a direct entry() (e.g. the disconnect response for a
+ * connector that just left the catalog), never in catalog(). A stale
+ * row (provider rejected the credential) stays "connected" in the
+ * enum but carries stale/needsReconnect so clients prompt a
+ * reconnect instead of presenting a healthy link.
  *
  * Credentials are written only through Connections.set (AES-256-GCM,
  * account+provider AAD) and are never returned, logged or included in
@@ -20,10 +33,8 @@ import {
   CONNECTOR_CATALOG,
   ConnectorProblem,
   connectorDefinition,
-  encodeConnectorCredential,
   verifyConnectorCredential,
   type ConnectorAuth,
-  type ConnectorCredentialField,
   type ConnectorCredentialInput,
   type ConnectorFetch,
   type ConnectorId
@@ -31,6 +42,7 @@ import {
 import {
   buildAuthorizeUrl,
   encodeOAuthCredential,
+  enrichOAuthGrant,
   exchangeOAuthCode,
   oauthProvider,
   parseOAuthCredential,
@@ -41,13 +53,23 @@ import type { Connections } from "./connections.js";
 
 export type ConnectorStatus = "connected" | "available" | "needs_setup";
 
-/** How a client should present the primary connect action. */
-export type ConnectorConnectMethod = "oauth" | "key" | "bot";
+/**
+ * How a client should present the primary connect action: "oauth"
+ * for OAuth sign-in (GitHub device sign-in included), "legacy" for a
+ * legacyOnly platform that takes no new connections — clients show
+ * no connect action for it, only test/disconnect when connected.
+ */
+export type ConnectorConnectMethod = "oauth" | "legacy";
 
 /** Operator OAuth app state for one connector (never any secret value). */
 export interface ConnectorOAuthInfo {
-  /** Both operator env vars are set, so the OAuth flow can start. */
+  /**
+   * A sign-in can start now: both operator env vars are set, or —
+   * GitHub only — GITHUB_CLIENT_ID alone, for device sign-in.
+   */
   ready: boolean;
+  /** GitHub only: device sign-in is the flow that needs no secret. */
+  deviceFlow?: true;
   /** Where the operator registers the OAuth app. */
   appUrl: string;
   /** Callback path to register as the app's redirect URI (on this origin). */
@@ -66,8 +88,12 @@ export interface ConnectorCatalogEntry {
   auth: ConnectorAuth;
   status: ConnectorStatus;
   setupSteps: string[];
-  /** Multi-field credential form (present when connect needs more than one value). */
-  credentialFields?: ConnectorCredentialField[];
+  /**
+   * True for the five platforms with no OAuth flow (telegram, plaid,
+   * trello, render, openai_compatible): no new connections, but an
+   * already-stored credential keeps working until disconnected.
+   */
+  legacy: boolean;
   /** Present only when connected: who the credential belongs to. */
   accountLabel?: string;
   /** Hugging Face only: the token's detected access level. */
@@ -76,9 +102,7 @@ export interface ConnectorCatalogEntry {
   accessWarning?: string;
   /** Agent tools available once connected (real registered tools). */
   tools: string[];
-  /** A pasted token/key can connect this today (verified live). */
-  tokenPaste: boolean;
-  /** Primary connect action: OAuth sign-in, pasted key, or bot token. */
+  /** Primary connect action: OAuth sign-in, or none ("legacy"). */
   connectMethod: ConnectorConnectMethod;
   /** OAuth app state, or null when this connector has no OAuth flow. */
   oauth: ConnectorOAuthInfo | null;
@@ -142,7 +166,7 @@ export class ConnectorServiceError extends Error {
 
 export interface ConnectorServiceDeps {
   connections: Connections;
-  /** Operator env (config.env): decides needs_setup for OAuth apps. */
+  /** Operator env (config.env): decides which OAuth apps are offered. */
   env: Record<string, string | undefined>;
   /** Provider fetch seam for tests; defaults to the SSRF-guarded fetch. */
   fetchFn?: ConnectorFetch;
@@ -199,7 +223,7 @@ function hfAccessFields(scopes: string[]): {
     ...(level === "read"
       ? {
           accessWarning:
-            "This token is read-only: search and inspection work, but creating repos, uploading and changing settings need a write/admin token. Reconnect with one to enable writes."
+            "This connection is read-only: search and inspection work, but creating repos, uploading and changing settings need write/admin access. Reconnect via OAuth granting write/admin to enable writes."
         }
       : {})
   };
@@ -218,19 +242,30 @@ export class ConnectorService {
     return (this.deps.now ?? Date.now)();
   }
 
-  private operatorConfigured(id: ConnectorId): boolean {
-    const definition = connectorDefinition(id);
-    if (!definition?.operatorEnv) return true;
-    return definition.operatorEnv.every((name) => (this.deps.env[name] ?? "").trim().length > 0);
-  }
-
   /** OAuth app info for the catalog, or null without an OAuth provider. */
   private oauthInfo(id: ConnectorId): ConnectorOAuthInfo | null {
     const provider = oauthProvider(id);
     if (!provider) return null;
-    const env = [provider.clientIdEnv, provider.clientSecretEnv];
+    // Discord tools act as the operator bot, whose token the OAuth
+    // exchange never returns: DISCORD_BOT_TOKEN must also be set or
+    // Discord stays hidden rather than offering a dead Connect.
+    const env = [
+      provider.clientIdEnv,
+      provider.clientSecretEnv,
+      ...(id === "discord" ? ["DISCORD_BOT_TOKEN"] : [])
+    ];
+    const clientId = (this.deps.env[provider.clientIdEnv] ?? "").trim();
+    const clientSecret = (this.deps.env[provider.clientSecretEnv] ?? "").trim();
+    const discordBot = (this.deps.env.DISCORD_BOT_TOKEN ?? "").trim();
     return {
-      ready: env.every((name) => (this.deps.env[name] ?? "").trim().length > 0),
+      // GitHub device sign-in needs only the client id; every other
+      // flow is an authorization-code exchange needing the secret too
+      // (Discord additionally needs the operator bot token).
+      ready:
+        id === "github"
+          ? clientId.length > 0
+          : Boolean(clientId && clientSecret && (id !== "discord" || discordBot)),
+      ...(id === "github" ? { deviceFlow: true as const } : {}),
       appUrl: provider.appUrl,
       redirectPath: "/v1/connectors/" + id + "/oauth/callback",
       env,
@@ -243,8 +278,8 @@ export class ConnectorService {
    * failure clients render as operator setup guidance. A connector
    * with no OAuth flow is a plain 400; a flow whose operator app env
    * is missing is 409 oauth_not_configured carrying appUrl + env
-   * names (never values) so the UI can show exact setup steps while
-   * still offering the pasted-key fallback.
+   * names (never values) so the operator can see the exact setup.
+   * There is no pasted-key fallback.
    */
   private requireOAuth(id: ConnectorId): {
     provider: NonNullable<ReturnType<typeof oauthProvider>>;
@@ -256,7 +291,9 @@ export class ConnectorService {
       throw new ConnectorServiceError(
         400,
         "oauth_not_supported",
-        (connectorDefinition(id)?.name ?? id) + " does not offer OAuth sign-in; connect it with a token instead."
+        (connectorDefinition(id)?.name ?? id) +
+          " does not offer OAuth sign-in, so new connections are not available. " +
+          "An existing connection keeps working until you disconnect it."
       );
     }
     const clientId = (this.deps.env[provider.clientIdEnv] ?? "").trim();
@@ -267,14 +304,37 @@ export class ConnectorService {
         "oauth_not_configured",
         "OAuth sign-in for " + (connectorDefinition(id)?.name ?? id) +
           " needs an operator-registered app: set " + provider.clientIdEnv + " and " +
-          provider.clientSecretEnv + " on the server, then try again. " +
-          "You can still connect with a pasted token in the meantime.",
+          provider.clientSecretEnv + " on the server, then try again." +
+          (id === "github" && clientId
+            ? " GitHub device sign-in is available instead."
+            : ""),
         { appUrl: provider.appUrl, env: [provider.clientIdEnv, provider.clientSecretEnv] }
+      );
+    }
+    if (id === "discord" && !(this.deps.env.DISCORD_BOT_TOKEN ?? "").trim()) {
+      throw new ConnectorServiceError(
+        409,
+        "oauth_not_configured",
+        "OAuth sign-in for Discord needs the operator bot token: set DISCORD_BOT_TOKEN " +
+          "(the bot token from the Discord developer portal) on the server, then try again.",
+        {
+          appUrl: provider.appUrl,
+          env: [provider.clientIdEnv, provider.clientSecretEnv, "DISCORD_BOT_TOKEN"]
+        }
       );
     }
     return { provider, clientId, clientSecret };
   }
 
+  /**
+   * One connector's truthful status for this account. Direct entry()
+   * works for every known connector — including one the catalog
+   * hides (unconfigured OAuth, or legacyOnly and not connected),
+   * which reports needs_setup with oauth.ready/legacy saying why —
+   * because disconnect/test responses and internal callers need the
+   * real state even when the connector is not offered. Catalog
+   * visibility is catalog()'s filter, not entry()'s.
+   */
   entry(accountId: string, id: ConnectorId): ConnectorCatalogEntry {
     const definition = connectorDefinition(id);
     if (!definition) {
@@ -282,19 +342,11 @@ export class ConnectorService {
     }
     const connection = this.deps.connections.get(accountId, id);
     const oauth = this.oauthInfo(id);
-    const operatorReady = this.operatorConfigured(id);
-    // An OAuth connector whose operator app is not configured reports
-    // needs_setup (the UI shows operator guidance) even though the
-    // pasted-key fallback still works; tokenPaste says so.
     const status: ConnectorStatus = connection
       ? "connected"
-      : oauth
-        ? oauth.ready
-          ? "available"
-          : "needs_setup"
-        : operatorReady
-          ? "available"
-          : "needs_setup";
+      : oauth?.ready
+        ? "available"
+        : "needs_setup";
     return {
       id: definition.id,
       name: definition.name,
@@ -303,20 +355,28 @@ export class ConnectorService {
       auth: definition.auth,
       status,
       setupSteps: definition.setupSteps,
-      ...(definition.credentialFields ? { credentialFields: definition.credentialFields } : {}),
+      legacy: definition.legacyOnly === true,
       ...(connection ? { accountLabel: connection.login, connectedAt: connection.connectedAt } : {}),
       ...(connection && id === "huggingface" ? hfAccessFields(connection.scopes) : {}),
       tools: [...definition.tools],
-      tokenPaste: definition.tokenPaste,
-      connectMethod: oauth ? "oauth" : definition.auth === "bot_token" ? "bot" : "key",
+      connectMethod: oauth ? "oauth" : "legacy",
       oauth,
       stale: connection?.stale ?? false,
       needsReconnect: connection?.needsReconnect ?? false
     };
   }
 
+  /**
+   * The connectors offered to this account: OAuth connectors whose
+   * operator app is configured, plus anything this account already
+   * has stored (legacy wired connections stay manageable).
+   * Unconfigured OAuth and unconnected legacyOnly connectors are hidden
+   * entirely — no needs_setup entries, nothing to paste into.
+   */
   catalog(accountId: string): ConnectorCatalogEntry[] {
-    return CONNECTOR_CATALOG.map((definition) => this.entry(accountId, definition.id));
+    return CONNECTOR_CATALOG.map((definition) => this.entry(accountId, definition.id)).filter(
+      (entry) => entry.status === "connected" || entry.oauth?.ready === true
+    );
   }
 
   private requireDefinition(id: string): ConnectorId {
@@ -328,25 +388,32 @@ export class ConnectorService {
   }
 
   /**
-   * Verify-then-store. Nothing is persisted unless the provider
-   * accepts the credential live, so a typo'd or revoked token can
-   * never produce a "connected" entry.
+   * Pasted-credential connect is gone: OAuth only. This always
+   * refuses (410 oauth_only) and stores nothing, whatever credential
+   * was supplied. It stays as a method so the route can answer with
+   * the classified error instead of a bare 404. New connections go
+   * through startOAuth/handleOAuthCallback (or GitHub device
+   * sign-in); an already-stored credential is untouched by this.
    */
   async connect(
-    accountId: string,
+    _accountId: string,
     id: string,
-    input: ConnectorCredentialInput
+    _input?: ConnectorCredentialInput
   ): Promise<ConnectorCatalogEntry> {
     const connectorId = this.requireDefinition(id);
-    let stored: string;
-    try {
-      stored = encodeConnectorCredential(connectorId, input);
-    } catch (error) {
-      throw this.asServiceError(connectorId, error);
-    }
-    const verified = await this.verify(connectorId, stored);
-    this.deps.connections.set(accountId, connectorId, stored, verified.accountLabel, verified.scopes);
-    return this.entry(accountId, connectorId);
+    const definition = connectorDefinition(connectorId);
+    throw new ConnectorServiceError(
+      410,
+      "oauth_only",
+      definition?.legacyOnly
+        ? (definition?.name ?? connectorId) +
+            " has no OAuth sign-in, so new connections are no longer available. " +
+            "An existing connection keeps working until you disconnect it."
+        : (definition?.name ?? connectorId) +
+            " connects with OAuth sign-in only — pasted tokens and keys are no longer accepted. " +
+            "Use Connect in Settings → Connectors.",
+      { action: "connect_" + connectorId }
+    );
   }
 
   /**
@@ -548,7 +615,7 @@ export class ConnectorService {
    * connector and be unexpired; it alone binds the grant to the
    * account that started the flow, so the callback route needs no
    * auth header. The exchanged credential is verified live before it
-   * is stored encrypted, exactly like a pasted token.
+   * is stored encrypted.
    */
   async handleOAuthCallback(
     id: string,
@@ -610,20 +677,46 @@ export class ConnectorService {
         }
       );
     }
+    // Make the grant usable by the tools before verify/store: Meta
+    // long-lived + Page/WhatsApp capture, Jira cloudId, Twitch
+    // client id, Discord operator bot token. A grant that cannot
+    // be made usable fails here honestly and stores nothing.
+    let enriched: Awaited<ReturnType<typeof enrichOAuthGrant>>;
+    try {
+      enriched = await enrichOAuthGrant(connectorId, tokens, {
+        clientId,
+        clientSecret,
+        ...(this.deps.fetchFn ? { fetchFn: this.deps.fetchFn } : {}),
+        discordBotToken: (this.deps.env.DISCORD_BOT_TOKEN ?? "").trim() || undefined
+      });
+    } catch (error) {
+      if (error instanceof ConnectorProblem) {
+        throw new ConnectorServiceError(400, error.code, error.message, {
+          ...(error.action ? { action: error.action } : {}),
+          retryable: error.retryable,
+          ...(error.detail ? { detail: error.detail } : {})
+        });
+      }
+      throw error;
+    }
+    tokens = enriched.tokens;
     const fields: Record<string, string> = {};
     for (const [key, value] of Object.entries(tokens.extra ?? {})) {
       if (typeof value === "string" && value) fields[key] = value;
     }
+    Object.assign(fields, enriched.fields);
     if (pending.shop) fields.shop = pending.shop;
     const stored = encodeOAuthCredential(tokens, fields);
     const verified = await this.verify(connectorId, stored);
-    const scopes = splitScopes(tokens.scope);
+    // Keep both the granted scopes and verify-derived scopes (HF
+    // access:<level> must survive beside write-repos etc.).
+    const scopes = [...new Set([...splitScopes(tokens.scope), ...verified.scopes])];
     this.deps.connections.set(
       pending.accountId,
       connectorId,
       stored,
       verified.accountLabel,
-      scopes.length ? scopes : verified.scopes
+      scopes
     );
     return this.entry(pending.accountId, connectorId);
   }
@@ -667,7 +760,12 @@ export class ConnectorService {
       };
       const next = encodeOAuthCredential(tokens, parsed.fields ?? {});
       const connection = this.deps.connections.get(accountId, id);
-      const scopes = splitScopes(tokens.scope);
+      const scopes = [
+        ...new Set([
+          ...splitScopes(tokens.scope),
+          ...(connection?.scopes ?? []).filter((scope) => scope.startsWith("access:"))
+        ])
+      ];
       this.deps.connections.set(
         accountId,
         id,
@@ -710,7 +808,7 @@ export class ConnectorService {
         throw new ConnectorServiceError(
           400,
           "github_reconnect",
-          "GitHub rejected that token — check it and try again, or reconnect in Settings.",
+          "GitHub rejected that connection — reconnect GitHub in Settings → Connectors.",
           { action: "reconnect_github", retryable: false }
         );
       }

@@ -234,7 +234,8 @@ export class Approvals {
 
   async request(
     input: ApprovalRequestInput,
-    onCreated?: (approval: ApprovalRecord) => void | Promise<void>
+    onCreated?: (approval: ApprovalRecord) => void | Promise<void>,
+    signal?: AbortSignal
   ): Promise<ApprovalDecision> {
     const now = Date.now();
     const record: ApprovalRecord = {
@@ -253,14 +254,28 @@ export class Approvals {
     // decide() that lands the moment the card appears must find the
     // waiter, never leave the turn blocked until expiry.
     const decision = new Promise<ApprovalDecision>((resolve) => {
-      const timer = setTimeout(() => {
+      const expire = (): void => {
+        const waiter = this.waiters.get(record.id);
+        if (!waiter) return;
         this.waiters.delete(record.id);
+        clearTimeout(waiter.timer);
         void this.markExpired(record.id).then(() => resolve("expire"));
-      }, this.timeoutMs);
+      };
+      const timer = setTimeout(expire, this.timeoutMs);
       timer.unref?.();
       this.waiters.set(record.id, { resolve, timer });
+      // Turn aborted while waiting: expire the record and resolve
+      // promptly instead of holding the turn until the timeout.
+      if (signal?.aborted) expire();
+      else signal?.addEventListener("abort", expire, { once: true });
     });
     await this.store.put(APPROVALS_TABLE, record);
+    // Abort landed before the record persisted: expire() above found
+    // nothing to mark, so settle the stored row now.
+    if (signal?.aborted) {
+      await this.markExpired(record.id);
+      record.status = "expired";
+    }
     await onCreated?.(record);
     return decision;
   }

@@ -96,6 +96,14 @@ the runtime stores the resulting GitHub token server-side in its
 connections database. Disconnecting deletes it. The
 token is never sent to your device and is excluded from data exports.
 
+**Other connectors** (optional) connect by OAuth sign-in only — blud
+never asks you to paste an API key or token. Only connectors the
+operator has configured appear in the catalog. The OAuth grant is
+stored encrypted server-side under your account, used only when you
+ask blud to act on that service, excluded from data exports, and
+deleted when you disconnect or delete your account. The service you
+connect sees the sign-in and the actions blud takes for you.
+
 ## Sharing chats to help improve blud
 
 **Opt-in, off by default for new accounts.** The Settings switch affects

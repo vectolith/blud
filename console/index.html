@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<title>blud</title>
+<title>blud — your personal AI assistant</title>
 <meta name="theme-color" content="#262624">
 <meta name="referrer" content="no-referrer">
-<meta name="description" content="blud — your personal AI assistant. Chat, search the web, set reminders, connect GitHub and more.">
+<meta name="description" content="blud — your personal AI assistant. Chat, search the web, set reminders and more. Free to use.">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -12,14 +12,19 @@
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
-<meta property="og:title" content="blud">
-<meta property="og:image" content="/icon-512.png">
+<meta property="og:title" content="blud — your personal AI assistant">
+<meta property="og:description" content="Chat, search the web, set reminders and more. Free to use; create an account in seconds.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://blud-yzae.onrender.com/">
+<meta property="og:image" content="https://blud-yzae.onrender.com/icon-512.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="512">
 <meta property="og:image:height" content="512">
 <meta property="og:image:alt" content="blud app icon">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="/icon-512.png">
+<meta name="twitter:title" content="blud — your personal AI assistant">
+<meta name="twitter:description" content="Chat, search the web, set reminders and more. Free to use; create an account in seconds.">
+<meta name="twitter:image" content="https://blud-yzae.onrender.com/icon-512.png">
 <script>
 (function () {
   var mode = "system"; try { mode = localStorage.getItem("blud.theme") || "system"; } catch (e) {}
@@ -98,7 +103,8 @@ button { font: inherit; cursor: pointer; color: inherit; -webkit-tap-highlight-c
 [hidden] { display: none !important; }
 
 /* boot splash: shown until session bootstrap resolves — never a login flash */
-#boot{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--bg,#fff);z-index:60}
+#boot{position:fixed;inset:0;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;background:var(--bg,#fff);z-index:60}
+#bootMsg{margin:0;padding:0 24px;max-width:360px;text-align:center;color:var(--muted,#888);font-size:14px;line-height:1.5}
 #boot[hidden]{display:none!important}
 .bootDots{display:flex;gap:6px}
 .bootDots i{width:8px;height:8px;border-radius:50%;background:var(--muted,#888);animation:bootPulse 1s ease-in-out infinite}
@@ -277,7 +283,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 #signin,#verify,#reset{justify-content:center}
 #signin form,#verify form,#reset form{background:color-mix(in srgb,var(--raised) 88%,transparent);border:1px solid var(--hairline);border-radius:24px;padding:18px;box-shadow:var(--shadow);backdrop-filter:blur(10px)}
 .btnPrimary,.btnOutline{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:46px;border-radius:14px;font-weight:600;font-size:14.5px;border:0;transition:filter .15s,transform .12s,opacity .15s}
-.btnPrimary{background:var(--grad);color:#fff}
+.btnPrimary{background:var(--accent);color:var(--accentContrast)}
 .btnPrimary:active,.btnOutline:active{transform:scale(.985)}
 .btnPrimary:disabled,.btnOutline:disabled{opacity:.65}
 .btnPrimary:disabled span::after,.btnOutline:disabled span::after{content:"";display:inline-block;width:14px;height:14px;margin-left:8px;vertical-align:-2px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:99px;animation:spin .7s linear infinite}
@@ -300,7 +306,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .drawerSearch .ic{width:16px;height:16px;flex:none}
 .drawerSearch input{flex:1;min-width:0;border:0;background:none;color:var(--on);font:inherit;font-size:16px;padding:8px 0}
 .drawerSearch input:focus{outline:none;box-shadow:none;border:0}
-.newChatBtn{display:flex;align-items:center;gap:9px;margin:0 10px 6px;min-height:44px;padding:0 14px;border-radius:12px;border:0;background:var(--grad);color:#fff;font-weight:600;font-size:14px}
+.newChatBtn{display:flex;align-items:center;gap:9px;margin:0 10px 6px;min-height:44px;padding:0 14px;border-radius:12px;border:0;background:var(--accent);color:var(--accentContrast);font-weight:600;font-size:14px}
 .newChatBtn .ic{width:17px;height:17px}
 .skel{height:52px;border-radius:12px;margin:2px 0;background:linear-gradient(100deg,var(--inset) 40%,var(--hover) 50%,var(--inset) 60%);background-size:200% 100%;animation:shimmer 1.3s infinite}
 @keyframes shimmer{to{background-position:-200% 0}}
@@ -308,7 +314,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 #log{gap:18px;padding-top:18px;scroll-behavior:smooth}
 .m{animation:rise .25s var(--ease)}
 @keyframes rise{from{opacity:0;transform:translateY(6px)}}
-.u{background:var(--grad);color:#fff;border:0;border-radius:20px 20px 6px 20px;box-shadow:0 6px 18px rgba(37,153,248,.25)}
+.u{background:var(--accent);color:var(--accentContrast);border:0;border-radius:20px 20px 6px 20px;box-shadow:0 6px 18px rgba(37,153,248,.25)}
 .bRow{display:flex;align-self:stretch;max-width:100%}
 .bMain{flex:1;min-width:0}
 .msgMeta{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted);margin-top:5px}
@@ -405,7 +411,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 #composerBar:empty{display:none}
 .modeChip{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:4px 11px;border-radius:var(--r-full);border:1px solid var(--border);background:transparent;color:var(--muted);font-size:13px;font-weight:600;transition:background .15s,color .15s,border-color .15s}
 .modeChip .ic{width:15px;height:15px}
-.modeChip[aria-pressed="true"]{background:var(--grad);color:#fff;border-color:transparent}
+.modeChip[aria-pressed="true"]{background:var(--accent);color:var(--accentContrast);border-color:transparent}
 .modeChip .chipX{display:inline-flex;opacity:.8}
 .modeChip .chipX .ic{width:13px;height:13px}
 #attachChips{display:flex;flex-wrap:wrap;gap:8px;padding:4px 4px 2px}
@@ -969,7 +975,7 @@ input[type=email],input[type=password],input[type=text]{border-radius:14px}
 .voiceOrb{box-shadow:0 18px 50px color-mix(in srgb,var(--accent) 38%,transparent)}
 .skel{border-radius:14px}
 @media(prefers-reduced-motion:reduce){.starter,.topic{transition:none}.starter:hover,.topic:hover{transform:none}}
-#changePwBtn,#revokeOthersBtn,#exportBtn,#savePersonalBtn,#ghTokenBtn,#deleteAcctBtn{margin-top:10px}
+#changePwBtn,#revokeOthersBtn,#exportBtn,#savePersonalBtn,#deleteAcctBtn{margin-top:10px}
 
 /* ===== mascot identity + bubble chat + decluttered shell (2026-12) =====
    blud's own mascot: header avatar with name pill overlapping under it,
@@ -1253,27 +1259,13 @@ body.isBusy .profileAvatar img{animation:profileBob 1.15s ease-in-out infinite}
 .statusPill.connected{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
 .statusPill.needs_setup{background:color-mix(in srgb,var(--warn) 20%,transparent);color:var(--warn)}
 .connectorActions{display:flex;flex-wrap:wrap;gap:9px}
-.setupSteps{margin:0;padding:13px 16px 13px 36px;border:1px solid var(--hairline);border-radius:18px;background:var(--raised);font-size:14.5px;line-height:1.6}
-.setupSteps li{margin:4px 0}
-.connectorKeyForm{display:flex;flex-direction:column;gap:8px}
-.connectorKeyForm input{width:100%;border:1px solid var(--border);border-radius:14px;background:var(--raised);color:var(--on);font:inherit;font-size:16px;padding:12px 14px}
+.connectorOAuthForm{display:flex;flex-direction:column;gap:8px}
+.connectorOAuthForm input{width:100%;border:1px solid var(--border);border-radius:14px;background:var(--raised);color:var(--on);font:inherit;font-size:16px;padding:12px 14px}
 .oauthConnectBtn{min-height:52px;font-size:15.5px}
 .oauthConnectBtn .connLogo{width:28px;height:28px;background:transparent;border:0;color:inherit}
 .oauthConnectBtn .connLogoSvg{width:22px;height:22px}
 .oauthConnectBtn .connMonogram{color:inherit}
 .connectorMethodNote{color:var(--muted);font-size:14px;line-height:1.5;margin:0}
-.operatorSetup{border:1px solid var(--hairline);border-radius:18px;background:var(--raised);padding:14px 16px;display:flex;flex-direction:column;gap:9px}
-.operatorSetup h4{margin:0;font-size:15px}
-.operatorSetup p{margin:0;color:var(--muted);font-size:14px;line-height:1.55}
-.operatorSetup .setupLabel{color:var(--on);font-weight:650;font-size:13px}
-.operatorSetup a{color:var(--accent);font-weight:650}
-.redirectRow{display:flex;gap:8px;align-items:stretch}
-.redirectRow code{flex:1;min-width:0;overflow-wrap:anywhere;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--on);font-size:13px;line-height:1.45;padding:10px 12px}
-.envNames{display:flex;flex-wrap:wrap;gap:6px}
-.envNames code{border:1px solid var(--border);border-radius:999px;background:var(--surface);color:var(--on);font-size:12.5px;padding:5px 10px;overflow-wrap:anywhere}
-.advancedToken{border-top:1px solid var(--hairline);padding-top:4px}
-.advancedToken summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--muted);font-size:14px;font-weight:600}
-.advancedToken .connectorKeyForm{padding-bottom:4px}
 @media(forced-colors:active){.statusPill{border:1px solid ButtonText}}
 
 /* Muse-design gaps: queue chips, approvals, goals, ideas, settings dials */
@@ -1439,13 +1431,14 @@ img,video,table,pre{max-width:100%}
       --glass-band:rgba(255,255,255,.55);
       --ambient-surface:color-mix(in srgb,var(--accent) 5%,var(--surface));
     }
-    /* glass surfaces */
+    /* glass surfaces (never .u/.b: user blue / assistant gray bubbles
+       keep their bubble colors in both themes) */
     #topbar{background:var(--glass-fill-2);border-bottom:1px solid var(--glass-edge);box-shadow:var(--glass-sheen);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)}
     #drawer{background:var(--glass-fill-2);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)}
     #composer{position:relative;overflow:hidden;background:var(--glass-fill-2);border:1px solid var(--glass-edge);box-shadow:var(--glass-sheen),var(--glass-shadow);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)}
     #composer:focus-within{border-color:color-mix(in srgb,var(--accent) 55%,var(--glass-edge));box-shadow:var(--glass-sheen),0 0 0 4px color-mix(in srgb,var(--accent) 18%,transparent),var(--glass-shadow)}
     .starter,.topic{background:var(--glass-fill);border:1px solid var(--glass-edge);box-shadow:var(--glass-sheen),0 6px 18px rgba(0,0,0,.20);-webkit-backdrop-filter:blur(14px) saturate(150%);backdrop-filter:blur(14px) saturate(150%)}
-    .u,.toast,#ctxMenu,#confirmCard,.panelCard,.profileCard,.tabBarPill{background:var(--glass-fill-2);border-color:var(--glass-edge);box-shadow:var(--glass-sheen),var(--glass-shadow);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)}
+    .toast,#ctxMenu,#confirmCard,.panelCard,.profileCard,.tabBarPill{background:var(--glass-fill-2);border-color:var(--glass-edge);box-shadow:var(--glass-sheen),var(--glass-shadow);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)}
     /* ambient breathe: the page surface slowly warms toward the accent and back */
     @keyframes bludBreathe{0%,100%{background-color:var(--surface)}50%{background-color:var(--ambient-surface)}}
     body{animation:bludBreathe 14s ease-in-out infinite}
@@ -1475,6 +1468,16 @@ img,video,table,pre{max-width:100%}
       .brandAvatar .statusDot,.starter .icwrap,
       body:not(.isBusy) .brandAvatarClip img,body:not(.isBusy) .profileAvatarClip img{animation:none !important}
     }
+    /* one visible mascot per state: home greeting / working blink /
+       drawer / profile sheet each replace the header (and desktop
+       sidebar) avatar instead of doubling it. visibility (not
+       display) keeps the header pill geometry and the status dot /
+       approval badge in place; the mascot stays freeform. */
+    body.homeMode .brandAvatarClip,body.workingMascot .brandAvatarClip,body.drawerOpen .brandAvatarClip{visibility:hidden}
+    body.homeMode .drawerMascot,body.workingMascot .drawerMascot{display:none}
+    body.drawerOpen .drawerMascot{display:block}
+    body.drawerOpen #homeMascot,body.drawerOpen .working{visibility:hidden}
+    body:has(#profileWrap:not([hidden])) .brandAvatarClip,body:has(#profileWrap:not([hidden])) .drawerMascot,body:has(#profileWrap:not([hidden])) #homeMascot,body:has(#profileWrap:not([hidden])) .working{visibility:hidden}
     </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -1542,11 +1545,11 @@ img,video,table,pre{max-width:100%}
 <symbol id="i-code" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></symbol>
 </defs></svg>
 
-<div id="boot" role="status" aria-label="Loading blud"><span class="bootDots"><i></i><i></i><i></i></span></div>
+<div id="boot" role="status" aria-label="Loading blud"><span class="bootDots" aria-hidden="true"><i></i><i></i><i></i></span><p id="bootMsg" hidden>Waking blud up — the free server can take a moment to start…</p></div>
 <section id="signin" hidden>
   <img class="authMascot" src="/mascot.png" data-mascot alt="" width="84" height="84">
   <h1>blud</h1>
-  <p id="authLede">Your personal AI assistant — sign in to continue.</p>
+  <p id="authLede">Your personal AI assistant — chat, search, reminders and more. Free to use; create an account in seconds.</p>
   <form id="sf">
     <label class="fieldLabel" for="email">Email</label>
     <input id="email" type="email" placeholder="you@example.com" autocomplete="email" autocapitalize="none" spellcheck="false" required>
@@ -1559,7 +1562,7 @@ img,video,table,pre{max-width:100%}
     <p class="authSwitch"><span id="modeHint">New to blud?</span> <button id="mode" type="button" class="textBtn strong" aria-label="Create an account">Create an account</button></p>
   </form>
   <p id="msg" role="status" aria-live="polite"></p>
-  <p class="legal"><a href="/privacy.html">Privacy policy</a></p>
+  <p class="legal"><a href="/privacy.html">Privacy policy</a> · <a href="/terms.html">Terms</a></p>
 </section>
 <section id="verify" hidden>
   <h1>Check your email</h1>
@@ -1727,20 +1730,13 @@ img,video,table,pre{max-width:100%}
             </div>
           </section>
           <section class="setPage" data-settings-view="credentials" hidden>
-            <p class="setNote">Connector credentials are managed in the connectors hub, where saved keys stay masked and can be deleted. Your GitHub connection lives here.</p>
+            <p class="setNote">Connected accounts are managed in the connectors hub, where connecting is one tap with OAuth — nothing to paste. GitHub can also be connected here.</p>
             <button id="settingsCredHubBtn" type="button" class="btnOutline small">Open connectors hub</button>
             <div class="box">
               <div class="rowkv"><span style="display:inline-flex;align-items:center;gap:6px"><svg class="ic g" style="width:16px;height:16px"><use href="#i-github"/></svg>GitHub</span><span id="ghStatus">Not connected</span></div>
               <div class="connRow" id="ghConnect">
                 <span id="ghDeviceHint" style="opacity:.7;font-size:13px">Authorize blud with GitHub</span>
                 <button id="ghConnectBtn" class="iconbtn primary" type="button" aria-label="Connect GitHub" title="Connect GitHub"><svg class="ic g"><use href="#i-github"/></svg></button>
-              </div>
-              <div id="ghPat">
-                <p style="opacity:.7;font-size:13px;margin:8px 0">Or paste a fine-grained personal access token. Create one at <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a> for <strong>selected repositories only</strong>, with <strong>Contents</strong>, <strong>Issues</strong> and <strong>Pull requests</strong> read &amp; write and <strong>Metadata</strong> read — nothing else. A classic token works too but grants far more than blud needs.</p>
-                <label class="fieldLabel" for="ghToken">GitHub personal access token</label>
-                <input id="ghToken" type="password" placeholder="github_pat_…" autocomplete="off" autocapitalize="none">
-                <button id="ghTokenBtn" type="button" class="btnOutline small">Connect with token</button>
-                <p id="ghTokenMsg" role="status" aria-live="polite"></p>
               </div>
               <div class="connRow" id="ghDevice" hidden>
                 <span id="ghCode" style="font-size:20px;letter-spacing:3px;font-weight:600"></span>
@@ -1813,6 +1809,10 @@ img,video,table,pre{max-width:100%}
             </div>
             <button id="settingsVoiceBtn" type="button" class="btnOutline small">Start voice mode</button>
           </section>
+          <section class="setPage" data-settings-view="reminders" hidden>
+            <p class="setNote">Scheduled jobs blud runs for you — reminders and recurring checks. Ask blud in chat to add one; cancel one here and it stops running.</p>
+            <div class="box" id="settingsRemindersList"><div class="dim">Loading…</div></div>
+          </section>
           <section class="setPage" data-settings-view="data" hidden>
             <div class="box">
               <div class="toggleRow" style="padding:6px 0">
@@ -1836,7 +1836,7 @@ img,video,table,pre{max-width:100%}
         <div class="box" id="usageBox"><div class="dim">Loading…</div></div>
             <div class="box">
               <p class="sectionLabel">Delete account</p>
-              <p style="opacity:.75">Deletes your account, server chats, memories, jobs, GitHub connection, workspace, and shared training turns. This cannot be undone.</p>
+              <p style="opacity:.75">Deletes your account, server chats, memories, jobs, GitHub and connector connections, workspace, and shared training turns. This cannot be undone.</p>
               <div id="deletePwBox">
                 <label class="fieldLabel" for="delPw">Password</label>
                 <input id="delPw" type="password" autocomplete="current-password">
@@ -1860,6 +1860,7 @@ img,video,table,pre{max-width:100%}
           <section class="setPage" data-settings-view="legal" hidden>
             <div class="box">
               <div class="rowkv"><span>Privacy</span><a href="/privacy.html">Privacy policy</a></div>
+              <div class="rowkv"><span>Terms</span><a href="/terms.html">Terms of use</a></div>
               <div class="rowkv"><span>License</span><span>MIT</span></div>
             </div>
             <p class="setNote">blud is open source under the MIT License. The full license text ships with the source.</p>
@@ -2262,7 +2263,22 @@ $("themeSeg").addEventListener("click", (e) => {
 applyTheme();
 
 /* ---------- screens ---------- */
+let bootWakeTimer = null;
+function showBootWake() {
+  const boot = $("boot"), msg = $("bootMsg");
+  if (!boot || boot.hidden) return;
+  boot.setAttribute("aria-label", "Waking blud up");
+  if (msg) msg.hidden = false;
+}
+function armBootWake() {
+  // A sleeping free server can hold the first request for a while:
+  // after a short grace period say so plainly instead of leaving
+  // dead dots (and never flash the login page while we wait).
+  clearTimeout(bootWakeTimer);
+  bootWakeTimer = setTimeout(showBootWake, 2500);
+}
 function show(screen) {
+  clearTimeout(bootWakeTimer); bootWakeTimer = null;
   const boot = $("boot"); if (boot) boot.hidden = true;
   $("signin").hidden = screen !== "signin";
   $("verify").hidden = screen !== "verify";
@@ -2375,7 +2391,7 @@ function setMode(next) {
   const goLabel = login ? "Sign in" : "Create account";
   $("go").setAttribute("aria-label", goLabel);
   $("goLabel").textContent = goLabel;
-  $("authLede").textContent = login ? "Your personal AI assistant — sign in to continue." : "Create your account — a 6-digit code will confirm your email.";
+  $("authLede").textContent = login ? "Your personal AI assistant — chat, search, reminders and more. Free to use; create an account in seconds." : "Your personal AI assistant — chat, search, reminders and more. Free to use; a 6-digit code will confirm your email.";
   $("modeHint").textContent = login ? "New to blud?" : "Already have an account?";
   $("mode").textContent = login ? "Create an account" : "Sign in";
   $("pw").autocomplete = login ? "current-password" : "new-password";
@@ -2574,7 +2590,7 @@ function setMode(next) {
 
     function clearSensitiveInputs() {
       for (const id of ["pw", "code", "rpw", "rcode", "curPw", "newPw", "delPw",
-                        "ghToken", "customInstructions", "persona", "assistantName", "envValue", "q", "soulInstructions", "soulPersona"]) {
+                        "customInstructions", "persona", "assistantName", "envValue", "q", "soulInstructions", "soulPersona"]) {
         const n = $(id); if (n) n.value = "";
       }
       const fi = $("fileInput"); if (fi) fi.value = "";
@@ -2635,7 +2651,7 @@ function setMode(next) {
       currentArtifact = null;
       const badge = $("artBadge"); if (badge) badge.hidden = true;
       accountDetails = null;
-      drawerGh = { connected: false, login: null };
+      drawerGh = { connected: false, login: null, stale: false };
       stopGhPoll();
       email = keepCache ? email : "";
       pendingEmail = "";
@@ -3114,7 +3130,7 @@ function renderSessions() {
 }
 
         /* ---------- drawer: connections & plugins ---------- */
-    let drawerGh = { connected: false, login: null };
+    let drawerGh = { connected: false, login: null, stale: false };
     function renderDrawerConnections() {
       const box = $("dConnections");
       if (!box) return;
@@ -3132,8 +3148,8 @@ function renderSessions() {
       name.textContent = "Connectors";
       const meta = document.createElement("span");
       meta.className = "dMeta";
-      meta.textContent = connectorsSummary && connectorsSummary.total > 1
-        ? connectorsSummary.connected + " connected"
+      meta.textContent = connectorsSummary
+        ? connectorsSummary.connected ? connectorsSummary.connected + " connected" : "None connected"
         : drawerGh.connected ? "GitHub @" + drawerGh.login : "GitHub";
       row.insertAdjacentHTML("afterbegin", '<svg class="ic"><use href="#i-plug"/></svg>');
       row.append(name, meta, dot);
@@ -3194,6 +3210,9 @@ function renderTurns(streamText) {
   $("empty").hidden = !showEmpty;
   log.hidden = showEmpty;
   document.body.classList.toggle("homeMode", showEmpty);
+  // The blinking working mascot is on screen exactly when the stream
+  // row renders with no text yet; header/sidebar avatar hides then.
+  document.body.classList.toggle("workingMascot", streamText === "");
   if (showEmpty) {
     const hr = new Date().getHours();
     $("greeting").textContent = hr < 5 ? "Up late?" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
@@ -3742,6 +3761,7 @@ function setBusy(next) {
   if (next && !busy) workStartedAt = Date.now();
   busy = next;
   document.body.classList.toggle("isBusy", next);
+  if (!next) document.body.classList.remove("workingMascot");
   const sendBtn = $("send");
   sendBtn.classList.toggle("isStop", next);
   sendBtn.setAttribute("aria-label", next ? "Stop" : "Send");
@@ -4330,7 +4350,8 @@ $("settingsBack").onclick = () => { if (settingsPage) showSettingsPage(null); el
     /* Settings home is a grouped-card list; rows either open a
        subpage inside the sheet (existing section blocks, moved not
        duplicated) or hand off to the real surface that owns the
-       feature (connectors hub, profile Browser tab, goals panel).
+       feature (connectors hub, profile Browser tab). Reminders is a
+       real subpage listing the scheduled jobs from /v1/jobs.
        Log out is the signOutBtn row itself and keeps its own flow. */
     let settingsPage = null;
     let settingsReturnRow = null;
@@ -4338,7 +4359,7 @@ $("settingsBack").onclick = () => { if (settingsPage) showSettingsPage(null); el
       account: "Your account", devices: "Devices",
       credentials: "Secure credentials", permissions: "Permissions",
       channels: "Messaging channels", notifications: "Notifications",
-      appearance: "Appearance", voice: "Voice & avatar",
+      appearance: "Appearance", voice: "Voice & avatar", reminders: "Reminders",
       data: "Data controls", report: "Report an issue",
       help: "Help & support", legal: "Legal info"
     };
@@ -4354,6 +4375,7 @@ $("settingsBack").onclick = () => { if (settingsPage) showSettingsPage(null); el
       $("personalMsg").textContent = "";
       $("settingsScroll").scrollTop = 0;
       if (settingsPage === "channels") loadSettingsChannels();
+      if (settingsPage === "reminders") loadSettingsReminders();
       if (settingsPage) $("settingsPageBack").focus();
       else if (settingsReturnRow) settingsReturnRow.focus();
     }
@@ -4364,7 +4386,6 @@ $("settingsBack").onclick = () => { if (settingsPage) showSettingsPage(null); el
         settingsReturnRow = row;
         if (page === "connectors") openConnectorsPanel();
         else if (page === "browser") openProfileSheet("browser");
-        else if (page === "reminders") openGoalsPanel();
         else showSettingsPage(page);
       };
     }
@@ -4396,6 +4417,47 @@ $("settingsBack").onclick = () => { if (settingsPage) showSettingsPage(null); el
         if (caps) main.appendChild(el("span", "chanSub", caps));
         const status = channel.configured === false ? "Not set up" : channel.enabled ? "On" : "Off";
         row.append(main, el("span", "chanStatus", status));
+        list.appendChild(row);
+      }
+    }
+
+    async function loadSettingsReminders() {
+      const list = $("settingsRemindersList");
+      const epoch = accountEpoch;
+      list.replaceChildren(el("div", "dim", "Loading…"));
+      const res = await apiJson("/v1/jobs");
+      if (staleAccount(epoch)) return;
+      list.replaceChildren();
+      const jobs = res.ok && Array.isArray(res.body.jobs) ? res.body.jobs : null;
+      if (!jobs) {
+        list.appendChild(el("div", "dim", "Couldn't load scheduled jobs. Check your connection and try again."));
+        return;
+      }
+      if (!jobs.length) {
+        list.appendChild(el("div", "dim", "No scheduled jobs yet. Ask blud in chat to remind you or check on something on a schedule, and it will appear here."));
+        return;
+      }
+      for (const job of jobs) {
+        const row = el("div", "chanRow");
+        const main = el("span", "chanMain");
+        main.appendChild(el("span", "chanName", String(job.name || "Scheduled job")));
+        const bits = [String(job.expression || ""), job.enabled === false ? "off" : "on"];
+        if (job.lastRunAt) bits.push("last ran " + new Date(job.lastRunAt).toLocaleString());
+        main.appendChild(el("span", "chanSub", bits.filter(Boolean).join(" · ")));
+        if (job.prompt) main.appendChild(el("span", "chanSub", String(job.prompt)));
+        if (job.lastError) main.appendChild(el("span", "chanSub", "Last error: " + String(job.lastError)));
+        const cancel = el("button", "btnOutline small", "Cancel");
+        cancel.type = "button";
+        cancel.setAttribute("aria-label", "Cancel scheduled job " + String(job.name || ""));
+        cancel.onclick = async () => {
+          if (!(await confirmDialog("Cancel this scheduled job? It will stop running.", "Cancel job", true))) return;
+          cancel.disabled = true;
+          const del = await apiJson("/v1/jobs/" + encodeURIComponent(String(job.id)), { method: "DELETE" });
+          if (staleAccount(epoch)) return;
+          if (del.ok) { toast("Scheduled job cancelled."); loadSettingsReminders(); }
+          else { cancel.disabled = false; toast("Couldn't cancel that job — check your connection."); }
+        };
+        row.append(main, cancel);
         list.appendChild(row);
       }
     }
@@ -4601,18 +4663,21 @@ $("settingsBack").onclick = () => { if (settingsPage) showSettingsPage(null); el
             if (staleAccount(epoch)) return;
             const deviceReady = !!data.githubClientId;
             $("ghConnectBtn").disabled = !deviceReady;
-            if (!deviceReady) {
-              $("ghDeviceHint").textContent =
-                "One-tap GitHub sign-in isn't set up on this server — connect with a token below instead.";
-            }
             const gh = (data.providers || []).find((p) => p.provider === "github");
                 const connected = !!(gh && gh.connected);
-                $("ghStatus").textContent = connected ? ("@" + gh.login) : "Not connected";
-                $("ghConnect").hidden = connected;
-                $("ghPat").hidden = connected;
+                const stale = connected && !!(gh.stale || gh.needsReconnect);
+                $("ghStatus").textContent = connected
+                  ? "@" + gh.login + (stale ? " — needs reconnect" : "") : "Not connected";
+                // Connected and healthy: nothing to connect. Stale:
+                // the same one-tap sign-in reconnects it.
+                $("ghConnect").hidden = connected && !stale;
                 $("ghDisconnect").hidden = !connected;
-                if (connected) { stopGhPoll(); $("ghDevice").hidden = true; $("dGhDevice").hidden = true; $("ghDeviceHint").hidden = false; }
-                drawerGh = { connected, login: gh ? gh.login || null : null };
+                $("ghDeviceHint").textContent = !deviceReady
+                  ? "One-tap GitHub sign-in isn't set up on this server yet."
+                  : stale ? "Reconnect GitHub to restore access."
+                  : "Authorize blud with GitHub";
+                if (connected && !stale) { stopGhPoll(); $("ghDevice").hidden = true; $("dGhDevice").hidden = true; $("ghDeviceHint").hidden = false; }
+                drawerGh = { connected, login: gh ? gh.login || null : null, stale };
                 renderDrawerConnections();
                     } catch {}
         }
@@ -4670,22 +4735,6 @@ $("settingsBack").onclick = () => { if (settingsPage) showSettingsPage(null); el
             $("ghStatus").textContent = friendlyError(err, "Could not start GitHub sign-in");
             $("ghConnectBtn").disabled = false;
           }
-        };
-
-        $("ghTokenBtn").onclick = async () => {
-          const token = $("ghToken").value.trim();
-          if (!token) { $("ghTokenMsg").textContent = "Paste a token first."; return; }
-          $("ghTokenBtn").disabled = true;
-          $("ghTokenMsg").textContent = "";
-          try {
-            const r = await api("/v1/connections/github/token", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }) });
-            const body = await r.json().catch(() => ({}));
-            if (!r.ok) throw new Error(friendlyError(body.error, "GitHub rejected that token", r.status));
-            $("ghToken").value = "";
-            await loadConnections();
-          } catch (err) {
-            $("ghTokenMsg").textContent = friendlyError(err, "Could not connect with that token");
-          } finally { $("ghTokenBtn").disabled = false; }
         };
 
         $("ghDisconnectBtn").onclick = async () => {
@@ -4776,6 +4825,7 @@ $("settingsBack").onclick = () => { if (settingsPage) showSettingsPage(null); el
     }
 
     async function check() {
+      armBootWake();
       const params = new URLSearchParams(location.search);
       if (params.has("code") || params.has("error_description") || params.has("error")) {
         const code = params.get("code") || "";
@@ -4789,8 +4839,11 @@ $("settingsBack").onclick = () => { if (settingsPage) showSettingsPage(null); el
       // `if (!token) show signin` bounced refreshes to login). A 401
       // gets one retry — a cold start / snapshot restore can answer
       // before the accounts DB is the final word — then, and only
-      // then, is it truly signed out. Network/5xx keeps the session
-      // and opens the app offline on the local cache.
+      // then, is it truly signed out. Network/5xx gets one retry
+      // behind the waking message (a sleeping free server), then a
+      // known session opens offline on the local cache and a stranger
+      // lands on sign-in with an honest note — never a login flash
+      // while the server is still waking.
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
           const r = await fetchWithTimeout("/v1/auth/me",
@@ -4806,13 +4859,22 @@ $("settingsBack").onclick = () => { if (settingsPage) showSettingsPage(null); el
             if (storeGet(EMAIL_STORE)) $("msg").textContent = "Session expired — sign in again.";
             return;
           }
-          if (!r.ok) { enterApp(""); return; }
+          if (!r.ok) throw new Error("auth-me " + r.status);
           const body = await r.json();
           persistToken();
           enterApp(body.account && body.account.email);
           return;
         } catch {
-          enterApp("");
+          if (attempt === 0 && navigator.onLine) {
+            showBootWake();
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+            continue;
+          }
+          if (token || storeGet(EMAIL_STORE)) { enterApp(""); return; }
+          show("signin");
+          $("msg").textContent = navigator.onLine
+            ? "blud's server is taking a while to wake up — wait a moment, then try signing in."
+            : "You're offline — reconnect, then try signing in.";
           return;
         }
       }
@@ -6379,13 +6441,14 @@ function openIdeasPanel() {
   });
 }
 
-/* Connectors hub: searchable catalog from GET /v1/connectors when the
-   server offers it, with connect/test/disconnect wired to that API.
-   Until then (404) it falls back honestly to the one real connection
-   that exists today — GitHub via /v1/connections — and never claims
-   anything is connected that the server didn't say. API keys are
-   typed into a password field, sent once, and cleared; they are
-   never echoed or stored on this device. */
+/* Connectors hub: searchable catalog from GET /v1/connectors.
+   Connecting is OAuth-only — one tap, nothing to paste. The server
+   filters the catalog to connectors whose OAuth sign-in is ready,
+   plus accounts already connected (including older connections
+   with no OAuth flow, which stay testable/disconnectable here).
+   Until the catalog exists (404) it falls back honestly to the one
+   real connection that exists today — GitHub via /v1/connections —
+   and never claims anything is connected that the server didn't say. */
 let connectorsSummary = null; // {connected,total} once the catalog loads
 const CONNECTOR_ICONS = {
   github: "github", google: "google", gmail: "google", drive: "folder",
@@ -6441,48 +6504,28 @@ function normalizeConnector(raw) {
   const id = String(raw.id || raw.provider || raw.slug || "").trim();
   if (!id) return null;
   const statusRaw = String(raw.status || "").toLowerCase().replace(/[\s-]+/g, "_");
-  const status = raw.connected === true || statusRaw === "connected" ? "connected"
+  // A stale row stays "connected" in the enum and carries
+  // stale/needsReconnect; accept a stale status spelling too.
+  const stale = raw.stale === true || raw.needsReconnect === true ||
+    ["stale", "needs_reconnect", "reconnect"].includes(statusRaw);
+  const status = raw.connected === true || statusRaw === "connected" || stale ? "connected"
     : ["needs_setup", "setup_required", "needs_configuration", "pending_setup"].includes(statusRaw)
       ? "needs_setup" : "available";
-  const authRaw = String(raw.auth || raw.authType || raw.auth_type || "").toLowerCase();
-  const auth = /api.?key|token|pat/.test(authRaw) ? "api_key"
-    : /oauth|device/.test(authRaw) ? "oauth" : authRaw || "";
-  const steps = Array.isArray(raw.setupSteps || raw.setup_steps || raw.steps)
-    ? (raw.setupSteps || raw.setup_steps || raw.steps) : [];
-  const connectMethod = ["oauth", "key", "bot"].includes(raw.connectMethod)
-    ? raw.connectMethod : "";
   const oauthRaw = raw.oauth && typeof raw.oauth === "object" ? raw.oauth : null;
-  const oauth = oauthRaw ? {
-    ready: oauthRaw.ready === true,
-    appUrl: typeof oauthRaw.appUrl === "string" ? oauthRaw.appUrl : "",
-    redirectPath: typeof oauthRaw.redirectPath === "string" ? oauthRaw.redirectPath : "",
-    env: Array.isArray(oauthRaw.env)
-      ? oauthRaw.env.filter((name) => typeof name === "string" && name) : [],
-    needsShop: oauthRaw.needsShop === true
-  } : null;
   return {
     id,
     name: String(raw.name || raw.title || id),
     description: String(raw.description || raw.summary || ""),
     icon: raw.icon,
     status,
-    auth,
-    connectMethod,
-    oauth,
-    tokenPaste: typeof raw.tokenPaste === "boolean" ? raw.tokenPaste : null,
+    stale: status === "connected" && stale,
+    // Only what the one-tap flow needs: ready, and Shopify's shop field.
+    oauth: oauthRaw ? {
+      ready: oauthRaw.ready === true,
+      needsShop: oauthRaw.needsShop === true
+    } : null,
     accountLabel: String(raw.accountLabel || raw.account_label || raw.login || raw.account || ""),
-    accessLevel: String(raw.accessLevel || ""),
-    accessWarning: String(raw.accessWarning || ""),
-    setupSteps: steps.map((s) => typeof s === "string" ? { text: s }
-      : { text: String((s && (s.text || s.title || s.label || s.detail)) || ""),
-          url: s && typeof s.url === "string" ? s.url : "" }).filter((s) => s.text),
-    setupUrl: typeof (raw.setupUrl || raw.setup_url) === "string" ? (raw.setupUrl || raw.setup_url) : "",
-    credentialFields: Array.isArray(raw.credentialFields)
-      ? raw.credentialFields.filter((f) => f && typeof f.key === "string" && typeof f.label === "string")
-          .map((f) => ({ key: f.key, label: f.label, secret: f.secret !== false,
-            placeholder: typeof f.placeholder === "string" ? f.placeholder : "",
-            optional: f.optional === true }))
-      : []
+    accessLevel: String(raw.accessLevel || "")
   };
 }
 async function fetchConnectors(loadFallback = true) {
@@ -6500,10 +6543,10 @@ async function fetchConnectors(loadFallback = true) {
       description: "Repos, issues and pull requests blud can act on for you.",
       icon: "github",
       status: drawerGh.connected ? "connected" : "available",
-      auth: "oauth",
-      connectMethod: "", oauth: null, tokenPaste: null,
+      stale: !!drawerGh.stale,
+      oauth: null,
       accountLabel: drawerGh.connected ? "@" + drawerGh.login : "",
-      setupSteps: [], setupUrl: "", credentialFields: []
+      accessLevel: ""
     }] };
   }
   return { ok: false, status: res.status, fallback: false, entries: [] };
@@ -6516,13 +6559,6 @@ async function refreshConnectorsSummary() {
     total: entries.length
   };
   renderDrawerConnections();
-}
-function openHttpsUrl(url) {
-  try {
-    const u = new URL(url);
-    if (u.protocol === "https:") { window.open(u.href, "_blank", "noopener"); return true; }
-  } catch { /* fall through */ }
-  return false;
 }
 function openConnectorsPanel() {
   openPanel("Connectors", (body, seq) => {
@@ -6546,7 +6582,8 @@ function openConnectorsPanel() {
         (e.name + " " + e.description + " " + e.status.replace("_", " ")).toLowerCase().includes(query));
       if (!visible.length) {
         listBox.appendChild(emptyState(entries.length
-          ? "No connectors match “" + query + "”." : "No connectors available yet."));
+          ? "No connectors match “" + query + "”."
+          : "No connectors are available yet on this server."));
       }
       for (const entry of visible) listBox.appendChild(connectorRow(entry, fallback, reload));
       if (fallback) {
@@ -6565,7 +6602,7 @@ function openConnectorsPanel() {
       }
       // Focus/visibility refetch (returning from an OAuth callback):
       // re-render only when something actually changed, so a typed
-      // key or shop domain is never wiped by an alt-tab.
+      // shop domain is never wiped by an alt-tab.
       if (onlyIfChanged && data.fallback === fallback &&
           JSON.stringify(data.entries) === JSON.stringify(entries)) return;
       entries = data.entries;
@@ -6599,108 +6636,6 @@ function openConnectorsPanel() {
     reload();
   });
 }
-/* Token/key paste form: the primary path only for key/bot platforms
-   (no sign-in flow exists); for OAuth platforms it is demoted into
-   the collapsed Advanced section below. */
-function connectorCredentialForm(entry, ctx) {
-    const form = el("form", "connectorKeyForm");
-    const fields = entry.credentialFields.length ? entry.credentialFields
-      : [{ key: "token", label: entry.name + (entry.connectMethod === "bot" ? " bot token" : " API key"),
-          secret: true, placeholder: "", optional: false }];
-    const inputs = fields.map((field) => {
-      const label = el("label", "fieldLabel", field.label + (field.optional ? " (optional)" : ""));
-      const input = document.createElement("input");
-      input.type = field.secret ? "password" : "text"; input.autocomplete = "off";
-      input.autocapitalize = "none"; input.spellcheck = false;
-      input.placeholder = field.placeholder || (field.secret ? "Paste — sent once, never stored here" : "");
-      input.setAttribute("aria-label", field.label);
-      label.htmlFor = input.id = "connKey-" + entry.id.replace(/[^A-Za-z0-9_-]/g, "-") + "-" + field.key;
-      form.append(label, input);
-      return { field, input };
-    });
-    const submit = el("button", "btnPrimary small", "Connect"); submit.type = "submit";
-    form.appendChild(submit);
-    form.onsubmit = (e) => {
-      e.preventDefault();
-      const values = {};
-      for (const { field, input } of inputs) {
-        const value = input.value.trim();
-        if (field.secret) input.value = ""; // clear secrets immediately
-        if (value) values[field.key] = value;
-        else if (!field.optional) { ctx.say("Enter " + field.label + " first."); return; }
-      }
-      const token = values.token || values.apiKey || "";
-      const payload = entry.credentialFields.length ? { fields: values } : { token };
-      ctx.busyBtn(submit, async () => {
-        let res = await apiJson("/v1/connectors/" + encodeURIComponent(entry.id) + "/connect",
-          jsonOpts("POST", payload));
-        if (!res.ok && entry.id === "github" && (res.status === 404 || res.status === 405)) {
-          res = await apiJson("/v1/connections/github/token", jsonOpts("POST", { token }));
-        }
-        if (res.ok) { toast(entry.name + " connected"); await loadConnections(); ctx.reload(); }
-        else ctx.say(friendlyError(res.body.error, "Couldn't connect " + entry.name + " with that key.", res.status));
-      });
-    };
-    return form;
-}
-function connectorAdvancedToken(entry, ctx) {
-  // tokenPaste is the server's word on whether a pasted token really
-  // connects this platform; without it, fall back to the declared
-  // credential fields / api-key auth. Never invent a token path.
-  const hasTokenPath = entry.tokenPaste !== null && entry.tokenPaste !== undefined
-    ? entry.tokenPaste
-    : entry.credentialFields.length > 0 || entry.auth === "api_key";
-  if (!hasTokenPath) return null;
-  const details = el("details", "advancedToken");
-  details.appendChild(el("summary", "", "Advanced: connect with a token instead"));
-  details.appendChild(connectorCredentialForm(entry, ctx));
-  return details;
-}
-/* OAuth platform whose app credentials the server does not have yet:
-   say so plainly and give the operator the exact one-time steps.
-   The end user is never asked for an API key as the primary path. */
-function connectorOperatorSetup(entry) {
-  const oauth = entry.oauth || {};
-  const card = el("div", "operatorSetup");
-  card.appendChild(el("h4", "", "One-time setup by the operator"));
-  card.appendChild(el("p", "",
-    entry.name + " signs in with OAuth, but this server doesn't have its app " +
-    "credentials yet. This is a one-time job for whoever runs this server — " +
-    "once it's done, connecting is one tap and nobody needs an API key."));
-  let step = 0;
-  if (oauth.appUrl && /^https:\/\//.test(oauth.appUrl)) {
-    step += 1;
-    card.appendChild(el("p", "setupLabel", step + ". Create the app"));
-    const a = document.createElement("a");
-    a.href = oauth.appUrl; a.target = "_blank"; a.rel = "noopener";
-    a.textContent = "Create the " + entry.name + " app";
-    const p = el("p", ""); p.appendChild(a); card.appendChild(p);
-  }
-  if (oauth.redirectPath) {
-    step += 1;
-    const redirectUri = location.origin +
-      (oauth.redirectPath.startsWith("/") ? oauth.redirectPath : "/" + oauth.redirectPath);
-    card.appendChild(el("p", "setupLabel", step + ". Paste this redirect URI into the app"));
-    const row = el("div", "redirectRow");
-    row.appendChild(el("code", "", redirectUri));
-    const copy = el("button", "btnOutline small", "Copy"); copy.type = "button";
-    copy.setAttribute("aria-label", "Copy redirect URI");
-    copy.onclick = () => copyText(redirectUri, copy);
-    row.appendChild(copy);
-    card.appendChild(row);
-  }
-  if (oauth.env && oauth.env.length) {
-    step += 1;
-    card.appendChild(el("p", "setupLabel",
-      step + ". Set these environment variables on the server, then restart it"));
-    const names = el("div", "envNames");
-    for (const name of oauth.env) names.appendChild(el("code", "", name));
-    card.appendChild(names);
-    card.appendChild(el("p", "",
-      "The values come from the app you created — they stay on the server."));
-  }
-  return card;
-}
 /* After the authorize popup opens, poll the catalog and refetch on
    focus/visibility until the server reports the connection (the
    callback page handles the return) or the popup is closed. */
@@ -6717,14 +6652,18 @@ function watchConnectorOAuth(entry, popup, ctx) {
     const { ok, entries } = await fetchConnectors(false);
     if (done) return;
     const now = ok ? entries.find((e) => e.id === entry.id) : null;
-    if (now && now.status === "connected") {
+    // Reconnecting a stale account: still "connected" throughout, so
+    // completion is the stale flag clearing, not the status alone.
+    if (now && now.status === "connected" && !(entry.stale && now.stale)) {
       done = true; finish();
       toast(entry.name + " connected");
       await loadConnections();
       ctx.reload();
     } else if (popup && popup.closed) {
       done = true; finish();
-      ctx.say(entry.name + " isn't connected yet — finish signing in, then tap Connect again.");
+      ctx.say(entry.name + (entry.stale
+        ? " still needs reconnecting — finish signing in, then tap Reconnect again."
+        : " isn't connected yet — finish signing in, then tap Connect again."));
       ctx.reload();
     }
   };
@@ -6734,11 +6673,11 @@ function watchConnectorOAuth(entry, popup, ctx) {
   document.addEventListener("visibilitychange", onVisible);
   window.addEventListener("focus", check);
 }
-/* Primary one-tap action for OAuth platforms the server is ready
-   for: big Connect button with the brand logo. Shopify-style flows
-   ask for the shop domain first, then the same one tap. */
-function connectorOAuthConnect(entry, ctx) {
-  const box = el("div", "connectorKeyForm");
+/* The one-tap OAuth action, used for both Connect and Reconnect:
+   big button with the brand logo. Shopify-style flows ask for the
+   shop domain first (part of its OAuth flow), then the same tap. */
+function connectorOAuthConnect(entry, ctx, verb) {
+  const box = el("div", "connectorOAuthForm");
   let shopInput = null;
   if (entry.oauth && entry.oauth.needsShop) {
     const label = el("label", "fieldLabel", entry.name + " shop domain");
@@ -6754,8 +6693,8 @@ function connectorOAuthConnect(entry, ctx) {
   }
   const btn = el("button", "btnPrimary oauthConnectBtn");
   btn.type = "button";
-  btn.setAttribute("aria-label", "Connect " + entry.name);
-  btn.append(connectorLogoEl(entry), el("span", "", "Connect " + entry.name));
+  btn.setAttribute("aria-label", verb + " " + entry.name);
+  btn.append(connectorLogoEl(entry), el("span", "", verb + " " + entry.name));
   btn.onclick = () => {
     const shop = shopInput ? shopInput.value.trim() : "";
     if (shopInput && !shop) {
@@ -6800,46 +6739,30 @@ function connectorRow(entry, fallback, reload) {
   const row = el("div", "listRow");
   const main = el("div", "lrMain");
   main.append(el("div", "lrTitle", entry.name));
+  const oauthReady = !!(entry.oauth && entry.oauth.ready);
   const sub = [entry.description,
     entry.status === "connected" && entry.accountLabel ? "Connected as " + entry.accountLabel : "",
-    entry.status === "connected" && entry.accessWarning ? entry.accessWarning : ""]
+    entry.status === "connected" && entry.accessLevel === "read"
+      ? "This connection has read-only access." : ""]
     .filter(Boolean).join(" ");
   if (sub) main.appendChild(el("div", "lrSub", sub));
-  const pill = el("span", "statusPill " + entry.status,
-    entry.status === "connected" ? "Connected"
-      : entry.status === "needs_setup" ? "Needs setup" : "Connect");
+  const pill = el("span",
+    "statusPill " + (entry.stale ? "needs_setup" : entry.status),
+    entry.stale ? "Reconnect"
+      : entry.status === "connected" ? "Connected"
+      : entry.status === "needs_setup" ? "Unavailable" : "Connect");
   row.append(connectorLogoEl(entry), main, pill);
   wrap.appendChild(row);
-  if (entry.status !== "connected" &&
-      (entry.connectMethod === "key" || entry.connectMethod === "bot")) {
+  if (entry.status === "connected" && entry.stale && !oauthReady && !fallback && entry.id !== "github") {
     wrap.appendChild(el("p", "connectorMethodNote",
-      entry.name + " connects with " +
-      (entry.connectMethod === "bot" ? "a bot token" : "an API key") +
-      " — it has no sign-in flow. Follow the steps, then paste it below."));
-  }
-  if (entry.status !== "connected" && entry.connectMethod !== "oauth" && entry.setupSteps.length) {
-    const steps = el("ol", "setupSteps");
-    for (const step of entry.setupSteps) {
-      const li = el("li", "", step.text);
-      if (step.url && /^https:\/\//.test(step.url)) {
-        li.appendChild(document.createTextNode(" "));
-        const a = document.createElement("a");
-        a.href = step.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open";
-        li.appendChild(a);
-      }
-      steps.appendChild(li);
-    }
-    wrap.appendChild(steps);
-  }
-  if (entry.status !== "connected" && entry.connectMethod !== "oauth" &&
-      entry.setupUrl && /^https:\/\//.test(entry.setupUrl)) {
-    const a = el("button", "btnOutline small",
-      entry.connectMethod === "key" ? "Get your " + entry.name + " API key"
-        : entry.connectMethod === "bot" ? "Get your " + entry.name + " bot token"
-        : "Open setup page");
-    a.type = "button";
-    a.onclick = () => openHttpsUrl(entry.setupUrl);
-    wrap.appendChild(a);
+      "This previously connected account needs reconnecting, but sign-in for " +
+      entry.name + " isn't available on this server. You can test or disconnect it here."));
+  } else if (entry.status === "connected" && !oauthReady && !fallback) {
+    // Legacy connection from before OAuth-only: it keeps working and
+    // stays manageable here; there is simply no sign-in to redo.
+    wrap.appendChild(el("p", "connectorMethodNote", entry.id === "github"
+      ? "Previously connected account — test or disconnect it here, or reconnect it in Settings."
+      : "Previously connected account — you can test or disconnect it here."));
   }
   const actions = el("div", "connectorActions");
   const note = el("p", "dim", ""); note.style.textAlign = "left"; note.hidden = true;
@@ -6889,64 +6812,29 @@ function connectorRow(entry, fallback, reload) {
       else say(friendlyError(res.body.error, "Couldn't disconnect " + entry.name + ".", res.status));
     });
     actions.append(test, disc);
-  } else if (entry.connectMethod === "oauth") {
-    // One-tap sign-in is the primary action, and only when the server
-    // actually has the app credentials (oauth.ready) — never a fake
-    // Connect button. Until then: honest operator setup, token demoted.
-    wrap.appendChild(entry.oauth && entry.oauth.ready
-      ? connectorOAuthConnect(entry, ctx)
-      : connectorOperatorSetup(entry));
-    const advanced = connectorAdvancedToken(entry, ctx);
-    if (advanced) wrap.appendChild(advanced);
-  } else if (entry.connectMethod === "key" || entry.connectMethod === "bot" ||
-      entry.auth === "api_key" || entry.credentialFields.length) {
-    wrap.appendChild(connectorCredentialForm(entry, ctx));
-  } else {
-    const connect = el("button", "btnPrimary small",
-      entry.status === "needs_setup" ? "Connect anyway" : "Connect");
-    connect.type = "button";
-    connect.onclick = () => busyBtn(connect, async () => {
-      if (fallback && entry.id === "github") {
-        panelOnClose = null; closePanel(); openConnectionsSettings();
-        return;
-      }
-      const res = await apiJson("/v1/connectors/" + encodeURIComponent(entry.id) + "/connect",
-        jsonOpts("POST", {}));
-      if (res.ok) {
-        const b = res.body || {};
-        const url = b.url || b.redirectUrl || b.authorizeUrl || b.verificationUri || "";
-        const code = b.userCode || b.code || "";
-        if (code) say("Enter this code to authorize: " + code);
-        if (url && openHttpsUrl(url)) {
-          say((code ? "Enter code " + code + " in the page that opened, then " : "Finish authorizing in the page that opened, then ") +
-            "come back and check the connection.");
-          connect.textContent = "Check connection";
-          connect.onclick = () => busyBtn(connect, reload);
-          return;
-        }
-        if (b.connected === true || b.status === "connected") {
-          toast(entry.name + " connected"); await loadConnections(); reload(); return;
-        }
-        say(String(b.message || "Follow the steps to finish connecting " + entry.name + "."));
-        connect.textContent = "Check connection";
-        connect.onclick = () => busyBtn(connect, reload);
-        return;
-      }
-      if ((res.status === 404 || res.status === 405) && entry.id === "github") {
-        panelOnClose = null; closePanel(); openConnectionsSettings();
-        return;
-      }
-      say(res.status === 404 || res.status === 405
-        ? "Connecting " + entry.name + " isn't available yet."
-        : friendlyError(res.body.error, "Couldn't start connecting " + entry.name + ".", res.status));
-    });
-    actions.appendChild(connect);
-    if (fallback && entry.id === "github") {
-      const manage = el("button", "btnOutline small", "Use a token instead");
-      manage.type = "button";
-      manage.onclick = () => { panelOnClose = null; closePanel(); openConnectionsSettings(); };
-      actions.appendChild(manage);
+    if (entry.stale && oauthReady) {
+      wrap.appendChild(connectorOAuthConnect(entry, ctx, "Reconnect"));
+    } else if (entry.stale && entry.id === "github") {
+      const again = el("button", "btnPrimary small", "Reconnect GitHub");
+      again.type = "button";
+      again.onclick = () => { panelOnClose = null; closePanel(); openConnectionsSettings(); };
+      actions.appendChild(again);
     }
+  } else if (oauthReady) {
+    // One-tap OAuth is the only connect action, and only when the
+    // server says the flow is ready — never a fake Connect button.
+    wrap.appendChild(connectorOAuthConnect(entry, ctx, "Connect"));
+  } else if (fallback && entry.id === "github") {
+    // Catalog absent: GitHub sign-in (device flow) lives in Settings.
+    const connect = el("button", "btnPrimary small", "Connect GitHub");
+    connect.type = "button";
+    connect.onclick = () => { panelOnClose = null; closePanel(); openConnectionsSettings(); };
+    actions.appendChild(connect);
+  } else {
+    // Server-filtered catalogs should not send this; if one does,
+    // say so plainly instead of offering a path that cannot work.
+    wrap.appendChild(el("p", "connectorMethodNote",
+      "Sign-in for " + entry.name + " isn't available on this server yet."));
   }
   if (actions.childNodes.length) wrap.appendChild(actions);
   wrap.appendChild(note);

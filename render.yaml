@@ -18,12 +18,29 @@ services:
         value: 0.0.0.0
       - key: BLUD_TRUST_PROXY
         value: "1"
-      # Model failover chain (format:
-      # baseUrl|model|apiKeyEnv|tokensPerMinute, comma-separated).
-      # Requests route to the least-used entry and fail over on
-      # rate limits. See docs/FREE-DEPLOY.md. Note: blueprint env
-      # changes do not sync into an existing service — edit those
-      # in the Render dashboard.
+      # Pin the owner account (unjailed-exec privilege) to your email;
+      # unset, the earliest verified account is owner.
+      - key: BLUD_OWNER_EMAIL
+        sync: false
+      # Model failover chain (format: baseUrl|model|apiKeyEnv|
+      # tokensPerMinute[|vision|text[|requestsPerMinute[|
+      # requestsPerDay[|tokensPerDay]]]], comma-separated; empty/0
+      # = no local cap). Current free lanes: three Groq models on
+      # BLUD_MODEL_API_KEY, Google Gemini + Gemma on GEMINI_API_KEY
+      # (Gemma's high daily cap makes it the overflow lane), plus
+      # optional OpenRouter free and Mistral Small lanes. Entries
+      # whose key variable is unset are skipped, so set only the
+      # keys you have (sync:false prompts below). Quotas shown are
+      # conservative local caps — check each provider's current
+      # free terms and adjust. Cloudflare Workers AI (Llama 3.3
+      # 70B) also works but its endpoint embeds your account id, so
+      # it cannot ship in the blueprint value: append
+      # https://api.cloudflare.com/client/v4/accounts/<account-id>/ai/v1|@cf/meta/llama-3.3-70b-instruct-fp8-fast|CLOUDFLARE_API_KEY|0
+      # to BLUD_MODEL_CHAIN in the dashboard and set that key.
+      # Requests route to the smallest sufficient lane and fail
+      # over instantly on rate limits. See docs/FREE-DEPLOY.md.
+      # Note: blueprint env changes do not sync into an existing
+      # service — edit those in the Render dashboard.
       - key: BLUD_MODEL_PROVIDER
         value: openai
       - key: BLUD_MODEL_BASE_URL
@@ -32,7 +49,23 @@ services:
         value: qwen/qwen3.8-27b
       - key: BLUD_MODEL_CHAIN
         value: >-
-          https://api.groq.com/openai/v1|qwen/qwen3.8-27b|BLUD_MODEL_API_KEY|7000,https://api.groq.com/openai/v1|openai/gpt-oss-120b|BLUD_MODEL_API_KEY|7000,https://api.groq.com/openai/v1|openai/gpt-oss-20b|BLUD_MODEL_API_KEY|7000,https://generativelanguage.googleapis.com/v1beta/openai/|gemini-2.5-flash-lite|GEMINI_API_KEY|200000
+          https://api.groq.com/openai/v1|qwen/qwen3.8-27b|BLUD_MODEL_API_KEY|7000,
+          https://api.groq.com/openai/v1|openai/gpt-oss-120b|BLUD_MODEL_API_KEY|7000,
+          https://api.groq.com/openai/v1|openai/gpt-oss-20b|BLUD_MODEL_API_KEY|7000,
+          https://generativelanguage.googleapis.com/v1beta/openai/|gemini-2.5-flash-lite|GEMINI_API_KEY|200000|||500,
+          https://generativelanguage.googleapis.com/v1beta/openai/|gemma-3-27b-it|GEMINI_API_KEY|0|||14400,
+          https://generativelanguage.googleapis.com/v1beta/openai/|gemma-3-12b-it|GEMINI_API_KEY|0|||14400,
+          https://openrouter.ai/api/v1|meta-llama/llama-3.3-70b-instruct:free|OPENROUTER_API_KEY|0|||50,
+          https://api.mistral.ai/v1|mistral-small-latest|MISTRAL_API_KEY|0
+      # Equal per-user daily quota over the chain's scarce lanes:
+      # blank = auto slice (scarce capacity divided by accounts
+      # active in the rolling 24h window); set both to pin fixed
+      # equal budgets instead. Over-slice accounts route only to
+      # overflow lanes (Gemma / uncapped).
+      - key: BLUD_USER_DAILY_REQUESTS
+        sync: false
+      - key: BLUD_USER_DAILY_TOKENS
+        sync: false
       # Context/reply budgets for the free model chain. Context is a
       # ceiling: requests too big for a Groq lane's 7k ITPM route to
       # the Gemini lane (200k) or shrink-retry, so the old 5500 cap
@@ -71,9 +104,24 @@ services:
       # Secrets supplied at blueprint creation (sync: false).
       - key: BLUD_MODEL_API_KEY
         sync: false
-      # Optional: activates the chain's Gemini entry. Read the
-      # data-use warning in docs/FREE-DEPLOY.md first.
+      # Optional: activates the chain's Gemini/Gemma entries. Read
+      # the data-use warning in docs/FREE-DEPLOY.md first.
       - key: GEMINI_API_KEY
+        sync: false
+      # Optional: activates the chain's OpenRouter free lane.
+      - key: OPENROUTER_API_KEY
+        sync: false
+      # Optional: activates the chain's Mistral Small lane (the
+      # Mistral free plan may require enabling pay-as-you-go for
+      # API calls; routing skips/fails over if it rejects).
+      - key: MISTRAL_API_KEY
+        sync: false
+      # Optional: Cloudflare Workers AI lane — only used once you
+      # append its entry (with your account id) to BLUD_MODEL_CHAIN
+      # as described above. Distinct from CLOUDFLARE_API_TOKEN
+      # (browser) below; one token with both permissions can serve
+      # as both values.
+      - key: CLOUDFLARE_API_KEY
         sync: false
       # Optional: SMTP for sign-up codes, resets and scheduled
       # results (AUTH LOGIN + TLS; all of host/user/pass/from or

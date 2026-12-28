@@ -249,3 +249,98 @@ test("no remote snapshot yet: restore is a clean fresh start, not blocked", asyn
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("backup health: stale/failing after a success is not ok; skip-unchanged refreshes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "blud-backup-test-"));
+  try {
+    makeDb(join(dir, "blud.db"), "state");
+    const github = fakeGithub();
+    let clock = 1_000_000;
+    let failPuts = false;
+    const fetchFn = (async (url: string, init: any = {}) => {
+      if ((init.method ?? "GET") === "PUT" && failPuts) return new Response("boom", { status: 500 });
+      return github.fetchFn(url as any, init);
+    }) as typeof fetch;
+    const backup = new GithubBackup({
+      config: parseBackupConfig({ ...ENV, BLUD_BACKUP_INTERVAL_MS: "300000" }),
+      files: [{ name: "blud.db", path: join(dir, "blud.db") }],
+      log: () => undefined,
+      fetchFn,
+      now: () => clock
+    });
+    // Pending within the grace window, not ok once it lapses with
+    // no success at all.
+    assert.equal(backup.status().ok, true);
+    assert.match(backup.status().detail, /first snapshot pending/);
+    clock += 600_001;
+    assert.equal(backup.status().ok, false);
+    assert.match(backup.status().detail, /no successful snapshot within 600s of start/);
+
+    assert.equal(await backup.snapshotNow(true), true);
+    assert.equal(backup.status().ok, true);
+    const firstAt = backup.status().lastBackupAt;
+
+    // One success does not stay green forever: past 2x the interval
+    // with no newer snapshot, health flips stale.
+    clock += 600_001;
+    assert.equal(backup.status().ok, false);
+    assert.match(backup.status().detail, /is stale/);
+
+    // Skip-unchanged is a success: refreshes lastBackupAt and health
+    // without another upload.
+    assert.equal(await backup.snapshotNow(true), true);
+    assert.equal(github.state.puts.length, 1);
+    assert.notEqual(backup.status().lastBackupAt, firstAt);
+    assert.equal(backup.status().ok, true);
+
+    // A failure newer than the last success is not ok, even though a
+    // recent snapshot exists; the detail names both.
+    const db = new DatabaseSync(join(dir, "blud.db"));
+    db.prepare("insert into t values (?)").run("changed");
+    db.close();
+    failPuts = true;
+    clock += 1_000;
+    assert.equal(await backup.snapshotNow(true), false);
+    assert.equal(backup.status().ok, false);
+    assert.match(backup.status().detail, /latest snapshot failed: GitHub contents PUT answered 500/);
+    // Recovery clears the standing error.
+    failPuts = false;
+    assert.equal(await backup.snapshotNow(true), true);
+    assert.equal(backup.status().ok, true);
+    assert.equal(backup.status().lastError, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("backup health: unconfigured is ok, partially configured is not", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "blud-backup-test-"));
+  try {
+    const files = [{ name: "blud.db", path: join(dir, "blud.db") }];
+    const unconfigured = new GithubBackup({
+      config: parseBackupConfig({}),
+      files,
+      log: () => undefined
+    });
+    assert.equal(unconfigured.status().ok, true);
+    assert.match(unconfigured.status().detail, /disabled \(not configured\)/);
+
+    const partial = new GithubBackup({
+      config: parseBackupConfig({ BLUD_BACKUP_GITHUB_REPO: "owner/example-backups" }),
+      files,
+      log: () => undefined
+    });
+    assert.equal(partial.status().ok, false);
+    assert.match(partial.status().detail, /disabled \(partially configured/);
+
+    const fileStore = new GithubBackup({
+      config: { ...parseBackupConfig({}), disabledReason: "BLUD_STORE=file (backup covers SQLite only)" },
+      files,
+      log: () => undefined
+    });
+    assert.equal(fileStore.status().ok, true);
+    assert.match(fileStore.status().detail, /BLUD_STORE=file/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -8,17 +8,20 @@
  *   user's own credential succeeded; the credential is stored
  *   encrypted by the runtime and only ever resolved for the account
  *   that owns the turn (ToolContext.connectionToken).
- * - Platforms that need an operator-registered OAuth app for a durable
- *   sign-in (Spotify, Google) report needs_setup until that app is
- *   configured. A user-pasted access token still works and is verified
- *   live, but setupSteps say plainly that it expires (~1 hour) — it is
- *   never presented as a durable OAuth connection.
- * - Every request goes to a fixed provider host, except the
- *   OpenAI-compatible connector whose base URL the user supplies.
+ * - OAuth only: new connections happen through OAuth sign-in (GitHub
+ *   device sign-in included) — there is no pasted-token/key path. An
+ *   OAuth connector is only offered when the operator app env for it
+ *   is configured. The five platforms with no OAuth flow (telegram,
+ *   plaid, trello, render, openai_compatible) are legacyOnly: no new
+ *   connections, but an already-stored credential — theirs, or a
+ *   pasted credential on an OAuth platform from before this rule —
+ *   keeps working (tools, test, disconnect) until disconnected.
+ * - Every request goes to a fixed provider host, except the legacy
+ *   OpenAI-compatible connector whose base URL the user supplied.
  *   That one is https-only and every request rides fetchLimited
  *   (SSRF-guarded, DNS-pinned, credential headers dropped on
  *   cross-origin redirects), so private/loopback/metadata addresses
- *   are refused at connect, test and tool time alike.
+ *   are refused at test and tool time alike.
  * - Credentials never appear in tool results, errors or logs. The
  *   Telegram bot token rides in the request path (that is Telegram's
  *   API shape), so error detail here never includes a request URL.
@@ -73,11 +76,15 @@ export type ConnectorId =
 
 export type ConnectorAuth = "oauth" | "api_key" | "token" | "bot_token";
 
-/** One credential input a connector needs at connect time. */
+/**
+ * One field of a multi-field stored credential. This describes the
+ * shape of already-stored legacy credentials so they can be decoded
+ * and verified; it is never rendered as a connect form (OAuth only).
+ */
 export interface ConnectorCredentialField {
   key: string;
   label: string;
-  /** Rendered as a password field; never echoed. Default true. */
+  /** Secret material; never echoed. Default true. */
   secret?: boolean;
   placeholder?: string;
   optional?: boolean;
@@ -90,22 +97,21 @@ export interface ConnectorDefinition {
   /** Icon key for clients (they map it to their own icon set). */
   icon: string;
   auth: ConnectorAuth;
+  /**
+   * No OAuth flow exists for this platform, so it takes no new
+   * connections. Its definition, tools and verification stay so an
+   * already-stored credential keeps working until disconnected.
+   * Exactly telegram, plaid, trello, render, openai_compatible.
+   */
+  legacyOnly?: true;
   /** Agent tools this connector provides once connected. */
   tools: string[];
   /** Exact steps to connect, shown by clients verbatim. */
   setupSteps: string[];
   /**
-   * Operator env vars that must be set for a durable OAuth sign-in.
-   * When any is missing (and the account has not connected with a
-   * pasted token) the connector reports needs_setup, never available.
-   */
-  operatorEnv?: string[];
-  /** A user-pasted token/key can connect this today (verified live). */
-  tokenPaste: boolean;
-  /**
-   * Credential inputs beyond a single token (shop domain, ids, key
-   * pairs…). Absent = one token field. Stored together in one
-   * encrypted envelope; clients render exactly these fields.
+   * Field shape of a multi-field stored credential (shop domain,
+   * ids, key pairs…), kept so already-stored legacy credentials
+   * decode and verify. Never exposed to clients as a form.
    */
   credentialFields?: ConnectorCredentialField[];
 }
@@ -124,18 +130,6 @@ export const GITHUB_CONNECTOR_TOOLS = [
   "github_api"
 ];
 
-const GOOGLE_OPERATOR_ENV = ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"];
-const GOOGLE_TOKEN_STEPS = (api: string, scope: string): string[] => [
-  "Durable sign-in needs an operator-registered Google OAuth app: in Google Cloud Console create an OAuth client (Web application), enable the " +
-    api +
-    ", and set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET on the server. \"Sign in with Google\" alone does not grant " +
-    api +
-    " access — it only proves identity, and no Google API token is stored from it.",
-  "You can connect today by pasting a Google access token with the " +
-    scope +
-    " scope (e.g. from Google's OAuth Playground). It is verified live and stored encrypted, but Google access tokens expire after about an hour, after which you reconnect with a fresh one."
-];
-
 export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   {
     id: "github",
@@ -145,38 +139,32 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     auth: "oauth",
     tools: GITHUB_CONNECTOR_TOOLS,
     setupSteps: [
-      "Use \"Connect GitHub\" in Settings (device sign-in, when the operator has set GITHUB_CLIENT_ID), or",
-      "Paste a personal access token from github.com/settings/tokens. It is verified against GitHub before it is stored encrypted."
-    ],
-    tokenPaste: true
+      "Tap Connect GitHub and approve the sign-in (device sign-in, or OAuth sign-in when the operator configured it). There is no personal access token to paste."
+    ]
   },
   {
     id: "notion",
     name: "Notion",
     description: "Search and read pages in Notion workspaces you share with the integration.",
     icon: "notion",
-    auth: "token",
+    auth: "oauth",
     tools: ["notion_search", "notion_get_page"],
     setupSteps: [
-      "In Notion, open Settings → Connections → Develop or manage integrations and create an internal integration.",
-      "Copy its Internal Integration Secret (starts with ntn_ or secret_) and paste it here.",
-      "Share each page/database you want Blud to see with that integration (page ••• menu → Connections). Unshared pages stay invisible."
-    ],
-    tokenPaste: true
+      "Tap Connect and approve OAuth sign-in on Notion. There is no token or key to paste.",
+      "During sign-in, choose the pages and databases blud may see. Unshared pages stay invisible."
+    ]
   },
   {
     id: "slack",
     name: "Slack",
     description: "List channels, read recent history and post messages as your Slack bot.",
     icon: "slack",
-    auth: "bot_token",
+    auth: "oauth",
     tools: ["slack_list_channels", "slack_channel_history", "slack_post_message"],
     setupSteps: [
-      "Create a Slack app at api.slack.com/apps for your workspace.",
-      "Under OAuth & Permissions add bot scopes: channels:read, groups:read, channels:history, groups:history, chat:write — then install the app to the workspace.",
-      "Copy the Bot User OAuth Token (starts with xoxb-) and paste it here. Invite the bot to private channels it should read or post in."
-    ],
-    tokenPaste: true
+      "Tap Connect and approve OAuth sign-in on Slack. There is no token or key to paste.",
+      "Invite the blud bot to private channels it should read or post in."
+    ]
   },
   {
     id: "telegram",
@@ -184,26 +172,25 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     description: "Send messages as your Telegram bot and see recent chats it received.",
     icon: "telegram",
     auth: "bot_token",
+    legacyOnly: true,
     tools: ["telegram_bot_info", "telegram_get_updates", "telegram_send_message"],
     setupSteps: [
-      "Message @BotFather in Telegram, run /newbot and copy the bot token it gives you.",
-      "Paste the token here. The bot can only message chats that have started it (or groups it was added to) — telegram_get_updates shows those chat ids."
-    ],
-    tokenPaste: true
+      "This platform has no OAuth sign-in, so new connections are no longer available. An existing connection keeps working until you disconnect it.",
+      "The bot can only message chats that have started it (or groups it was added to) — telegram_get_updates shows those chat ids."
+    ]
   },
   {
     id: "discord",
     name: "Discord",
     description: "List servers/channels your Discord bot is in and post messages as it.",
     icon: "discord",
-    auth: "bot_token",
+    auth: "oauth",
     tools: ["discord_list_guilds", "discord_list_channels", "discord_send_message"],
     setupSteps: [
-      "Create an application at discord.com/developers/applications, add a Bot, and copy its token.",
-      "Invite the bot to your server with View Channel + Send Messages permissions (OAuth2 URL Generator, scope bot).",
-      "Paste the bot token here. It only sees servers it was invited to."
-    ],
-    tokenPaste: true
+      "Tap Connect and approve OAuth sign-in on Discord. There is no token or key to paste.",
+      "Sign-in installs the operator's Discord bot into your server; the operator must set DISCORD_BOT_TOKEN (the bot token from the Discord developer portal) on the server or Discord is not offered.",
+      "The bot only sees servers it was invited to during sign-in."
+    ]
   },
   {
     id: "spotify",
@@ -213,11 +200,8 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     auth: "oauth",
     tools: ["spotify_me", "spotify_top_tracks", "spotify_search"],
     setupSteps: [
-      "Durable sign-in needs an operator-registered Spotify app: create one at developer.spotify.com/dashboard and set SPOTIFY_OAUTH_CLIENT_ID and SPOTIFY_OAUTH_CLIENT_SECRET on the server.",
-      "You can connect today by pasting a Spotify user access token with the user-read-private and user-top-read scopes. It is verified live and stored encrypted, but Spotify access tokens expire after about an hour, after which you reconnect with a fresh one."
-    ],
-    operatorEnv: ["SPOTIFY_OAUTH_CLIENT_ID", "SPOTIFY_OAUTH_CLIENT_SECRET"],
-    tokenPaste: true
+      "Tap Connect and approve OAuth sign-in on Spotify. There is no token or key to paste."
+    ]
   },
   {
     id: "google_gmail",
@@ -226,9 +210,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     icon: "gmail",
     auth: "oauth",
     tools: ["gmail_search", "gmail_send"],
-    setupSteps: GOOGLE_TOKEN_STEPS("Gmail API", "gmail.readonly + gmail.send"),
-    operatorEnv: GOOGLE_OPERATOR_ENV,
-    tokenPaste: true
+    setupSteps: [
+      "Tap Connect and approve Google sign-in granting Gmail API access. Signing in to blud with Google alone only proves identity and grants no Gmail access — this separate approval is what connects Gmail."
+    ]
   },
   {
     id: "google_calendar",
@@ -237,9 +221,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     icon: "google-calendar",
     auth: "oauth",
     tools: ["google_calendar_list_events", "google_calendar_create_event"],
-    setupSteps: GOOGLE_TOKEN_STEPS("Google Calendar API", "calendar.events"),
-    operatorEnv: GOOGLE_OPERATOR_ENV,
-    tokenPaste: true
+    setupSteps: [
+      "Tap Connect and approve Google sign-in granting Google Calendar API access. Signing in to blud with Google alone only proves identity and grants no Calendar access — this separate approval is what connects Calendar."
+    ]
   },
   {
     id: "google_drive",
@@ -248,9 +232,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     icon: "google-drive",
     auth: "oauth",
     tools: ["google_drive_search"],
-    setupSteps: GOOGLE_TOKEN_STEPS("Google Drive API", "drive.readonly"),
-    operatorEnv: GOOGLE_OPERATOR_ENV,
-    tokenPaste: true
+    setupSteps: [
+      "Tap Connect and approve Google sign-in granting Google Drive API access. Signing in to blud with Google alone only proves identity and grants no Drive access — this separate approval is what connects Drive."
+    ]
   },
   {
     id: "huggingface",
@@ -258,7 +242,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     description:
       "Search and inspect models, datasets, Spaces, papers and collections on the Hugging Face Hub, and create, upload to and manage your repos, discussions, collections and Spaces.",
     icon: "huggingface",
-    auth: "token",
+    auth: "oauth",
     tools: [
       "hf_search_models",
       "hf_model_info",
@@ -305,11 +289,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "hf_org_member_role"
     ],
     setupSteps: [
-      "Create an access token at huggingface.co/settings/tokens with write access — a fine-grained token with write (or admin) permissions over your personal repos and any org repos blud should manage, or a classic write token.",
-      "Paste the token (starts with hf_) here. It is verified live against Hugging Face (whoami) before it is stored encrypted, and is never shown again. Blud detects and shows the token's actual access level (read, write or admin).",
-      "A read-only token still connects for search and inspection, but creating repos, uploading and changing settings need write/admin — blud warns plainly when the token is read-only. Blud never runs models on your Hugging Face account."
-    ],
-    tokenPaste: true
+      "Tap Connect and approve OAuth sign-in on Hugging Face, granting write (or admin) access over the repos blud should manage. There is no token to paste.",
+      "A read-only grant still connects for search and inspection, but creating repos, uploading and changing settings need write/admin — blud warns plainly when access is read-only. Blud never runs models on your Hugging Face account."
+    ]
   },
   {
     id: "openai_compatible",
@@ -317,23 +299,22 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     description: "List models and chat through any OpenAI-compatible API you supply (your key, your endpoint).",
     icon: "openai",
     auth: "api_key",
+    legacyOnly: true,
     tools: ["openai_list_models", "openai_chat"],
     credentialFields: [
       { key: "baseUrl", label: "Base URL", secret: false, placeholder: "https://api.openai.com/v1" },
       { key: "apiKey", label: "API key" }
     ],
     setupSteps: [
-      "Enter the provider's https base URL (for example https://api.openai.com/v1) and your API key for it.",
-      "The endpoint must be publicly reachable over https — private, loopback and link-local addresses are refused. The key is verified by listing models, then stored encrypted."
-    ],
-    tokenPaste: true
+      "This platform has no OAuth sign-in, so new connections are no longer available. An existing connection keeps working until you disconnect it."
+    ]
   },
   {
     "id": "instagram",
     "name": "Instagram",
     "description": "Your Instagram professional account: profile, media, comments and publishing.",
     "icon": "instagram",
-    "auth": "token",
+    "auth": "oauth",
     "tools": [
       "instagram_profile",
       "instagram_media",
@@ -342,19 +323,17 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "instagram_delete_comment"
     ],
     "setupSteps": [
-      "Needs an Instagram professional (Business/Creator) account \u2014 personal accounts have no API.",
-      "Create a Meta app with Instagram Login, add your account, and generate a long-lived access token with instagram_business_basic and instagram_business_content_publish.",
-      "Paste the token here. It is verified live and stored encrypted. Long-lived tokens last about 60 days; reconnect when it expires.",
-      "Publishing needs a public image/video URL (Instagram fetches it) \u2014 there is no direct file upload or text-only post."
-    ],
-    "tokenPaste": true
+      "Needs an Instagram professional (Business/Creator) account — personal accounts have no API.",
+      "Tap Connect and approve OAuth sign-in on Instagram. There is no token or key to paste.",
+      "Publishing needs a public image/video URL (Instagram fetches it) — there is no direct file upload or text-only post."
+    ]
   },
   {
     "id": "facebook",
     "name": "Facebook Pages",
     "description": "Your Facebook Page: posts, comments, publishing and scheduling.",
     "icon": "facebook",
-    "auth": "token",
+    "auth": "oauth",
     "tools": [
       "facebook_page",
       "facebook_posts",
@@ -363,11 +342,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "facebook_delete_post"
     ],
     "setupSteps": [
-      "Create a Meta app, add your Page, and generate a Page access token with pages_read_engagement and pages_manage_posts (from a long-lived user token it does not expire).",
-      "Paste the Page token. Page ID is optional \u2014 blud derives it from the token when left blank.",
+      "Tap Connect and approve OAuth sign-in on Facebook. There is no token or key to paste.",
       "Personal profiles and Groups cannot be posted to; this is Pages only."
     ],
-    "tokenPaste": true,
     "credentialFields": [
       {
         "key": "token",
@@ -387,7 +364,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     "name": "Threads",
     "description": "Your Threads profile: posts, replies, insights and publishing.",
     "icon": "threads",
-    "auth": "token",
+    "auth": "oauth",
     "tools": [
       "threads_profile",
       "threads_posts",
@@ -396,17 +373,15 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "threads_delete_post"
     ],
     "setupSteps": [
-      "Create a Meta app with the Threads API, add your account as a tester, and generate a long-lived access token with threads_basic and threads_content_publish.",
-      "Paste the token here; verified live, stored encrypted. It lasts about 60 days \u2014 reconnect when it expires."
-    ],
-    "tokenPaste": true
+      "Tap Connect and approve OAuth sign-in on Threads. There is no token or key to paste."
+    ]
   },
   {
     "id": "whatsapp",
     "name": "WhatsApp",
     "description": "Send WhatsApp messages and templates from your WhatsApp Business number.",
     "icon": "whatsapp",
-    "auth": "token",
+    "auth": "oauth",
     "tools": [
       "whatsapp_number",
       "whatsapp_templates",
@@ -414,11 +389,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "whatsapp_send_template"
     ],
     "setupSteps": [
-      "In your Meta app's WhatsApp setup, create a permanent System User token with whatsapp_business_messaging and whatsapp_business_management (the dashboard test token dies in 24 hours).",
-      "Paste the token, the numeric phone number ID, and your WhatsApp Business account ID (for templates).",
+      "Tap Connect and approve OAuth sign-in on WhatsApp. There is no token or key to paste.",
       "Honest limits: free-form text only works within 24 hours of the person's last message; outside that, an approved template is required. Meta charges per delivered message beyond the free service allowance. Receiving messages needs a webhook, which blud does not run for WhatsApp yet."
     ],
-    "tokenPaste": true,
     "credentialFields": [
       {
         "key": "token",
@@ -443,7 +416,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     "name": "Messenger",
     "description": "Message people who contacted your Facebook Page, and read Page conversations.",
     "icon": "messenger",
-    "auth": "token",
+    "auth": "oauth",
     "tools": [
       "messenger_page",
       "messenger_conversations",
@@ -451,11 +424,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "messenger_send"
     ],
     "setupSteps": [
-      "Generate a Page access token with pages_messaging and pages_read_engagement for your Page.",
-      "Paste the token and the numeric Page ID.",
+      "Tap Connect and approve OAuth sign-in on Messenger. There is no token or key to paste.",
       "You can only message people who messaged your Page first, and free-form replies only within 24 hours of their last message."
     ],
-    "tokenPaste": true,
     "credentialFields": [
       {
         "key": "token",
@@ -475,6 +446,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     "description": "Bank accounts, balances and transactions through Plaid.",
     "icon": "plaid",
     "auth": "api_key",
+    "legacyOnly": true,
     "tools": [
       "plaid_accounts",
       "plaid_balance",
@@ -482,11 +454,8 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "plaid_remove_item"
     ],
     "setupSteps": [
-      "Create a Plaid account and copy your client ID and secret for the environment you use (sandbox is free with fake data; production needs Plaid approval and is billed per linked bank).",
-      "Bank data needs an access token from Plaid Link. blud does not run the Link flow yet, so paste an access token you obtained through your own Link integration; without one, only your Plaid credentials are verified and bank tools will say so.",
-      "Environment: production or sandbox."
+      "This platform has no OAuth sign-in, so new connections are no longer available. An existing connection keeps working until you disconnect it."
     ],
-    "tokenPaste": true,
     "credentialFields": [
       {
         "key": "clientId",
@@ -517,7 +486,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     "name": "Shopify",
     "description": "Your Shopify store: products, orders, customers and inventory.",
     "icon": "shopify",
-    "auth": "token",
+    "auth": "oauth",
     "tools": [
       "shopify_shop",
       "shopify_products",
@@ -526,11 +495,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "shopify_update_product"
     ],
     "setupSteps": [
-      "In Shopify admin, create a custom app (Settings \u2192 Apps and sales channels \u2192 Develop apps) with read_products, read_orders, read_customers and any write scopes you want blud to have, install it, and copy the Admin API access token (shpat_\u2026).",
-      "Enter your permanent shop domain (your-store.myshopify.com) and the token.",
+      "Enter your permanent shop domain (your-store.myshopify.com), then approve OAuth sign-in on Shopify. There is no access token to paste.",
       "Orders older than 60 days need Shopify's read_all_orders approval; customer contact details may be redacted without protected-data approval."
     ],
-    "tokenPaste": true,
     "credentialFields": [
       {
         "key": "shop",
@@ -549,7 +516,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     "name": "Stripe",
     "description": "Stripe balance, charges, customers, subscriptions, invoices, payouts and refunds.",
     "icon": "stripe",
-    "auth": "api_key",
+    "auth": "oauth",
     "tools": [
       "stripe_balance",
       "stripe_charges",
@@ -562,17 +529,15 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "stripe_cancel_subscription"
     ],
     "setupSteps": [
-      "In the Stripe Dashboard (Developers \u2192 API keys) create a restricted key with Read on Balance, Charges, Customers, Subscriptions, Invoices and Payouts \u2014 add Write on Refunds/Customers/Subscriptions only if you want blud to use them.",
-      "Paste the restricted key (rk_live_\u2026 or rk_test_\u2026). A full secret key works too but gives full account access; publishable keys do not work."
-    ],
-    "tokenPaste": true
+      "Tap Connect and approve OAuth sign-in on Stripe. There is no token or key to paste."
+    ]
   },
   {
     "id": "x",
     "name": "X (Twitter)",
     "description": "Your X account: profile, search, your posts, posting and deleting.",
     "icon": "x",
-    "auth": "api_key",
+    "auth": "oauth",
     "tools": [
       "x_profile",
       "x_search",
@@ -581,11 +546,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "x_delete_post"
     ],
     "setupSteps": [
-      "In the X developer console, set your app permission to Read and Write first, then generate the API key/secret and access token/secret for your account.",
-      "Paste all four values. They do not expire unless regenerated.",
-      "Honest cost: X has no free tier for new developers \u2014 reads and posts spend pay-per-use credits bought with a card. Search only covers the last 7 days."
+      "Tap Connect and approve OAuth sign-in on X. There is no token or key to paste.",
+      "Honest cost: X has no free tier for new developers — reads and posts spend pay-per-use credits bought with a card. Search only covers the last 7 days."
     ],
-    "tokenPaste": true,
     "credentialFields": [
       {
         "key": "apiKey",
@@ -610,7 +573,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     "name": "Reddit",
     "description": "Reddit posts and comments: browse, search, submit and comment.",
     "icon": "reddit",
-    "auth": "api_key",
+    "auth": "oauth",
     "tools": [
       "reddit_profile",
       "reddit_posts",
@@ -620,11 +583,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "reddit_comment"
     ],
     "setupSteps": [
-      "Reddit's Data API is approval-only: request API access from Reddit first, then create a script app at reddit.com/prefs/apps.",
-      "Paste the client ID, client secret, and the username/password of the account the app belongs to. With 2FA, append :code to the password \u2014 a dedicated account without 2FA is more reliable.",
+      "Tap Connect and approve OAuth sign-in on Reddit. There is no token or key to paste.",
       "Posting is subject to each subreddit's rules and karma/age gates."
     ],
-    "tokenPaste": true,
     "credentialFields": [
       {
         "key": "clientId",
@@ -649,9 +610,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   {
     "id": "youtube",
     "name": "YouTube",
-    "description": "YouTube search, videos, channels and comments (read-only with an API key).",
+    "description": "YouTube search, videos, channels and comments (read-only).",
     "icon": "youtube",
-    "auth": "api_key",
+    "auth": "oauth",
     "tools": [
       "youtube_search",
       "youtube_video",
@@ -659,18 +620,16 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "youtube_comments"
     ],
     "setupSteps": [
-      "In Google Cloud Console, enable YouTube Data API v3 and create an API key.",
-      "Paste the key. This reads public data; uploading or commenting needs Google OAuth, which this connector does not do.",
-      "Free quota: about 100 searches a day per project, plus 10,000 units for other calls."
-    ],
-    "tokenPaste": true
+      "Tap Connect and approve Google sign-in granting YouTube access. There is no API key to paste.",
+      "This reads public data; uploading or commenting is not included. Free quota: about 100 searches a day per project, plus 10,000 units for other calls."
+    ]
   },
   {
     "id": "twitch",
     "name": "Twitch",
     "description": "Twitch channels, live streams and search.",
     "icon": "twitch",
-    "auth": "api_key",
+    "auth": "oauth",
     "tools": [
       "twitch_user",
       "twitch_streams",
@@ -678,10 +637,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "twitch_channel"
     ],
     "setupSteps": [
-      "Register an application at dev.twitch.tv/console (needs 2FA on your Twitch account) and copy its client ID and secret.",
-      "Paste both. This reads public channel/stream data; chat and channel management need a user token and are not included."
+      "Tap Connect and approve OAuth sign-in on Twitch. There is no token or key to paste.",
+      "This reads public channel/stream data; chat and channel management are not included."
     ],
-    "tokenPaste": true,
     "credentialFields": [
       {
         "key": "clientId",
@@ -699,7 +657,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     "name": "Linear",
     "description": "Linear teams, issues and projects: search, create, update, comment.",
     "icon": "linear",
-    "auth": "token",
+    "auth": "oauth",
     "tools": [
       "linear_viewer",
       "linear_teams",
@@ -711,10 +669,8 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "linear_delete_issue"
     ],
     "setupSteps": [
-      "In Linear, Settings \u2192 Security & access \u2192 Personal API keys, create a key (lin_api_\u2026) with the access you want blud to have.",
-      "Paste the key; verified live and stored encrypted."
-    ],
-    "tokenPaste": true
+      "Tap Connect and approve OAuth sign-in on Linear. There is no token or key to paste."
+    ]
   },
   {
     "id": "trello",
@@ -722,6 +678,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     "description": "Trello boards, lists and cards: read, search, create, update, archive.",
     "icon": "trello",
     "auth": "api_key",
+    "legacyOnly": true,
     "tools": [
       "trello_profile",
       "trello_boards",
@@ -734,10 +691,8 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "trello_delete_card"
     ],
     "setupSteps": [
-      "At trello.com/power-ups/admin create a Power-Up, generate its API key, then use the Token link on the same page to authorize (choose read/write, never expire).",
-      "Paste the API key and token. The token carries your board access."
+      "This platform has no OAuth sign-in, so new connections are no longer available. An existing connection keeps working until you disconnect it."
     ],
-    "tokenPaste": true,
     "credentialFields": [
       {
         "key": "apiKey",
@@ -754,7 +709,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     "name": "Airtable",
     "description": "Airtable bases, tables and records: schema, list, create, update, delete.",
     "icon": "airtable",
-    "auth": "token",
+    "auth": "oauth",
     "tools": [
       "airtable_bases",
       "airtable_schema",
@@ -764,18 +719,16 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "airtable_delete_records"
     ],
     "setupSteps": [
-      "At airtable.com/create/tokens create a personal access token with data.records:read, data.records:write, schema.bases:read and user.email:read.",
-      "Add each base you want blud to see to the token's Access list \u2014 scopes alone are not enough.",
-      "Paste the token (pat\u2026). Free-plan API call caps apply per workspace."
-    ],
-    "tokenPaste": true
+      "Tap Connect and approve OAuth sign-in on Airtable. There is no token or key to paste.",
+      "During sign-in, choose the bases blud may see. Free-plan API call caps apply per workspace."
+    ]
   },
   {
     "id": "supabase",
     "name": "Supabase",
     "description": "Supabase projects: list, health, read-only SQL, functions, pause/restore.",
     "icon": "supabase",
-    "auth": "token",
+    "auth": "oauth",
     "tools": [
       "supabase_projects",
       "supabase_project",
@@ -787,17 +740,15 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "supabase_delete_project"
     ],
     "setupSteps": [
-      "At supabase.com/dashboard/account/tokens create a personal access token (sbp_\u2026). Project anon/service keys do not work here.",
-      "Warning: a Supabase personal access token has full account privileges across your organizations. Paste it only if you want blud to have that reach. It is verified live and stored encrypted."
-    ],
-    "tokenPaste": true
+      "Tap Connect and approve OAuth sign-in on Supabase. There is no token or key to paste."
+    ]
   },
   {
     "id": "vercel",
     "name": "Vercel",
     "description": "Vercel projects, deployments and build logs; redeploy with confirmation.",
     "icon": "vercel",
-    "auth": "token",
+    "auth": "oauth",
     "tools": [
       "vercel_user",
       "vercel_projects",
@@ -807,10 +758,8 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "vercel_redeploy"
     ],
     "setupSteps": [
-      "At vercel.com \u2192 Settings \u2192 Tokens, create a token scoped to your account or team. Vercel tokens have no read-only type \u2014 it has full access within its scope.",
-      "Paste the token; add the team ID (team_\u2026) if it is team-scoped."
+      "Tap Connect and approve OAuth sign-in on Vercel. There is no token or key to paste."
     ],
-    "tokenPaste": true,
     "credentialFields": [
       {
         "key": "token",
@@ -830,7 +779,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     "name": "Cloudflare",
     "description": "Cloudflare zones, DNS records, Workers and Pages; DNS changes gated.",
     "icon": "cloudflare",
-    "auth": "token",
+    "auth": "oauth",
     "tools": [
       "cloudflare_verify",
       "cloudflare_zones",
@@ -842,10 +791,8 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "cloudflare_purge_cache"
     ],
     "setupSteps": [
-      "In Cloudflare, My Profile \u2192 API Tokens, create a scoped token with Zone:Read and Zone:DNS:Edit on the zones blud should manage (add Workers/Pages read if wanted). Do not use the Global API Key.",
-      "Paste the token; account ID is optional and only needed for Workers/Pages listing."
+      "Tap Connect and approve OAuth sign-in on Cloudflare. There is no token or key to paste."
     ],
-    "tokenPaste": true,
     "credentialFields": [
       {
         "key": "token",
@@ -865,6 +812,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     "description": "Render services, deploys and events; deploy/suspend/resume gated.",
     "icon": "render",
     "auth": "api_key",
+    "legacyOnly": true,
     "tools": [
       "render_owners",
       "render_services",
@@ -876,17 +824,15 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "render_resume"
     ],
     "setupSteps": [
-      "In Render, Account Settings \u2192 API Keys, create a key (rnd_\u2026). Render keys have no scopes \u2014 it reaches every workspace you can.",
-      "Paste the key; verified live and stored encrypted."
-    ],
-    "tokenPaste": true
+      "This platform has no OAuth sign-in, so new connections are no longer available. An existing connection keeps working until you disconnect it."
+    ]
   },
   {
     "id": "gitlab",
     "name": "GitLab",
     "description": "GitLab projects, issues, merge requests and pipelines.",
     "icon": "gitlab",
-    "auth": "token",
+    "auth": "oauth",
     "tools": [
       "gitlab_user",
       "gitlab_projects",
@@ -898,10 +844,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "gitlab_merge_mr"
     ],
     "setupSteps": [
-      "In GitLab, User Settings \u2192 Access Tokens, create a token with api scope for write access (read_api is read-only). Tokens expire within a year.",
-      "Paste the token (glpat-\u2026). Host is optional for self-managed GitLab."
+      "Tap Connect and approve OAuth sign-in on GitLab. There is no token or key to paste.",
+      "OAuth sign-in covers gitlab.com; self-managed GitLab instances cannot be connected."
     ],
-    "tokenPaste": true,
     "credentialFields": [
       {
         "key": "token",
@@ -921,7 +866,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     "name": "Bitbucket",
     "description": "Bitbucket repositories, pull requests, commits and pipelines.",
     "icon": "bitbucket",
-    "auth": "token",
+    "auth": "oauth",
     "tools": [
       "bitbucket_user",
       "bitbucket_repos",
@@ -933,10 +878,8 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "bitbucket_merge_pr"
     ],
     "setupSteps": [
-      "At id.atlassian.com \u2192 Security \u2192 API tokens, create a scoped token for Bitbucket with read:user, read:workspace, read:repository and read:pullrequest (add write:pullrequest to create/comment/merge). App passwords no longer work.",
-      "Paste your Atlassian account email, the token, and optionally your workspace slug."
+      "Tap Connect and approve OAuth sign-in on Bitbucket. There is no token or key to paste."
     ],
-    "tokenPaste": true,
     "credentialFields": [
       {
         "key": "email",
@@ -960,7 +903,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     "name": "Jira",
     "description": "Jira issues: search with JQL, read, create, comment, transition, delete.",
     "icon": "jira",
-    "auth": "token",
+    "auth": "oauth",
     "tools": [
       "jira_myself",
       "jira_search",
@@ -972,10 +915,8 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "jira_delete_issue"
     ],
     "setupSteps": [
-      "At id.atlassian.com/manage-profile/security/api-tokens create a classic (unscoped) API token.",
-      "Enter your site (your-team.atlassian.net), your Atlassian email, and the token. Tokens expire within a year."
+      "Tap Connect and approve OAuth sign-in on Jira. There is no token or key to paste."
     ],
-    "tokenPaste": true,
     "credentialFields": [
       {
         "key": "site",
@@ -999,7 +940,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     "name": "Asana",
     "description": "Asana projects and tasks: list, create, update, comment, delete.",
     "icon": "asana",
-    "auth": "token",
+    "auth": "oauth",
     "tools": [
       "asana_me",
       "asana_projects",
@@ -1010,17 +951,15 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "asana_delete_task"
     ],
     "setupSteps": [
-      "In Asana, Settings \u2192 Apps \u2192 Developer apps \u2192 Personal access tokens, create a token. It has your full Asana access.",
-      "Paste the token; verified live and stored encrypted."
-    ],
-    "tokenPaste": true
+      "Tap Connect and approve OAuth sign-in on Asana. There is no token or key to paste."
+    ]
   },
   {
     "id": "todoist",
     "name": "Todoist",
     "description": "Todoist projects and tasks: list, filter, create, complete, delete.",
     "icon": "todoist",
-    "auth": "token",
+    "auth": "oauth",
     "tools": [
       "todoist_projects",
       "todoist_tasks",
@@ -1030,17 +969,15 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "todoist_delete_task"
     ],
     "setupSteps": [
-      "In Todoist, Settings \u2192 Integrations \u2192 Developer, copy your API token. It has full account access.",
-      "Paste the token; verified live against your projects and stored encrypted."
-    ],
-    "tokenPaste": true
+      "Tap Connect and approve OAuth sign-in on Todoist. There is no token or key to paste."
+    ]
   },
   {
     "id": "dropbox",
     "name": "Dropbox",
     "description": "Dropbox files: list, search, read, upload, delete.",
     "icon": "dropbox",
-    "auth": "api_key",
+    "auth": "oauth",
     "tools": [
       "dropbox_account",
       "dropbox_list",
@@ -1050,11 +987,8 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "dropbox_delete_file"
     ],
     "setupSteps": [
-      "Create a scoped app at dropbox.com/developers/apps with account_info.read, files.metadata.read, files.content.read and files.content.write. Full Dropbox access sees everything; an App folder app only sees its own folder.",
-      "Authorize it with token_access_type=offline and exchange the code for a refresh token (the console's generated token dies in about 4 hours \u2014 do not paste that).",
-      "Paste the app key, app secret and refresh token. blud mints short-lived access tokens from them."
+      "Tap Connect and approve OAuth sign-in on Dropbox. There is no token or key to paste."
     ],
-    "tokenPaste": true,
     "credentialFields": [
       {
         "key": "appKey",
@@ -1074,9 +1008,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   {
     "id": "box",
     "name": "Box",
-    "description": "Box files: list, search, read, upload, delete (service account).",
+    "description": "Box files: list, search, read, upload, delete.",
     "icon": "box",
-    "auth": "api_key",
+    "auth": "oauth",
     "tools": [
       "box_me",
       "box_list",
@@ -1086,11 +1020,8 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "box_delete_file"
     ],
     "setupSteps": [
-      "At developer.box.com create a Custom App with Server Authentication (Client Credentials Grant), scope root_readwrite, and authorize it in the Admin Console. The 60-minute developer token is not durable \u2014 do not paste that.",
-      "Paste the client ID, client secret and enterprise ID.",
-      "Important: this acts as the app's service account with its own empty root. Share folders with its AutomationUser login (shown after connecting) or blud will see nothing."
+      "Tap Connect and approve OAuth sign-in on Box. There is no token or key to paste."
     ],
-    "tokenPaste": true,
     "credentialFields": [
       {
         "key": "clientId",
@@ -1113,7 +1044,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     "name": "Zoom",
     "description": "Zoom meetings: list, inspect, create, update, delete.",
     "icon": "zoom",
-    "auth": "api_key",
+    "auth": "oauth",
     "tools": [
       "zoom_me",
       "zoom_list_meetings",
@@ -1123,11 +1054,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "zoom_delete_meeting"
     ],
     "setupSteps": [
-      "At marketplace.zoom.us create a Server-to-Server OAuth app, add meeting read/write scopes, and Activate it.",
-      "Paste the account ID, client ID and client secret from the app's credentials page.",
+      "Tap Connect and approve OAuth sign-in on Zoom. There is no token or key to paste.",
       "Free Basic accounts work; group meetings are capped at 40 minutes on free."
     ],
-    "tokenPaste": true,
     "credentialFields": [
       {
         "key": "accountId",
@@ -1150,7 +1079,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     "name": "Calendly",
     "description": "Calendly event types, scheduled events, invitees and booking links.",
     "icon": "calendly",
-    "auth": "token",
+    "auth": "oauth",
     "tools": [
       "calendly_me",
       "calendly_event_types",
@@ -1160,10 +1089,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "calendly_cancel_event"
     ],
     "setupSteps": [
-      "At calendly.com/integrations/api_webhooks generate a personal access token and tick users:read, event_types:read, scheduled_events:read, scheduled_events:write and scheduling_links:write \u2014 scopes cannot be added later.",
-      "Paste the token; verified live and stored encrypted. Event types cannot be created via the API."
-    ],
-    "tokenPaste": true
+      "Tap Connect and approve OAuth sign-in on Calendly. There is no token or key to paste.",
+      "Event types cannot be created via the API."
+    ]
   }
 ];
 
@@ -1182,7 +1110,11 @@ export const CONNECTOR_TOOL_PROVIDERS: ReadonlyMap<string, ConnectorId> = new Ma
 
 /* ------------------------------------------------------------ credentials */
 
-/** What the user supplies at connect time (never echoed back). */
+/**
+ * A credential in the legacy stored shape (never echoed back). New
+ * connections are OAuth only; this remains so already-stored
+ * credentials keep their exact encode/decode shape.
+ */
 export interface ConnectorCredentialInput {
   token?: string;
   apiKey?: string;
@@ -1213,7 +1145,7 @@ export function encodeConnectorCredential(
   const definition = connectorDefinition(id);
   if (definition?.credentialFields?.length) {
     const supplied: Record<string, string> = { ...(input.fields ?? {}) };
-    // A lone token fills the single secret field (older clients).
+    // A lone token fills the single secret field (legacy shape).
     const secretFields = definition.credentialFields.filter((field) => field.secret !== false);
     const lone = (input.token ?? input.apiKey ?? "").trim();
     if (lone && secretFields.length === 1 && !supplied[secretFields[0]!.key]) {
@@ -1233,14 +1165,14 @@ export function encodeConnectorCredential(
       if (value.length > 4096 || /[\u0000-\u001f\u007f]/.test(value)) {
         throw new ConnectorProblem(
           "connector_credential_invalid",
-          field.label + " does not look right — paste the value only.",
+          field.label + " does not look right.",
           { retryable: false }
         );
       }
       if (field.secret !== false && /\s/.test(value)) {
         throw new ConnectorProblem(
           "connector_credential_invalid",
-          field.label + " must not contain spaces — paste the value only.",
+          field.label + " must not contain spaces.",
           { retryable: false }
         );
       }
@@ -1253,21 +1185,21 @@ export function encodeConnectorCredential(
   if (!token) {
     throw new ConnectorProblem(
       "connector_credential_required",
-      "Paste a token to connect " + (connectorDefinition(id)?.name ?? id) + ".",
+      "A token is required for " + (connectorDefinition(id)?.name ?? id) + ".",
       { retryable: false }
     );
   }
   if (token.length > 4096 || /[\s\u0000-\u001f\u007f]/.test(token)) {
     throw new ConnectorProblem(
       "connector_credential_invalid",
-      "That does not look like a token — paste the token only, with no spaces.",
+      "That does not look like a token — tokens contain no spaces.",
       { retryable: false }
     );
   }
   if (id === "huggingface" && !token.startsWith("hf_")) {
     throw new ConnectorProblem(
       "connector_credential_invalid",
-      "Hugging Face access tokens start with hf_ — paste one from huggingface.co/settings/tokens.",
+      "Hugging Face access tokens start with hf_.",
       { retryable: false }
     );
   }
@@ -1320,6 +1252,10 @@ function validateConnectorFields(id: ConnectorId, fields: Record<string, string>
 export interface DecodedCredential {
   token: string;
   baseUrl?: string;
+  /** True when the stored credential is a v3 OAuth envelope. */
+  oauth?: true;
+  /** Granted OAuth scopes from the envelope, when the provider sent them. */
+  oauthScope?: string;
   /** Multi-field credentials (empty for single-token connectors). */
   fields: Record<string, string>;
 }
@@ -1342,13 +1278,19 @@ export function decodeConnectorCredential(id: ConnectorId, stored: string): Deco
       for (const [key, value] of Object.entries(parsed.oauth.extra ?? {})) {
         if (typeof value === "string") fields[key] = value;
       }
-      return { token: parsed.oauth.accessToken, fields };
+      const scope = (parsed.oauth as { scope?: unknown }).scope;
+      return {
+        token: parsed.oauth.accessToken,
+        fields,
+        oauth: true,
+        ...(typeof scope === "string" && scope ? { oauthScope: scope } : {})
+      };
     }
   } catch {
     /* not JSON: a plain token, decoded below */
   }
   const definition = connectorDefinition(id);
-  // OpenAI-compatible declares credentialFields for the form, but stores
+  // OpenAI-compatible declares credentialFields for its stored shape, but stores
   // its own v1 envelope (baseUrl + apiKey) — decode that shape below.
   if (id !== "openai_compatible" && definition?.credentialFields?.length) {
     try {
@@ -2248,6 +2190,33 @@ function basicAuth(user: string, password: string): Record<string, string> {
   };
 }
 
+/**
+ * Effective-token helpers: an OAuth grant and a legacy stored
+ * credential for the same platform carry different material, and
+ * verify/tools must accept both shapes.
+ * - Discord tools act as a bot: legacy stores the bot token as the
+ *   credential; an OAuth grant stores the operator bot token in
+ *   fields.botToken (the envelope token is the user's).
+ * - Meta Page tools act as a Page: legacy stores the Page token;
+ *   an OAuth grant stores it in fields.pageToken/fields.token while
+ *   the envelope holds the long-lived user token.
+ * - Bitbucket: legacy email + API token is Basic auth; an OAuth
+ *   grant (no email field) is a Bearer token.
+ */
+function discordToken(credential: DecodedCredential): string {
+  return credential.fields.botToken ?? credential.token;
+}
+
+function metaToken(credential: DecodedCredential): string {
+  return credential.fields.pageToken ?? credential.fields.token ?? credential.token;
+}
+
+function bitbucketHeaders(credential: DecodedCredential): Record<string, string> {
+  return credential.fields.email
+    ? basicAuth(credential.fields.email, credential.token)
+    : bearer(credential.token);
+}
+
 /* Meta (Instagram / Facebook / Threads / WhatsApp / Messenger) ------------ */
 
 const GRAPH = "https://graph.facebook.com/v23.0";
@@ -2318,6 +2287,24 @@ async function metaRequest(
 
 function metaData(json: Record<string, unknown>): Record<string, unknown>[] {
   return rows(json.data);
+}
+
+/**
+ * Instagram target: a legacy IG token talks to graph.instagram.com
+ * /me; a Facebook-login OAuth grant talks to graph.facebook.com
+ * /{instagram_business_account_id} with the Page token captured at
+ * connect time.
+ */
+function instagramTarget(credential: DecodedCredential): {
+  token: string;
+  host: string;
+  me: string;
+  igId?: string;
+} {
+  const igId = credential.fields.instagramBusinessAccountId ?? credential.fields.igId;
+  return igId
+    ? { token: metaToken(credential), host: GRAPH, me: GRAPH + "/" + encodeURIComponent(igId), igId }
+    : { token: credential.token, host: IG_GRAPH, me: IG_GRAPH + "/me" };
 }
 
 /* Minted access tokens (Reddit / Dropbox / Box / Zoom / Twitch) ----------- */
@@ -2478,7 +2465,7 @@ async function plaidRequest(
   if (errorCode === "ITEM_LOGIN_REQUIRED") {
     throw new ConnectorProblem(
       "plaid_relink_required",
-      "Your bank needs you to sign in again through Plaid Link before blud can read it. blud does not run Link yet, so re-link through your own Plaid integration and paste the new access token.",
+      "Your bank needs you to sign in again through Plaid Link before blud can read it. Plaid has no OAuth sign-in in blud, so this connection cannot be renewed here — disconnect it in Settings → Connectors.",
       { action: "reconnect_plaid", retryable: false, detail }
     );
   }
@@ -2501,7 +2488,7 @@ function plaidAccessToken(credential: DecodedCredential): string {
   if (!accessToken) {
     throw new ConnectorProblem(
       "plaid_no_bank_linked",
-      "No bank is linked yet: this Plaid connection has credentials but no access token. Link a bank through Plaid Link (blud does not run Link yet) and reconnect with the access token.",
+      "No bank is linked to this Plaid connection, and Plaid has no OAuth sign-in in blud, so it cannot be completed here — disconnect it in Settings → Connectors.",
       { action: "reconnect_plaid", retryable: false }
     );
   }
@@ -2537,10 +2524,10 @@ async function xRequest(
   body?: unknown
 ): Promise<Record<string, unknown>> {
   const reply = await apiRequest("x", options, method, url, {
-    headers: oauth1Header(method, url, credential.fields),
+    headers: credential.fields.apiKey ? oauth1Header(method, url, credential.fields) : bearer(credential.token),
     ...(body !== undefined ? { body } : {}),
     permissionHint:
-      "Check the app permission is Read and Write and the access token was generated after setting it; X reads/posts also need pay-per-use credits."
+      "Check the app permission is Read and Write, then reconnect X in Settings → Connectors; X reads/posts also need pay-per-use credits."
   });
   return reply.json;
 }
@@ -2550,6 +2537,9 @@ async function redditToken(
   options: ClientOptions,
   force = false
 ): Promise<string> {
+  // OAuth grant: the envelope token is already a Bearer token; only
+  // a legacy password-grant credential (password field) mints.
+  if (!credential.fields.password) return credential.token;
   return mintToken("reddit", credential, options, async () => {
     const reply = await providerRequest("reddit", options.fetchFn ?? defaultFetch,
       "https://www.reddit.com/api/v1/access_token", {
@@ -2600,7 +2590,7 @@ async function redditRequest(
     });
   };
   let reply = await call(false);
-  if (reply.status === 401) reply = await call(true);
+  if (reply.status === 401 && credential.fields.password) reply = await call(true);
   if (reply.status === 401 || reply.status === 403) {
     throw reconnectProblem("reddit", "Reddit answered " + reply.status);
   }
@@ -2631,6 +2621,9 @@ async function twitchToken(
   options: ClientOptions,
   force = false
 ): Promise<string> {
+  // OAuth grant: Bearer token + fields.clientId (stored at connect);
+  // only a legacy client-credentials credential mints.
+  if (!credential.fields.clientSecret) return credential.token;
   return mintToken("twitch", credential, options, async () => {
     const reply = await providerRequest("twitch", options.fetchFn ?? defaultFetch,
       "https://id.twitch.tv/oauth2/token", {
@@ -2667,7 +2660,7 @@ async function twitchRequest(
       });
   };
   let reply = await call(false);
-  if (reply.status === 401) reply = await call(true);
+  if (reply.status === 401 && credential.fields.clientSecret) reply = await call(true);
   if (reply.status === 401) throw reconnectProblem("twitch", "Twitch answered 401");
   if (reply.status === 429) {
     throw new ConnectorProblem("twitch_rate_limited", "Twitch is rate-limiting requests right now — wait a moment and try again.",
@@ -2759,7 +2752,7 @@ async function gitlabRequest(
       "That GitLab host is not a public address, so it cannot be connected.", { retryable: false });
   }
   const reply = await apiRequest("gitlab", options, method, "https://" + host + "/api/v4" + path, {
-    headers: { "private-token": credential.token },
+    headers: credential.oauth ? bearer(credential.token) : { "private-token": credential.token },
     ...(body !== undefined ? { body } : {}),
     permissionHint: "Writes need the api scope; read_api tokens are read-only."
   });
@@ -2773,9 +2766,17 @@ async function jiraRequest(
   path: string,
   body?: unknown
 ): Promise<Record<string, unknown>> {
+  // OAuth (3LO) grants address the site through api.atlassian.com
+  // with the cloudId captured at connect time and a Bearer token; a
+  // legacy credential addresses the site host with email Basic auth.
+  const cloudId = credential.fields.cloud_id ?? credential.fields.cloudId;
   const reply = await apiRequest("jira", options, method,
-    "https://" + credential.fields.site + path, {
-      headers: basicAuth(credential.fields.email ?? "", credential.token),
+    cloudId
+      ? "https://api.atlassian.com/ex/jira/" + encodeURIComponent(cloudId) + path
+      : "https://" + credential.fields.site + path, {
+      headers: cloudId
+        ? bearer(credential.token)
+        : basicAuth(credential.fields.email ?? "", credential.token),
       ...(body !== undefined ? { body } : {})
     });
   return reply.json;
@@ -2809,6 +2810,9 @@ async function dropboxToken(
   options: ClientOptions,
   force = false
 ): Promise<string> {
+  // OAuth grant: the envelope token is already a Bearer token; only
+  // a legacy refresh-token credential mints.
+  if (!credential.fields.refreshToken) return credential.token;
   return mintToken("dropbox", credential, options, async () => {
     const reply = await providerRequest("dropbox", options.fetchFn ?? defaultFetch,
       "https://api.dropbox.com/oauth2/token", {
@@ -2849,13 +2853,13 @@ async function dropboxRequest(
   };
   let reply = await call(false);
   const errorTag = str((reply.json.error as { ".tag"?: unknown } | undefined)?.[".tag"]) ?? "";
-  if (reply.status === 401 && errorTag !== "missing_scope") reply = await call(true);
+  if (reply.status === 401 && errorTag !== "missing_scope" && credential.fields.refreshToken) reply = await call(true);
   if (reply.status === 401) {
     const tag = str((reply.json.error as { ".tag"?: unknown } | undefined)?.[".tag"]) ?? "";
     if (tag === "missing_scope") {
       throw new ConnectorProblem(
         "dropbox_missing_permission",
-        "Your Dropbox app is missing a scope this needs. Enable it in the app console, re-authorize, and reconnect with the new refresh token.",
+        "Your Dropbox connection is missing a scope this needs. Reconnect Dropbox in Settings → Connectors and approve the requested access.",
         { action: "reconnect_dropbox", retryable: false, detail: "Dropbox missing_scope" }
       );
     }
@@ -2916,6 +2920,9 @@ async function boxToken(
   options: ClientOptions,
   force = false
 ): Promise<string> {
+  // OAuth grant: user-context Bearer token; only a legacy
+  // client-credentials (CCG, enterpriseId field) credential mints.
+  if (!credential.fields.enterpriseId) return credential.token;
   return mintToken("box", credential, options, async () => {
     const reply = await providerRequest("box", options.fetchFn ?? defaultFetch,
       "https://api.box.com/oauth2/token", {
@@ -2957,7 +2964,7 @@ async function boxRequest(
     });
   };
   let reply = await call(false);
-  if (reply.status === 401) reply = await call(true);
+  if (reply.status === 401 && credential.fields.enterpriseId) reply = await call(true);
   if (reply.status === 401) throw reconnectProblem("box", "Box answered 401");
   if (reply.status === 403) {
     throw new ConnectorProblem(
@@ -2991,6 +2998,9 @@ async function zoomToken(
   options: ClientOptions,
   force = false
 ): Promise<string> {
+  // OAuth grant: user-context Bearer token; only a legacy
+  // server-to-server (accountId field) credential mints.
+  if (!credential.fields.accountId) return credential.token;
   return mintToken("zoom", credential, options, async () => {
     const reply = await providerRequest("zoom", options.fetchFn ?? defaultFetch,
       "https://zoom.us/oauth/token?grant_type=account_credentials&account_id=" +
@@ -3026,7 +3036,7 @@ async function zoomRequest(
     });
   };
   let reply = await call(false);
-  if (reply.status === 401) reply = await call(true);
+  if (reply.status === 401 && credential.fields.accountId) reply = await call(true);
   const code = num(reply.json.code) ?? 0;
   if (reply.status === 401) throw reconnectProblem("zoom", "Zoom answered 401 (code " + code + ")");
   if (code === 4711 || code === 4700) {
@@ -3066,7 +3076,12 @@ export type HfAccessLevel = "read" | "write" | "admin";
  * reply nests them, and org roles. Unknown shapes read as "read" —
  * the safe claim; write tools then surface HF's own 403 honestly.
  */
-export function hfAccessLevel(who: Record<string, unknown>): HfAccessLevel {
+export function hfAccessLevel(who: Record<string, unknown>, oauthScope = ""): HfAccessLevel {
+  // An OAuth grant's granted scopes are authoritative for write
+  // access (whoami-v2 may not nest them): manage-repos is admin-level,
+  // write-repos is write. Never report below the granted scope.
+  const granted = oauthScope.split(/[\s,]+/).filter(Boolean);
+  if (granted.includes("manage-repos")) return "admin";
   const auth = who.auth as
     | { accessToken?: { role?: unknown; fineGrained?: unknown } }
     | undefined;
@@ -3100,6 +3115,7 @@ export function hfAccessLevel(who: Record<string, unknown>): HfAccessLevel {
     return "admin";
   }
   if (
+    granted.includes("write-repos") ||
     permissions.some(
       (permission) => permission.includes("write") || permission.includes("create")
     ) ||
@@ -3108,6 +3124,16 @@ export function hfAccessLevel(who: Record<string, unknown>): HfAccessLevel {
     return "write";
   }
   return "read";
+}
+
+/**
+ * YouTube auth header: an OAuth access token (ya29.…) rides as a
+ * bearer; an already-stored legacy API key keeps the key header.
+ */
+function youtubeHeaders(token: string): Record<string, string> {
+  return token.startsWith("ya29.")
+    ? { authorization: "Bearer " + token }
+    : { "x-goog-api-key": token };
 }
 
 export async function verifyConnectorCredential(
@@ -3140,7 +3166,7 @@ export async function verifyConnectorCredential(
       };
     }
     case "discord": {
-      const me = (await discordRequest(token, "GET", "/users/@me", undefined, options)) as Record<
+      const me = (await discordRequest(discordToken(credential), "GET", "/users/@me", undefined, options)) as Record<
         string,
         unknown
       >;
@@ -3194,7 +3220,7 @@ export async function verifyConnectorCredential(
         throw reconnectProblem("huggingface", "Hugging Face whoami-v2 returned no account name");
       }
       const type = str(who.type);
-      const access = hfAccessLevel(who);
+      const access = hfAccessLevel(who, credential.oauthScope);
       const auth = who.auth as
         | { accessToken?: { role?: unknown; displayName?: unknown } }
         | undefined;
@@ -3214,13 +3240,14 @@ export async function verifyConnectorCredential(
       };
     }
     case "instagram": {
-      const me = await metaRequest("instagram", token, "GET",
-        IG_GRAPH + "/me?fields=id,username,account_type,followers_count,media_count", {}, options);
+      const target = instagramTarget(credential);
+      const me = await metaRequest("instagram", target.token, "GET",
+        target.me + "?fields=id,username,account_type,followers_count,media_count", {}, options);
       return { accountLabel: "@" + (str(me.username) ?? "instagram"), scopes: [] };
     }
     case "facebook": {
       const pageId = credential.fields.pageId;
-      const page = await metaRequest("facebook", token, "GET",
+      const page = await metaRequest("facebook", metaToken(credential), "GET",
         GRAPH + "/" + encodeURIComponent(pageId || "me") + "?fields=id,name,fan_count", {}, options);
       return { accountLabel: str(page.name) ?? "Facebook Page", scopes: [] };
     }
@@ -3230,7 +3257,7 @@ export async function verifyConnectorCredential(
       return { accountLabel: "@" + (str(me.username) ?? "threads"), scopes: [] };
     }
     case "whatsapp": {
-      const number = await metaRequest("whatsapp", token, "GET",
+      const number = await metaRequest("whatsapp", metaToken(credential), "GET",
         GRAPH + "/" + encodeURIComponent(credential.fields.phoneNumberId ?? "") +
           "?fields=display_phone_number,verified_name,quality_rating", {}, options);
       return {
@@ -3241,7 +3268,7 @@ export async function verifyConnectorCredential(
       };
     }
     case "messenger": {
-      const page = await metaRequest("messenger", token, "GET",
+      const page = await metaRequest("messenger", metaToken(credential), "GET",
         GRAPH + "/" + encodeURIComponent(credential.fields.pageId ?? "") + "?fields=id,name", {}, options);
       return { accountLabel: str(page.name) ?? "Messenger Page", scopes: [] };
     }
@@ -3279,16 +3306,22 @@ export async function verifyConnectorCredential(
     case "youtube": {
       const reply = await apiRequest("youtube", options, "GET",
         "https://www.googleapis.com/youtube/v3/channels?part=snippet&chart=mostPopular&maxResults=1",
-        { headers: { "x-goog-api-key": token } });
+        { headers: youtubeHeaders(token) });
       void reply;
-      return { accountLabel: "YouTube Data API key", scopes: [] };
+      return { accountLabel: "YouTube", scopes: [] };
     }
     case "twitch": {
       const appToken = await twitchToken(credential, options, true);
       const validate = await apiRequest("twitch", options, "GET",
         "https://id.twitch.tv/oauth2/validate",
         { headers: { authorization: "OAuth " + appToken } });
-      return { accountLabel: "Twitch app " + (str(validate.json.client_id) ?? credential.fields.clientId ?? ""), scopes: [] };
+      const login = str(validate.json.login);
+      return {
+        accountLabel: login
+          ? "@" + login
+          : "Twitch app " + (str(validate.json.client_id) ?? credential.fields.clientId ?? ""),
+        scopes: []
+      };
     }
     case "linear": {
       const data = await graphqlRequest("linear", options, "https://api.linear.app/graphql",
@@ -3334,7 +3367,7 @@ export async function verifyConnectorCredential(
       if (str(result?.status) !== "active") {
         throw reconnectProblem("cloudflare", "Cloudflare token status is " + (str(result?.status) ?? "unknown"));
       }
-      return { accountLabel: "Cloudflare API token (active)", scopes: [] };
+      return { accountLabel: "Cloudflare (active)", scopes: [] };
     }
     case "render": {
       const reply = await apiRequest("render", options, "GET", "https://api.render.com/v1/owners?limit=20",
@@ -3349,7 +3382,7 @@ export async function verifyConnectorCredential(
     }
     case "bitbucket": {
       const me = await apiRequest("bitbucket", options, "GET", "https://api.bitbucket.org/2.0/user",
-        { headers: basicAuth(credential.fields.email ?? "", token) });
+        { headers: bitbucketHeaders(credential) });
       return { accountLabel: str(me.json.display_name) ?? str(me.json.username) ?? "Bitbucket", scopes: [] };
     }
     case "jira": {
@@ -3380,7 +3413,7 @@ export async function verifyConnectorCredential(
     case "box": {
       const me = await boxRequest(credential, options, "GET", "/2.0/users/me?fields=id,name,login");
       return {
-        accountLabel: (str(me.name) ?? "Box service account") + (str(me.login) ? " (" + str(me.login) + ")" : ""),
+        accountLabel: (str(me.name) ?? "Box account") + (str(me.login) ? " (" + str(me.login) + ")" : ""),
         scopes: []
       };
     }
@@ -3812,7 +3845,7 @@ export function registerConnectorTools(
     parameters: { type: "object", properties: {}, required: [] },
     async run(_args, ctx) {
       return run("discord", ctx, async (credential, options) => {
-        const guilds = await discordList(credential.token, "/users/@me/guilds", options);
+        const guilds = await discordList(discordToken(credential), "/users/@me/guilds", options);
         return {
           guilds: guilds.slice(0, 100).map((guild) => ({
             id: str(guild.id) ?? null,
@@ -3838,7 +3871,7 @@ export function registerConnectorTools(
       if (!/^\d{5,25}$/.test(guildId)) throw new ToolError("guildId must be a numeric Discord id");
       return run("discord", ctx, async (credential, options) => {
         const channels = await discordList(
-          credential.token,
+          discordToken(credential),
           "/guilds/" + guildId + "/channels",
           options
         );
@@ -3877,7 +3910,7 @@ export function registerConnectorTools(
       const text = textArg(args, "text", 2000);
       return run("discord", ctx, async (credential, options) => {
         const sent = (await discordRequest(
-          credential.token,
+          discordToken(credential),
           "POST",
           "/channels/" + channelId + "/messages",
           { content: text },
@@ -5743,8 +5776,9 @@ export function registerConnectorTools(
   /* Instagram */
   ctool("instagram", "instagram_profile", "Show the connected Instagram professional account's profile and counts.", {}, [],
     async (_args, credential, options) => {
-      const me = await metaRequest("instagram", credential.token, "GET",
-        IG_GRAPH + "/me?fields=id,username,account_type,followers_count,follows_count,media_count", {}, options);
+      const target = instagramTarget(credential);
+      const me = await metaRequest("instagram", target.token, "GET",
+        target.me + "?fields=id,username,account_type,followers_count,follows_count,media_count", {}, options);
       return {
         id: str(me.id) ?? null, username: str(me.username) ?? null,
         accountType: str(me.account_type) ?? null,
@@ -5755,8 +5789,9 @@ export function registerConnectorTools(
   ctool("instagram", "instagram_media", "List recent media on the connected Instagram account with captions and engagement counts.",
     { ...limitProp }, [],
     async (args, credential, options) => {
-      const json = await metaRequest("instagram", credential.token, "GET",
-        IG_GRAPH + "/me/media?fields=id,caption,media_type,permalink,timestamp,like_count,comments_count&limit=" +
+      const target = instagramTarget(credential);
+      const json = await metaRequest("instagram", target.token, "GET",
+        target.me + "/media?fields=id,caption,media_type,permalink,timestamp,like_count,comments_count&limit=" +
           limitOf(args, 25, 100), {}, options);
       return { media: metaData(json).map((item) => ({
         id: str(item.id) ?? null, caption: (str(item.caption) ?? "").slice(0, 500) || null,
@@ -5769,8 +5804,9 @@ export function registerConnectorTools(
     { mediaId: idProp("Instagram media id."), ...limitProp }, ["mediaId"],
     async (args, credential, options) => {
       const mediaId = textArg(args, "mediaId", 64);
-      const json = await metaRequest("instagram", credential.token, "GET",
-        IG_GRAPH + "/" + encodeURIComponent(mediaId) +
+      const target = instagramTarget(credential);
+      const json = await metaRequest("instagram", target.token, "GET",
+        target.host + "/" + encodeURIComponent(mediaId) +
           "/comments?fields=id,text,username,timestamp,like_count&limit=" + limitOf(args, 25, 100),
         {}, options);
       return { mediaId, comments: metaData(json).map((item) => ({
@@ -5792,22 +5828,25 @@ export function registerConnectorTools(
       const caption = optionalTextArg(args, "caption", 2200);
       const mediaType = (optionalTextArg(args, "mediaType", 16) ?? "IMAGE").toUpperCase();
       if (!["IMAGE", "REELS"].includes(mediaType)) throw new ToolError("mediaType must be IMAGE or REELS");
-      const me = await metaRequest("instagram", credential.token, "GET", IG_GRAPH + "/me?fields=id", {}, options);
+      const target = instagramTarget(credential);
+      const me = target.igId
+        ? { id: target.igId }
+        : await metaRequest("instagram", target.token, "GET", target.me + "?fields=id", {}, options);
       const igId = str(me.id);
       if (!igId) throw new ToolError("Instagram did not return an account id");
       const form: Record<string, string> = mediaType === "REELS"
         ? { media_type: "REELS", video_url: mediaUrl }
         : { image_url: mediaUrl };
       if (caption) form.caption = caption;
-      const container = await metaRequest("instagram", credential.token, "POST",
-        IG_GRAPH + "/" + igId + "/media", { form }, options);
+      const container = await metaRequest("instagram", target.token, "POST",
+        target.host + "/" + igId + "/media", { form }, options);
       const containerId = str(container.id);
       if (!containerId) throw new ToolError("Instagram did not return a media container");
       // Poll until processed (bounded); publish only on FINISHED.
       let status = "";
       for (let attempt = 0; attempt < 20; attempt++) {
-        const check = await metaRequest("instagram", credential.token, "GET",
-          IG_GRAPH + "/" + containerId + "?fields=status_code", {}, options);
+        const check = await metaRequest("instagram", target.token, "GET",
+          target.host + "/" + containerId + "?fields=status_code", {}, options);
         status = str(check.status_code) ?? "";
         if (status === "FINISHED" || status === "PUBLISHED") break;
         if (status === "ERROR" || status === "EXPIRED") {
@@ -5819,8 +5858,8 @@ export function registerConnectorTools(
         return { published: false, containerId, status: status || "IN_PROGRESS",
           note: "Instagram is still processing; not published yet." };
       }
-      const published = await metaRequest("instagram", credential.token, "POST",
-        IG_GRAPH + "/" + igId + "/media_publish", { form: { creation_id: containerId } }, options);
+      const published = await metaRequest("instagram", target.token, "POST",
+        target.host + "/" + igId + "/media_publish", { form: { creation_id: containerId } }, options);
       return { published: true, mediaId: str(published.id) ?? null };
     });
   ctool("instagram", "instagram_delete_comment",
@@ -5829,15 +5868,16 @@ export function registerConnectorTools(
     async (args, credential, options) => {
       requireConfirm(args, "delete that Instagram comment");
       const commentId = textArg(args, "commentId", 64);
-      await metaRequest("instagram", credential.token, "DELETE",
-        IG_GRAPH + "/" + encodeURIComponent(commentId), {}, options);
+      const target = instagramTarget(credential);
+      await metaRequest("instagram", target.token, "DELETE",
+        target.host + "/" + encodeURIComponent(commentId), {}, options);
       return { deleted: true, commentId };
     });
 
   /* Facebook Pages */
   const facebookPageId = async (credential: DecodedCredential, options: ClientOptions): Promise<string> => {
     if (credential.fields.pageId) return credential.fields.pageId;
-    const me = await metaRequest("facebook", credential.token, "GET", GRAPH + "/me?fields=id", {}, options);
+    const me = await metaRequest("facebook", metaToken(credential), "GET", GRAPH + "/me?fields=id", {}, options);
     const id = str(me.id);
     if (!id) throw new ToolError("Facebook did not return a Page id; reconnect with the Page ID filled in");
     return id;
@@ -5845,7 +5885,7 @@ export function registerConnectorTools(
   ctool("facebook", "facebook_page", "Show the connected Facebook Page's name and follower counts.", {}, [],
     async (_args, credential, options) => {
       const pageId = await facebookPageId(credential, options);
-      const page = await metaRequest("facebook", credential.token, "GET",
+      const page = await metaRequest("facebook", metaToken(credential), "GET",
         GRAPH + "/" + pageId + "?fields=id,name,fan_count,followers_count,link", {}, options);
       return { id: str(page.id) ?? pageId, name: str(page.name) ?? null,
         fans: num(page.fan_count), followers: num(page.followers_count), link: str(page.link) ?? null };
@@ -5854,7 +5894,7 @@ export function registerConnectorTools(
     { ...limitProp }, [],
     async (args, credential, options) => {
       const pageId = await facebookPageId(credential, options);
-      const json = await metaRequest("facebook", credential.token, "GET",
+      const json = await metaRequest("facebook", metaToken(credential), "GET",
         GRAPH + "/" + pageId + "/posts?fields=id,message,created_time,permalink_url,shares,reactions.summary(true),comments.summary(true)&limit=" +
           limitOf(args, 25, 100), {}, options);
       return { posts: metaData(json).map((post) => ({
@@ -5869,7 +5909,7 @@ export function registerConnectorTools(
     { postId: idProp("Facebook post id."), ...limitProp }, ["postId"],
     async (args, credential, options) => {
       const postId = textArg(args, "postId", 64);
-      const json = await metaRequest("facebook", credential.token, "GET",
+      const json = await metaRequest("facebook", metaToken(credential), "GET",
         GRAPH + "/" + encodeURIComponent(postId) +
           "/comments?fields=id,message,from{id,name},created_time,like_count&limit=" + limitOf(args, 25, 100),
         {}, options);
@@ -5900,7 +5940,7 @@ export function registerConnectorTools(
         form.published = "false";
         form.scheduled_publish_time = String(Math.floor(when / 1000));
       }
-      const created = await metaRequest("facebook", credential.token, "POST",
+      const created = await metaRequest("facebook", metaToken(credential), "POST",
         GRAPH + "/" + pageId + "/feed", { form }, options);
       return { posted: !scheduledAt, scheduled: Boolean(scheduledAt), postId: str(created.id) ?? null };
     });
@@ -5910,7 +5950,7 @@ export function registerConnectorTools(
     async (args, credential, options) => {
       requireConfirm(args, "delete that Facebook post");
       const postId = textArg(args, "postId", 64);
-      await metaRequest("facebook", credential.token, "DELETE",
+      await metaRequest("facebook", metaToken(credential), "DELETE",
         GRAPH + "/" + encodeURIComponent(postId), {}, options);
       return { deleted: true, postId };
     });
@@ -6009,7 +6049,7 @@ export function registerConnectorTools(
   /* WhatsApp */
   ctool("whatsapp", "whatsapp_number", "Show the connected WhatsApp Business number, verified name and quality rating.", {}, [],
     async (_args, credential, options) => {
-      const number = await metaRequest("whatsapp", credential.token, "GET",
+      const number = await metaRequest("whatsapp", metaToken(credential), "GET",
         GRAPH + "/" + encodeURIComponent(credential.fields.phoneNumberId ?? "") +
           "?fields=display_phone_number,verified_name,quality_rating,platform_type", {}, options);
       return { phoneNumber: str(number.display_phone_number) ?? null,
@@ -6023,7 +6063,7 @@ export function registerConnectorTools(
       if (!wabaId) {
         throw new ToolError("No WhatsApp Business account ID stored — reconnect with it filled in to list templates.");
       }
-      const json = await metaRequest("whatsapp", credential.token, "GET",
+      const json = await metaRequest("whatsapp", metaToken(credential), "GET",
         GRAPH + "/" + encodeURIComponent(wabaId) +
           "/message_templates?fields=name,status,category,language&limit=" + limitOf(args, 50, 100),
         {}, options);
@@ -6044,7 +6084,7 @@ export function registerConnectorTools(
     async (args, credential, options) => {
       const to = whatsappTo(args);
       const text = textArg(args, "text", 4096);
-      const sent = await metaRequest("whatsapp", credential.token, "POST",
+      const sent = await metaRequest("whatsapp", metaToken(credential), "POST",
         GRAPH + "/" + encodeURIComponent(credential.fields.phoneNumberId ?? "") + "/messages",
         { body: { messaging_product: "whatsapp", recipient_type: "individual", to,
             type: "text", text: { body: text, preview_url: false } } }, options);
@@ -6066,7 +6106,7 @@ export function registerConnectorTools(
       const parameters = Array.isArray(args.parameters)
         ? args.parameters.filter((value): value is string => typeof value === "string").slice(0, 20)
         : [];
-      const sent = await metaRequest("whatsapp", credential.token, "POST",
+      const sent = await metaRequest("whatsapp", metaToken(credential), "POST",
         GRAPH + "/" + encodeURIComponent(credential.fields.phoneNumberId ?? "") + "/messages",
         { body: { messaging_product: "whatsapp", to, type: "template",
             template: { name: template, language: { code: language },
@@ -6081,7 +6121,7 @@ export function registerConnectorTools(
   /* Messenger */
   ctool("messenger", "messenger_page", "Show the connected Messenger Page.", {}, [],
     async (_args, credential, options) => {
-      const page = await metaRequest("messenger", credential.token, "GET",
+      const page = await metaRequest("messenger", metaToken(credential), "GET",
         GRAPH + "/" + encodeURIComponent(credential.fields.pageId ?? "") + "?fields=id,name,fan_count",
         {}, options);
       return { id: str(page.id) ?? credential.fields.pageId ?? null,
@@ -6090,7 +6130,7 @@ export function registerConnectorTools(
   ctool("messenger", "messenger_conversations", "List recent Messenger conversations on the Page.",
     { ...limitProp }, [],
     async (args, credential, options) => {
-      const json = await metaRequest("messenger", credential.token, "GET",
+      const json = await metaRequest("messenger", metaToken(credential), "GET",
         GRAPH + "/" + encodeURIComponent(credential.fields.pageId ?? "") +
           "/conversations?fields=id,updated_time,participants,snippet,message_count&limit=" +
           limitOf(args, 25, 100), {}, options);
@@ -6106,7 +6146,7 @@ export function registerConnectorTools(
     { conversationId: idProp("Conversation id."), ...limitProp }, ["conversationId"],
     async (args, credential, options) => {
       const conversationId = textArg(args, "conversationId", 128);
-      const json = await metaRequest("messenger", credential.token, "GET",
+      const json = await metaRequest("messenger", metaToken(credential), "GET",
         GRAPH + "/" + encodeURIComponent(conversationId) +
           "/messages?fields=id,message,from,to,created_time&limit=" + limitOf(args, 25, 100),
         {}, options);
@@ -6123,7 +6163,7 @@ export function registerConnectorTools(
     async (args, credential, options) => {
       const recipientId = textArg(args, "recipientId", 64);
       const text = textArg(args, "text", 2000);
-      const sent = await metaRequest("messenger", credential.token, "POST",
+      const sent = await metaRequest("messenger", metaToken(credential), "POST",
         GRAPH + "/" + encodeURIComponent(credential.fields.pageId ?? "") + "/messages",
         { body: { recipient: { id: recipientId }, messaging_type: "RESPONSE",
             message: { text } } }, options);
@@ -6304,7 +6344,7 @@ export function registerConnectorTools(
       return { commented: true, commentId: str(data?.id) ?? null };
     });
 
-  /* YouTube (API-key read tier) */
+  /* YouTube (OAuth bearer, or an already-stored legacy API key) */
   const youtubeRequest = async (
     credential: DecodedCredential,
     options: ClientOptions,
@@ -6312,8 +6352,8 @@ export function registerConnectorTools(
   ): Promise<Record<string, unknown>> => {
     const reply = await apiRequest("youtube", options, "GET",
       "https://www.googleapis.com/youtube/v3" + path,
-      { headers: { "x-goog-api-key": credential.token },
-        permissionHint: "Check the API key is valid and YouTube Data API v3 is enabled for its project; quota resets at midnight Pacific." });
+      { headers: youtubeHeaders(credential.token),
+        permissionHint: "Reconnect YouTube in Settings → Connectors; quota resets at midnight Pacific." });
     return reply.json;
   };
   const youtubeSnippet = (item: Record<string, unknown>): Record<string, unknown> => {
@@ -7301,7 +7341,7 @@ export function registerConnectorTools(
   ): Promise<Record<string, unknown>> => {
     const reply = await apiRequest("bitbucket", options, method,
       "https://api.bitbucket.org/2.0" + path, {
-        headers: basicAuth(credential.fields.email ?? "", credential.token),
+        headers: bitbucketHeaders(credential),
         ...(body !== undefined ? { body } : {}),
         permissionHint: "Add the missing Bitbucket scope to the API token, then reconnect."
       });
@@ -7776,7 +7816,7 @@ export function registerConnectorTools(
     async (_args, credential, options) => {
       const me = await jiraRequest(credential, options, "GET", "/rest/api/3/myself");
       return { accountId: str(me.accountId) ?? null, displayName: str(me.displayName) ?? null,
-        email: str(me.emailAddress) ?? null, site: credential.fields.site ?? null };
+        email: str(me.emailAddress) ?? null, site: credential.fields.site ?? credential.fields.cloud_id ?? null };
     });
   ctool("jira", "jira_search", "Search Jira issues with JQL (defaults to your open issues).",
     { jql: { type: "string", description: "Optional JQL query." }, ...limitProp }, [],

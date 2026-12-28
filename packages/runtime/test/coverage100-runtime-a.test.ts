@@ -45,6 +45,7 @@ import { SkillRegistry } from "@blud/skills";
 import type { ChannelAdapter, InboundMessage } from "@blud/transport";
 import { buildAdapters } from "@blud/transports/adapters.js";
 import { ChannelRegistry } from "@blud/runtime/channel-registry.js";
+import { Connections } from "@blud/runtime/connections.js";
 import { RUNTIME_STATE_TABLE, stateKeyId } from "@blud/runtime/persistent-state.js";
 import { TurnGate } from "@blud/runtime/rate-limit.js";
 import {
@@ -221,6 +222,7 @@ interface ServerHarness {
   port: number;
   root: string;
   store: HookStore;
+  connections: Connections;
   agent: Agent;
   model: TestModel;
   server: RuntimeServer;
@@ -282,6 +284,9 @@ async function serverHarness(options: ServerHarnessOptions = {}): Promise<Server
   }
   await options.seed?.(store, agent);
   const scheduler = new CapturingScheduler();
+  const connections = new Connections(join(root, "connections.db"), {
+    env: { BLUD_API_KEY: "operator-key" }
+  });
   const server = createRuntimeServer({
     config,
     store,
@@ -291,6 +296,7 @@ async function serverHarness(options: ServerHarnessOptions = {}): Promise<Server
     channels: new ChannelRegistry(store),
     adapters: options.adapters ?? buildAdapters({}),
     scheduler: scheduler as unknown as Scheduler,
+    connections,
     consoleDir,
     log: (message) => logs.push(message),
     ...(options.mailMode === "default"
@@ -316,6 +322,7 @@ async function serverHarness(options: ServerHarnessOptions = {}): Promise<Server
     port,
     root,
     store,
+    connections,
     agent,
     model,
     server,
@@ -1265,13 +1272,8 @@ test("server: sharing notice, projects, todos, attachments, stale marking, deliv
 
     // Connection-stale wiring, chat path: a tool reporting a dead
     // github token marks the stored connection stale.
-    const connect = await fetch(h.base + "/v1/connections/github/token", {
-      method: "POST",
-      headers: jsonHeaders(account.token),
-      body: JSON.stringify({ token: "ghp_test" })
-    });
-    assert.equal(connect.status, 200);
-    await connect.text();
+    // Already-wired credential (paste connect is OAuth-only now).
+    h.connections.set(account.id, "github", "ghp_test", "octo", ["repo"]);
     const githubStatus = async (): Promise<Json> => {
       const res = await fetch(h.base + "/v1/connections", {
         headers: bearer(account.token)
@@ -1287,13 +1289,8 @@ test("server: sharing notice, projects, todos, attachments, stale marking, deliv
 
     // Reconnect clears stale; the cron path marks it again, and the
     // result delivery attempts mail (SMTP port 9 refuses: logged).
-    const reconnect = await fetch(h.base + "/v1/connections/github/token", {
-      method: "POST",
-      headers: jsonHeaders(account.token),
-      body: JSON.stringify({ token: "ghp_test2" })
-    });
-    assert.equal(reconnect.status, 200);
-    await reconnect.text();
+    // Reconnect (a fresh sign-in storing a new credential) clears stale.
+    h.connections.set(account.id, "github", "ghp_test2", "octo", ["repo"]);
     assert.equal((await githubStatus()).stale, false);
     const jobRes = await fetch(h.base + "/v1/jobs", {
       method: "POST",

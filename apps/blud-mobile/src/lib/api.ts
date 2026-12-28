@@ -229,38 +229,34 @@ export interface ConnectorEntry {
   icon?: string;
   /** Raw runtime status; the UI normalises it, never invents it. */
   status: string;
-  /** How it connects: "api-key", "oauth", "device", … as sent. */
+  /** How the live connection was made, as sent (e.g. "oauth", "device"). */
   auth?: string;
   /**
-   * Primary connect path: one-tap OAuth, an API key, or a bot token.
-   * Absent on older runtimes — the UI then keeps its legacy behavior.
+   * Connectors are OAuth only: the one connect path is one-tap
+   * sign-in. Absent on older runtimes and on the GitHub fallback
+   * entry, whose device-flow sign-in lives in Settings.
    */
-  connectMethod?: "oauth" | "key" | "bot";
+  connectMethod?: "oauth";
   /**
-   * OAuth readiness for connectMethod "oauth": ready means the server
-   * holds the app credentials and Connect is one tap; not ready means
-   * the operator still owes the one-time app setup described here.
+   * OAuth readiness: ready means the server can start sign-in and
+   * Connect is one tap; not ready (or absent) means this connector
+   * is not available on this server yet. Unconfigured connectors
+   * are normally hidden by the server catalog; an older server may
+   * still send one, and the UI then says so without setup guidance.
+   * needsShop marks Shopify-style flows that ask for the shop
+   * domain as part of sign-in.
    */
   oauth?: {
     ready: boolean;
-    appUrl: string;
-    redirectPath: string;
-    env: string[];
     needsShop?: boolean;
   } | null;
-  /** A pasted token/key can connect this today (server-verified). */
-  tokenPaste?: boolean;
-  setupSteps?: string[];
-  /** Deep link to where a key/bot token is created, when sent. */
-  setupUrl?: string;
-  /** Multi-field credential form, when connect needs more than one value. */
-  credentialFields?: {
-    key: string;
-    label: string;
-    secret?: boolean;
-    placeholder?: string;
-    optional?: boolean;
-  }[];
+  /**
+   * Already wired before OAuth-only (e.g. with a pasted key/token).
+   * Such a connection keeps working and can be tested/disconnected;
+   * reconnecting goes through sign-in when oauth.ready. Unknown
+   * fields from newer servers are ignored.
+   */
+  legacy?: boolean;
   accountLabel?: string;
   accessLevel?: string;
   accessWarning?: string;
@@ -496,11 +492,6 @@ export class RuntimeApi {
     private readonly baseUrl: string,
     private readonly token: string
   ) {}
-
-  /** Server origin, for showing the exact OAuth redirect URI to paste. */
-  get origin(): string {
-    return this.baseUrl.replace(/\/+$/, "");
-  }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const controller = new AbortController();
@@ -948,16 +939,6 @@ export class RuntimeApi {
   async connectors(): Promise<ConnectorEntry[]> {
     const body = await this.request<{ connectors?: ConnectorEntry[] }>("/v1/connectors");
     return body.connectors ?? [];
-  }
-
-  /** Credentials go straight to the runtime; never stored on the phone. */
-  async connectConnector(id: string, credential: string | Record<string, string>): Promise<void> {
-    await this.request("/v1/connectors/" + encodeURIComponent(id) + "/connect", {
-      method: "POST",
-      body: JSON.stringify(
-        typeof credential === "string" ? { token: credential } : { fields: credential }
-      )
-    });
   }
 
   /**

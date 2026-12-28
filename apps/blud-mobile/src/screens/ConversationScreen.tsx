@@ -963,7 +963,7 @@ export function ConversationScreen({
           accessibilityLabel={"Profile and status. " + (kind === "main" ? "Main chat. " : "Side chat. ") + title}
           style={withPressed(styles.headerCenter)}
         >
-          <MascotHeader busy={activity !== null} status={workingStatus} />
+          <MascotHeader busy={activity !== null} status={workingStatus} hideAvatar={busy && streamText.length === 0} />
         </Pressable>
         <Pressable
           onPress={onNewChat}

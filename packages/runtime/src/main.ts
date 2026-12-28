@@ -205,6 +205,37 @@ async function main(): Promise<void> {
     }
   };
 
+  // Crash discipline. An unhandled rejection is a bug in one async
+  // path, not a reason to drop every live conversation: log it with
+  // a running count (a climbing count in the log is the signal) and
+  // keep serving. An uncaught exception leaves the process in an
+  // unknown state, so it is fatal — but first take the final
+  // snapshot best-effort (capped, so a wedged GitHub cannot hang
+  // the exit), then exit non-zero for the host to restart us. The
+  // snapshot hook is armed once backup exists; a crash before that
+  // just exits.
+  let crashSnapshot: (() => Promise<unknown>) | undefined;
+  let unhandledRejections = 0;
+  let crashExiting = false;
+  process.on("unhandledRejection", (reason) => {
+    unhandledRejections += 1;
+    log(
+      "unhandledRejection (#" + unhandledRejections + ", continuing): " +
+        (reason instanceof Error ? reason.message : String(reason))
+    );
+    if (reason instanceof Error && reason.stack) console.error(reason.stack);
+  });
+  process.on("uncaughtException", (error) => {
+    log("uncaughtException (fatal): " + (error instanceof Error ? error.message : String(error)));
+    if (error instanceof Error && error.stack) console.error(error.stack);
+    if (crashExiting) process.exit(1);
+    crashExiting = true;
+    void Promise.race([
+      Promise.resolve().then(() => crashSnapshot?.()).catch(() => undefined),
+      new Promise((resolve) => setTimeout(resolve, 5000))
+    ]).then(() => process.exit(1));
+  });
+
   // Partial optional-service config must be loud at boot, not a silent
   // failure at first use (sign-up codes that never arrive, a heartbeat
   // that never runs, Google sign-in that always rejects).
@@ -277,6 +308,7 @@ async function main(): Promise<void> {
     workspaceDir: config.workspaceDir,
     log
   });
+  crashSnapshot = () => backup.snapshotNow(true);
   await backup.restoreIfEmpty();
   const store: Store =
     config.store.kind === "file"
@@ -1141,6 +1173,16 @@ async function main(): Promise<void> {
   if (config.apiKey.length === 0) {
     log("warning: BLUD_API_KEY is empty, operator endpoints are disabled (account sign-in still works)");
   }
+  if (
+    (config.env.BLUD_ALLOW_UNJAILED ?? "").trim() === "1" &&
+    !(config.env.BLUD_OWNER_EMAIL ?? "").trim()
+  ) {
+    log(
+      "warning: BLUD_ALLOW_UNJAILED=1 without BLUD_OWNER_EMAIL — the earliest " +
+        "verified account is treated as owner for unjailed exec; set " +
+        "BLUD_OWNER_EMAIL to pin ownership before opening public signup"
+    );
+  }
   // Persisted dedupe/rate-limit state must be loaded before cron or
   // socket turns are admitted against it (HTTP requests gate on the
   // same load inside the server).
@@ -1331,7 +1373,18 @@ async function main(): Promise<void> {
     reminderTimers.clear();
     backup.stop();
     void closeAllBrowserSessions().catch(() => undefined);
-    server.close(async () => {
+    // Stop accepting, and drop idle keep-alive sockets now. The
+    // drain/flush/final-snapshot sequence below must NOT wait for
+    // server.close's callback: with requestTimeout=0 an open SSE
+    // stream or a long turn holds that callback (and with it the
+    // snapshot) hostage until the 15s hard exit throws the state
+    // away. Busy connections get a short grace to finish, then are
+    // closed outright; the 15s hard exit stays as the backstop.
+    server.close();
+    server.closeIdleConnections();
+    setTimeout(() => server.closeAllConnections(), 5000).unref();
+    setTimeout(() => process.exit(0), 15000).unref();
+    void (async () => {
       await Promise.race([
         server.drainWebhooks(),
         new Promise((resolve) => setTimeout(resolve, 4000))
@@ -1348,8 +1401,7 @@ async function main(): Promise<void> {
       ]).catch(() => undefined);
       await store.close().catch((error) => log("store close failed: " + String(error)));
       process.exit(0);
-    });
-    setTimeout(() => process.exit(0), 15000).unref();
+    })();
   };
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));

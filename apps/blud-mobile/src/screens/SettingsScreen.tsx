@@ -97,8 +97,10 @@ const REPO_URL = "https://github.com/vectolith/blud";
 function connectorStatusLabel(entry: ConnectorEntry): string {
   const raw = entry.status.toLowerCase().replace(/_/g, "-");
   if (raw === "connected" || raw === "active" || raw === "ok") return "Connected";
-  if (raw.includes("setup") || raw.includes("config") || raw.includes("pending")) return "Needs setup";
   if (raw.includes("reconnect") || raw.includes("stale") || raw.includes("expired")) return "Needs reconnect";
+  // OAuth-only: sign-in the server cannot start yet is not offerable.
+  if (raw.includes("setup") || raw.includes("config") || raw.includes("pending")) return "Not available";
+  if (entry.connectMethod === "oauth" && entry.oauth?.ready !== true) return "Not available";
   return "Not connected";
 }
 
@@ -163,7 +165,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const [ghBusy, setGhBusy] = useState(false);
   const [ghError, setGhError] = useState("");
   const [ghDevice, setGhDevice] = useState<{ userCode: string; verificationUri: string; flowId: string } | null>(null);
-  const [ghToken, setGhToken] = useState("");
+  const [ghUnavailable, setGhUnavailable] = useState(false);
   const ghPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [account, setAccount] = useState<{ hasPassword: boolean; googleLinked: boolean } | null>(null);
   const [accountSessions, setAccountSessions] = useState<{ id: string; createdAt: string; current: boolean }[]>([]);
@@ -256,7 +258,21 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         }
       }, interval);
     } catch (error) {
-      setGhError(error instanceof Error ? error.message : "Could not start GitHub sign-in");
+      // No token fallback: when the server cannot run the device
+      // flow, say sign-in is unavailable instead of offering a paste.
+      const described = describeError(error);
+      const haystack = ((described.code ?? "") + " " + described.message).toLowerCase();
+      if (
+        described.status === 501 ||
+        /not[_ -]?configured|not[_ -]?available|device[_ -]?flow[^.]*\b(disabled|unavailable)\b|oauth[^.]*\b(not|unavailable|disabled)\b/.test(
+          haystack
+        )
+      ) {
+        setGhUnavailable(true);
+        setGhError("");
+      } else {
+        setGhError(formatError(described));
+      }
       setGhBusy(false);
     }
   }, [client, ghBusy, stopGhPoll]);
@@ -267,6 +283,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
     try {
       await client.disconnectGitHub();
       setGhLogin(null);
+      setGhUnavailable(false);
       setGhError("");
     } catch {
       // Keep the shown state, but say so: a dead-feeling button is worse.
@@ -826,7 +843,11 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
           </Pressable>
         ) : null}
       </View>
-      {ghLogin ? null : ghDevice ? (
+      {ghLogin ? null : ghUnavailable ? (
+        <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+          GitHub sign-in isn&apos;t available on this server yet.
+        </Text>
+      ) : ghDevice ? (
         <View style={styles.tokenRow}>
           <Text style={[typography.body, styles.deviceCode, { color: palette.onSurface }]}>{ghDevice.userCode}</Text>
           <Pressable
@@ -845,66 +866,16 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
           </Text>
           <Pressable
             onPress={() => void connectGithub()}
-            disabled={ghBusy}
+            disabled={ghBusy || !client}
             accessibilityRole="button"
             accessibilityLabel="Connect GitHub"
-            accessibilityState={{ disabled: ghBusy }}
-            style={withPressed([styles.connectButton, { backgroundColor: palette.accent }], ghBusy)}
+            accessibilityState={{ disabled: ghBusy || !client }}
+            style={withPressed([styles.connectButton, { backgroundColor: palette.accent }], ghBusy || !client)}
           >
             <Icon name="github" size={18} color={palette.accentContrast} />
             <Text style={[typography.label, { color: palette.accentContrast }]}>
               {ghBusy ? "Waiting…" : "Connect"}
             </Text>
-          </Pressable>
-        </View>
-      )}
-      {ghLogin ? null : (
-        <View style={{ gap: spacing.sm }}>
-          <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
-            Or paste a fine-grained personal access token. Create one for selected
-            repositories only, with Contents, Issues and Pull requests read &amp; write
-            and Metadata read — nothing else. A classic token works too but grants far
-            more than blud needs.
-          </Text>
-          <Pressable
-            onPress={() =>
-              void WebBrowser.openBrowserAsync(
-                "https://github.com/settings/personal-access-tokens/new"
-              ).catch(() => undefined)
-            }
-            accessibilityRole="link"
-            accessibilityLabel="Create a fine-grained GitHub token"
-            style={withPressed(styles.textAction, false)}>
-            <Text style={[typography.caption, { color: palette.accent }]}>
-              github.com/settings/personal-access-tokens/new
-            </Text>
-          </Pressable>
-          <TextInput
-            value={ghToken}
-            onChangeText={setGhToken}
-            placeholder="github_pat_…"
-            placeholderTextColor={palette.onSurfaceMuted}
-            autoCapitalize="none"
-            autoCorrect={false}
-            secureTextEntry
-            accessibilityLabel="GitHub personal access token"
-            selectionColor={palette.accent}
-            style={[styles.tokenInput, { color: palette.onSurface, backgroundColor: palette.surfaceInset, borderColor: palette.border }]}
-          />
-          <Pressable
-            disabled={ghBusy || !client || ghToken.trim().length === 0}
-            accessibilityRole="button"
-            accessibilityLabel="Connect with token"
-            onPress={() =>
-              void run(async () => {
-                const login = await client?.connectGitHubToken(ghToken.trim());
-                setGhToken("");
-                setGhLogin(login ?? null);
-                return "GitHub connected" + (login ? " as @" + login : "") + ".";
-              })
-            }
-            style={withPressed(styles.textAction, ghBusy || !client || ghToken.trim().length === 0)}>
-            <Text style={[typography.body, { color: palette.accent }]}>Connect with token</Text>
           </Pressable>
         </View>
       )}
@@ -1137,14 +1108,14 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         return (
           <>
             {note(
-              "Connector credentials go straight to your runtime, where they are verified and stored encrypted — they are never stored on this phone. The session token for this app is kept in the iOS Keychain or Android Keystore."
+              "Connectors sign in with one tap — no API keys or tokens to paste. Connections already set up keep working until you disconnect them. The session token for this app is kept in the iOS Keychain or Android Keystore."
             )}
             {eyebrow("GITHUB")}
             {githubBox}
             {eyebrow("ALL CONNECTORS")}
             <View style={cardStyle}>{jumpRow("Open Connectors", "connectors", "plug")}</View>
             {note(
-              "Disconnecting a connector in the catalog deletes its stored credential on the runtime."
+              "Disconnecting a connector in the catalog removes that connection from the runtime."
             )}
           </>
         );

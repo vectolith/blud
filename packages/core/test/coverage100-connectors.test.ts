@@ -168,7 +168,7 @@ test("credentials: oversized/control-char field values and spaced tokens refused
     encodeConnectorCredential("notion", { token: "ntn two words" })
   );
   assert.equal(spaced.code, "connector_credential_invalid");
-  assert.match(spaced.message, /paste the token only, with no spaces/);
+  assert.match(spaced.message, /tokens contain no spaces/);
 
   const huge = problemCodeOf(() =>
     encodeConnectorCredential("notion", { token: "n".repeat(4097) })

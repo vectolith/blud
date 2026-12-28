@@ -129,7 +129,7 @@ test("friendlyModelError never surfaces raw provider JSON", () => {
     assert.doesNotMatch(friendly, /provider|model|free tier|API key|operator|quota/i, String(status));
   }
   assert.match(friendlyModelError(new Error("fetch failed")) ?? "", /Could not reach/);
-  assert.match(friendlyModelError(new Error("model chain exhausted")) ?? "", /wait a minute/);
+  assert.match(friendlyModelError(new Error("model chain exhausted")) ?? "", /usage limit.*resets within 24 hours/);
 });
 
 test("friendlyModelError distinguishes setup/auth/cooldown from rate limits", () => {
@@ -141,9 +141,11 @@ test("friendlyModelError distinguishes setup/auth/cooldown from rate limits", ()
   const auth = friendlyModelError(new Error("model request failed: 401 unauthorized")) ?? "";
   assert.match(auth, /setup problem/);
   assert.doesNotMatch(auth, /lot of requests/);
-  // Cooldown/exhaustion is ambiguous (auth, outage or load): neutral
-  // wait copy with no claim about request volume.
-  const cooldown = friendlyModelError(new Error("all entries exhausted, cooling down")) ?? "";
+  // All lanes exhausted is quota_reached; a bare cooldown is
+  // ambiguous (auth, outage or load): neutral wait copy.
+  const exhausted = friendlyModelError(new Error("all entries exhausted, cooling down")) ?? "";
+  assert.match(exhausted, /usage limit/);
+  const cooldown = friendlyModelError(new Error("entries cooling down")) ?? "";
   assert.match(cooldown, /wait a minute/);
   assert.doesNotMatch(cooldown, /lot of requests/);
   // A real rate limit still says so.
