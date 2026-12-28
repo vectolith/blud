@@ -408,6 +408,45 @@ test("oauth-only catalog: hiding, legacy wired stays, paste refused, github id-o
 
 /* -------------------------------------------------------------------- start */
 
+test("secret-optional catalog: client id alone offers Linear/Trello/Calendly/Todoist", async () => {
+  const h = await serviceHarness({});
+  try {
+    // No env: all four hidden.
+    assert.deepEqual(h.service.catalog("acct"), []);
+    h.env.LINEAR_OAUTH_CLIENT_ID = "lin-cid";
+    h.env.TRELLO_OAUTH_CLIENT_ID = "tre-cid";
+    h.env.CALENDLY_OAUTH_CLIENT_ID = "cal-cid";
+    h.env.TODOIST_OAUTH_CLIENT_ID = "tod-cid";
+    // Client id alone (no secret anywhere) makes each ready and
+    // catalog-visible as available.
+    for (const id of ["linear", "trello", "calendly", "todoist"] as const) {
+      const entry = h.service.entry("acct", id);
+      assert.equal(entry.oauth?.ready, true, id);
+      assert.equal(entry.status, "available", id);
+      // Start succeeds secretless and always carries PKCE S256.
+      const started = h.service.startOAuth("acct", id, { redirectUri: redirectFor(id) });
+      const url = new URL(started.authorizeUrl);
+      assert.equal(url.searchParams.get("code_challenge_method"), "S256", id);
+      assert.ok(url.searchParams.get("code_challenge"), id);
+    }
+    assert.deepEqual(
+      h.service.catalog("acct").map((entry) => entry.id).sort(),
+      ["calendly", "linear", "todoist", "trello"]
+    );
+    // A non-secret-optional provider with id only stays hidden and
+    // its start still refuses with oauth_not_configured.
+    h.env.SPOTIFY_OAUTH_CLIENT_ID = "cid";
+    assert.equal(h.service.entry("acct", "spotify").oauth?.ready, false);
+    await assertServiceError(
+      () => h.service.startOAuth("acct", "spotify", { redirectUri: redirectFor("spotify") }),
+      409,
+      "oauth_not_configured"
+    );
+  } finally {
+    await h.close();
+  }
+});
+
 test("oauth start: authorize URL, PKCE, state, shop, classified failures", async () => {
   const h = await serviceHarness(fullEnv());
   try {

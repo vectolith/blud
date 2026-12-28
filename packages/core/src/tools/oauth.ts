@@ -54,6 +54,20 @@
  *   Connect, Todoist, Meta). refreshOAuthToken still attempts the
  *   standard grant and surfaces the provider's refusal as a
  *   classified ConnectorProblem rather than guessing.
+ * - Secret-optional providers (secretOptional: Linear, Trello,
+ *   Calendly, Todoist) document a public-client PKCE route where
+ *   the client secret may be omitted at token exchange/refresh:
+ *   Linear marks client_secret optional under PKCE (exchange and
+ *   refresh); Calendly requires S256 PKCE and only asks servers to
+ *   also send the secret (its refresh example sends client_id
+ *   only); Trello public clients have no secret and are not
+ *   required to pass one to authorize or refresh; Todoist's
+ *   authorization-server metadata lists token_endpoint_auth_method
+ *   "none" with S256 PKCE. For these, the catalog offers the
+ *   connector with the client ID alone and PKCE is mandatory;
+ *   when a secret IS configured it is still sent (confidential
+ *   route unchanged). Trello/Todoist apps must be registered as
+ *   public clients for the secretless route to be accepted.
  * - Scopes give proper read+write access for the existing tools
  *   (audited tool-by-tool 2026-12-27); read-only connectors stay
  *   read-only where no write tool exists. Where a platform
@@ -88,6 +102,11 @@ export interface OAuthProvider {
   clientSecretEnv: string;
   /** How client credentials ride the token request. Default "body". */
   tokenAuth?: "body" | "basic";
+  /** Provider documents a public-client PKCE route: with no secret
+   * configured, exchange/refresh/revoke send client_id only (PKCE
+   * verifier mandatory at exchange). A configured secret is still
+   * sent exactly as before. Requires pkce: true. */
+  secretOptional?: true;
   extraAuthParams?: Record<string, string>;
   /** Authorize/token URLs contain a {shop} placeholder (Shopify). */
   needsShop?: boolean;
@@ -341,14 +360,20 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     appUrl: "https://linear.app/settings/api",
     clientIdEnv: "LINEAR_OAUTH_CLIENT_ID",
     clientSecretEnv: "LINEAR_OAUTH_CLIENT_SECRET",
+    // Linear docs: under PKCE client_secret is optional at exchange
+    // and refresh (pass client_id only).
+    secretOptional: true,
     revokeUrl: "https://api.linear.app/oauth/revoke"
   },
   trello: {
-    // Atlassian OAuth 2.0 (3LO) confidential client. The operator
-    // registers a non-Power-Up app ("My app doesn't use Power-Up
-    // capabilities") so board scopes are not workspace-restricted,
-    // enables the scopes below in the client config, and registers
-    // the callback. Access tokens last 1h; offline_access gives a
+    // Atlassian OAuth 2.0 (3LO). The operator registers a
+    // non-Power-Up app ("My app doesn't use Power-Up capabilities")
+    // so board scopes are not workspace-restricted, enables the
+    // scopes below in the client config, and registers the
+    // callback. Confidential client + secret when configured;
+    // secretless route needs the app's security type set to public
+    // (public clients have no secret and pass none to authorize or
+    // refresh). Access tokens last 1h; offline_access gives a
     // rotating 90-day refresh token. Tools send Bearer when the
     // credential is an OAuth envelope (legacy key+token still works).
     authorizeUrl: "https://auth.atlassian.com/authorize",
@@ -358,6 +383,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     appUrl: "https://trello.com/power-ups/admin",
     clientIdEnv: "TRELLO_OAUTH_CLIENT_ID",
     clientSecretEnv: "TRELLO_OAUTH_CLIENT_SECRET",
+    secretOptional: true,
     extraAuthParams: { prompt: "consent" }
   },
   airtable: {
@@ -458,10 +484,14 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     authorizeUrl: "https://app.todoist.com/oauth/authorize",
     tokenUrl: "https://api.todoist.com/oauth/access_token",
     scopes: "data:read_write,data:delete,project:delete",
-    pkce: false,
+    // Todoist metadata: S256 PKCE + token_endpoint_auth_method
+    // "none" for public clients; the app must be registered as a
+    // public client (or via dynamic registration) for secretless.
+    pkce: true,
     appUrl: "https://developer.todoist.com/appconsole.html",
     clientIdEnv: "TODOIST_OAUTH_CLIENT_ID",
     clientSecretEnv: "TODOIST_OAUTH_CLIENT_SECRET",
+    secretOptional: true,
     revokeUrl: "https://api.todoist.com/oauth/revoke"
   },
   dropbox: {
@@ -514,6 +544,9 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     appUrl: "https://developer.calendly.com",
     clientIdEnv: "CALENDLY_OAUTH_CLIENT_ID",
     clientSecretEnv: "CALENDLY_OAUTH_CLIENT_SECRET",
+    // Calendly: S256 PKCE mandatory; secret sent via Basic only
+    // when configured ("if your app runs on a server, also send").
+    secretOptional: true,
     tokenAuth: "basic",
     revokeUrl: "https://auth.calendly.com/oauth/revoke"
   }
@@ -737,7 +770,11 @@ async function tokenRequest(
     // Reddit and others reject generic user agents.
     "user-agent": "blud/1.1 (personal AI assistant; +https://blud-yzae.onrender.com)"
   };
-  if (provider.tokenAuth === "basic") {
+  if (!opts.clientSecret && provider.secretOptional) {
+    // Public-client PKCE route: identify by client_id only, never
+    // an empty secret or empty-password Basic header.
+    body.client_id = opts.clientId;
+  } else if (provider.tokenAuth === "basic") {
     headers.authorization =
       "Basic " +
       Buffer.from(
@@ -777,6 +814,11 @@ export async function exchangeOAuthCode(
     shop?: string;
   }
 ): Promise<OAuthTokens> {
+  const provider = providerOrThrow(id);
+  if (provider.secretOptional && !opts.clientSecret && !opts.codeVerifier) {
+    // Secretless exchange is only safe as public-client PKCE.
+    throw oauthProblem(id, "pkce verifier missing for secretless exchange", false);
+  }
   const params: Record<string, string> = {
     grant_type: "authorization_code",
     code: opts.code,
@@ -844,6 +886,8 @@ export async function revokeOAuthToken(
     body = JSON.stringify({ access_token: opts.token });
   } else if (provider.revokeAuth === "meta") {
     body = form({ access_token: opts.token });
+  } else if (!opts.clientSecret && provider.secretOptional) {
+    body = form({ token: opts.token, client_id: opts.clientId });
   } else if (provider.tokenAuth === "basic") {
     headers.authorization = basic;
     body = form({ token: opts.token, token_type_hint: "refresh_token" });

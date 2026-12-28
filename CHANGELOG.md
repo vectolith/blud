@@ -8,6 +8,13 @@ and the mobile app.
 ## Unreleased
 
 ### Added
+- Secret-optional OAuth for Linear, Trello, Calendly and Todoist:
+  each documents a public-client PKCE route, so the connector is
+  offered with the operator client ID alone and token exchange,
+  refresh and revoke send no client secret (PKCE S256 mandatory).
+  A configured secret is still sent exactly as before. Trello and
+  Todoist apps must be registered as public clients for the
+  secretless route.
 - Full useful permissions for every connector: each platform now
   requests every genuinely useful read/write permission, backed by
   real tools (Gmail modify/drafts/labels, Drive upload/share,

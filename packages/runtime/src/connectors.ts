@@ -279,13 +279,19 @@ export class ConnectorService {
     const clientSecret = (this.deps.env[provider.clientSecretEnv] ?? "").trim();
     const botToken = botEnv ? (this.deps.env[botEnv] ?? "").trim() : "";
     return {
-      // GitHub device sign-in needs only the client id; every other
-      // flow is an authorization-code exchange needing the secret too
-      // (Discord/Telegram additionally need the operator bot token).
+      // GitHub device sign-in needs only the client id; secret-
+      // optional providers (Linear/Trello/Calendly/Todoist public-
+      // client PKCE) also connect with the client id alone. Every
+      // other flow needs the secret too (Discord/Telegram
+      // additionally need the operator bot token).
       ready:
         id === "github"
           ? clientId.length > 0
-          : Boolean(clientId && clientSecret && (!botEnv || botToken)),
+          : Boolean(
+              clientId &&
+                (clientSecret || provider.secretOptional) &&
+                (!botEnv || botToken)
+            ),
       ...(id === "github" ? { deviceFlow: true as const } : {}),
       ...(id === "github" && clientId && !clientSecret
         ? { deviceOnly: true as const }
@@ -322,13 +328,15 @@ export class ConnectorService {
     }
     const clientId = (this.deps.env[provider.clientIdEnv] ?? "").trim();
     const clientSecret = (this.deps.env[provider.clientSecretEnv] ?? "").trim();
-    if (!clientId || !clientSecret) {
+    if (!clientId || (!clientSecret && !provider.secretOptional)) {
       throw new ConnectorServiceError(
         409,
         "oauth_not_configured",
         "OAuth sign-in for " + (connectorDefinition(id)?.name ?? id) +
-          " needs an operator-registered app: set " + provider.clientIdEnv + " and " +
-          provider.clientSecretEnv + " on the server, then try again." +
+          " needs an operator-registered app: set " + provider.clientIdEnv +
+          (provider.secretOptional
+            ? " on the server (the client secret is optional for this provider), then try again."
+            : " and " + provider.clientSecretEnv + " on the server, then try again.") +
           (id === "github" && clientId
             ? " GitHub device sign-in is available instead."
             : ""),
@@ -575,7 +583,7 @@ export class ConnectorService {
       if (provider && parsed) {
         const clientId = (this.deps.env[provider.clientIdEnv] ?? "").trim();
         const clientSecret = (this.deps.env[provider.clientSecretEnv] ?? "").trim();
-        if (clientId && clientSecret) {
+        if (clientId && (clientSecret || provider.secretOptional)) {
           try {
             // Revoking the refresh token kills the whole grant
             // (RFC 7009); fall back to the access token.
@@ -871,7 +879,7 @@ export class ConnectorService {
     const provider = oauthProvider(id);
     const clientId = provider ? (this.deps.env[provider.clientIdEnv] ?? "").trim() : "";
     const clientSecret = provider ? (this.deps.env[provider.clientSecretEnv] ?? "").trim() : "";
-    if (!provider || !clientId || !clientSecret) return stored;
+    if (!provider || !clientId || (!clientSecret && !provider.secretOptional)) return stored;
     try {
       const refreshed = await refreshOAuthToken(id, {
         refreshToken: parsed.refreshToken,

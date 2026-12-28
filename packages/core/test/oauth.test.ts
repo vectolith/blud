@@ -306,6 +306,88 @@ test("exchange: body client auth, full token payload, extra whitelist", async ()
   });
 });
 
+test("secret-optional providers: public-client PKCE exchange/refresh/revoke send no secret", async () => {
+  // Exactly these four document a secretless route; all enforce PKCE.
+  const optional = Object.entries(OAUTH_PROVIDERS)
+    .filter(([, provider]) => provider?.secretOptional)
+    .map(([id]) => id)
+    .sort();
+  assert.deepEqual(optional, ["calendly", "linear", "todoist", "trello"]);
+  for (const id of optional) assert.equal(oauthProvider(id)?.pkce, true, id);
+  for (const id of optional) {
+    const { fetchFn, calls } = mockFetch({
+      status: 200,
+      text: json({ access_token: "at", refresh_token: "rt", expires_in: 3600 })
+    });
+    const tokens = await exchangeOAuthCode(id, {
+      code: "code1",
+      clientId: "cid",
+      clientSecret: "",
+      redirectUri: "https://b/cb",
+      codeVerifier: "verifier",
+      fetchFn
+    });
+    assert.equal(tokens.accessToken, "at", id);
+    assert.equal(calls[0]?.headers.authorization, undefined, id + " no Basic header");
+    const raw = calls[0]?.body ?? "";
+    assert.ok(!raw.includes("client_secret"), id + " no client_secret sent");
+    const fields =
+      id === "trello"
+        ? (JSON.parse(raw) as Record<string, string>)
+        : Object.fromEntries(new URLSearchParams(raw));
+    assert.equal(fields.client_id, "cid", id);
+    assert.equal(fields.code_verifier, "verifier", id);
+    // Refresh is secretless too.
+    await refreshOAuthToken(id, {
+      refreshToken: "rt",
+      clientId: "cid",
+      clientSecret: "",
+      fetchFn
+    });
+    assert.ok(!(calls[1]?.body ?? "").includes("client_secret"), id + " refresh");
+    assert.equal(calls[1]?.headers.authorization, undefined, id + " refresh auth");
+    // Secretless exchange without a verifier fails closed.
+    await assert.rejects(
+      exchangeOAuthCode(id, {
+        code: "code1",
+        clientId: "cid",
+        clientSecret: "",
+        redirectUri: "https://b/cb",
+        fetchFn
+      }),
+      ConnectorProblem,
+      id + " verifier required"
+    );
+  }
+  // Calendly revoke secretless: token + client_id, no Basic.
+  const { fetchFn, calls } = mockFetch({ status: 200, text: "{}" });
+  assert.equal(
+    await revokeOAuthToken("calendly", { token: "rt", clientId: "cid", clientSecret: "", fetchFn }),
+    true
+  );
+  assert.equal(calls[0]?.headers.authorization, undefined);
+  const revokeBody = new URLSearchParams(calls[0]?.body);
+  assert.equal(revokeBody.get("client_id"), "cid");
+  assert.equal(revokeBody.get("client_secret"), null);
+  // A configured secret is still sent (confidential route unchanged).
+  const withSecret = mockFetch({
+    status: 200,
+    text: json({ access_token: "at", expires_in: 3600 })
+  });
+  await exchangeOAuthCode("calendly", {
+    code: "code1",
+    clientId: "cid",
+    clientSecret: "secret",
+    redirectUri: "https://b/cb",
+    codeVerifier: "verifier",
+    fetchFn: withSecret.fetchFn
+  });
+  assert.equal(
+    withSecret.calls[0]?.headers.authorization,
+    "Basic " + Buffer.from("cid:secret").toString("base64")
+  );
+});
+
 test("exchange: basic client auth + PKCE verifier (X), string expires_in", async () => {
   const { fetchFn, calls } = mockFetch({
     status: 200,
