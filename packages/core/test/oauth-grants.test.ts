@@ -556,3 +556,210 @@ test("enrich: non-JSON provider reply is a classified refusal, not a crash", asy
     /No Jira site was granted/
   );
 });
+
+test("telegram: OIDC grant JWKS-verified, DM-only tools, legacy bot unchanged", async () => {
+  const { generateKeyPairSync, sign } = await import("node:crypto");
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwk = publicKey.export({ format: "jwk" }) as Record<string, unknown>;
+  jwk.kid = "tg-key-1";
+  jwk.alg = "RS256";
+  const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const makeIdToken = (claims: Record<string, unknown>, kid = "tg-key-1", alg = "RS256") => {
+    const head = b64({ alg, kid, typ: "JWT" });
+    const body = b64(claims);
+    const signature = sign("RSA-SHA256", Buffer.from(head + "." + body), privateKey).toString("base64url");
+    return head + "." + body + "." + signature;
+  };
+  const claims = {
+    iss: "https://oauth.telegram.org",
+    aud: "123456",
+    exp: Math.floor(Date.now() / 1000) + 3600,
+    id: 987654321,
+    name: "Ganiyu",
+    preferred_username: "ganiyu"
+  };
+  const { fetchFn, calls } = mockFetch((call) => {
+    if (call.url.includes("jwks.json")) return { status: 200, json: { keys: [jwk] } };
+    if (call.url.includes("/getMe")) return { status: 200, json: { ok: true, result: { id: 1, username: "bludbot", first_name: "blud" } } };
+    if (call.url.includes("/getUpdates")) {
+      return {
+        status: 200,
+        json: {
+          ok: true,
+          result: [
+            { update_id: 1, message: { chat: { id: 987654321, type: "private" }, from: { username: "ganiyu" }, text: "hi" } },
+            { update_id: 2, message: { chat: { id: 555, type: "private" }, from: { username: "other" }, text: "secret" } }
+          ]
+        }
+      };
+    }
+    if (call.url.includes("/sendMessage")) return { status: 200, json: { ok: true, result: { message_id: 9, chat: { id: 987654321 } } } };
+    return { status: 404, json: {} };
+  });
+  const opts = { clientId: "123456", clientSecret: "cs", fetchFn, telegramBotToken: "op-bot-token" };
+  const enriched = await enrichOAuthGrant(
+    "telegram",
+    { accessToken: "oidc-at", idToken: makeIdToken(claims) },
+    opts
+  );
+  assert.deepEqual(enriched.fields, {
+    botToken: "op-bot-token",
+    chatId: "987654321",
+    username: "ganiyu",
+    name: "Ganiyu"
+  });
+  // Refusals: no bot token, no id_token, bad signature/audience/expiry/kid/alg/shape.
+  await assert.rejects(
+    enrichOAuthGrant("telegram", { accessToken: "x", idToken: makeIdToken(claims) }, { clientId: "123456", clientSecret: "cs", fetchFn }),
+    /TELEGRAM_BOT_TOKEN/
+  );
+  const badTokens = [
+    undefined,
+    "not-a-jwt",
+    "a.b",
+    "a.b.c",
+    makeIdToken({ ...claims, aud: "999" }),
+    makeIdToken({ ...claims, iss: "https://evil.example" }),
+    makeIdToken({ ...claims, exp: 1 }),
+    makeIdToken({ ...claims, id: "nope" }),
+    makeIdToken(claims, "unknown-kid"),
+    makeIdToken(claims, "tg-key-1", "none"),
+    makeIdToken(claims).slice(0, -4) + "AAAA"
+  ];
+  for (const idToken of badTokens) {
+    await assert.rejects(
+      enrichOAuthGrant("telegram", { accessToken: "x", ...(idToken ? { idToken } : {}) }, opts),
+      ConnectorProblem
+    );
+  }
+
+  // A JWKS entry that is not a usable key refuses, never crashes.
+  const brokenJwks = mockFetch(() => ({
+    status: 200,
+    json: { keys: [{ kid: "tg-key-1", kty: "RSA" }] }
+  }));
+  await assert.rejects(
+    enrichOAuthGrant(
+      "telegram",
+      { accessToken: "x", idToken: makeIdToken(claims) },
+      { ...opts, fetchFn: brokenJwks.fetchFn }
+    ),
+    ConnectorProblem
+  );
+
+  const grant = oauth("oidc-at", enriched.fields);
+  const verified = await verifyConnectorCredential("telegram", grant, { fetchFn });
+  assert.equal(verified.accountLabel, "@ganiyu");
+  assert.ok(calls.some((call) => call.url.includes("/botop-bot-token/getMe")));
+  const tools = toolsWith(fetchFn);
+  const updates = (await tools.call("telegram_get_updates", {}, ctxWith({ telegram: grant }))) as {
+    updates: { chatId: number; text: string }[];
+  };
+  assert.deepEqual(updates.updates.map((u) => u.chatId), [987654321], "other users' updates filtered out");
+  const sent = (await tools.call(
+    "telegram_send_message",
+    { chatId: "987654321", text: "hello" },
+    ctxWith({ telegram: grant })
+  )) as { sent: boolean };
+  assert.equal(sent.sent, true);
+  await assert.rejects(
+    tools.call("telegram_send_message", { chatId: "555", text: "hello" }, ctxWith({ telegram: grant })),
+    /can only message you/
+  );
+  await assert.rejects(
+    tools.call("telegram_send_message", { chatId: "@somechannel", text: "hello" }, ctxWith({ telegram: grant })),
+    /can only message you/
+  );
+});
+
+test("enrich: vercel team mapping, cloudflare account capture, meta declined permissions", async () => {
+  const vercel = await enrichOAuthGrant(
+    "vercel",
+    { accessToken: "t", extra: { team_id: "team_1", installation_id: "icfg_1" } },
+    { clientId: "cid", clientSecret: "cs" }
+  );
+  assert.deepEqual(vercel.fields, { teamId: "team_1", installationId: "icfg_1" });
+  const vercelBare = await enrichOAuthGrant("vercel", { accessToken: "t" }, { clientId: "cid", clientSecret: "cs" });
+  assert.deepEqual(vercelBare.fields, {});
+
+  const cf = mockFetch(() => ({ status: 200, json: { result: [{ id: "acct-1", name: "Main" }] } }));
+  const cloudflare = await enrichOAuthGrant("cloudflare", { accessToken: "t" }, {
+    clientId: "cid",
+    clientSecret: "cs",
+    fetchFn: cf.fetchFn
+  });
+  assert.equal(cloudflare.fields.accountId, "acct-1");
+  const cfEmpty = mockFetch(() => ({ status: 200, json: { result: [] } }));
+  await assert.rejects(
+    enrichOAuthGrant("cloudflare", { accessToken: "t" }, { clientId: "cid", clientSecret: "cs", fetchFn: cfEmpty.fetchFn }),
+    /No Cloudflare account was granted/
+  );
+
+  const declined = mockFetch((call) => {
+    if (call.url.includes("fb_exchange_token")) return { status: 200, json: { access_token: "long-user" } };
+    if (call.url.includes("/me/permissions")) {
+      return {
+        status: 200,
+        json: {
+          data: [
+            { permission: "pages_show_list", status: "granted" },
+            { permission: "pages_manage_posts", status: "declined" }
+          ]
+        }
+      };
+    }
+    return { status: 200, json: { data: [{ id: "1", access_token: "page" }] } };
+  });
+  await assert.rejects(
+    enrichOAuthGrant("facebook", { accessToken: "short" }, { clientId: "cid", clientSecret: "cs", fetchFn: declined.fetchFn }),
+    /pages_manage_posts/
+  );
+});
+
+test("discord OAuth tools are pinned to the connected guild; linear OAuth uses Bearer", async () => {
+  const { fetchFn, calls } = mockFetch((call) => {
+    if (call.url.includes("/users/@me/guilds")) {
+      return { status: 200, json: [{ id: "11111", name: "Mine" }, { id: "22222", name: "Theirs" }] };
+    }
+    if (call.url.includes("/guilds/11111/channels")) {
+      return { status: 200, json: [{ id: "33333", type: 0, name: "general" }] };
+    }
+    if (call.url.includes("/channels/33333") && call.method === "GET") {
+      return { status: 200, json: { id: "33333", guild_id: "11111" } };
+    }
+    if (call.url.includes("/channels/44444") && call.method === "GET") {
+      return { status: 200, json: { id: "44444", guild_id: "22222" } };
+    }
+    if (call.url.includes("/messages")) return { status: 200, json: { id: "55555" } };
+    if (call.url.includes("api.linear.app")) {
+      return { status: 200, json: { data: { viewer: { id: "u", name: "Blud" }, organization: { name: "Org" } } } };
+    }
+    return { status: 404, json: {} };
+  });
+  const tools = toolsWith(fetchFn);
+  const ctx = ctxWith({
+    discord: oauth("user-token", { botToken: "bot", guildId: "11111" }),
+    linear: oauth("linear-oauth")
+  });
+  const guilds = await tools.call("discord_list_guilds", {}, ctx);
+  assert.match(JSON.stringify(guilds), /Mine/);
+  assert.doesNotMatch(JSON.stringify(guilds), /Theirs/);
+  await assert.rejects(tools.call("discord_list_channels", { guildId: "22222" }, ctx), /not the one blud was connected to/);
+  const channels = await tools.call("discord_list_channels", { guildId: "11111" }, ctx);
+  assert.match(JSON.stringify(channels), /general/);
+  await assert.rejects(
+    tools.call("discord_send_message", { channelId: "44444", text: "hi" }, ctx),
+    /not in the server blud was connected to/
+  );
+  const sent = await tools.call("discord_send_message", { channelId: "33333", text: "hi" }, ctx);
+  assert.match(JSON.stringify(sent), /55555/);
+
+  const verified = await verifyConnectorCredential("linear", oauth("linear-oauth"), { fetchFn });
+  assert.match(verified.accountLabel, /Blud/);
+  const linearCall = calls.find((call) => call.url.includes("api.linear.app"));
+  assert.equal(linearCall?.headers.authorization, "Bearer " + "linear-oauth");
+  const legacy = encodeConnectorCredential("linear", { fields: { token: "lin_api_legacy" } });
+  await verifyConnectorCredential("linear", legacy, { fetchFn });
+  const legacyCall = calls.filter((call) => call.url.includes("api.linear.app")).at(-1);
+  assert.equal(legacyCall?.headers.authorization, "lin_api_legacy");
+});

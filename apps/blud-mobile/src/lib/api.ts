@@ -249,7 +249,11 @@ export interface ConnectorEntry {
   oauth?: {
     ready: boolean;
     needsShop?: boolean;
+    /** GitHub client-id-only: device sign-in in Settings, not oauth/start. */
+    deviceOnly?: boolean;
   } | null;
+  stale?: boolean;
+  needsReconnect?: boolean;
   /**
    * Already wired before OAuth-only (e.g. with a pasted key/token).
    * Such a connection keeps working and can be tested/disconnected;

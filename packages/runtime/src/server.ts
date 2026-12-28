@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { createReadStream, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { gzipSync } from "node:zlib";
@@ -897,15 +897,27 @@ function bearer(req: IncomingMessage): string {
    still work unchanged for mobile/API clients. */
 export const SESSION_COOKIE = "blud_session";
 const SESSION_COOKIE_MAX_AGE = 30 * 24 * 60 * 60;
-function cookieToken(req: IncomingMessage): string {
+function cookieValue(req: IncomingMessage, name: string): string {
   const header = req.headers.cookie ?? "";
   for (const part of header.split(";")) {
     const eq = part.indexOf("=");
-    if (eq > 0 && part.slice(0, eq).trim() === SESSION_COOKIE) {
+    if (eq > 0 && part.slice(0, eq).trim() === name) {
       try { return decodeURIComponent(part.slice(eq + 1).trim()); } catch { return ""; }
     }
   }
   return "";
+}
+function cookieToken(req: IncomingMessage): string {
+  return cookieValue(req, SESSION_COOKIE);
+}
+/** Binds a web-started OAuth flow to the initiating browser. */
+const OAUTH_STATE_COOKIE = "blud_oauth_state";
+function oauthStateCookieHeader(req: IncomingMessage, state: string): string {
+  const proto = String(req.headers["x-forwarded-proto"] ?? "").split(",")[0]?.trim();
+  const secure = proto === "https" ? "; Secure" : "";
+  const value = state ? encodeURIComponent(state) : "";
+  const maxAge = state ? 600 : 0;
+  return OAUTH_STATE_COOKIE + "=" + value + "; HttpOnly; Path=/v1/connectors; SameSite=Lax; Max-Age=" + maxAge + secure;
 }
 /** Account session token from Authorization header or session cookie. */
 function authToken(req: IncomingMessage): string {
@@ -947,7 +959,7 @@ function oauthCallbackPage(heading: string, message: string): string {
     "<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#111;color:#eee}" +
     "main{max-width:26rem;padding:2rem;text-align:center}h1{font-size:1.4rem}p{color:#bbb;line-height:1.5}" +
     "a{color:#7ab8ff}</style></head><body><main><h1>" + escape(heading) + "</h1><p>" +
-    escape(message) + "</p><p><a href=\"/\">Back to blud</a></p></main></body></html>"
+    escape(message) + "</p><p><a href=\"/\">Back to blud</a> · <a href=\"blud://connectors\">Open the blud app</a></p></main></body></html>"
   );
 }
 
@@ -3051,15 +3063,53 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                   "cache-control": "no-store",
                   "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'",
                   "x-content-type-options": "nosniff",
-                  "referrer-policy": "no-referrer"
+                  "referrer-policy": "no-referrer",
+                  "set-cookie": oauthStateCookieHeader(req, "")
                 });
                 res.end(oauthCallbackPage(heading, message));
               };
               try {
+                // Shopify requires HMAC verification of the callback
+                // query with the app secret before trusting it.
+                if (connectorId === "shopify") {
+                  const secret = (config.env.SHOPIFY_OAUTH_CLIENT_SECRET ?? "").trim();
+                  const supplied = url.searchParams.get("hmac") ?? "";
+                  const pairs = [...url.searchParams.entries()]
+                    .filter(([key]) => key !== "hmac" && key !== "signature")
+                    .sort(([a], [b]) => (a < b ? -1 : 1))
+                    .map(([key, value]) => key + "=" + value)
+                    .join("&");
+                  const expected = secret
+                    ? createHmac("sha256", secret).update(pairs).digest("hex")
+                    : "";
+                  const ok =
+                    expected.length === supplied.length &&
+                    expected.length > 0 &&
+                    timingSafeEqual(Buffer.from(expected), Buffer.from(supplied));
+                  const stamp = Number(url.searchParams.get("timestamp") ?? 0);
+                  if (!ok || !stamp || Math.abs(Date.now() / 1000 - stamp) > 3600) {
+                    sendPage(400, "Connection not completed", "Shopify sign-in could not be verified. Start the connection again from Connectors.");
+                    return;
+                  }
+                }
+                const providerError =
+                  url.searchParams.get("error") ??
+                  url.searchParams.get("error_description") ??
+                  url.searchParams.get("error_message") ??
+                  undefined;
+                const callbackFields: Record<string, string> = {};
+                for (const key of ["teamId", "configurationId", "team_id"]) {
+                  const value = url.searchParams.get(key);
+                  if (value) callbackFields[key] = value;
+                }
                 const entry = await connectorService.handleOAuthCallback(connectorId, {
                   ...(url.searchParams.get("code") ? { code: url.searchParams.get("code") as string } : {}),
                   ...(url.searchParams.get("state") ? { state: url.searchParams.get("state") as string } : {}),
-                  ...(url.searchParams.get("error") ? { error: url.searchParams.get("error") as string } : {}),
+                  ...(providerError ? { error: providerError.slice(0, 120) } : {}),
+                  ...(cookieValue(req, OAUTH_STATE_COOKIE)
+                    ? { cookieState: cookieValue(req, OAUTH_STATE_COOKIE) }
+                    : {}),
+                  ...(Object.keys(callbackFields).length ? { callbackFields } : {}),
                   redirectUri: webhookUrl(req, path, "")
                 });
                 sendPage(
@@ -3132,11 +3182,23 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                     });
                     return;
                   }
+                  // Web console starts carry an Origin; bind those
+                  // flows to this browser so a leaked authorize URL
+                  // cannot link someone else's account into it.
+                  const browserBound = Boolean(req.headers.origin);
                   const started = connectorService.startOAuth(account.id, connectorId, {
                     ...(typeof startBody.shop === "string" ? { shop: startBody.shop } : {}),
-                    redirectUri
+                    redirectUri,
+                    ...(browserBound ? { browserBound: true } : {})
                   });
-                  json(res, 200, { authorizeUrl: started.authorizeUrl, redirectUri });
+                  json(
+                    res,
+                    200,
+                    { authorizeUrl: started.authorizeUrl, redirectUri },
+                    browserBound
+                      ? { "set-cookie": oauthStateCookieHeader(req, started.state) }
+                      : {}
+                  );
                   return;
                 }
                 // Pasted-credential connect is gone (OAuth only):

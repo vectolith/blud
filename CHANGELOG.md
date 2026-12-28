@@ -7,6 +7,29 @@ and the mobile app.
 
 ## Unreleased
 
+### Added
+- Trello and Telegram connect with OAuth sign-in like every other
+  connector: Trello via Atlassian OAuth 2.0, Telegram via Telegram
+  Login (the blud bot messages you; it cannot message other chats
+  through an OAuth connection). Every connector env var name is now
+  listed in `.env.example` and `render.yaml`, so wiring a connector
+  is registering its app and filling in two values on the host.
+
+### Fixed
+- Connector OAuth perfection pass: Calendly (PKCE + scopes), Linear
+  (Bearer + comma scopes), Todoist (current endpoints + comma
+  scopes), Threads (its own app id/secret), Zoom/Asana granular
+  scopes, GitHub/Discord/Twitch PKCE. Discord tools are pinned to
+  the server you connected. Refresh/test/disconnect are serialized
+  per connection; disconnect deletes first, revokes the refresh
+  token, and reports whether the provider confirmed. Transient
+  refresh failures no longer mark a connection stale. Web-started
+  sign-ins are bound to the initiating browser; Shopify callbacks
+  are HMAC-verified; failed verifications revoke the orphaned
+  grant. GitHub with only a client id routes to device sign-in
+  instead of a dead Connect button, on web and mobile; mobile now
+  shows stale connections as needing reconnect.
+
 ## 1.1.0 — 2026-12-27
 
 Public-use hardening and modernization pass.

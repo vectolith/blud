@@ -353,7 +353,7 @@ export class Connections {
       .prepare(
         "INSERT INTO connections (account_id, provider, token, login, scopes, connected_at, stale_at) VALUES (?, ?, ?, ?, ?, ?, NULL) " +
           "ON CONFLICT(account_id, provider) DO UPDATE SET token = excluded.token, login = excluded.login, " +
-          "scopes = excluded.scopes, connected_at = excluded.connected_at, stale_at = NULL"
+          "scopes = excluded.scopes, stale_at = NULL"
       )
       .run(accountId, provider, this.encrypt(accountId, provider, token), login, scopes.join(","), now);
     return { provider, login, scopes, connectedAt: now, stale: false, needsReconnect: false };

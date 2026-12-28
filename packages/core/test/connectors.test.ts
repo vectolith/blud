@@ -21,6 +21,7 @@ import {
   type ConnectorFetch
 } from "@blud/core/tools/connectors.js";
 import { SkillRegistry } from "@blud/skills";
+import { encodeOAuthCredential } from "@blud/core/tools/oauth.js";
 
 interface Call {
   url: string;
@@ -128,7 +129,7 @@ test("catalog: every connector has real registered tools, unique ids, honest set
   const legacy = CONNECTOR_CATALOG.filter((definition) => definition.legacyOnly).map(
     (definition) => definition.id
   );
-  assert.deepEqual(legacy.sort(), ["openai_compatible", "plaid", "render", "telegram", "trello"]);
+  assert.deepEqual(legacy.sort(), ["openai_compatible", "plaid", "render"]);
   for (const definition of CONNECTOR_CATALOG) {
     const steps = definition.setupSteps.join(" ");
     if (definition.legacyOnly) {
@@ -1649,6 +1650,14 @@ test("productivity: trello/airtable/jira/asana/todoist shaping + gates", async (
   const trelloCall = calls.find((call) => call.url.includes("trello"));
   assert.match(trelloCall?.headers.authorization ?? "", /oauth_consumer_key="tkey"/);
   assert.ok(!trelloCall?.url.includes("ttoken"), "trello token never in URL");
+  // OAuth 2.0 envelope: Bearer access token, no consumer key header.
+  const trelloOAuth = encodeOAuthCredential({ accessToken: "trello-at" });
+  assert.equal(
+    (await verifyConnectorCredential("trello", trelloOAuth, { fetchFn })).accountLabel,
+    "Ganiyu"
+  );
+  const trelloOAuthCall = calls.filter((call) => call.url.includes("trello")).at(-1);
+  assert.equal(trelloOAuthCall?.headers.authorization, "Bearer trello-at");
   const airtableVerified = await verifyConnectorCredential("airtable", "patX", { fetchFn });
   assert.match(airtableVerified.accountLabel, /1 base/);
   const jira = storedFields("jira", { site: "demo.atlassian.net", email: "g@example.com", token: "jtok" });

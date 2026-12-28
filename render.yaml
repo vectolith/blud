@@ -156,6 +156,136 @@ services:
       # connection tokens. Without it the key derives from
       # BLUD_API_KEY, so rotating that key makes stored tokens
       # undecryptable. Keep it stable once set.
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: META_OAUTH_CLIENT_ID
+        sync: false
+      - key: META_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: THREADS_OAUTH_CLIENT_ID
+        sync: false
+      - key: THREADS_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: META_FACEBOOK_CONFIG_ID
+        sync: false
+      - key: META_INSTAGRAM_CONFIG_ID
+        sync: false
+      - key: META_MESSENGER_CONFIG_ID
+        sync: false
+      - key: META_WHATSAPP_CONFIG_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: NOTION_OAUTH_CLIENT_ID
+        sync: false
+      - key: NOTION_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: SLACK_OAUTH_CLIENT_ID
+        sync: false
+      - key: SLACK_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: DISCORD_OAUTH_CLIENT_ID
+        sync: false
+      - key: DISCORD_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: SPOTIFY_OAUTH_CLIENT_ID
+        sync: false
+      - key: SPOTIFY_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: HUGGINGFACE_OAUTH_CLIENT_ID
+        sync: false
+      - key: HUGGINGFACE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: SHOPIFY_OAUTH_CLIENT_ID
+        sync: false
+      - key: SHOPIFY_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: STRIPE_OAUTH_CLIENT_ID
+        sync: false
+      - key: STRIPE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: X_OAUTH_CLIENT_ID
+        sync: false
+      - key: X_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: REDDIT_OAUTH_CLIENT_ID
+        sync: false
+      - key: REDDIT_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: TWITCH_OAUTH_CLIENT_ID
+        sync: false
+      - key: TWITCH_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: LINEAR_OAUTH_CLIENT_ID
+        sync: false
+      - key: LINEAR_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: TRELLO_OAUTH_CLIENT_ID
+        sync: false
+      - key: TRELLO_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: AIRTABLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: AIRTABLE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: SUPABASE_OAUTH_CLIENT_ID
+        sync: false
+      - key: SUPABASE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: VERCEL_OAUTH_CLIENT_ID
+        sync: false
+      - key: VERCEL_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: CLOUDFLARE_OAUTH_CLIENT_ID
+        sync: false
+      - key: CLOUDFLARE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: GITLAB_OAUTH_CLIENT_ID
+        sync: false
+      - key: GITLAB_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: BITBUCKET_OAUTH_CLIENT_ID
+        sync: false
+      - key: BITBUCKET_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: JIRA_OAUTH_CLIENT_ID
+        sync: false
+      - key: JIRA_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: ASANA_OAUTH_CLIENT_ID
+        sync: false
+      - key: ASANA_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: TODOIST_OAUTH_CLIENT_ID
+        sync: false
+      - key: TODOIST_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: DROPBOX_OAUTH_CLIENT_ID
+        sync: false
+      - key: DROPBOX_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: BOX_OAUTH_CLIENT_ID
+        sync: false
+      - key: BOX_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: ZOOM_OAUTH_CLIENT_ID
+        sync: false
+      - key: ZOOM_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: CALENDLY_OAUTH_CLIENT_ID
+        sync: false
+      - key: CALENDLY_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: DISCORD_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_OAUTH_CLIENT_ID
+        sync: false
+      - key: TELEGRAM_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
       - key: BLUD_CONNECTIONS_KEY
         sync: false
       # Optional: Google sign-in via Supabase — use your own

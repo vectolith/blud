@@ -55,11 +55,11 @@ async function problem(promise: Promise<unknown>): Promise<ConnectorProblem> {
 }
 
 test("registry covers every OAuth-capable connector and only those", () => {
-  // Invariant: the legacyOnly set is exactly the five platforms with
+  // Invariant: the legacyOnly set is exactly the three platforms with
   // no OAuth flow, and every non-legacy catalog definition has an
   // OAuth provider (so the OAuth-only catalog can offer it once the
   // operator env is configured).
-  const excluded = new Set(["telegram", "openai_compatible", "plaid", "trello", "render"]);
+  const excluded = new Set(["openai_compatible", "plaid", "render"]);
   assert.deepEqual(
     CONNECTOR_CATALOG.filter((definition) => definition.legacyOnly)
       .map((definition) => definition.id)
@@ -93,7 +93,7 @@ test("registry env names: shared Google/Meta apps, GitHub legacy, default patter
     assert.equal(oauthProvider(id)?.extraAuthParams?.access_type, "offline", id);
     assert.equal(oauthProvider(id)?.extraAuthParams?.prompt, "consent", id);
   }
-  for (const id of ["instagram", "facebook", "threads", "whatsapp", "messenger"]) {
+  for (const id of ["instagram", "facebook", "whatsapp", "messenger"]) {
     assert.equal(oauthProvider(id)?.clientIdEnv, "META_OAUTH_CLIENT_ID", id);
     assert.equal(oauthProvider(id)?.clientSecretEnv, "META_OAUTH_CLIENT_SECRET", id);
   }
@@ -104,11 +104,17 @@ test("registry env names: shared Google/Meta apps, GitHub legacy, default patter
   assert.equal(oauthProvider("shopify")?.needsShop, true);
   assert.equal(oauthProvider("x")?.pkce, true);
   assert.equal(oauthProvider("airtable")?.pkce, true);
+  assert.equal(oauthProvider("github")?.pkce, true);
   assert.equal(oauthProvider("jira")?.extraAuthParams?.audience, "api.atlassian.com");
   assert.match(oauthProvider("jira")?.scopes ?? "", /offline_access/);
   assert.equal(oauthProvider("dropbox")?.extraAuthParams?.token_access_type, "offline");
   assert.equal(oauthProvider("notion")?.extraAuthParams?.owner, "user");
   assert.match(oauthProvider("threads")?.tokenUrl ?? "", /graph\.threads\.net/);
+  assert.equal(oauthProvider("threads")?.clientIdEnv, "THREADS_OAUTH_CLIENT_ID");
+  assert.equal(oauthProvider("calendly")?.pkce, true);
+  assert.match(oauthProvider("calendly")?.scopes ?? "", /scheduled_events:read/);
+  assert.equal(oauthProvider("todoist")?.scopes, "data:read_write,data:delete");
+  assert.equal(oauthProvider("linear")?.scopes, "read,write");
   assert.doesNotMatch(oauthProvider("huggingface")?.scopes ?? "", /inference/);
 });
 
@@ -131,11 +137,30 @@ test("buildAuthorizeUrl: params, scopes, extra params, PKCE only when supported"
   assert.equal(google.searchParams.get("code_challenge"), "chal");
   assert.equal(google.searchParams.get("code_challenge_method"), "S256");
 
-  // PKCE provider without a challenge: no PKCE params invented.
-  const x = new URL(
-    buildAuthorizeUrl("x", { clientId: "cid", redirectUri: "https://b/cb", state: "st" })
+  // PKCE provider without a challenge fails closed.
+  assert.throws(
+    () => buildAuthorizeUrl("x", { clientId: "cid", redirectUri: "https://b/cb", state: "st" }),
+    ConnectorProblem
   );
-  assert.equal(x.searchParams.get("code_challenge"), null);
+  // Meta config_id replaces raw scope.
+  const meta = new URL(
+    buildAuthorizeUrl("facebook", {
+      clientId: "cid",
+      redirectUri: "https://b/cb",
+      state: "st",
+      configId: "cfg1"
+    })
+  );
+  assert.equal(meta.searchParams.get("config_id"), "cfg1");
+  assert.equal(meta.searchParams.get("scope"), null);
+  // Scope spaces are %20, not +.
+  const asana = buildAuthorizeUrl("asana", {
+    clientId: "cid",
+    redirectUri: "https://b/cb",
+    state: "st",
+    codeChallenge: "chal"
+  });
+  assert.match(asana, /scope=users%3Aread%20projects%3Aread/);
 
   // Non-PKCE provider ignores a supplied challenge; empty scopes omitted.
   const notion = new URL(
@@ -178,9 +203,9 @@ test("buildAuthorizeUrl: Shopify {shop} substitution and failures", () => {
     ConnectorProblem
   );
   assert.throws(
-    () => buildAuthorizeUrl("telegram", { clientId: "c", redirectUri: "https://b/cb", state: "s" }),
+    () => buildAuthorizeUrl("plaid", { clientId: "c", redirectUri: "https://b/cb", state: "s" }),
     (error: unknown) =>
-      error instanceof ConnectorProblem && error.code === "telegram_oauth_failed"
+      error instanceof ConnectorProblem && error.code === "plaid_oauth_failed"
   );
   assert.throws(
     () => buildAuthorizeUrl("nope", { clientId: "c", redirectUri: "https://b/cb", state: "s" }),
@@ -492,7 +517,7 @@ test("refresh: standard grant, rotated tokens returned", async () => {
 test("revoke: no endpoint, body auth, basic auth, refusal, network", async () => {
   const unused = mockFetch({ status: 200, text: "{}" });
   assert.equal(
-    await revokeOAuthToken("github", {
+    await revokeOAuthToken("vercel", {
       token: "t",
       clientId: "cid",
       clientSecret: "s",
@@ -524,7 +549,8 @@ test("revoke: no endpoint, body auth, basic auth, refusal, network", async () =>
   );
   assert.match(x.calls[0]?.headers.authorization ?? "", /^Basic /);
   const xBody = new URLSearchParams(x.calls[0]?.body);
-  assert.equal(xBody.get("client_id"), "cid");
+  assert.equal(xBody.get("client_id"), null);
+  assert.equal(xBody.get("token_type_hint"), "refresh_token");
   assert.equal(xBody.get("client_secret"), null);
 
   const refused = mockFetch({ status: 400, text: "{}" });
@@ -546,9 +572,9 @@ test("revoke: no endpoint, body auth, basic auth, refusal, network", async () =>
   assert.equal(err.retryable, true);
 
   const eUnknown = await problem(
-    revokeOAuthToken("trello", { token: "t", clientId: "c", clientSecret: "s", fetchFn: down.fetchFn })
+    revokeOAuthToken("plaid", { token: "t", clientId: "c", clientSecret: "s", fetchFn: down.fetchFn })
   );
-  assert.equal(eUnknown.code, "trello_oauth_failed");
+  assert.equal(eUnknown.code, "plaid_oauth_failed");
 });
 
 test("encode/parse OAuth credential roundtrip and rejection shapes", () => {
@@ -661,4 +687,133 @@ test("decodeConnectorCredential understands the v3 OAuth envelope", () => {
     token: tokenless,
     fields: {}
   });
+});
+
+test("trello: OAuth 2.0 authorize URL and JSON token exchange", async () => {
+  const url = new URL(
+    buildAuthorizeUrl("trello", {
+      clientId: "cid",
+      redirectUri: "https://blud.example/v1/connectors/trello/oauth/callback",
+      state: "st",
+      codeChallenge: "chal"
+    })
+  );
+  assert.equal(url.origin + url.pathname, "https://auth.atlassian.com/authorize");
+  assert.match(url.searchParams.get("scope") ?? "", /read:board:trello/);
+  assert.match(url.searchParams.get("scope") ?? "", /offline_access/);
+  assert.equal(url.searchParams.get("prompt"), "consent");
+  assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+  assert.equal(oauthProvider("trello")?.clientIdEnv, "TRELLO_OAUTH_CLIENT_ID");
+
+  const { fetchFn, calls } = mockFetch({
+    status: 200,
+    text: json({ access_token: "at", refresh_token: "rt", expires_in: 3600 })
+  });
+  const tokens = await exchangeOAuthCode("trello", {
+    code: "code1",
+    clientId: "cid",
+    clientSecret: "secret",
+    redirectUri: "https://blud.example/v1/connectors/trello/oauth/callback",
+    codeVerifier: "verifier",
+    fetchFn
+  });
+  assert.equal(calls[0]?.url, "https://auth.atlassian.com/oauth/token");
+  assert.equal(calls[0]?.headers["content-type"], "application/json");
+  const body = JSON.parse(calls[0]?.body ?? "{}") as Record<string, string>;
+  assert.equal(body.grant_type, "authorization_code");
+  assert.equal(body.code_verifier, "verifier");
+  assert.equal(tokens.accessToken, "at");
+  assert.equal(tokens.refreshToken, "rt");
+});
+
+test("revoke shapes: bearer, stripe deauthorize, github delete, meta delete", async () => {
+  const dropbox = mockFetch({ status: 200, text: "{}" });
+  assert.equal(
+    await revokeOAuthToken("dropbox", {
+      token: "rt",
+      clientId: "cid",
+      clientSecret: "s",
+      fetchFn: dropbox.fetchFn
+    }),
+    true
+  );
+  assert.equal(dropbox.calls[0]?.headers.authorization, "Bearer rt");
+
+  const stripe = mockFetch({ status: 200, text: "{}" });
+  assert.equal(
+    await revokeOAuthToken("stripe", {
+      token: "t",
+      clientId: "ca_1",
+      clientSecret: "sk",
+      fetchFn: stripe.fetchFn
+    }),
+    false
+  );
+  assert.equal(stripe.calls.length, 0);
+  assert.equal(
+    await revokeOAuthToken("stripe", {
+      token: "t",
+      clientId: "ca_1",
+      clientSecret: "sk",
+      accountId: "acct_1",
+      fetchFn: stripe.fetchFn
+    }),
+    true
+  );
+  assert.equal(new URLSearchParams(stripe.calls[0]?.body).get("stripe_user_id"), "acct_1");
+
+  const github = mockFetch({ status: 204, text: "" });
+  assert.equal(
+    await revokeOAuthToken("github", {
+      token: "t",
+      clientId: "cid",
+      clientSecret: "s",
+      fetchFn: github.fetchFn
+    }),
+    true
+  );
+  assert.match(github.calls[0]?.url ?? "", /\/applications\/cid\/token$/);
+  assert.equal(JSON.parse(github.calls[0]?.body ?? "{}").access_token, "t");
+
+  const meta = mockFetch({ status: 200, text: "{}" });
+  assert.equal(
+    await revokeOAuthToken("facebook", {
+      token: "t",
+      clientId: "cid",
+      clientSecret: "s",
+      fetchFn: meta.fetchFn
+    }),
+    true
+  );
+  assert.equal(new URLSearchParams(meta.calls[0]?.body).get("access_token"), "t");
+});
+
+test("token payload: Slack nested rotation fields and Meta default TTL", async () => {
+  const slack = mockFetch({
+    status: 200,
+    text: json({
+      ok: true,
+      access_token: "bot",
+      authed_user: { id: "U1", access_token: "user", refresh_token: "rt", expires_in: 43200 }
+    })
+  });
+  const slackTokens = await exchangeOAuthCode("slack", {
+    code: "c",
+    clientId: "cid",
+    clientSecret: "s",
+    redirectUri: "https://b/cb",
+    fetchFn: slack.fetchFn
+  });
+  assert.equal(slackTokens.refreshToken, "rt");
+  assert.ok((slackTokens.expiresAt ?? 0) > Date.now());
+
+  const meta = mockFetch({ status: 200, text: json({ access_token: "t" }) });
+  const metaTokens = await exchangeOAuthCode("facebook", {
+    code: "c",
+    clientId: "cid",
+    clientSecret: "s",
+    redirectUri: "https://b/cb",
+    fetchFn: meta.fetchFn
+  });
+  assert.ok((metaTokens.expiresAt ?? 0) > Date.now() + 59 * 24 * 3600 * 1000);
 });

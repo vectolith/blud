@@ -85,7 +85,10 @@ function mockFetch(calls: Call[], state: MockState): ConnectorFetch {
     const isRefresh = body.includes("grant_type=refresh_token") || body.includes('"refresh_token"');
     // --- token endpoints ---
     if (url === "https://accounts.spotify.com/api/token") {
-      if (state.tokenStatus !== 200) return reply(url, state.tokenStatus, { error: "invalid_grant" });
+      if (state.tokenStatus !== 200)
+        return reply(url, state.tokenStatus, {
+          error: state.tokenStatus >= 500 ? "server_error" : "invalid_grant"
+        });
       return reply(url, 200, {
         access_token: isRefresh ? "spot-access-2" : "spot-access",
         ...(isRefresh && state.refreshKeepsToken ? {} : { refresh_token: isRefresh ? "spot-refresh-2" : "spot-refresh" }),
@@ -129,7 +132,13 @@ function mockFetch(calls: Call[], state: MockState): ConnectorFetch {
       if (state.tokenStatus !== 200) return reply(url, state.tokenStatus, { error: "bad_verification_code" });
       return reply(url, 200, { access_token: "gho_oauth", scope: "repo,read:user" });
     }
+    if (url === "https://graph.facebook.com/v22.0/oauth/access_token") {
+      return reply(url, 200, { access_token: "fb-refreshed" });
+    }
     // --- revoke endpoints ---
+    if (url === "https://accounts.spotify.com/api/token/revoke") {
+      return reply(url, state.revokeStatus, {});
+    }
     if (url === "https://slack.com/api/auth.revoke") {
       if (state.revokeThrows) throw new Error("network down");
       return reply(url, state.revokeStatus, { ok: state.revokeStatus === 200 });
@@ -258,10 +267,15 @@ test("oauth catalog: connectMethod/oauth fields and entry semantics", async () =
     assert.equal(shopify.status, "needs_setup");
 
     const telegram = h.service.entry("acct", "telegram");
-    assert.equal(telegram.connectMethod, "legacy");
-    assert.equal(telegram.legacy, true);
-    assert.equal(telegram.oauth, null);
-    assert.equal(telegram.status, "needs_setup", "legacyOnly takes no new connections");
+    assert.equal(telegram.connectMethod, "oauth");
+    assert.equal(telegram.legacy, false);
+    assert.equal(telegram.oauth?.ready, false, "hidden until operator env incl. bot token");
+    assert.deepEqual(telegram.oauth?.env, [
+      "TELEGRAM_OAUTH_CLIENT_ID",
+      "TELEGRAM_OAUTH_CLIENT_SECRET",
+      "TELEGRAM_BOT_TOKEN"
+    ]);
+    assert.equal(telegram.status, "needs_setup");
     const openai = h.service.entry("acct", "openai_compatible");
     assert.equal(openai.connectMethod, "legacy");
     assert.equal(openai.legacy, true);
@@ -344,8 +358,8 @@ test("oauth-only catalog: hiding, legacy wired stays, paste refused, github id-o
     const withLegacy = h.service.catalog("acct");
     const telegram = withLegacy.find((entry) => entry.id === "telegram");
     assert.equal(telegram?.status, "connected");
-    assert.equal(telegram?.legacy, true);
-    assert.equal(telegram?.connectMethod, "legacy");
+    assert.equal(telegram?.legacy, false);
+    assert.equal(telegram?.connectMethod, "oauth");
     assert.equal(await h.service.freshToken("acct", "telegram"), "123:bot-token");
     // Another account does not see it.
     assert.equal(
@@ -382,7 +396,7 @@ test("oauth-only catalog: hiding, legacy wired stays, paste refused, github id-o
       410,
       "oauth_only"
     );
-    assert.match(pasteLegacy.message, /no OAuth sign-in/);
+    assert.match(pasteLegacy.message, /OAuth sign-in only/);
     assert.equal(h.connections.get("acct", "telegram"), undefined);
     await assertServiceError(h.service.connect("acct", "notion", { token: "ntn_new" }), 410, "oauth_only");
     assert.equal(await h.service.freshToken("acct", "notion"), "ntn_paste", "wired credential untouched");
@@ -441,8 +455,16 @@ test("oauth start: authorize URL, PKCE, state, shop, classified failures", async
     });
     assert.ok(bare.authorizeUrl.startsWith("https://demo.myshopify.com/"));
 
+    // Telegram OAuth app configured by fullEnv but operator bot
+    // token missing: classified 409 naming TELEGRAM_BOT_TOKEN.
+    const telegramStart = await assertServiceError(
+      () => h.service.startOAuth("acct", "telegram", { redirectUri: redirectFor("telegram") }),
+      409,
+      "oauth_not_configured"
+    );
+    assert.match(telegramStart.message, /TELEGRAM_BOT_TOKEN/);
     await assertServiceError(
-      () => h.service.startOAuth("acct", "telegram", { redirectUri: REDIRECT }),
+      () => h.service.startOAuth("acct", "plaid", { redirectUri: REDIRECT }),
       400,
       "oauth_not_supported"
     );
@@ -992,7 +1014,7 @@ test("oauth routes: start, callback page, catalog, disconnect over HTTP", async 
       env: string[];
     };
     assert.equal(notConfiguredBody.code, "oauth_not_configured");
-    assert.equal(notConfiguredBody.appUrl, "https://www.notion.so/my-integrations");
+    assert.equal(notConfiguredBody.appUrl, "https://app.notion.com/developers/connections");
     assert.deepEqual(notConfiguredBody.env, ["NOTION_OAUTH_CLIENT_ID", "NOTION_OAUTH_CLIENT_SECRET"]);
 
     // Shop flows through the start body.
@@ -1145,5 +1167,154 @@ test("oauth routes: rate limit and insecure public origin are refused", async ()
     assert.equal(((await start.json()) as { code: string }).code, "oauth_redirect_insecure");
   } finally {
     await insecure.close();
+  }
+});
+
+test("oauth hardening: deviceOnly, browser-bound state, supersede, orphan revoke, disconnect revoked", async () => {
+  const h = await serviceHarness(fullEnv());
+  try {
+    // GitHub id-only is deviceOnly; with secret it is not.
+    delete h.env.GITHUB_CLIENT_SECRET;
+    assert.equal(h.service.entry("acct", "github").oauth?.deviceOnly, true);
+    h.env.GITHUB_CLIENT_SECRET = "csecret";
+    assert.equal(h.service.entry("acct", "github").oauth?.deviceOnly, undefined);
+
+    // Browser-bound flow: callback without the cookie state fails,
+    // with it succeeds. A second start supersedes the first state.
+    const first = h.service.startOAuth("acct", "spotify", {
+      redirectUri: REDIRECT,
+      browserBound: true
+    });
+    const second = h.service.startOAuth("acct", "spotify", {
+      redirectUri: REDIRECT,
+      browserBound: true
+    });
+    await assertServiceError(
+      h.service.handleOAuthCallback("spotify", {
+        code: "c",
+        state: stateOf(first.authorizeUrl),
+        cookieState: stateOf(first.authorizeUrl),
+        redirectUri: REDIRECT
+      }),
+      400,
+      "oauth_state_invalid"
+    );
+    await assertServiceError(
+      h.service.handleOAuthCallback("spotify", {
+        code: "c",
+        state: stateOf(second.authorizeUrl),
+        redirectUri: REDIRECT
+      }),
+      400,
+      "oauth_state_invalid"
+    );
+    const third = h.service.startOAuth("acct", "spotify", {
+      redirectUri: REDIRECT,
+      browserBound: true
+    });
+    const entry = await h.service.handleOAuthCallback("spotify", {
+      code: "c",
+      state: stateOf(third.authorizeUrl),
+      cookieState: stateOf(third.authorizeUrl),
+      redirectUri: "https://wrong.example/cb"
+    });
+    assert.equal(entry.status, "connected");
+
+    // Disconnect revokes the refresh token and reports it.
+    const gone = await h.service.disconnectAsync("acct", "spotify");
+    assert.equal(gone.removed, true);
+    assert.equal(gone.revoked, true);
+    const revokeCall = h.calls.find((call) => call.url.includes("/api/token/revoke"));
+    assert.match(revokeCall?.body ?? "", /token=spot-refresh/);
+
+    // Verify failure revokes the orphaned grant, stores nothing.
+    h.state.verifyFails = true;
+    const slackStart = h.service.startOAuth("acct", "slack", { redirectUri: redirectFor("slack") });
+    await assert.rejects(
+      h.service.handleOAuthCallback("slack", {
+        code: "c",
+        state: stateOf(slackStart.authorizeUrl),
+        redirectUri: redirectFor("slack")
+      })
+    );
+    assert.equal(h.service.entry("acct", "slack").status, "available");
+    assert.ok(h.calls.some((call) => call.url === "https://slack.com/api/auth.revoke"));
+    h.state.verifyFails = false;
+  } finally {
+    await h.close();
+  }
+});
+
+test("oauth refresh: transient failure does not mark stale, invalid_grant does", async () => {
+  const h = await serviceHarness(fullEnv());
+  try {
+    const start = h.service.startOAuth("acct", "spotify", { redirectUri: REDIRECT });
+    await h.service.handleOAuthCallback("spotify", {
+      code: "c",
+      state: stateOf(start.authorizeUrl),
+      redirectUri: REDIRECT
+    });
+    h.setNow(Date.now() + 3700_000);
+    h.state.tokenStatus = 500;
+    await h.service.freshToken("acct", "spotify");
+    assert.equal(h.service.entry("acct", "spotify").stale, false);
+    h.state.tokenStatus = 400;
+    await h.service.freshToken("acct", "spotify");
+    assert.equal(h.service.entry("acct", "spotify").stale, true);
+  } finally {
+    await h.close();
+  }
+});
+
+test("oauth edges: pending cap, callback fields, orphan revoke failure, TTL fallback", async () => {
+  const h = await serviceHarness(fullEnv());
+  try {
+    for (let i = 0; i < 1001; i++) {
+      h.service.startOAuth("acct-" + i, "spotify", { redirectUri: REDIRECT });
+    }
+    const start = h.service.startOAuth("acct", "spotify", { redirectUri: REDIRECT });
+    const entry = await h.service.handleOAuthCallback("spotify", {
+      code: "c",
+      state: stateOf(start.authorizeUrl),
+      redirectUri: REDIRECT,
+      callbackFields: { team_id: "team_9", configurationId: "icfg_9", empty: "" }
+    });
+    assert.equal(entry.status, "connected");
+    const stored = parseOAuthCredential(h.connections.token("acct", "spotify") ?? "");
+    assert.equal(stored?.fields.teamId, "team_9");
+    assert.equal(stored?.fields.configurationId, "icfg_9");
+
+    // Orphan revoke that throws never masks the connect error.
+    h.state.verifyFails = true;
+    h.state.revokeThrows = true;
+    const slackStart = h.service.startOAuth("acct", "slack", { redirectUri: redirectFor("slack") });
+    await assert.rejects(
+      h.service.handleOAuthCallback("slack", {
+        code: "c",
+        state: stateOf(slackStart.authorizeUrl),
+        redirectUri: redirectFor("slack")
+      })
+    );
+    h.state.verifyFails = false;
+    h.state.revokeThrows = false;
+
+    // Refresh omitting expires_in falls back to the provider TTL.
+    h.connections.set(
+      "acct",
+      "facebook",
+      encodeOAuthCredential(
+        { accessToken: "fb-old", refreshToken: "fb-rt", expiresAt: Date.now() - 1000 },
+        {}
+      ),
+      "Page",
+      []
+    );
+    h.setNow(Date.now());
+    const fresh = await h.service.freshToken("acct", "facebook");
+    const parsed = parseOAuthCredential(fresh ?? "");
+    assert.equal(parsed?.accessToken, "fb-refreshed");
+    assert.ok((parsed?.expiresAt ?? 0) > Date.now() + 59 * 24 * 3600 * 1000);
+  } finally {
+    await h.close();
   }
 });

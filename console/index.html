@@ -6522,7 +6522,8 @@ function normalizeConnector(raw) {
     // Only what the one-tap flow needs: ready, and Shopify's shop field.
     oauth: oauthRaw ? {
       ready: oauthRaw.ready === true,
-      needsShop: oauthRaw.needsShop === true
+      needsShop: oauthRaw.needsShop === true,
+      deviceOnly: oauthRaw.deviceOnly === true
     } : null,
     accountLabel: String(raw.accountLabel || raw.account_label || raw.login || raw.account || ""),
     accessLevel: String(raw.accessLevel || "")
@@ -6669,7 +6670,7 @@ function watchConnectorOAuth(entry, popup, ctx) {
   };
   const onVisible = () => { if (document.visibilityState === "visible") check(); };
   const timer = setInterval(check, 2000);
-  const limit = setTimeout(() => { if (!done) { done = true; finish(); } }, 5 * 60 * 1000);
+  const limit = setTimeout(() => { if (!done) { done = true; finish(); } }, 10 * 60 * 1000);
   document.addEventListener("visibilitychange", onVisible);
   window.addEventListener("focus", check);
 }
@@ -6739,7 +6740,7 @@ function connectorRow(entry, fallback, reload) {
   const row = el("div", "listRow");
   const main = el("div", "lrMain");
   main.append(el("div", "lrTitle", entry.name));
-  const oauthReady = !!(entry.oauth && entry.oauth.ready);
+  const oauthReady = !!(entry.oauth && entry.oauth.ready && !entry.oauth.deviceOnly);
   const sub = [entry.description,
     entry.status === "connected" && entry.accountLabel ? "Connected as " + entry.accountLabel : "",
     entry.status === "connected" && entry.accessLevel === "read"
@@ -6808,13 +6809,19 @@ function connectorRow(entry, fallback, reload) {
       if (!res.ok && !fallback && entry.id === "github" && (res.status === 404 || res.status === 405)) {
         res = await apiJson("/v1/connections/github", { method: "DELETE" });
       }
-      if (res.ok) { toast(entry.name + " disconnected"); await loadConnections(); reload(); }
+      if (res.ok) {
+        toast(entry.name + " disconnected" +
+          (res.body && res.body.revoked === false
+            ? " here — the provider did not confirm revoking its token, so also remove blud in " + entry.name + "'s settings."
+            : ""));
+        await loadConnections(); reload();
+      }
       else say(friendlyError(res.body.error, "Couldn't disconnect " + entry.name + ".", res.status));
     });
     actions.append(test, disc);
     if (entry.stale && oauthReady) {
       wrap.appendChild(connectorOAuthConnect(entry, ctx, "Reconnect"));
-    } else if (entry.stale && entry.id === "github") {
+    } else if (entry.stale && entry.id === "github" && entry.oauth && entry.oauth.deviceOnly) {
       const again = el("button", "btnPrimary small", "Reconnect GitHub");
       again.type = "button";
       again.onclick = () => { panelOnClose = null; closePanel(); openConnectionsSettings(); };
@@ -6824,6 +6831,12 @@ function connectorRow(entry, fallback, reload) {
     // One-tap OAuth is the only connect action, and only when the
     // server says the flow is ready — never a fake Connect button.
     wrap.appendChild(connectorOAuthConnect(entry, ctx, "Connect"));
+  } else if (entry.id === "github" && entry.oauth && entry.oauth.deviceOnly) {
+    // Client id only: device sign-in in Settings is the real flow.
+    const connect = el("button", "btnPrimary small", "Connect GitHub");
+    connect.type = "button";
+    connect.onclick = () => { panelOnClose = null; closePanel(); openConnectionsSettings(); };
+    actions.appendChild(connect);
   } else if (fallback && entry.id === "github") {
     // Catalog absent: GitHub sign-in (device flow) lives in Settings.
     const connect = el("button", "btnPrimary small", "Connect GitHub");

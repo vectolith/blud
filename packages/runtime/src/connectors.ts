@@ -70,6 +70,9 @@ export interface ConnectorOAuthInfo {
   ready: boolean;
   /** GitHub only: device sign-in is the flow that needs no secret. */
   deviceFlow?: true;
+  /** GitHub with client id but no secret: only device sign-in can
+   * start; clients must route there, not to oauth/start. */
+  deviceOnly?: true;
   /** Where the operator registers the OAuth app. */
   appUrl: string;
   /** Callback path to register as the app's redirect URI (on this origin). */
@@ -89,8 +92,8 @@ export interface ConnectorCatalogEntry {
   status: ConnectorStatus;
   setupSteps: string[];
   /**
-   * True for the five platforms with no OAuth flow (telegram, plaid,
-   * trello, render, openai_compatible): no new connections, but an
+   * True for the three platforms with no OAuth flow (plaid, render,
+   * openai_compatible): no new connections, but an
    * already-stored credential keeps working until disconnected.
    */
   legacy: boolean;
@@ -186,6 +189,10 @@ interface OAuthPending {
   id: ConnectorId;
   verifier?: string;
   shop?: string;
+  /** Exact redirect URI sent at authorize; reused at exchange. */
+  redirectUri: string;
+  /** Web starts bind the callback to the initiating browser cookie. */
+  browserBound?: boolean;
   expiresAt: number;
 }
 
@@ -233,6 +240,18 @@ export class ConnectorService {
   private readonly deps: ConnectorServiceDeps;
   /** In-flight OAuth states (single-use, 10-minute expiry, in-memory). */
   private readonly pending = new Map<string, OAuthPending>();
+  /** Per-(account, connector) serialization for refresh/test/disconnect/store. */
+  private readonly locks = new Map<string, Promise<unknown>>();
+
+  private withLock<T>(accountId: string, id: string, run: () => Promise<T>): Promise<T> {
+    const key = accountId + "\u0000" + id;
+    const prior = this.locks.get(key) ?? Promise.resolve();
+    const next = prior.then(run, run);
+    this.locks.set(key, next);
+    return next.finally(() => {
+      if (this.locks.get(key) === next) this.locks.delete(key);
+    });
+  }
 
   constructor(deps: ConnectorServiceDeps) {
     this.deps = deps;
@@ -246,26 +265,31 @@ export class ConnectorService {
   private oauthInfo(id: ConnectorId): ConnectorOAuthInfo | null {
     const provider = oauthProvider(id);
     if (!provider) return null;
-    // Discord tools act as the operator bot, whose token the OAuth
-    // exchange never returns: DISCORD_BOT_TOKEN must also be set or
-    // Discord stays hidden rather than offering a dead Connect.
+    // Discord/Telegram tools act as the operator bot, whose token
+    // the OAuth exchange never returns: the bot token env must also
+    // be set or the connector stays hidden, never a dead Connect.
+    const botEnv =
+      id === "discord" ? "DISCORD_BOT_TOKEN" : id === "telegram" ? "TELEGRAM_BOT_TOKEN" : null;
     const env = [
       provider.clientIdEnv,
       provider.clientSecretEnv,
-      ...(id === "discord" ? ["DISCORD_BOT_TOKEN"] : [])
+      ...(botEnv ? [botEnv] : [])
     ];
     const clientId = (this.deps.env[provider.clientIdEnv] ?? "").trim();
     const clientSecret = (this.deps.env[provider.clientSecretEnv] ?? "").trim();
-    const discordBot = (this.deps.env.DISCORD_BOT_TOKEN ?? "").trim();
+    const botToken = botEnv ? (this.deps.env[botEnv] ?? "").trim() : "";
     return {
       // GitHub device sign-in needs only the client id; every other
       // flow is an authorization-code exchange needing the secret too
-      // (Discord additionally needs the operator bot token).
+      // (Discord/Telegram additionally need the operator bot token).
       ready:
         id === "github"
           ? clientId.length > 0
-          : Boolean(clientId && clientSecret && (id !== "discord" || discordBot)),
+          : Boolean(clientId && clientSecret && (!botEnv || botToken)),
       ...(id === "github" ? { deviceFlow: true as const } : {}),
+      ...(id === "github" && clientId && !clientSecret
+        ? { deviceOnly: true as const }
+        : {}),
       appUrl: provider.appUrl,
       redirectPath: "/v1/connectors/" + id + "/oauth/callback",
       env,
@@ -311,15 +335,20 @@ export class ConnectorService {
         { appUrl: provider.appUrl, env: [provider.clientIdEnv, provider.clientSecretEnv] }
       );
     }
-    if (id === "discord" && !(this.deps.env.DISCORD_BOT_TOKEN ?? "").trim()) {
+    const botEnv =
+      id === "discord" ? "DISCORD_BOT_TOKEN" : id === "telegram" ? "TELEGRAM_BOT_TOKEN" : null;
+    if (botEnv && !(this.deps.env[botEnv] ?? "").trim()) {
       throw new ConnectorServiceError(
         409,
         "oauth_not_configured",
-        "OAuth sign-in for Discord needs the operator bot token: set DISCORD_BOT_TOKEN " +
-          "(the bot token from the Discord developer portal) on the server, then try again.",
+        "OAuth sign-in for " +
+          (connectorDefinition(id)?.name ?? id) +
+          " needs the operator bot token: set " +
+          botEnv +
+          " on the server, then try again.",
         {
           appUrl: provider.appUrl,
-          env: [provider.clientIdEnv, provider.clientSecretEnv, "DISCORD_BOT_TOKEN"]
+          env: [provider.clientIdEnv, provider.clientSecretEnv, botEnv]
         }
       );
     }
@@ -423,6 +452,13 @@ export class ConnectorService {
    */
   async test(accountId: string, id: string): Promise<ConnectorTestResult> {
     const connectorId = this.requireDefinition(id);
+    return this.withLock(accountId, connectorId, () => this.testLocked(accountId, connectorId));
+  }
+
+  private async testLocked(
+    accountId: string,
+    connectorId: ConnectorId
+  ): Promise<ConnectorTestResult> {
     const connection = this.deps.connections.get(accountId, connectorId);
     if (!connection) {
       throw new ConnectorServiceError(
@@ -437,7 +473,7 @@ export class ConnectorService {
     try {
       // Refresh an expiring OAuth grant first, so a healthy connection
       // is never marked stale just for an aged access token.
-      stored = await this.freshToken(accountId, connectorId);
+      stored = await this.freshTokenLocked(accountId, connectorId);
     } catch (error) {
       // Unreadable stored credential = stale connection, friendly copy.
       this.deps.connections.markStale(accountId, connectorId);
@@ -526,36 +562,48 @@ export class ConnectorService {
   async disconnectAsync(
     accountId: string,
     id: string
-  ): Promise<{ removed: boolean; connector: ConnectorCatalogEntry }> {
+  ): Promise<{ removed: boolean; revoked: boolean; connector: ConnectorCatalogEntry }> {
     const connectorId = this.requireDefinition(id);
-    const provider = oauthProvider(connectorId);
-    if (provider) {
-      const clientId = (this.deps.env[provider.clientIdEnv] ?? "").trim();
-      const clientSecret = (this.deps.env[provider.clientSecretEnv] ?? "").trim();
-      if (clientId && clientSecret) {
-        try {
-          const stored = this.deps.connections.token(accountId, connectorId);
-          const parsed = stored ? parseOAuthCredential(stored) : null;
-          if (parsed) {
-            const revoked = await revokeOAuthToken(connectorId, {
-              token: parsed.accessToken,
+    return this.withLock(accountId, connectorId, async () => {
+      // Delete first so a reconnect during revocation is never
+      // clobbered, and the credential stops working immediately.
+      const stored = this.deps.connections.token(accountId, connectorId);
+      const removed = this.deps.connections.remove(accountId, connectorId);
+      let revoked = false;
+      const provider = oauthProvider(connectorId);
+      const parsed = stored ? parseOAuthCredential(stored) : null;
+      if (provider && parsed) {
+        const clientId = (this.deps.env[provider.clientIdEnv] ?? "").trim();
+        const clientSecret = (this.deps.env[provider.clientSecretEnv] ?? "").trim();
+        if (clientId && clientSecret) {
+          try {
+            // Revoking the refresh token kills the whole grant
+            // (RFC 7009); fall back to the access token.
+            revoked = await revokeOAuthToken(connectorId, {
+              token: parsed.refreshToken ?? parsed.accessToken,
               clientId,
               clientSecret,
+              ...(parsed.extra?.stripe_user_id
+                ? { accountId: parsed.extra.stripe_user_id }
+                : {}),
+              ...(parsed.fields.shop ? { shop: parsed.fields.shop } : {}),
               ...(this.deps.fetchFn ? { fetchFn: this.deps.fetchFn } : {})
             });
             if (!revoked) {
-              this.deps.log?.("connector " + connectorId + " token revocation was refused by the provider");
+              this.deps.log?.(
+                "connector " + connectorId + " token revocation was refused by the provider"
+              );
             }
+          } catch (error) {
+            this.deps.log?.(
+              "connector " + connectorId + " token revocation failed: " +
+                (error instanceof Error ? error.message : String(error))
+            );
           }
-        } catch (error) {
-          this.deps.log?.(
-            "connector " + connectorId + " token revocation failed: " +
-              (error instanceof Error ? error.message : String(error))
-          );
         }
       }
-    }
-    return this.disconnect(accountId, connectorId);
+      return { removed, revoked, connector: this.entry(accountId, connectorId) };
+    });
   }
 
   /**
@@ -568,8 +616,8 @@ export class ConnectorService {
   startOAuth(
     accountId: string,
     id: string,
-    options: { shop?: string; redirectUri: string }
-  ): { authorizeUrl: string } {
+    options: { shop?: string; redirectUri: string; browserBound?: boolean }
+  ): { authorizeUrl: string; state: string } {
     const connectorId = this.requireDefinition(id);
     const { provider, clientId } = this.requireOAuth(connectorId);
     let shop: string | undefined;
@@ -586,7 +634,18 @@ export class ConnectorService {
     }
     const now = this.now();
     for (const [state, pending] of this.pending) {
-      if (pending.expiresAt <= now) this.pending.delete(state);
+      // Expired states die; a fresh start supersedes the account's
+      // earlier pending flow for the same connector.
+      if (
+        pending.expiresAt <= now ||
+        (pending.accountId === accountId && pending.id === connectorId)
+      ) {
+        this.pending.delete(state);
+      }
+    }
+    while (this.pending.size >= 1000) {
+      const oldest = this.pending.keys().next().value as string;
+      this.pending.delete(oldest);
     }
     const state = randomBytes(32).toString("base64url");
     const verifier = provider.pkce ? randomBytes(32).toString("base64url") : undefined;
@@ -595,8 +654,13 @@ export class ConnectorService {
       id: connectorId,
       ...(verifier ? { verifier } : {}),
       ...(shop ? { shop } : {}),
+      redirectUri: options.redirectUri,
+      ...(options.browserBound ? { browserBound: true } : {}),
       expiresAt: now + OAUTH_STATE_TTL_MS
     });
+    const configId = provider.configIdEnv
+      ? (this.deps.env[provider.configIdEnv] ?? "").trim()
+      : "";
     const authorizeUrl = buildAuthorizeUrl(connectorId, {
       clientId,
       redirectUri: options.redirectUri,
@@ -604,9 +668,10 @@ export class ConnectorService {
       ...(verifier
         ? { codeChallenge: createHash("sha256").update(verifier).digest("base64url") }
         : {}),
-      ...(shop ? { shop } : {})
+      ...(shop ? { shop } : {}),
+      ...(configId ? { configId } : {})
     });
-    return { authorizeUrl };
+    return { authorizeUrl, state };
   }
 
   /**
@@ -619,12 +684,25 @@ export class ConnectorService {
    */
   async handleOAuthCallback(
     id: string,
-    options: { code?: string; state?: string; redirectUri: string; error?: string }
+    options: {
+      code?: string;
+      state?: string;
+      redirectUri: string;
+      error?: string;
+      /** State echoed by the initiating browser's cookie (web starts). */
+      cookieState?: string;
+      /** Extra callback params worth capturing (Vercel team/config). */
+      callbackFields?: Record<string, string>;
+    }
   ): Promise<ConnectorCatalogEntry> {
     const connectorId = this.requireDefinition(id);
     const pending = options.state ? this.pending.get(options.state) : undefined;
     if (options.state) this.pending.delete(options.state);
-    if (!pending || pending.id !== connectorId) {
+    if (
+      !pending ||
+      pending.id !== connectorId ||
+      (pending.browserBound && options.cookieState !== options.state)
+    ) {
       throw new ConnectorServiceError(
         400,
         "oauth_state_invalid",
@@ -660,21 +738,30 @@ export class ConnectorService {
         code: options.code,
         clientId,
         clientSecret,
-        redirectUri: options.redirectUri,
+        // The exact URI sent at authorize, not a recomputed one.
+        redirectUri: pending.redirectUri,
         ...(pending.verifier ? { codeVerifier: pending.verifier } : {}),
         ...(pending.shop ? { shop: pending.shop } : {}),
         ...(this.deps.fetchFn ? { fetchFn: this.deps.fetchFn } : {})
       });
     } catch (error) {
+      const detail =
+        "OAuth code exchange failed: " +
+        (error instanceof ConnectorProblem && error.detail
+          ? error.detail
+          : error instanceof Error
+            ? error.message
+            : String(error));
+      const configFault = /invalid_client|redirect_uri|unauthorized_client/.test(detail);
       throw new ConnectorServiceError(
         502,
         "oauth_exchange_failed",
-        (connectorDefinition(connectorId)?.name ?? connectorId) +
-          " could not complete sign-in just now — try again in a moment.",
-        {
-          retryable: true,
-          detail: "OAuth code exchange failed: " + (error instanceof Error ? error.message : String(error))
-        }
+        configFault
+          ? (connectorDefinition(connectorId)?.name ?? connectorId) +
+              " sign-in is misconfigured on the server (operator app credentials or redirect URI) — the operator needs to fix the app registration."
+          : (connectorDefinition(connectorId)?.name ?? connectorId) +
+              " could not complete sign-in just now — try again in a moment.",
+        { retryable: !configFault, detail }
       );
     }
     // Make the grant usable by the tools before verify/store: Meta
@@ -687,9 +774,11 @@ export class ConnectorService {
         clientId,
         clientSecret,
         ...(this.deps.fetchFn ? { fetchFn: this.deps.fetchFn } : {}),
-        discordBotToken: (this.deps.env.DISCORD_BOT_TOKEN ?? "").trim() || undefined
+        discordBotToken: (this.deps.env.DISCORD_BOT_TOKEN ?? "").trim() || undefined,
+        telegramBotToken: (this.deps.env.TELEGRAM_BOT_TOKEN ?? "").trim() || undefined
       });
     } catch (error) {
+      await this.revokeOrphan(connectorId, tokens, clientId, clientSecret);
       if (error instanceof ConnectorProblem) {
         throw new ConnectorServiceError(400, error.code, error.message, {
           ...(error.action ? { action: error.action } : {}),
@@ -706,19 +795,51 @@ export class ConnectorService {
     }
     Object.assign(fields, enriched.fields);
     if (pending.shop) fields.shop = pending.shop;
+    for (const [key, value] of Object.entries(options.callbackFields ?? {})) {
+      if (value) fields[key] = value;
+    }
+    if (fields.team_id && !fields.teamId) fields.teamId = fields.team_id;
     const stored = encodeOAuthCredential(tokens, fields);
-    const verified = await this.verify(connectorId, stored);
+    let verified: Awaited<ReturnType<ConnectorService["verify"]>>;
+    try {
+      verified = await this.verify(connectorId, stored);
+    } catch (error) {
+      await this.revokeOrphan(connectorId, tokens, clientId, clientSecret);
+      throw error;
+    }
     // Keep both the granted scopes and verify-derived scopes (HF
     // access:<level> must survive beside write-repos etc.).
     const scopes = [...new Set([...splitScopes(tokens.scope), ...verified.scopes])];
-    this.deps.connections.set(
-      pending.accountId,
-      connectorId,
-      stored,
-      verified.accountLabel,
-      scopes
-    );
+    await this.withLock(pending.accountId, connectorId, async () => {
+      this.deps.connections.set(
+        pending.accountId,
+        connectorId,
+        stored,
+        verified.accountLabel,
+        scopes
+      );
+    });
     return this.entry(pending.accountId, connectorId);
+  }
+
+  /** Best-effort revoke of a grant that failed enrich/verify. */
+  private async revokeOrphan(
+    id: ConnectorId,
+    tokens: { accessToken: string; refreshToken?: string; extra?: Record<string, string> },
+    clientId: string,
+    clientSecret: string
+  ): Promise<void> {
+    try {
+      await revokeOAuthToken(id, {
+        token: tokens.refreshToken ?? tokens.accessToken,
+        clientId,
+        clientSecret,
+        ...(tokens.extra?.stripe_user_id ? { accountId: tokens.extra.stripe_user_id } : {}),
+        ...(this.deps.fetchFn ? { fetchFn: this.deps.fetchFn } : {})
+      });
+    } catch {
+      /* orphan cleanup is best-effort; the connect error stands */
+    }
   }
 
   /**
@@ -732,6 +853,13 @@ export class ConnectorService {
    * credentials pass through untouched.
    */
   async freshToken(accountId: string, id: string): Promise<string | undefined> {
+    return this.withLock(accountId, id, () => this.freshTokenLocked(accountId, id));
+  }
+
+  private async freshTokenLocked(
+    accountId: string,
+    id: string
+  ): Promise<string | undefined> {
     const stored = this.deps.connections.token(accountId, id);
     if (!stored) return undefined;
     const parsed = parseOAuthCredential(stored);
@@ -749,14 +877,18 @@ export class ConnectorService {
         refreshToken: parsed.refreshToken,
         clientId,
         clientSecret,
+        ...(parsed.fields.shop ? { shop: parsed.fields.shop } : {}),
         ...(this.deps.fetchFn ? { fetchFn: this.deps.fetchFn } : {})
       });
+      const extra = { ...(parsed.extra ?? {}), ...(refreshed.extra ?? {}) };
+      // tokensFromPayload already applies provider default TTLs.
+      const expiresAt = refreshed.expiresAt ?? parsed.expiresAt;
       const tokens = {
         accessToken: refreshed.accessToken,
         refreshToken: refreshed.refreshToken ?? parsed.refreshToken,
-        ...(refreshed.expiresAt !== undefined ? { expiresAt: refreshed.expiresAt } : {}),
+        ...(expiresAt !== undefined ? { expiresAt } : {}),
         ...((refreshed.scope ?? parsed.scope) ? { scope: refreshed.scope ?? parsed.scope } : {}),
-        ...((refreshed.extra ?? parsed.extra) ? { extra: refreshed.extra ?? parsed.extra } : {})
+        ...(Object.keys(extra).length ? { extra } : {})
       };
       const next = encodeOAuthCredential(tokens, parsed.fields ?? {});
       const connection = this.deps.connections.get(accountId, id);
@@ -775,7 +907,13 @@ export class ConnectorService {
       );
       return next;
     } catch (error) {
-      this.deps.connections.markStale(accountId, id);
+      // Only a dead grant marks stale; a network/5xx blip must not
+      // flag a healthy connection as needing reconnect.
+      const detail =
+        error instanceof ConnectorProblem && error.detail ? error.detail : "";
+      if (/invalid_grant|invalid_token|revoked/.test(detail)) {
+        this.deps.connections.markStale(accountId, id);
+      }
       this.deps.log?.(
         "connector " + id + " OAuth token refresh failed: " +
           (error instanceof Error ? error.message : String(error))

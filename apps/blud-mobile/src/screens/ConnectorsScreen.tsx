@@ -49,11 +49,12 @@ type StatusKind = "connected" | "connect" | "unavailable" | "reconnect";
 
 /** One-tap sign-in is offerable only when the server says it is ready. */
 function oauthReady(entry: ConnectorEntry): boolean {
-  return entry.oauth?.ready === true;
+  return entry.oauth?.ready === true && entry.oauth?.deviceOnly !== true;
 }
 
 function statusKind(entry: ConnectorEntry): StatusKind {
   const raw = entry.status.toLowerCase().replace(/_/g, "-");
+  if (entry.stale === true || entry.needsReconnect === true) return "reconnect";
   if (raw === "connected" || raw === "active" || raw === "ok") return "connected";
   if (raw.includes("reconnect") || raw.includes("stale") || raw.includes("expired")) {
     return "reconnect";

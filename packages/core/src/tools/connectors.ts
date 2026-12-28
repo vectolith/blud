@@ -11,8 +11,8 @@
  * - OAuth only: new connections happen through OAuth sign-in (GitHub
  *   device sign-in included) — there is no pasted-token/key path. An
  *   OAuth connector is only offered when the operator app env for it
- *   is configured. The five platforms with no OAuth flow (telegram,
- *   plaid, trello, render, openai_compatible) are legacyOnly: no new
+ *   is configured. The three platforms with no OAuth flow (plaid,
+ *   render, openai_compatible) are legacyOnly: no new
  *   connections, but an already-stored credential — theirs, or a
  *   pasted credential on an OAuth platform from before this rule —
  *   keeps working (tools, test, disconnect) until disconnected.
@@ -101,7 +101,7 @@ export interface ConnectorDefinition {
    * No OAuth flow exists for this platform, so it takes no new
    * connections. Its definition, tools and verification stay so an
    * already-stored credential keeps working until disconnected.
-   * Exactly telegram, plaid, trello, render, openai_compatible.
+   * Exactly plaid, render, openai_compatible.
    */
   legacyOnly?: true;
   /** Agent tools this connector provides once connected. */
@@ -169,14 +169,13 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   {
     id: "telegram",
     name: "Telegram",
-    description: "Send messages as your Telegram bot and see recent chats it received.",
+    description: "The blud bot messages you on Telegram and shows your recent messages to it.",
     icon: "telegram",
-    auth: "bot_token",
-    legacyOnly: true,
+    auth: "oauth",
     tools: ["telegram_bot_info", "telegram_get_updates", "telegram_send_message"],
     setupSteps: [
-      "This platform has no OAuth sign-in, so new connections are no longer available. An existing connection keeps working until you disconnect it.",
-      "The bot can only message chats that have started it (or groups it was added to) — telegram_get_updates shows those chat ids."
+      "Tap Connect and approve Telegram sign-in, including letting the blud bot message you. There is no token or key to paste.",
+      "For privacy, an OAuth connection can only message you — not other chats or channels."
     ]
   },
   {
@@ -677,8 +676,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     "name": "Trello",
     "description": "Trello boards, lists and cards: read, search, create, update, archive.",
     "icon": "trello",
-    "auth": "api_key",
-    "legacyOnly": true,
+    "auth": "oauth",
     "tools": [
       "trello_profile",
       "trello_boards",
@@ -691,7 +689,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "trello_delete_card"
     ],
     "setupSteps": [
-      "This platform has no OAuth sign-in, so new connections are no longer available. An existing connection keeps working until you disconnect it."
+      "Tap Connect and approve OAuth sign-in on Trello. There is no token or key to paste."
     ],
     "credentialFields": [
       {
@@ -1687,6 +1685,11 @@ async function slackRequest(
 
 /* Telegram ---------------------------------------------------------------- */
 
+/** Bot token for a Telegram credential: operator bot (OAuth) or legacy own bot. */
+function telegramBotToken(credential: DecodedCredential): string {
+  return credential.fields.botToken ?? credential.token;
+}
+
 async function telegramRequest(
   token: string,
   method: string,
@@ -2207,6 +2210,15 @@ function discordToken(credential: DecodedCredential): string {
   return credential.fields.botToken ?? credential.token;
 }
 
+/**
+ * OAuth Discord connections share the operator bot across accounts,
+ * so every tool is pinned to the guild captured at connect time.
+ * Legacy stored bot credentials (no guildId) keep their semantics.
+ */
+function discordGuild(credential: DecodedCredential): string | undefined {
+  return credential.oauth ? credential.fields.guildId : undefined;
+}
+
 function metaToken(credential: DecodedCredential): string {
   return credential.fields.pageToken ?? credential.fields.token ?? credential.token;
 }
@@ -2680,11 +2692,13 @@ async function trelloRequest(
   body?: unknown
 ): Promise<unknown> {
   const reply = await apiRequest("trello", options, method, "https://api.trello.com/1" + path, {
-    headers: {
-      authorization:
-        'OAuth oauth_consumer_key="' + (credential.fields.apiKey ?? "") +
-        '", oauth_token="' + credential.token + '"'
-    },
+    headers: credential.oauth
+      ? bearer(credential.token)
+      : {
+          authorization:
+            'OAuth oauth_consumer_key="' + (credential.fields.apiKey ?? "") +
+            '", oauth_token="' + credential.token + '"'
+        },
     ...(body !== undefined ? { body } : {})
   });
   return reply.data;
@@ -3158,10 +3172,15 @@ export async function verifyConnectorCredential(
       };
     }
     case "telegram": {
-      const me = await telegramRequest(token, "getMe", undefined, options);
+      const me = await telegramRequest(telegramBotToken(credential), "getMe", undefined, options);
+      const own = credential.fields.username;
       const username = str(me.username);
       return {
-        accountLabel: username ? "@" + username : (str(me.first_name) ?? "Telegram bot"),
+        accountLabel: own
+          ? "@" + own
+          : username
+            ? "@" + username
+            : (str(me.first_name) ?? "Telegram bot"),
         scopes: []
       };
     }
@@ -3325,7 +3344,7 @@ export async function verifyConnectorCredential(
     }
     case "linear": {
       const data = await graphqlRequest("linear", options, "https://api.linear.app/graphql",
-        { authorization: token },
+        { authorization: credential.oauth ? "Bearer " + token : token },
         "{ viewer { id name email } organization { name } }");
       const viewer = data.viewer as Record<string, unknown> | undefined;
       const org = data.organization as Record<string, unknown> | undefined;
@@ -3744,7 +3763,7 @@ export function registerConnectorTools(
     parameters: { type: "object", properties: {}, required: [] },
     async run(_args, ctx) {
       return run("telegram", ctx, async (credential, options) => {
-        const me = await telegramRequest(credential.token, "getMe", undefined, options);
+        const me = await telegramRequest(telegramBotToken(credential), "getMe", undefined, options);
         return {
           id: typeof me.id === "number" ? me.id : null,
           username: str(me.username) ?? null,
@@ -3771,14 +3790,25 @@ export function registerConnectorTools(
         // getUpdates answers an array in result; telegramRequest wraps
         // non-object results as { result }.
         const wrapped = await telegramRequest(
-          credential.token,
+          telegramBotToken(credential),
           "getUpdates",
           { limit: limitOf(args, 10, 50), timeout: 0, allowed_updates: ["message"] },
           options
         );
         const updates = Array.isArray(wrapped.result) ? wrapped.result : [];
+        // OAuth connections see only their own chat with the bot —
+        // never other users' messages to the operator bot.
+        const ownChat = credential.oauth ? credential.fields.chatId : undefined;
         return {
           updates: updates
+            .filter((entry) => {
+              if (!ownChat) return true;
+              const record =
+                entry && typeof entry === "object" ? (entry as Record<string, unknown>) : {};
+              const message = (record.message ?? {}) as Record<string, unknown>;
+              const chat = (message.chat ?? {}) as Record<string, unknown>;
+              return String(chat.id ?? "") === ownChat;
+            })
             .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
             .map((update) => {
               const message = (update.message ?? {}) as Record<string, unknown>;
@@ -3820,8 +3850,15 @@ export function registerConnectorTools(
         throw new ToolError("chatId must be a numeric chat id or @channelusername, got: " + chatIdRaw);
       }
       return run("telegram", ctx, async (credential, options) => {
+        if (credential.oauth && String(chatId) !== (credential.fields.chatId ?? "")) {
+          throw new ToolError(
+            "This Telegram connection can only message you (chat " +
+              (credential.fields.chatId ?? "unknown") +
+              "). Other chats and channels are not available through OAuth sign-in."
+          );
+        }
         const sent = await telegramRequest(
-          credential.token,
+          telegramBotToken(credential),
           "sendMessage",
           { chat_id: chatId, text },
           options
@@ -3845,12 +3882,16 @@ export function registerConnectorTools(
     parameters: { type: "object", properties: {}, required: [] },
     async run(_args, ctx) {
       return run("discord", ctx, async (credential, options) => {
+        const mine = discordGuild(credential);
         const guilds = await discordList(discordToken(credential), "/users/@me/guilds", options);
         return {
-          guilds: guilds.slice(0, 100).map((guild) => ({
-            id: str(guild.id) ?? null,
-            name: str(guild.name) ?? null
-          }))
+          guilds: guilds
+            .filter((guild) => !mine || str(guild.id) === mine)
+            .slice(0, 100)
+            .map((guild) => ({
+              id: str(guild.id) ?? null,
+              name: str(guild.name) ?? null
+            }))
         };
       });
     }
@@ -3870,6 +3911,12 @@ export function registerConnectorTools(
       const guildId = textArg(args, "guildId", 32);
       if (!/^\d{5,25}$/.test(guildId)) throw new ToolError("guildId must be a numeric Discord id");
       return run("discord", ctx, async (credential, options) => {
+        const mine = discordGuild(credential);
+        if (mine && guildId !== mine) {
+          throw new ToolError(
+            "That server is not the one blud was connected to. Reconnect Discord to choose a different server."
+          );
+        }
         const channels = await discordList(
           discordToken(credential),
           "/guilds/" + guildId + "/channels",
@@ -3909,6 +3956,21 @@ export function registerConnectorTools(
       if (!/^\d{5,25}$/.test(channelId)) throw new ToolError("channelId must be a numeric Discord id");
       const text = textArg(args, "text", 2000);
       return run("discord", ctx, async (credential, options) => {
+        const mine = discordGuild(credential);
+        if (mine) {
+          const channel = (await discordRequest(
+            discordToken(credential),
+            "GET",
+            "/channels/" + channelId,
+            undefined,
+            options
+          )) as Record<string, unknown>;
+          if (str(channel.guild_id) !== mine) {
+            throw new ToolError(
+              "That channel is not in the server blud was connected to. Reconnect Discord to choose a different server."
+            );
+          }
+        }
         const sent = (await discordRequest(
           discordToken(credential),
           "POST",
@@ -6793,7 +6855,8 @@ export function registerConnectorTools(
     variables: Record<string, unknown> = {}
   ): Promise<Record<string, unknown>> =>
     graphqlRequest("linear", options, "https://api.linear.app/graphql",
-      { authorization: credential.token }, query, variables);
+      { authorization: credential.oauth ? "Bearer " + credential.token : credential.token },
+      query, variables);
   const linearIssueSummary = (issue: Record<string, unknown>): Record<string, unknown> => ({
     id: str(issue.id) ?? null, identifier: str(issue.identifier) ?? null,
     title: str(issue.title) ?? null, priority: num(issue.priority),

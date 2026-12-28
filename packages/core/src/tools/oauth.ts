@@ -8,13 +8,16 @@
  * that decodeConnectorCredential understands.
  *
  * Honesty notes, per platform:
- * - telegram (bot token), openai_compatible (user endpoint + key),
- *   plaid (Plaid Link, not redirect OAuth), trello (key + token;
- *   its authorize flow is OAuth 1.0a-style token approval, not an
- *   authorization-code exchange) and render (API keys only — Render
- *   offers no third-party OAuth for API access; its CLI device flow
- *   is first-party) have no registry entry. Connectors are OAuth
- *   only, so those five are legacyOnly in the catalog: they take no
+ * - openai_compatible (user endpoint + key), plaid (Plaid Link,
+ *   not redirect OAuth) and render (API keys
+ *   only — Render offers no third-party OAuth for API access; its
+ *   CLI device flow is first-party) have no registry entry. Trello
+ *   has genuine OAuth 2.0 (Atlassian 3LO, confidential client) and
+ *   is registered below. Telegram has OIDC login with the
+ *   telegram:bot_access scope: the user consents to the operator's
+ *   bot DMing them, so it is registered below too (operator bot
+ *   token in TELEGRAM_BOT_TOKEN, like Discord). Connectors are
+ *   OAuth only, so the three without a flow are legacyOnly: they take no
  *   new connections, and an already-stored credential keeps working
  *   until disconnected. Every other catalog connector has an entry
  *   here and is offered only when its operator env is configured
@@ -62,6 +65,7 @@
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
+import { createPublicKey, verify as cryptoVerify } from "node:crypto";
 import { fetchLimited } from "@blud/computer/http.js";
 import {
   ConnectorProblem,
@@ -86,13 +90,23 @@ export interface OAuthProvider {
   /** Authorize/token URLs contain a {shop} placeholder (Shopify). */
   needsShop?: boolean;
   revokeUrl?: string;
+  /** Revoke verb/shape when not a plain form POST of token+client. */
+  revokeMethod?: "POST" | "DELETE";
+  /** "bearer" sends the token as Authorization; "stripe" deauthorizes
+   * by connected-account id; "github" deletes the app token. */
+  revokeAuth?: "client" | "bearer" | "stripe" | "github" | "meta";
+  /** Env holding a Facebook-Login-for-Business configuration id;
+   * when set, authorize uses config_id instead of raw scope. */
+  configIdEnv?: string;
+  /** Assumed access-token lifetime when the grant omits expires_in. */
+  defaultTtlSeconds?: number;
 }
 
 const GOOGLE = {
   authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
   tokenUrl: "https://oauth2.googleapis.com/token",
   pkce: true,
-  appUrl: "https://console.cloud.google.com/apis/credentials",
+  appUrl: "https://console.cloud.google.com/auth/clients",
   clientIdEnv: "GOOGLE_OAUTH_CLIENT_ID",
   clientSecretEnv: "GOOGLE_OAUTH_CLIENT_SECRET",
   extraAuthParams: { access_type: "offline", prompt: "consent" },
@@ -105,7 +119,11 @@ const META_DIALOG = {
   pkce: false,
   appUrl: "https://developers.facebook.com/apps/creation/",
   clientIdEnv: "META_OAUTH_CLIENT_ID",
-  clientSecretEnv: "META_OAUTH_CLIENT_SECRET"
+  clientSecretEnv: "META_OAUTH_CLIENT_SECRET",
+  revokeUrl: "https://graph.facebook.com/v22.0/me/permissions",
+  revokeAuth: "meta" as const,
+  revokeMethod: "DELETE" as const,
+  defaultTtlSeconds: 60 * 24 * 3600
 };
 
 export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
@@ -113,26 +131,32 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     authorizeUrl: "https://github.com/login/oauth/authorize",
     tokenUrl: "https://github.com/login/oauth/access_token",
     scopes: "repo read:user",
-    pkce: false,
+    // GitHub supports PKCE (S256) on the web flow since 2025-07; the
+    // device flow ignores it. Confidential secret still sent.
+    pkce: true,
     appUrl: "https://github.com/settings/applications/new",
     clientIdEnv: "GITHUB_CLIENT_ID",
-    clientSecretEnv: "GITHUB_CLIENT_SECRET"
+    clientSecretEnv: "GITHUB_CLIENT_SECRET",
+    revokeUrl: "https://api.github.com/applications/{client_id}/token",
+    revokeMethod: "DELETE",
+    revokeAuth: "github"
   },
   notion: {
     authorizeUrl: "https://api.notion.com/v1/oauth/authorize",
     tokenUrl: "https://api.notion.com/v1/oauth/token",
     scopes: "",
     pkce: false,
-    appUrl: "https://www.notion.so/my-integrations",
+    appUrl: "https://app.notion.com/developers/connections",
     clientIdEnv: "NOTION_OAUTH_CLIENT_ID",
     clientSecretEnv: "NOTION_OAUTH_CLIENT_SECRET",
     tokenAuth: "basic",
-    extraAuthParams: { owner: "user" }
+    extraAuthParams: { owner: "user" },
+    revokeUrl: "https://api.notion.com/v1/oauth/revoke"
   },
   slack: {
     authorizeUrl: "https://slack.com/oauth/v2/authorize",
     tokenUrl: "https://slack.com/api/oauth.v2.access",
-    scopes: "channels:read,groups:read,channels:history,groups:history,chat:write",
+    scopes: "channels:read,groups:read,channels:history,groups:history,chat:write,chat:write.public",
     pkce: false,
     appUrl: "https://api.slack.com/apps",
     clientIdEnv: "SLACK_OAUTH_CLIENT_ID",
@@ -142,14 +166,29 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   discord: {
     authorizeUrl: "https://discord.com/oauth2/authorize",
     tokenUrl: "https://discord.com/api/oauth2/token",
-    scopes: "bot identify guilds",
-    pkce: false,
+    scopes: "bot identify",
+    pkce: true,
     appUrl: "https://discord.com/developers/applications",
     clientIdEnv: "DISCORD_OAUTH_CLIENT_ID",
     clientSecretEnv: "DISCORD_OAUTH_CLIENT_SECRET",
     // View Channel + Send Messages + Read Message History.
     extraAuthParams: { permissions: "68608" },
     revokeUrl: "https://discord.com/api/oauth2/token/revoke"
+  },
+  telegram: {
+    // Telegram Login OIDC (authorization code + PKCE, Basic client
+    // auth). telegram:bot_access lets the operator's bot DM the
+    // consenting user; the ID token (JWKS-verified in
+    // enrichOAuthGrant) carries their Telegram user id, stored as
+    // the only chat the tools may message for OAuth connections.
+    authorizeUrl: "https://oauth.telegram.org/auth",
+    tokenUrl: "https://oauth.telegram.org/token",
+    scopes: "openid profile telegram:bot_access",
+    pkce: true,
+    appUrl: "https://t.me/BotFather",
+    clientIdEnv: "TELEGRAM_OAUTH_CLIENT_ID",
+    clientSecretEnv: "TELEGRAM_OAUTH_CLIENT_SECRET",
+    tokenAuth: "basic"
   },
   spotify: {
     authorizeUrl: "https://accounts.spotify.com/authorize",
@@ -159,7 +198,8 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     appUrl: "https://developer.spotify.com/dashboard/create",
     clientIdEnv: "SPOTIFY_OAUTH_CLIENT_ID",
     clientSecretEnv: "SPOTIFY_OAUTH_CLIENT_SECRET",
-    tokenAuth: "basic"
+    tokenAuth: "basic",
+    revokeUrl: "https://accounts.spotify.com/api/token/revoke"
   },
   google_gmail: {
     ...GOOGLE,
@@ -186,31 +226,37 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   },
   instagram: {
     ...META_DIALOG,
+    configIdEnv: "META_INSTAGRAM_CONFIG_ID",
     scopes:
       "instagram_basic,instagram_content_publish,instagram_manage_comments,pages_show_list,pages_read_engagement"
   },
   facebook: {
     ...META_DIALOG,
+    configIdEnv: "META_FACEBOOK_CONFIG_ID",
     scopes: "pages_show_list,pages_read_engagement,pages_manage_posts,pages_manage_engagement"
   },
   threads: {
-    authorizeUrl: "https://threads.net/oauth/authorize",
+    // Threads has its own app id/secret, separate from the Meta app.
+    authorizeUrl: "https://threads.com/oauth/authorize",
     tokenUrl: "https://graph.threads.net/oauth/access_token",
     scopes:
-      "threads_basic,threads_content_publish,threads_read_replies,threads_manage_replies,threads_manage_insights",
+      "threads_basic,threads_content_publish,threads_read_replies,threads_manage_replies",
     pkce: false,
     appUrl: "https://developers.facebook.com/apps/creation/",
-    clientIdEnv: "META_OAUTH_CLIENT_ID",
-    clientSecretEnv: "META_OAUTH_CLIENT_SECRET"
+    clientIdEnv: "THREADS_OAUTH_CLIENT_ID",
+    clientSecretEnv: "THREADS_OAUTH_CLIENT_SECRET",
+    defaultTtlSeconds: 60 * 24 * 3600
   },
   whatsapp: {
     // Embedded Signup is not plain OAuth (see header); this is the
     // Facebook dialog with WhatsApp scopes.
     ...META_DIALOG,
+    configIdEnv: "META_WHATSAPP_CONFIG_ID",
     scopes: "whatsapp_business_management,whatsapp_business_messaging,business_management"
   },
   messenger: {
     ...META_DIALOG,
+    configIdEnv: "META_MESSENGER_CONFIG_ID",
     scopes: "pages_messaging,pages_manage_metadata,pages_show_list,pages_read_engagement"
   },
   shopify: {
@@ -218,29 +264,30 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     tokenUrl: "https://{shop}/admin/oauth/access_token",
     scopes: "read_products,write_products,read_orders,read_customers,read_inventory",
     pkce: false,
-    appUrl: "https://partners.shopify.com/",
+    appUrl: "https://dev.shopify.com/dashboard",
     clientIdEnv: "SHOPIFY_OAUTH_CLIENT_ID",
     clientSecretEnv: "SHOPIFY_OAUTH_CLIENT_SECRET",
     needsShop: true
   },
   stripe: {
     // Stripe Connect OAuth; the connected account id arrives as
-    // stripe_user_id in extra. Deauthorize needs that id, not the
-    // token, so there is no generic revokeUrl.
+    // stripe_user_id in extra and deauthorize uses that id.
     authorizeUrl: "https://connect.stripe.com/oauth/authorize",
     tokenUrl: "https://connect.stripe.com/oauth/token",
     scopes: "read_write",
     pkce: false,
     appUrl: "https://dashboard.stripe.com/settings/connect",
     clientIdEnv: "STRIPE_OAUTH_CLIENT_ID",
-    clientSecretEnv: "STRIPE_OAUTH_CLIENT_SECRET"
+    clientSecretEnv: "STRIPE_OAUTH_CLIENT_SECRET",
+    revokeUrl: "https://connect.stripe.com/oauth/deauthorize",
+    revokeAuth: "stripe"
   },
   x: {
     authorizeUrl: "https://x.com/i/oauth2/authorize",
     tokenUrl: "https://api.x.com/2/oauth2/token",
     scopes: "tweet.read tweet.write users.read offline.access",
     pkce: true,
-    appUrl: "https://developer.x.com/en/portal/projects-and-apps",
+    appUrl: "https://console.x.com",
     clientIdEnv: "X_OAUTH_CLIENT_ID",
     clientSecretEnv: "X_OAUTH_CLIENT_SECRET",
     tokenAuth: "basic",
@@ -249,7 +296,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   reddit: {
     authorizeUrl: "https://www.reddit.com/api/v1/authorize",
     tokenUrl: "https://www.reddit.com/api/v1/access_token",
-    scopes: "identity read submit edit",
+    scopes: "identity read submit",
     pkce: false,
     appUrl: "https://www.reddit.com/prefs/apps",
     clientIdEnv: "REDDIT_OAUTH_CLIENT_ID",
@@ -266,7 +313,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     authorizeUrl: "https://id.twitch.tv/oauth2/authorize",
     tokenUrl: "https://id.twitch.tv/oauth2/token",
     scopes: "user:read:email",
-    pkce: false,
+    pkce: true,
     appUrl: "https://dev.twitch.tv/console/apps/create",
     clientIdEnv: "TWITCH_OAUTH_CLIENT_ID",
     clientSecretEnv: "TWITCH_OAUTH_CLIENT_SECRET",
@@ -275,17 +322,34 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   linear: {
     authorizeUrl: "https://linear.app/oauth/authorize",
     tokenUrl: "https://api.linear.app/oauth/token",
-    scopes: "read write",
-    pkce: false,
+    scopes: "read,write",
+    pkce: true,
     appUrl: "https://linear.app/settings/api",
     clientIdEnv: "LINEAR_OAUTH_CLIENT_ID",
     clientSecretEnv: "LINEAR_OAUTH_CLIENT_SECRET",
     revokeUrl: "https://api.linear.app/oauth/revoke"
   },
+  trello: {
+    // Atlassian OAuth 2.0 (3LO) confidential client. The operator
+    // registers a non-Power-Up app ("My app doesn't use Power-Up
+    // capabilities") so board scopes are not workspace-restricted,
+    // enables the scopes below in the client config, and registers
+    // the callback. Access tokens last 1h; offline_access gives a
+    // rotating 90-day refresh token. Tools send Bearer when the
+    // credential is an OAuth envelope (legacy key+token still works).
+    authorizeUrl: "https://auth.atlassian.com/authorize",
+    tokenUrl: "https://auth.atlassian.com/oauth/token",
+    scopes: "read:member:trello read:board:trello write:board:trello offline_access",
+    pkce: true,
+    appUrl: "https://trello.com/power-ups/admin",
+    clientIdEnv: "TRELLO_OAUTH_CLIENT_ID",
+    clientSecretEnv: "TRELLO_OAUTH_CLIENT_SECRET",
+    extraAuthParams: { prompt: "consent" }
+  },
   airtable: {
     authorizeUrl: "https://airtable.com/oauth2/v1/authorize",
     tokenUrl: "https://airtable.com/oauth2/v1/token",
-    scopes: "data.records:read data.records:write schema.bases:read",
+    scopes: "data.records:read data.records:write schema.bases:read workspacesAndBases:read",
     pkce: true,
     appUrl: "https://airtable.com/create/oauth",
     clientIdEnv: "AIRTABLE_OAUTH_CLIENT_ID",
@@ -296,9 +360,9 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   supabase: {
     authorizeUrl: "https://api.supabase.com/v1/oauth/authorize",
     tokenUrl: "https://api.supabase.com/v1/oauth/token",
-    // Advisory: Supabase fixes scopes on the app; select these there.
-    scopes:
-      "organizations:read projects:read projects:write database:read secrets:read edge_functions:read",
+    // Supabase fixes scopes on the app (the authorize scope param is
+    // deprecated); the operator selects them in the dashboard.
+    scopes: "",
     pkce: true,
     appUrl: "https://supabase.com/dashboard/org/_/settings/oauth-apps",
     clientIdEnv: "SUPABASE_OAUTH_CLIENT_ID",
@@ -347,7 +411,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     tokenUrl: "https://bitbucket.org/site/oauth2/access_token",
     scopes: "account repository pullrequest pullrequest:write pipeline",
     pkce: false,
-    appUrl: "https://bitbucket.org/account/settings/oauth-consumers",
+    appUrl: "https://bitbucket.org/workspace/settings/oauth-consumers",
     clientIdEnv: "BITBUCKET_OAUTH_CLIENT_ID",
     clientSecretEnv: "BITBUCKET_OAUTH_CLIENT_SECRET",
     tokenAuth: "basic"
@@ -357,7 +421,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     tokenUrl: "https://auth.atlassian.com/oauth/token",
     scopes: "read:jira-work write:jira-work read:jira-user offline_access",
     pkce: false,
-    appUrl: "https://developer.atlassian.com/console/myapps/create-3lo-app/",
+    appUrl: "https://developer.atlassian.com/console/myapps/",
     clientIdEnv: "JIRA_OAUTH_CLIENT_ID",
     clientSecretEnv: "JIRA_OAUTH_CLIENT_SECRET",
     extraAuthParams: { audience: "api.atlassian.com", prompt: "consent" }
@@ -365,21 +429,24 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   asana: {
     authorizeUrl: "https://app.asana.com/-/oauth_authorize",
     tokenUrl: "https://app.asana.com/-/oauth_token",
-    scopes: "",
-    pkce: false,
+    // Granular scopes; the operator creates a granular app and
+    // selects the same set there.
+    scopes: "users:read projects:read tasks:read tasks:write tasks:delete stories:write",
+    pkce: true,
     appUrl: "https://app.asana.com/0/my-apps",
     clientIdEnv: "ASANA_OAUTH_CLIENT_ID",
     clientSecretEnv: "ASANA_OAUTH_CLIENT_SECRET",
     revokeUrl: "https://app.asana.com/-/oauth_revoke"
   },
   todoist: {
-    authorizeUrl: "https://todoist.com/oauth/authorize",
-    tokenUrl: "https://todoist.com/oauth/access_token",
-    scopes: "data:read_write data:delete",
+    authorizeUrl: "https://app.todoist.com/oauth/authorize",
+    tokenUrl: "https://api.todoist.com/oauth/access_token",
+    scopes: "data:read_write,data:delete",
     pkce: false,
     appUrl: "https://developer.todoist.com/appconsole.html",
     clientIdEnv: "TODOIST_OAUTH_CLIENT_ID",
-    clientSecretEnv: "TODOIST_OAUTH_CLIENT_SECRET"
+    clientSecretEnv: "TODOIST_OAUTH_CLIENT_SECRET",
+    revokeUrl: "https://api.todoist.com/oauth/revoke"
   },
   dropbox: {
     authorizeUrl: "https://www.dropbox.com/oauth2/authorize",
@@ -389,7 +456,9 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     appUrl: "https://www.dropbox.com/developers/apps/create",
     clientIdEnv: "DROPBOX_OAUTH_CLIENT_ID",
     clientSecretEnv: "DROPBOX_OAUTH_CLIENT_SECRET",
-    extraAuthParams: { token_access_type: "offline" }
+    extraAuthParams: { token_access_type: "offline" },
+    revokeUrl: "https://api.dropboxapi.com/2/auth/token/revoke",
+    revokeAuth: "bearer"
   },
   box: {
     // User-context OAuth. An already-stored service-account (CCG)
@@ -406,7 +475,10 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   zoom: {
     authorizeUrl: "https://zoom.us/oauth/authorize",
     tokenUrl: "https://zoom.us/oauth/token",
-    scopes: "meeting:read meeting:write user:read",
+    // Granular scopes for new Marketplace apps; also selected in
+    // the app config (Zoom reads scopes from there).
+    scopes:
+      "user:read:user meeting:read:list_meetings meeting:read:meeting meeting:write:meeting meeting:update:meeting meeting:delete:meeting",
     pkce: false,
     appUrl: "https://marketplace.zoom.us/develop/create",
     clientIdEnv: "ZOOM_OAUTH_CLIENT_ID",
@@ -417,9 +489,12 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
   calendly: {
     authorizeUrl: "https://auth.calendly.com/oauth/authorize",
     tokenUrl: "https://auth.calendly.com/oauth/token",
-    scopes: "",
-    pkce: false,
-    appUrl: "https://calendly.com/integrations/api_webhooks",
+    // Calendly requires S256 PKCE and scoped apps get no API access
+    // until scopes are both selected on the app and requested.
+    scopes:
+      "users:read event_types:read scheduled_events:read scheduled_events:write scheduling_links:write",
+    pkce: true,
+    appUrl: "https://developer.calendly.com",
     clientIdEnv: "CALENDLY_OAUTH_CLIENT_ID",
     clientSecretEnv: "CALENDLY_OAUTH_CLIENT_SECRET",
     tokenAuth: "basic",
@@ -437,6 +512,8 @@ export interface OAuthTokens {
   /** Epoch milliseconds. */
   expiresAt?: number;
   scope?: string;
+  /** OIDC ID token when issued (Telegram); never stored. */
+  idToken?: string;
   /** Whitelisted id-ish response fields (shop, workspace_id, …). */
   extra?: Record<string, string>;
 }
@@ -478,23 +555,42 @@ function substituteShop(id: string, url: string, shop: string | undefined): stri
 
 export function buildAuthorizeUrl(
   id: string,
-  opts: { clientId: string; redirectUri: string; state: string; codeChallenge?: string; shop?: string }
+  opts: {
+    clientId: string;
+    redirectUri: string;
+    state: string;
+    codeChallenge?: string;
+    shop?: string;
+    /** Facebook-Login-for-Business configuration id (Meta only). */
+    configId?: string;
+  }
 ): string {
   const provider = providerOrThrow(id);
+  if (provider.pkce && !opts.codeChallenge) {
+    throw oauthProblem(id, "pkce challenge missing", false);
+  }
   const url = new URL(substituteShop(id, provider.authorizeUrl, opts.shop));
   url.searchParams.set("client_id", opts.clientId);
   url.searchParams.set("redirect_uri", opts.redirectUri);
   url.searchParams.set("response_type", "code");
   url.searchParams.set("state", opts.state);
-  if (provider.scopes) url.searchParams.set("scope", provider.scopes);
+  if (opts.configId) {
+    // Login for Business: permissions live in the dashboard
+    // configuration; raw scope is rejected alongside config_id.
+    url.searchParams.set("config_id", opts.configId);
+    url.searchParams.set("override_default_response_type", "true");
+  } else if (provider.scopes) {
+    url.searchParams.set("scope", provider.scopes);
+  }
   for (const [key, value] of Object.entries(provider.extraAuthParams ?? {})) {
     url.searchParams.set(key, value);
   }
-  if (provider.pkce && opts.codeChallenge) {
-    url.searchParams.set("code_challenge", opts.codeChallenge);
+  if (provider.pkce) {
+    url.searchParams.set("code_challenge", opts.codeChallenge as string);
     url.searchParams.set("code_challenge_method", "S256");
   }
-  return url.toString();
+  // Asana (and RFC 6749) want %20 between scopes, not +.
+  return url.toString().replaceAll("+", "%20");
 }
 
 /** Id-ish token-response fields worth keeping beside the token. */
@@ -517,7 +613,8 @@ const EXTRA_KEYS = [
   "enterprise_id",
   "bot_user_id",
   "app_id",
-  "owner_id"
+  "owner_id",
+  "project_refs"
 ];
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -571,14 +668,22 @@ function tokensFromPayload(
         : "";
   if (!accessToken) throw oauthProblem(id, "status " + status + " no access token", false);
   const tokens: OAuthTokens = { accessToken };
-  if (typeof payload.refresh_token === "string" && payload.refresh_token) {
-    tokens.refreshToken = payload.refresh_token;
-  }
-  const expiresIn = Number(payload.expires_in);
+  const refreshToken =
+    typeof payload.refresh_token === "string" && payload.refresh_token
+      ? payload.refresh_token
+      : typeof authedUser.refresh_token === "string" && authedUser.refresh_token
+        ? authedUser.refresh_token
+        : "";
+  if (refreshToken) tokens.refreshToken = refreshToken;
+  const expiresIn = Number(payload.expires_in ?? authedUser.expires_in);
   if (Number.isFinite(expiresIn) && expiresIn > 0) {
     tokens.expiresAt = Date.now() + expiresIn * 1000;
+  } else {
+    const ttl = oauthProvider(id)?.defaultTtlSeconds;
+    if (ttl) tokens.expiresAt = Date.now() + ttl * 1000;
   }
   if (typeof payload.scope === "string" && payload.scope) tokens.scope = payload.scope;
+  if (typeof payload.id_token === "string" && payload.id_token) tokens.idToken = payload.id_token;
   const extra: Record<string, string> = { ...seedExtra };
   for (const key of EXTRA_KEYS) {
     const value = payload[key];
@@ -610,16 +715,23 @@ async function tokenRequest(
   const provider = providerOrThrow(id);
   const url = substituteShop(id, provider.tokenUrl, opts.shop);
   const body: Record<string, string> = { ...params };
-  const headers: Record<string, string> = { accept: "application/json" };
+  const headers: Record<string, string> = {
+    accept: "application/json",
+    // Reddit and others reject generic user agents.
+    "user-agent": "blud/1.1 (personal AI assistant; +https://blud-yzae.onrender.com)"
+  };
   if (provider.tokenAuth === "basic") {
     headers.authorization =
-      "Basic " + Buffer.from(opts.clientId + ":" + opts.clientSecret).toString("base64");
+      "Basic " +
+      Buffer.from(
+        encodeURIComponent(opts.clientId) + ":" + encodeURIComponent(opts.clientSecret)
+      ).toString("base64");
   } else {
     body.client_id = opts.clientId;
     body.client_secret = opts.clientSecret;
   }
-  // Notion's token endpoint is JSON-only; everyone else takes form.
-  const json = id === "notion";
+  // Notion and Trello token endpoints take JSON; everyone else form.
+  const json = id === "notion" || id === "trello";
   headers["content-type"] = json ? "application/json" : "application/x-www-form-urlencoded";
   const fetchFn = opts.fetchFn ?? defaultFetch;
   let reply;
@@ -659,7 +771,7 @@ export async function exchangeOAuthCode(
 
 export async function refreshOAuthToken(
   id: string,
-  opts: ClientOpts & { refreshToken: string }
+  opts: ClientOpts & { refreshToken: string; shop?: string }
 ): Promise<OAuthTokens> {
   return tokenRequest(
     id,
@@ -675,30 +787,65 @@ export async function refreshOAuthToken(
  */
 export async function revokeOAuthToken(
   id: string,
-  opts: ClientOpts & { token: string }
+  opts: ClientOpts & {
+    token: string;
+    /** Connected-account id (Stripe stripe_user_id). */
+    accountId?: string;
+    shop?: string;
+  }
 ): Promise<boolean> {
   const provider = providerOrThrow(id);
   if (!provider.revokeUrl) return false;
-  const body: Record<string, string> = { token: opts.token, client_id: opts.clientId };
+  const url = substituteShop(id, provider.revokeUrl, opts.shop).replace(
+    "{client_id}",
+    encodeURIComponent(opts.clientId)
+  );
   const headers: Record<string, string> = {
     accept: "application/json",
-    "content-type": "application/x-www-form-urlencoded"
+    "user-agent": "blud/1.1 (personal AI assistant; +https://blud-yzae.onrender.com)"
   };
-  if (provider.tokenAuth === "basic") {
-    headers.authorization =
-      "Basic " + Buffer.from(opts.clientId + ":" + opts.clientSecret).toString("base64");
+  let body: string | undefined;
+  const form = (entries: Record<string, string>) => {
+    headers["content-type"] = "application/x-www-form-urlencoded";
+    return new URLSearchParams(entries).toString();
+  };
+  const basic =
+    "Basic " +
+    Buffer.from(
+      encodeURIComponent(opts.clientId) + ":" + encodeURIComponent(opts.clientSecret)
+    ).toString("base64");
+  if (provider.revokeAuth === "bearer") {
+    headers.authorization = "Bearer " + opts.token;
+    body = form({});
+  } else if (provider.revokeAuth === "stripe") {
+    if (!opts.accountId) return false;
+    headers.authorization = "Bearer " + opts.clientSecret;
+    body = form({ client_id: opts.clientId, stripe_user_id: opts.accountId });
+  } else if (provider.revokeAuth === "github") {
+    headers.authorization = basic;
+    headers["content-type"] = "application/json";
+    body = JSON.stringify({ access_token: opts.token });
+  } else if (provider.revokeAuth === "meta") {
+    body = form({ access_token: opts.token });
+  } else if (provider.tokenAuth === "basic") {
+    headers.authorization = basic;
+    body = form({ token: opts.token, token_type_hint: "refresh_token" });
   } else {
-    body.client_secret = opts.clientSecret;
+    body = form({
+      token: opts.token,
+      client_id: opts.clientId,
+      client_secret: opts.clientSecret
+    });
   }
   const fetchFn = opts.fetchFn ?? defaultFetch;
   let reply;
   try {
-    reply = await fetchFn(provider.revokeUrl, {
+    reply = await fetchFn(url, {
       timeoutMs: 15000,
       maxBytes: 65536,
-      method: "POST",
+      method: provider.revokeMethod ?? "POST",
       headers,
-      body: new URLSearchParams(body).toString()
+      body
     });
   } catch {
     throw oauthProblem(id, "network", true);
@@ -776,6 +923,58 @@ async function grantGet(
 const META_GRAPH = "https://graph.facebook.com/v22.0";
 
 /**
+ * Verify a Telegram OIDC ID token against Telegram's JWKS (RS256),
+ * checking issuer, audience (the operator bot/client id) and expiry.
+ * Returns the claims; any failure is a classified refusal and the
+ * caller stores nothing. Claims are never trusted unverified.
+ */
+async function verifyTelegramIdToken(
+  id: string,
+  fetchFn: ConnectorFetch,
+  idToken: string | undefined,
+  clientId: string
+): Promise<Record<string, unknown>> {
+  const refuse = (detail: string) =>
+    grantRefusal(id, "Telegram sign-in could not be verified — try again.", detail);
+  if (!idToken) throw refuse("token response carried no id_token");
+  const parts = idToken.split(".");
+  if (parts.length !== 3) throw refuse("id_token is not a JWT");
+  let header: Record<string, unknown>;
+  let claims: Record<string, unknown>;
+  try {
+    header = asRecord(JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")) as unknown);
+    claims = asRecord(JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as unknown);
+  } catch {
+    throw refuse("id_token is not decodable");
+  }
+  if (header.alg !== "RS256" || typeof header.kid !== "string") {
+    throw refuse("id_token alg/kid not accepted");
+  }
+  const jwks = await grantGet(id, fetchFn, "https://oauth.telegram.org/.well-known/jwks.json");
+  const key = grantRows(jwks.payload.keys).find((entry) => entry.kid === header.kid);
+  if (!key) throw refuse("no JWKS key for id_token kid (status " + jwks.status + ")");
+  let valid = false;
+  try {
+    valid = cryptoVerify(
+      "RSA-SHA256",
+      Buffer.from(parts[0] + "." + parts[1]),
+      createPublicKey({ key: key as never, format: "jwk" }),
+      Buffer.from(parts[2], "base64url")
+    );
+  } catch {
+    valid = false;
+  }
+  if (!valid) throw refuse("id_token signature invalid");
+  if (claims.iss !== "https://oauth.telegram.org") throw refuse("id_token issuer mismatch");
+  if (String(claims.aud ?? "") !== clientId) throw refuse("id_token audience mismatch");
+  if (typeof claims.exp !== "number" || claims.exp * 1000 <= Date.now()) {
+    throw refuse("id_token expired");
+  }
+  if (typeof claims.id !== "number") throw refuse("id_token carried no user id");
+  return claims;
+}
+
+/**
  * Make an exchanged grant usable by the connector tools, before
  * verify-before-store. Platforms whose tools need more than the
  * dialog token capture it here; a grant that cannot be made usable
@@ -792,6 +991,8 @@ export async function enrichOAuthGrant(
     fetchFn?: ConnectorFetch;
     /** Operator bot token (DISCORD_BOT_TOKEN), Discord only. */
     discordBotToken?: string;
+    /** Operator bot token (TELEGRAM_BOT_TOKEN), Telegram only. */
+    telegramBotToken?: string;
   }
 ): Promise<OAuthGrantEnrichment> {
   const fetchFn = opts.fetchFn ?? defaultFetch;
@@ -812,6 +1013,23 @@ export async function enrichOAuthGrant(
     }
     fields.botToken = opts.discordBotToken;
     if (tokens.extra?.guild_id) fields.guildId = tokens.extra.guild_id;
+    return { tokens, fields };
+  }
+  if (id === "telegram") {
+    if (!opts.telegramBotToken) {
+      throw grantRefusal(
+        id,
+        "Telegram needs the operator bot token (TELEGRAM_BOT_TOKEN) set on the server before it can connect.",
+        "TELEGRAM_BOT_TOKEN not configured"
+      );
+    }
+    const claims = await verifyTelegramIdToken(id, fetchFn, tokens.idToken, opts.clientId);
+    fields.botToken = opts.telegramBotToken;
+    fields.chatId = String(claims.id);
+    const username = grantStr(claims.preferred_username);
+    if (username) fields.username = username;
+    const name = grantStr(claims.name);
+    if (name) fields.name = name;
     return { tokens, fields };
   }
   if (id === "jira") {
@@ -861,6 +1079,32 @@ export async function enrichOAuthGrant(
       fields
     };
   }
+  if (id === "vercel") {
+    // Exchange returns team_id; tools read fields.teamId.
+    const teamId = tokens.extra?.team_id;
+    if (teamId) fields.teamId = teamId;
+    const installationId = tokens.extra?.installation_id;
+    if (installationId) fields.installationId = installationId;
+    return { tokens, fields };
+  }
+  if (id === "cloudflare") {
+    const accounts = await grantGet(
+      id,
+      fetchFn,
+      "https://api.cloudflare.com/client/v4/accounts",
+      tokens.accessToken
+    );
+    const accountId = grantStr(grantRows(accounts.payload.result)[0]?.id);
+    if (!accountId) {
+      throw grantRefusal(
+        id,
+        "No Cloudflare account was granted in that sign-in — try again and choose your account.",
+        "accounts returned none (status " + accounts.status + ")"
+      );
+    }
+    fields.accountId = accountId;
+    return { tokens, fields };
+  }
   if (!["facebook", "instagram", "messenger", "whatsapp"].includes(id)) {
     return { tokens, fields };
   }
@@ -891,6 +1135,31 @@ export async function enrichOAuthGrant(
       ? { expiresAt: Date.now() + expiresIn * 1000 }
       : {})
   };
+  // Declined permissions must not store as a healthy connection.
+  const permissions = await grantGet(
+    id,
+    fetchFn,
+    META_GRAPH + "/me/permissions",
+    longLived
+  );
+  const granted = new Set(
+    grantRows(permissions.payload.data)
+      .filter((entry) => entry.status === "granted")
+      .map((entry) => grantStr(entry.permission))
+  );
+  if (granted.size) {
+    const required = (oauthProvider(id)?.scopes ?? "").split(",").filter(Boolean);
+    const missing = required.filter((scope) => !granted.has(scope));
+    if (missing.length) {
+      throw grantRefusal(
+        id,
+        "Some permissions blud needs were not granted (" +
+          missing.join(", ") +
+          ") — try again and allow them all.",
+        "declined permissions: " + missing.join(",")
+      );
+    }
+  }
   if (id === "whatsapp") {
     return { tokens: next, fields: await discoverWhatsApp(id, fetchFn, longLived, opts) };
   }
