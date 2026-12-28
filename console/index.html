@@ -133,7 +133,10 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 #main { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
 #topbar { display: flex; align-items: center; gap: 2px; padding: calc(3px + env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) 3px max(6px, env(safe-area-inset-left)); border-bottom: 1px solid var(--hairline); }
 #brand { margin: 0; display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 16px; letter-spacing: -.02em; flex: 1; min-width: 0; }
-.ic { width: 19px; height: 19px; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* blud icon system: original blob-geometry glyphs on a 24 grid (squircle
+   corners, curved chevrons, filled blob-dot accents), one stroke weight,
+   currentColor; brand marks (google/github, connector logos) keep theirs. */
+.ic { width: 19px; height: 19px; display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 2.05; stroke-linecap: round; stroke-linejoin: round; }
 .ic.g { stroke: none; }
 .iconbtn { background: none; border: 0; color: var(--on); width: var(--tap); height: var(--tap); padding: 0; border-radius: var(--r-full); display: inline-flex; align-items: center; justify-content: center; flex: none; transition: background .12s ease, color .12s ease, transform .12s ease; }
 .iconbtn:active { transform: scale(.94); }
@@ -485,6 +488,8 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .listRow{display:flex;align-items:flex-start;gap:10px;padding:11px 12px;border:1px solid var(--hairline);border-radius:14px;background:var(--raised)}
 .listRow .lrMain{flex:1;min-width:0}
 .listRow .lrTitle{font-weight:600;font-size:14.5px;overflow-wrap:anywhere}
+.lrTitle .doneCheck{vertical-align:-2px;margin-right:5px;color:var(--accent)}
+.lrTitle .doneCheck .ic{width:15px;height:15px}
 .listRow .lrSub{color:var(--muted);font-size:12.5px;margin-top:2px;overflow-wrap:anywhere}
 .listRow .iconbtn{width:36px;height:36px;color:var(--muted);flex:none}
 .listRow .iconbtn .ic{width:16px;height:16px}
@@ -1121,7 +1126,10 @@ body.homeMode #composerWrap{margin-bottom:auto;padding-top:14px}
 .tabBarPill{display:flex;align-items:center;gap:2px;padding:5px;border-radius:999px;background:var(--raised);border:1px solid var(--hairline);box-shadow:0 10px 34px rgba(0,0,0,.20)}
 .tabBtn{width:50px;height:44px;border:0;border-radius:999px;background:none;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;transition:background .16s ease,color .16s ease,transform .12s ease}
 .tabBtn .ic{width:21px;height:21px}
-.tabBtn[aria-current="page"]{background:var(--inset);color:var(--on)}
+.tabBtn[aria-current="page"]{background:var(--inset);color:var(--on);box-shadow:inset 0 0 0 1px var(--hairline)}
+.tabBtn .ic{transition:transform .16s ease}
+.tabBtn[aria-current="page"] .ic{transform:scale(1.08)}
+@media(hover:hover){.tabBtn:hover{color:var(--on)}}
 .tabBtn:active{transform:scale(.94)}
 html.kbOpen #tabBar,body.qFocus #tabBar,body.drawerOpen #tabBar{display:none}
 @media(min-width:900px){#tabBar{display:none}}
@@ -1481,68 +1489,63 @@ img,video,table,pre{max-width:100%}
     </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
-<symbol id="i-back" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></symbol>
-<symbol id="i-chevron" viewBox="0 0 24 24"><polyline points="9 5 16 12 9 19"/></symbol>
-<symbol id="i-close" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></symbol>
-<symbol id="i-menu" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></symbol>
-<symbol id="i-settings" viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2.4" fill="currentColor" stroke="none"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2.4" fill="currentColor" stroke="none"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="17" r="2.4" fill="currentColor" stroke="none"/></symbol>
-<symbol id="i-compose" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></symbol>
-<symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20l1-4.2L16.8 4a2.12 2.12 0 0 1 3 3L8 18.8z"/><line x1="14.5" y1="6.5" x2="17.5" y2="9.5"/></symbol>
-<symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/></symbol>
-<symbol id="i-send" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></symbol>
-<symbol id="i-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></symbol>
-<symbol id="i-refresh" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></symbol>
-<symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></symbol>
-<symbol id="i-login" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></symbol>
-<symbol id="i-userPlus" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="16" y1="11" x2="22" y2="11"/></symbol>
-<symbol id="i-swap" viewBox="0 0 24 24"><line x1="4" y1="8" x2="20" y2="8"/><polyline points="16 4 20 8 16 12"/><line x1="20" y1="16" x2="4" y2="16"/><polyline points="8 12 4 16 8 20"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="M19.5 12H6.4"/><path d="M11.6 5.6Q7.4 8.4 5.4 12q2 3.6 6.2 6.4"/></symbol>
+<symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9.2 5.8Q18 12 9.2 18.2"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M6.2 6.2Q12 12 17.8 17.8"/><path d="M17.8 6.2Q12 12 6.2 17.8"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M4.5 7h15"/><path d="M4.5 12h10"/><path fill="currentColor" stroke="none" d="M16.65 12a1.55 1.55 0 1 0 3.1 0a1.55 1.55 0 1 0 -3.1 0"/><path d="M4.5 17h15"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><path d="M4.5 7h2.5"/><path d="M11.8 7h7.7"/><path d="M4.5 12h7.9"/><path d="M17.2 12h2.3"/><path d="M4.5 17h2.5"/><path d="M11.8 17h7.7"/><path d="M7.2 7a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0 -4.4 0"/><path d="M12.6 12a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0 -4.4 0"/><path d="M7.2 17a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0 -4.4 0"/></symbol>
+<symbol id="i-compose" viewBox="0 0 24 24"><path d="M12 4.2c4.6 0 8.2 3.1 8.2 7 0 3.9-3.6 7-8.2 7-1 0-2-.2-2.9-.5L4.6 19.4l1-3.9C4.4 14.3 3.8 12.8 3.8 11.2c0-3.9 3.6-7 8.2-7z"/><path d="M12 8.2v6"/><path d="M9 11.2h6"/></symbol>
+<symbol id="i-pencil" viewBox="0 0 24 24"><path d="M5 19l1-3.9L16.7 4.4a2 2 0 0 1 2.9 2.9L8.9 18z"/><path d="M14.8 6.3l2.9 2.9"/><path fill="currentColor" stroke="none" d="M4.7 18.4a0.9 0.9 0 1 0 1.8 0a0.9 0.9 0 1 0 -1.8 0"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M9.8 6.4h4.4a3.4 3.4 0 0 1 3.4 3.4v4.4a3.4 3.4 0 0 1 -3.4 3.4h-4.4a3.4 3.4 0 0 1 -3.4 -3.4v-4.4a3.4 3.4 0 0 1 3.4 -3.4z"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="M12 18.6V6"/><path d="M6.1 11.3Q8.9 7.9 12 5.5q3.1 2.4 5.9 5.8"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M4.6 12.9q2.4 2.1 4.7 4.3Q14.2 11.8 19.4 6.6"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.6 12a7.6 7.6 0 1 1-2.3-5.4"/><path d="M20.1 3.6v4.2h-4.2"/></symbol>
+<symbol id="i-logout" viewBox="0 0 24 24"><path d="M9.5 4H6.3a2.8 2.8 0 0 0-2.8 2.8v10.4A2.8 2.8 0 0 0 6.3 20h3.2"/><path d="M9.2 12h11"/><path d="M16.6 7.4q2.4 2.2 3.6 4.6-1.2 2.4-3.6 4.6"/></symbol>
+<symbol id="i-login" viewBox="0 0 24 24"><path d="M14.5 4h3.2a2.8 2.8 0 0 1 2.8 2.8v10.4a2.8 2.8 0 0 1-2.8 2.8h-3.2"/><path d="M3.8 12h11"/><path d="M11.4 7.4q2.4 2.2 3.6 4.6-1.2 2.4-3.6 4.6"/></symbol>
 <symbol id="i-google" viewBox="0 0 24 24"><path fill="#4285F4" stroke="none" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/><path fill="#34A853" stroke="none" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/><path fill="#FBBC05" stroke="none" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/><path fill="#EA4335" stroke="none" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/></symbol>
-<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="5.6" y1="5.6" x2="7" y2="7"/><line x1="17" y1="17" x2="18.4" y2="18.4"/><line x1="18.4" y1="5.6" x2="17" y2="7"/><line x1="7" y1="17" x2="5.6" y2="18.4"/></symbol>
-<symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></symbol>
-<symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M8.6 12a3.4 3.4 0 1 0 6.8 0a3.4 3.4 0 1 0 -6.8 0"/><path d="M12 3.4v2.4"/><path d="M12 18.2v2.4"/><path d="M3.4 12h2.4"/><path d="M18.2 12h2.4"/><path d="M5.9 5.9l1.7 1.7"/><path d="M16.4 16.4l1.7 1.7"/><path d="M18.1 5.9l-1.7 1.7"/><path d="M7.6 16.4l-1.7 1.7"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.8 14.6A8.4 8.4 0 1 1 9.4 4.2a6.8 6.8 0 0 0 10.4 10.4z"/><path fill="currentColor" stroke="none" d="M16.25 5.6a1.35 1.35 0 1 0 2.7 0a1.35 1.35 0 1 0 -2.7 0"/></symbol>
+<symbol id="i-auto" viewBox="0 0 24 24"><path d="M3.6 12a8.4 8.4 0 1 0 16.8 0a8.4 8.4 0 1 0 -16.8 0"/><path fill="currentColor" stroke="none" d="M12 3.6a8.4 8.4 0 0 0 0 16.8z"/></symbol>
 <symbol id="i-github" viewBox="0 0 16 16"><path fill="currentColor" stroke="none" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></symbol>
-<symbol id="i-plug" viewBox="0 0 24 24"><line x1="9" y1="2" x2="9" y2="6"/><line x1="15" y1="2" x2="15" y2="6"/><path d="M6 6h12v4a6 6 0 0 1-12 0V6z"/><line x1="12" y1="16" x2="12" y2="22"/></symbol>
-<symbol id="i-trash" viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></symbol>
-<symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>
-<symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="16" y1="3" x2="16" y2="7"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="3" y1="10" x2="21" y2="10"/></symbol>
-<symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></symbol>
-<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
-<symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></symbol>
-<symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="8" y1="20" x2="16" y2="20"/><line x1="12" y1="16" x2="12" y2="20"/></symbol>
-<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></symbol>
-<symbol id="i-speaker" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9.4 9.4 0 0 1 0 13"/></symbol>
-<symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
-<symbol id="i-eye" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></symbol>
-<symbol id="i-eyeOff" viewBox="0 0 24 24"><path d="M17.94 17.94A10.6 10.6 0 0 1 12 20c-7 0-11-8-11-8a18.5 18.5 0 0 1 5.06-5.94M9.9 4.24A9.5 9.5 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></symbol>
-<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></symbol>
-<symbol id="i-chevD" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></symbol>
-<symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18l3 3 5.7-5.7a4.5 4.5 0 0 0 6-6L14 13l-3-3 3.7-3.7z"/></symbol>
-<symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
-<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></symbol>
-<symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></symbol>
-<symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></symbol>
-<symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></symbol>
-<symbol id="i-attach" viewBox="0 0 24 24"><path d="M21.4 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></symbol>
-<symbol id="i-dots" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none"/></symbol>
-<symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 3h6l1 7 3 3H5l3-3z"/></symbol>
-<symbol id="i-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><line x1="10" y1="13" x2="14" y2="13"/></symbol>
-<symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></symbol>
-<symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3v13"/><polyline points="7 8 12 3 17 8"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></symbol>
-<symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></symbol>
-<symbol id="i-expand" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></symbol>
-<symbol id="i-layers" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></symbol>
-<symbol id="i-plus" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>
-<symbol id="i-wave" viewBox="0 0 24 24"><line x1="4" y1="10" x2="4" y2="14"/><line x1="8" y1="7" x2="8" y2="17"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="16" y1="7" x2="16" y2="17"/><line x1="20" y1="10" x2="20" y2="14"/></symbol>
-<symbol id="i-telescope" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/><path d="M11 8v3l2 2"/></symbol>
-<symbol id="i-todo" viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></symbol>
-<symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
-<symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a6.5 6.5 0 0 1 13 0v1"/><path d="M16 5.2a3.5 3.5 0 0 1 0 5.9M17.5 13.6a6.5 6.5 0 0 1 4 5.4v1"/></symbol>
-<symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><line x1="6" y1="10" x2="6" y2="10.01"/><line x1="10" y1="10" x2="10" y2="10.01"/><line x1="14" y1="10" x2="14" y2="10.01"/><line x1="18" y1="10" x2="18" y2="10.01"/><line x1="7" y1="14" x2="17" y2="14"/></symbol>
-<symbol id="i-chart" viewBox="0 0 24 24"><line x1="4" y1="20" x2="20" y2="20"/><rect x="6" y="12" width="3" height="8"/><rect x="11" y="8" width="3" height="12"/><rect x="16" y="4" width="3" height="16"/></symbol>
-<symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.7a8.5 8.5 0 1 1 16.1-3.8z"/></symbol>
-<symbol id="i-activity" viewBox="0 0 24 24"><polyline points="3 12 8 12 11 5 14 19 17 12 21 12"/></symbol>
-<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10z"/><polyline points="9 11.5 11.2 13.7 15 9.8"/></symbol>
-<symbol id="i-code" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></symbol>
+<symbol id="i-plug" viewBox="0 0 24 24"><path d="M9.2 3.4v4.4"/><path d="M14.8 3.4v4.4"/><path d="M6.4 7.8h11.2v3.4a5.6 5.6 0 0 1-11.2 0z"/><path d="M12 16.8v3.6"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.4 6.4h15.2"/><path d="M9.4 6.4V5a1.6 1.6 0 0 1 1.6-1.6h2A1.6 1.6 0 0 1 14.6 5v1.4"/><path d="M6 6.4l.9 12.2a2.8 2.8 0 0 0 2.8 2.6h4.6a2.8 2.8 0 0 0 2.8-2.6L18 6.4"/><path d="M10 10.6v6"/><path d="M14 10.6v6"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.2l8 13.6a2.4 2.4 0 0 1-2.1 3.6H6.1A2.4 2.4 0 0 1 4 17.8z"/><path d="M12 10v4.2"/><path fill="currentColor" stroke="none" d="M10.7 17.4a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0"/></symbol>
+<symbol id="i-calendar" viewBox="0 0 24 24"><path d="M6.6 5.2h10.8a3 3 0 0 1 3 3v9.2a3 3 0 0 1 -3 3h-10.8a3 3 0 0 1 -3 -3v-9.2a3 3 0 0 1 3 -3z"/><path d="M3.6 10h16.8"/><path d="M8 3.4v3.6"/><path d="M16 3.4v3.6"/><path fill="currentColor" stroke="none" d="M6.95 14.8a1.45 1.45 0 1 0 2.9 0a1.45 1.45 0 1 0 -2.9 0"/><path fill="currentColor" stroke="none" d="M10.95 14.8a1.45 1.45 0 1 0 2.9 0a1.45 1.45 0 1 0 -2.9 0"/></symbol>
+<symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M11 3.6c.6 4.5 2.4 6.3 6.9 6.9-4.5.6-6.3 2.4-6.9 6.9-.6-4.5-2.4-6.3-6.9-6.9C8.6 9.9 10.4 8.1 11 3.6z"/><path fill="currentColor" stroke="none" d="M16.8 17.6a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.6 7.4A2.8 2.8 0 0 1 6.4 4.6h3.4l2.2 2.6h5.6a2.8 2.8 0 0 1 2.8 2.8v7.2a2.8 2.8 0 0 1-2.8 2.8H6.4a2.8 2.8 0 0 1-2.8-2.8z"/><path d="M3.6 10.6h16.8"/></symbol>
+<symbol id="i-monitor" viewBox="0 0 24 24"><path d="M6.4 4.6h11.2a3 3 0 0 1 3 3v6a3 3 0 0 1 -3 3h-11.2a3 3 0 0 1 -3 -3v-6a3 3 0 0 1 3 -3z"/><path d="M12 16.6v2.8"/><path d="M8.2 20.6h7.6"/><path fill="currentColor" stroke="none" d="M10.65 10.6a1.35 1.35 0 1 0 2.7 0a1.35 1.35 0 1 0 -2.7 0"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 3.2h0a2.8 2.8 0 0 1 2.8 2.8v5.8a2.8 2.8 0 0 1 -2.8 2.8h0a2.8 2.8 0 0 1 -2.8 -2.8v-5.8a2.8 2.8 0 0 1 2.8 -2.8z"/><path d="M5.6 11.2a6.4 6.4 0 0 0 12.8 0"/><path d="M12 17.6v3.2"/><path fill="currentColor" stroke="none" d="M10.65 8.9a1.35 1.35 0 1 0 2.7 0a1.35 1.35 0 1 0 -2.7 0"/></symbol>
+<symbol id="i-speaker" viewBox="0 0 24 24"><path d="M4 9.6v4.8h3.2l4.6 3.9V5.7L7.2 9.6z"/><path d="M15.2 9.4a3.9 3.9 0 0 1 0 5.2"/><path d="M17.8 6.9a7.6 7.6 0 0 1 0 10.2"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><path d="M12.2 9.2h5.2a3 3 0 0 1 3 3v5.2a3 3 0 0 1 -3 3h-5.2a3 3 0 0 1 -3 -3v-5.2a3 3 0 0 1 3 -3z"/><path d="M5.6 14.8H5a1.8 1.8 0 0 1-1.8-1.8V5a1.8 1.8 0 0 1 1.8-1.8h8A1.8 1.8 0 0 1 14.8 5v.6"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.8 12c2.2-4 5.4-6.2 9.2-6.2S19 8 21.2 12c-2.2 4-5.4 6.2-9.2 6.2S5 16 2.8 12z"/><path fill="currentColor" stroke="none" d="M9.5 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0"/></symbol>
+<symbol id="i-eyeOff" viewBox="0 0 24 24"><path d="M2.8 12c2.2-4 5.4-6.2 9.2-6.2S19 8 21.2 12c-2.2 4-5.4 6.2-9.2 6.2S5 16 2.8 12z"/><path fill="currentColor" stroke="none" d="M9.5 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0"/><path d="M4.2 4.2l15.6 15.6"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><path d="M4.2 10.8a6.6 6.6 0 1 0 13.2 0a6.6 6.6 0 1 0 -13.2 0"/><path d="M15.7 15.7Q18.2 18.2 20.3 20.3"/></symbol>
+<symbol id="i-chevD" viewBox="0 0 24 24"><path d="M5.8 9.2Q12 18 18.2 9.2"/></symbol>
+<symbol id="i-globe" viewBox="0 0 24 24"><path d="M3.4 12a8.6 8.6 0 1 0 17.2 0a8.6 8.6 0 1 0 -17.2 0"/><path d="M3.4 12h17.2"/><path d="M12 3.4c2.4 2.3 3.6 5.2 3.6 8.6s-1.2 6.3-3.6 8.6c-2.4-2.3-3.6-5.2-3.6-8.6s1.2-6.3 3.6-8.6z"/></symbol>
+<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7.4 18.6a4.4 4.4 0 0 1-.6-8.7 6 6 0 0 1 11.5 1.3 3.9 3.9 0 0 1-1 7.4z"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24"><path d="M17.8 15.8H6.2c1-1.5 1.6-3.4 1.6-6.4a4.2 4.2 0 0 1 8.4 0c0 3 .6 4.9 1.6 6.4z"/><path fill="currentColor" stroke="none" d="M10.3 19.2a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0"/></symbol>
+<symbol id="i-image" viewBox="0 0 24 24"><path d="M6.6 4.6h10.8a3 3 0 0 1 3 3v8.8a3 3 0 0 1 -3 3h-10.8a3 3 0 0 1 -3 -3v-8.8a3 3 0 0 1 3 -3z"/><path fill="currentColor" stroke="none" d="M7 9.6a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0"/><path d="M4.4 17.4l4.8-4.6 3.4 3.2 3-2.8 4 3.8"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.6C10 4.9 7.1 4.3 4.6 4.8v13.8c2.5-.5 5.4.1 7.4 1.8 2-1.7 4.9-2.3 7.4-1.8V4.8C16.9 4.3 14 4.9 12 6.6z"/><path d="M12 6.6v13.8"/></symbol>
+<symbol id="i-attach" viewBox="0 0 24 24"><path d="M18.9 12.6l-7.6 7.6a4.9 4.9 0 0 1-6.9-6.9l7.9-7.9a3.3 3.3 0 0 1 4.6 4.6l-7.7 7.7a1.7 1.7 0 0 1-2.4-2.4l7-7"/></symbol>
+<symbol id="i-dots" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M10.35 5.2a1.65 1.65 0 1 0 3.3 0a1.65 1.65 0 1 0 -3.3 0"/><path fill="currentColor" stroke="none" d="M10.35 12a1.65 1.65 0 1 0 3.3 0a1.65 1.65 0 1 0 -3.3 0"/><path fill="currentColor" stroke="none" d="M10.35 18.8a1.65 1.65 0 1 0 3.3 0a1.65 1.65 0 1 0 -3.3 0"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M9.2 3.8h5.6l-.9 6.8 2.9 2.9H7.2l2.9-2.9z"/><path d="M12 13.5v6.7"/></symbol>
+<symbol id="i-archive" viewBox="0 0 24 24"><path d="M5.8 4.4h12.4a2.2 2.2 0 0 1 2.2 2.2v0.6a2.2 2.2 0 0 1 -2.2 2.2h-12.4a2.2 2.2 0 0 1 -2.2 -2.2v-0.6a2.2 2.2 0 0 1 2.2 -2.2z"/><path d="M5.4 9.4v8.4a2.6 2.6 0 0 0 2.6 2.6h8a2.6 2.6 0 0 0 2.6-2.6V9.4"/><path d="M10 13.4h4"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v10.4"/><path d="M6.8 10.6q2.6 2.4 5.2 4.6 2.6-2.2 5.2-4.6"/><path d="M4.6 16.8v1.6a2.4 2.4 0 0 0 2.4 2.4h10a2.4 2.4 0 0 0 2.4-2.4v-1.6"/></symbol>
+<symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15.2V4.8"/><path d="M6.8 9.4q2.6-2.4 5.2-4.6 2.6 2.2 5.2 4.6"/><path d="M4.6 13.6v4a2.8 2.8 0 0 0 2.8 2.8h9.2a2.8 2.8 0 0 0 2.8-2.8v-4"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M13.8 3.6H7.2A2.8 2.8 0 0 0 4.4 6.4v11.2a2.8 2.8 0 0 0 2.8 2.8h9.6a2.8 2.8 0 0 0 2.8-2.8V9.4z"/><path d="M13.8 3.6v5.8h5.8"/><path d="M8 14.6h8"/></symbol>
+<symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4.5H6.2A2.7 2.7 0 0 0 3.5 7.2V10"/><path d="M15 4.5h2.8a2.7 2.7 0 0 1 2.7 2.7V10"/><path d="M9 19.5H6.2a2.7 2.7 0 0 1-2.7-2.7V14"/><path d="M15 19.5h2.8a2.7 2.7 0 0 0 2.7-2.7V14"/></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3.8l8.4 4.4L12 12.6 3.6 8.2z"/><path d="M4.4 12.6L12 16.6l7.6-4"/><path d="M4.4 16.6L12 20.6l7.6-4"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.5v13"/><path d="M5.5 12h13"/></symbol>
+<symbol id="i-wave" viewBox="0 0 24 24"><path d="M4.2 10.2v3.6"/><path d="M7.8 7.6v8.8"/><path d="M11.4 4.8v14.4"/><path d="M15 7.6v8.8"/><path d="M18.6 10.2v3.6"/></symbol>
+<symbol id="i-telescope" viewBox="0 0 24 24"><path d="M10.1 12a1.9 1.9 0 1 0 3.8 0a1.9 1.9 0 1 0 -3.8 0"/><path d="M20.4 9.2c.6 2.6-3 6-8.4 7.6S2.4 17.6 3 15c-.6-2.6 3-6 8.4-7.6s9.6-.8 9 1.8z"/><path fill="currentColor" stroke="none" d="M18.15 8.4a1.45 1.45 0 1 0 2.9 0a1.45 1.45 0 1 0 -2.9 0"/></symbol>
+<symbol id="i-todo" viewBox="0 0 24 24"><path d="M7 3.8h4a3.2 3.2 0 0 1 3.2 3.2v4a3.2 3.2 0 0 1 -3.2 3.2h-4a3.2 3.2 0 0 1 -3.2 -3.2v-4a3.2 3.2 0 0 1 3.2 -3.2z"/><path d="M6.6 9.2q1.3 1.2 2.4 2.4 1.6-2.2 3.4-3.9"/><path d="M16.8 7.4h3.6"/><path d="M16.8 11.8h3.6"/><path d="M5.4 18.8h15"/></symbol>
+<symbol id="i-target" viewBox="0 0 24 24"><path d="M3.4 12a8.6 8.6 0 1 0 17.2 0a8.6 8.6 0 1 0 -17.2 0"/><path d="M7.1 12a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0 -9.8 0"/><path fill="currentColor" stroke="none" d="M10.1 12a1.9 1.9 0 1 0 3.8 0a1.9 1.9 0 1 0 -3.8 0"/></symbol>
+<symbol id="i-people" viewBox="0 0 24 24"><path d="M5.7 8.4a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0"/><path d="M3.2 20c.8-3.2 3-4.9 6-4.9s5.2 1.7 6 4.9"/><path d="M15.6 5.3a3.5 3.5 0 0 1 .4 6.8"/><path d="M17.4 15.5c1.8.7 3 2.2 3.4 4.5"/></symbol>
+<symbol id="i-chart" viewBox="0 0 24 24"><path d="M4.4 4.4v14a1.6 1.6 0 0 0 1.6 1.6h13.6"/><path fill="currentColor" stroke="none" d="M8.6 13.4h0.5a1.2 1.2 0 0 1 1.2 1.2v2.6a1.2 1.2 0 0 1 -1.2 1.2h-0.5a1.2 1.2 0 0 1 -1.2 -1.2v-2.6a1.2 1.2 0 0 1 1.2 -1.2z"/><path fill="currentColor" stroke="none" d="M12.8 9.8h0.5a1.2 1.2 0 0 1 1.2 1.2v6.2a1.2 1.2 0 0 1 -1.2 1.2h-0.5a1.2 1.2 0 0 1 -1.2 -1.2v-6.2a1.2 1.2 0 0 1 1.2 -1.2z"/><path fill="currentColor" stroke="none" d="M17 6.6h0.5a1.2 1.2 0 0 1 1.2 1.2v9.4a1.2 1.2 0 0 1 -1.2 1.2h-0.5a1.2 1.2 0 0 1 -1.2 -1.2v-9.4a1.2 1.2 0 0 1 1.2 -1.2z"/></symbol>
+<symbol id="i-chat" viewBox="0 0 24 24"><path d="M12 4.2c4.6 0 8.2 3.1 8.2 7 0 3.9-3.6 7-8.2 7-1 0-2-.2-2.9-.5L4.6 19.4l1-3.9C4.4 14.3 3.8 12.8 3.8 11.2c0-3.9 3.6-7 8.2-7z"/><path fill="currentColor" stroke="none" d="M7.3 11.2a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0"/><path fill="currentColor" stroke="none" d="M10.7 11.2a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0"/><path fill="currentColor" stroke="none" d="M14.1 11.2a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0"/></symbol>
+<symbol id="i-activity" viewBox="0 0 24 24"><path d="M3.6 12h4.2l2.4-6.4 3.6 12.8 2.4-6.4h4.2"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.4l7 2.7v5.2c0 4.4-2.9 7.9-7 9.3-4.1-1.4-7-4.9-7-9.3V6.1z"/><path d="M9.2 11.9q1.2 1.1 2.1 2.1 1.7-2.3 3.6-4.1"/></symbol>
+<symbol id="i-code" viewBox="0 0 24 24"><path d="M8.4 6.4Q5.2 9.2 3.8 12q1.4 2.8 4.6 5.6"/><path d="M15.6 6.4q3.2 2.8 4.6 5.6-1.4 2.8-4.6 5.6"/><path fill="currentColor" stroke="none" d="M10.65 12a1.35 1.35 0 1 0 2.7 0a1.35 1.35 0 1 0 -2.7 0"/></symbol>
 </defs></svg>
 
 <div id="boot" role="status" aria-label="Loading blud"><span class="bootDots" aria-hidden="true"><i></i><i></i><i></i></span><p id="bootMsg" hidden>Waking blud up — the free server can take a moment to start…</p></div>
@@ -1554,11 +1557,11 @@ img,video,table,pre{max-width:100%}
     <label class="fieldLabel" for="email">Email</label>
     <input id="email" type="email" placeholder="you@example.com" autocomplete="email" autocapitalize="none" spellcheck="false" required>
     <label class="fieldLabel" for="pw">Password</label>
-    <div class="pwWrap"><input id="pw" type="password" placeholder="Password" autocomplete="current-password" required><button type="button" class="pwToggle" data-pw="pw" aria-label="Show password" title="Show password"><svg class="ic"><use href="#i-eye"/></svg></button></div>
+    <div class="pwWrap"><input id="pw" type="password" placeholder="Password" autocomplete="current-password" required><button type="button" class="pwToggle" data-pw="pw" aria-label="Show password" title="Show password"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-eye"/></svg></button></div>
     <div class="authRow"><span></span><button id="forgot" type="button" class="textBtn">Forgot password?</button></div>
     <button id="go" type="submit" class="btnPrimary" aria-label="Sign in"><span id="goLabel">Sign in</span></button>
     <div class="divider" aria-hidden="true"><span>or</span></div>
-    <button id="google" type="button" class="btnOutline" aria-label="Continue with Google"><svg class="ic g"><use href="#i-google"/></svg><span>Continue with Google</span></button>
+    <button id="google" type="button" class="btnOutline" aria-label="Continue with Google"><svg class="ic g" aria-hidden="true" focusable="false"><use href="#i-google"/></svg><span>Continue with Google</span></button>
     <p class="authSwitch"><span id="modeHint">New to blud?</span> <button id="mode" type="button" class="textBtn strong" aria-label="Create an account">Create an account</button></p>
   </form>
   <p id="msg" role="status" aria-live="polite"></p>
@@ -1586,7 +1589,7 @@ img,video,table,pre{max-width:100%}
       <label class="fieldLabel" for="rcode">Reset code</label>
       <input id="rcode" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" autocapitalize="none">
       <label class="fieldLabel" for="rpw">New password</label>
-      <div class="pwWrap"><input id="rpw" type="password" placeholder="new password (8+ characters)" autocomplete="new-password"><button type="button" class="pwToggle" data-pw="rpw" aria-label="Show password" title="Show password"><svg class="ic"><use href="#i-eye"/></svg></button></div>
+      <div class="pwWrap"><input id="rpw" type="password" placeholder="new password (8+ characters)" autocomplete="new-password"><button type="button" class="pwToggle" data-pw="rpw" aria-label="Show password" title="Show password"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-eye"/></svg></button></div>
     </div>
     <button id="rgo" type="submit" class="btnPrimary" aria-label="Send reset code"><span id="rgoLabel">Send reset code</span></button>
     <div class="authRow"><button id="rback" type="button" class="textBtn">Back to sign in</button></div>
@@ -1597,48 +1600,48 @@ img,video,table,pre{max-width:100%}
 <section id="main" hidden>
   <header id="topbar">
     <div class="tbSide tbLeft">
-      <button id="menuBtn" class="iconbtn" type="button" aria-label="Conversations" title="Conversations" aria-expanded="false" aria-controls="drawer"><svg class="ic"><use href="#i-menu"/></svg></button>
-      <button id="settingsBack" class="iconbtn" type="button" hidden aria-label="Back" title="Back"><svg class="ic"><use href="#i-back"/></svg></button>
+      <button id="menuBtn" class="iconbtn" type="button" aria-label="Conversations" title="Conversations" aria-expanded="false" aria-controls="drawer"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-menu"/></svg></button>
+      <button id="settingsBack" class="iconbtn" type="button" hidden aria-label="Back" title="Back"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-back"/></svg></button>
     </div>
     <h1 id="brand"><button id="brandBtn" type="button" aria-label="blud status and profile" aria-haspopup="dialog"><span class="brandAvatar"><span class="brandAvatarClip"><img src="/mascot.png" data-mascot alt="" width="44" height="44"></span><span id="approvalBadge" class="approvalBadge" hidden></span><span id="statusDot" class="statusDot" role="img" title="Connection status: checking" aria-label="Connection status: checking"></span></span><span class="brandName"><span id="brandNameText">blud</span><span id="brandStatus" hidden></span></span></button></h1>
     <div class="tbSide tbRight">
-      <button id="newChatTop" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-compose"/></svg></button>
+      <button id="newChatTop" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-compose"/></svg></button>
     </div>
   </header>
   <div id="body">
     <aside id="drawer" aria-label="Sidebar">
-      <div id="drawerHead"><button id="drawerBrand" class="drawerBrand" type="button" aria-label="blud status and profile" aria-haspopup="dialog"><span class="drawerMascot"><img src="/mascot.png" data-mascot alt="" width="38" height="38"></span><span class="drawerTitle">blud</span></button><div class="headActions"><button id="drawerClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic"><use href="#i-close"/></svg></button></div></div>
+      <div id="drawerHead"><button id="drawerBrand" class="drawerBrand" type="button" aria-label="blud status and profile" aria-haspopup="dialog"><span class="drawerMascot"><img src="/mascot.png" data-mascot alt="" width="38" height="38"></span><span class="drawerTitle">blud</span></button><div class="headActions"><button id="drawerClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button></div></div>
       <div id="drawerBody">
         <p class="sectionLabel">Tabs</p>
         <nav aria-label="Main">
-          <button class="navRow" type="button" data-tab="chat" aria-current="page"><svg class="ic"><use href="#i-chat"/></svg><span class="dName">Main chat</span></button>
-          <button id="libArtifacts" class="navRow" type="button" data-tab="library"><svg class="ic"><use href="#i-layers"/></svg><span class="dName">Library</span><span id="artBadge" class="artBadge" hidden></span></button>
-          <button class="navRow" type="button" data-tab="goals"><svg class="ic"><use href="#i-target"/></svg><span class="dName">Goals</span></button>
-          <button id="libMemory" class="navRow" type="button" data-tab="memory"><svg class="ic"><use href="#i-book"/></svg><span class="dName">Memory</span></button>
+          <button class="navRow" type="button" data-tab="chat" aria-current="page"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chat"/></svg><span class="dName">Main chat</span></button>
+          <button id="libArtifacts" class="navRow" type="button" data-tab="library"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-layers"/></svg><span class="dName">Library</span><span id="artBadge" class="artBadge" hidden></span></button>
+          <button class="navRow" type="button" data-tab="goals"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-target"/></svg><span class="dName">Goals</span></button>
+          <button id="libMemory" class="navRow" type="button" data-tab="memory"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-book"/></svg><span class="dName">Memory</span></button>
         </nav>
         <p class="sectionLabel">More</p>
         <div id="dConnections"></div>
         <div class="dDevice" id="dGhDevice" hidden>
           <code id="dGhCode"></code>
-          <button id="dGhOpenBtn" class="iconbtn outlineBtn" type="button" aria-label="Open GitHub to authorize" title="Open GitHub to authorize"><svg class="ic"><use href="#i-login"/></svg></button>
+          <button id="dGhOpenBtn" class="iconbtn outlineBtn" type="button" aria-label="Open GitHub to authorize" title="Open GitHub to authorize"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-login"/></svg></button>
         </div>
-        <button class="navRow" type="button" data-tab="ideas"><svg class="ic"><use href="#i-sparkle"/></svg><span class="dName">Ideas</span></button>
-        <button class="navRow" type="button" data-tab="settings"><svg class="ic"><use href="#i-settings"/></svg><span class="dName">Settings</span></button>
-        <div class="drawerLabelRow"><p class="sectionLabel" id="drawerListLabel">Chats</p><span class="drawerLabelActions"><button id="newSideChatBtn" class="miniBtn" type="button"><svg class="ic"><use href="#i-plus"/></svg>New side chat</button><button id="archivedToggle" class="miniBtn" type="button">Archived</button></span></div>
+        <button class="navRow" type="button" data-tab="ideas"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-sparkle"/></svg><span class="dName">Ideas</span></button>
+        <button class="navRow" type="button" data-tab="settings"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-settings"/></svg><span class="dName">Settings</span></button>
+        <div class="drawerLabelRow"><p class="sectionLabel" id="drawerListLabel">Chats</p><span class="drawerLabelActions"><button id="newSideChatBtn" class="miniBtn" type="button"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg>New side chat</button><button id="archivedToggle" class="miniBtn" type="button">Archived</button></span></div>
         <div id="drawerList"></div>
-        <div class="drawerLabelRow"><p class="sectionLabel">Projects</p><button id="newProjectBtn" class="miniBtn" type="button"><svg class="ic"><use href="#i-plus"/></svg>New</button></div>
+        <div class="drawerLabelRow"><p class="sectionLabel">Projects</p><button id="newProjectBtn" class="miniBtn" type="button"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg>New</button></div>
         <div id="dProjects"></div>
       </div>
       <div id="drawerFoot">
-        <button id="sideSettings" class="drawerCircle" type="button" aria-label="Settings" title="Settings"><svg class="ic"><use href="#i-settings"/></svg></button>
-        <button id="drawerSearchBtn" class="drawerSearchPill" type="button"><svg class="ic"><use href="#i-search"/></svg><span>Search</span></button>
-        <button id="drawerNewChat" class="drawerCircle" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-compose"/></svg></button>
+        <button id="sideSettings" class="drawerCircle" type="button" aria-label="Settings" title="Settings"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-settings"/></svg></button>
+        <button id="drawerSearchBtn" class="drawerSearchPill" type="button"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-search"/></svg><span>Search</span></button>
+        <button id="drawerNewChat" class="drawerCircle" type="button" aria-label="New chat" title="New chat"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-compose"/></svg></button>
       </div>
     </aside>
     <div id="scrim" hidden aria-hidden="true"></div>
 
     <div id="view" role="main" aria-label="Chat">
-          <div id="offlineBanner" hidden role="status"><svg class="ic"><use href="#i-alert"/></svg><span>You're offline — messages will queue and send when you reconnect.</span></div>
+          <div id="offlineBanner" hidden role="status"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-alert"/></svg><span>You're offline — messages will queue and send when you reconnect.</span></div>
           <div id="empty">
             <img id="homeMascot" src="/mascot.png" data-mascot alt="" width="82" height="82">
             <h2 id="greeting">How can I help you?</h2>
@@ -1651,18 +1654,18 @@ img,video,table,pre{max-width:100%}
           </div>
       <div id="log" role="log" aria-live="off" aria-label="Conversation"></div>
       <div id="streamStatus" class="srOnly" aria-live="polite"></div>
-      <button id="scrollBottom" class="iconbtn outlineBtn" type="button" hidden aria-label="Scroll to latest" title="Scroll to latest"><svg class="ic"><use href="#i-chevD"/></svg></button>
+      <button id="scrollBottom" class="iconbtn outlineBtn" type="button" hidden aria-label="Scroll to latest" title="Scroll to latest"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevD"/></svg></button>
       <div id="composerWrap">
       <div id="composerAux"><div id="queueChips" aria-live="polite"></div><div id="composerBar"></div><div id="attachChips"></div></div>
       <form id="composer">
         <div id="slashMenu" hidden role="listbox" aria-label="Slash commands"></div>
         <div class="composerRow">
-        <button id="attachBtn" class="iconbtn outlineBtn" type="button" aria-label="Attach, research or voice" title="Attach, research or voice" aria-haspopup="menu" aria-expanded="false"><svg class="ic"><use href="#i-plus"/></svg></button>
+        <button id="attachBtn" class="iconbtn outlineBtn" type="button" aria-label="Attach, research or voice" title="Attach, research or voice" aria-haspopup="menu" aria-expanded="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></button>
         <label class="srOnly" for="q">Message blud</label>
         <textarea id="q" rows="1" placeholder="Message" autocomplete="off" autocapitalize="sentences" role="combobox" aria-expanded="false" aria-controls="slashMenu" aria-autocomplete="list"></textarea>
         <button id="queueSend" type="button" aria-label="Queue this message" title="Queue this message">Queue</button>
-        <button id="mic" class="iconbtn outlineBtn" type="button" hidden aria-label="Dictate" title="Dictate" aria-pressed="false"><svg class="ic"><use href="#i-mic"/></svg></button>
-        <button id="send" class="iconbtn primary" type="submit" aria-label="Send" title="Send" disabled><svg class="ic sendIcon"><use href="#i-send"/></svg><svg class="ic stopIcon" hidden><use href="#i-stop"/></svg></button>
+        <button id="mic" class="iconbtn outlineBtn" type="button" hidden aria-label="Dictate" title="Dictate" aria-pressed="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-mic"/></svg></button>
+        <button id="send" class="iconbtn primary" type="submit" aria-label="Send" title="Send" disabled><svg class="ic sendIcon" aria-hidden="true" focusable="false"><use href="#i-send"/></svg><svg class="ic stopIcon" aria-hidden="true" focusable="false" hidden><use href="#i-stop"/></svg></button>
         </div>
       </form>
       <p id="composerHint">blud can make mistakes — check important info.</p>
@@ -1671,33 +1674,33 @@ img,video,table,pre{max-width:100%}
 
     <div id="view-settings" hidden role="dialog" aria-modal="true" aria-label="Settings">
           <div id="settingsScroll">
-            <div class="settingsHead"><button id="settingsPageBack" class="iconbtn" type="button" hidden aria-label="Back to settings" title="Back"><svg class="ic"><use href="#i-back"/></svg></button><h2 id="settingsTitle">Settings</h2><button id="settingsClose" class="iconbtn" type="button" aria-label="Close settings" title="Close settings"><svg class="ic"><use href="#i-close"/></svg></button></div>
+            <div class="settingsHead"><button id="settingsPageBack" class="iconbtn" type="button" hidden aria-label="Back to settings" title="Back"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-back"/></svg></button><h2 id="settingsTitle">Settings</h2><button id="settingsClose" class="iconbtn" type="button" aria-label="Close settings" title="Close settings"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button></div>
             <p id="acctMsg" role="status" aria-live="polite"></p>
             <p id="personalMsg" role="status" aria-live="polite"></p>
           <div id="settingsHome">
             <div class="setGroup">
-            <button class="setRow" type="button" data-settings-page="account"><span class="setIcon"><svg class="ic"><use href="#i-people"/></svg></span><span class="setLabel">Your account<span class="setSub" id="settingsHomeEmail"></span></span><span class="setChev"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
-            <button class="setRow" type="button" data-settings-page="devices"><span class="setIcon"><svg class="ic"><use href="#i-monitor"/></svg></span><span class="setLabel">Devices</span><span class="setChev"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
-            <button class="setRow" type="button" data-settings-page="credentials"><span class="setIcon"><svg class="ic"><use href="#i-shield"/></svg></span><span class="setLabel">Secure credentials</span><span class="setChev"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
+            <button class="setRow" type="button" data-settings-page="account"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-people"/></svg></span><span class="setLabel">Your account<span class="setSub" id="settingsHomeEmail"></span></span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
+            <button class="setRow" type="button" data-settings-page="devices"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-monitor"/></svg></span><span class="setLabel">Devices</span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
+            <button class="setRow" type="button" data-settings-page="credentials"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-shield"/></svg></span><span class="setLabel">Secure credentials</span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
             </div>
             <div class="setGroup">
-            <button class="setRow" type="button" data-settings-page="connectors"><span class="setIcon"><svg class="ic"><use href="#i-plug"/></svg></span><span class="setLabel">Connectors</span><span class="setChev"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
-            <button class="setRow" type="button" data-settings-page="permissions"><span class="setIcon"><svg class="ic"><use href="#i-check"/></svg></span><span class="setLabel">Permissions</span><span class="setChev"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
-            <button class="setRow" type="button" data-settings-page="channels"><span class="setIcon"><svg class="ic"><use href="#i-chat"/></svg></span><span class="setLabel">Messaging channels</span><span class="setChev"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
-            <button class="setRow" type="button" data-settings-page="notifications"><span class="setIcon"><svg class="ic"><use href="#i-bell"/></svg></span><span class="setLabel">Notifications</span><span class="setChev"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
-            <button class="setRow" type="button" data-settings-page="appearance"><span class="setIcon"><svg class="ic"><use href="#i-auto"/></svg></span><span class="setLabel">Appearance</span><span class="setChev"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
-            <button class="setRow" type="button" data-settings-page="browser"><span class="setIcon"><svg class="ic"><use href="#i-globe"/></svg></span><span class="setLabel">Browser</span><span class="setChev"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
-            <button class="setRow" type="button" data-settings-page="voice"><span class="setIcon"><svg class="ic"><use href="#i-mic"/></svg></span><span class="setLabel">Voice &amp; avatar</span><span class="setChev"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
-            <button class="setRow" type="button" data-settings-page="reminders"><span class="setIcon"><svg class="ic"><use href="#i-todo"/></svg></span><span class="setLabel">Reminders</span><span class="setChev"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
+            <button class="setRow" type="button" data-settings-page="connectors"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-plug"/></svg></span><span class="setLabel">Connectors</span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
+            <button class="setRow" type="button" data-settings-page="permissions"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-check"/></svg></span><span class="setLabel">Permissions</span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
+            <button class="setRow" type="button" data-settings-page="channels"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chat"/></svg></span><span class="setLabel">Messaging channels</span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
+            <button class="setRow" type="button" data-settings-page="notifications"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-bell"/></svg></span><span class="setLabel">Notifications</span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
+            <button class="setRow" type="button" data-settings-page="appearance"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-auto"/></svg></span><span class="setLabel">Appearance</span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
+            <button class="setRow" type="button" data-settings-page="browser"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-globe"/></svg></span><span class="setLabel">Browser</span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
+            <button class="setRow" type="button" data-settings-page="voice"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-mic"/></svg></span><span class="setLabel">Voice &amp; avatar</span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
+            <button class="setRow" type="button" data-settings-page="reminders"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-todo"/></svg></span><span class="setLabel">Reminders</span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
             </div>
             <div class="setGroup">
-            <button class="setRow" type="button" data-settings-page="data"><span class="setIcon"><svg class="ic"><use href="#i-archive"/></svg></span><span class="setLabel">Data controls</span><span class="setChev"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
-            <button class="setRow" type="button" data-settings-page="report"><span class="setIcon"><svg class="ic"><use href="#i-alert"/></svg></span><span class="setLabel">Report an issue</span><span class="setChev"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
-            <button class="setRow" type="button" data-settings-page="help"><span class="setIcon"><svg class="ic"><use href="#i-book"/></svg></span><span class="setLabel">Help &amp; support</span><span class="setChev"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
-            <button class="setRow" type="button" data-settings-page="legal"><span class="setIcon"><svg class="ic"><use href="#i-file"/></svg></span><span class="setLabel">Legal info</span><span class="setChev"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
+            <button class="setRow" type="button" data-settings-page="data"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-archive"/></svg></span><span class="setLabel">Data controls</span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
+            <button class="setRow" type="button" data-settings-page="report"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-alert"/></svg></span><span class="setLabel">Report an issue</span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
+            <button class="setRow" type="button" data-settings-page="help"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-book"/></svg></span><span class="setLabel">Help &amp; support</span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
+            <button class="setRow" type="button" data-settings-page="legal"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-file"/></svg></span><span class="setLabel">Legal info</span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
             </div>
             <div class="setGroup">
-            <button id="signOutBtn" class="setRow setRowDanger" type="button" data-settings-page="logout" aria-label="Log out" title="Log out"><span class="setIcon"><svg class="ic"><use href="#i-logout"/></svg></span><span class="setLabel">Log out</span></button>
+            <button id="signOutBtn" class="setRow setRowDanger" type="button" data-settings-page="logout" aria-label="Log out" title="Log out"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-logout"/></svg></span><span class="setLabel">Log out</span></button>
             </div>
             <p class="setVersion">blud v<span id="sVersion">1.0.0</span></p>
           </div>
@@ -1733,18 +1736,18 @@ img,video,table,pre{max-width:100%}
             <p class="setNote">Connected accounts are managed in the connectors hub, where connecting is one tap with OAuth — nothing to paste. GitHub can also be connected here.</p>
             <button id="settingsCredHubBtn" type="button" class="btnOutline small">Open connectors hub</button>
             <div class="box">
-              <div class="rowkv"><span style="display:inline-flex;align-items:center;gap:6px"><svg class="ic g" style="width:16px;height:16px"><use href="#i-github"/></svg>GitHub</span><span id="ghStatus">Not connected</span></div>
+              <div class="rowkv"><span style="display:inline-flex;align-items:center;gap:6px"><svg class="ic g" aria-hidden="true" focusable="false" style="width:16px;height:16px"><use href="#i-github"/></svg>GitHub</span><span id="ghStatus">Not connected</span></div>
               <div class="connRow" id="ghConnect">
                 <span id="ghDeviceHint" style="opacity:.7;font-size:13px">Authorize blud with GitHub</span>
-                <button id="ghConnectBtn" class="iconbtn primary" type="button" aria-label="Connect GitHub" title="Connect GitHub"><svg class="ic g"><use href="#i-github"/></svg></button>
+                <button id="ghConnectBtn" class="iconbtn primary" type="button" aria-label="Connect GitHub" title="Connect GitHub"><svg class="ic g" aria-hidden="true" focusable="false"><use href="#i-github"/></svg></button>
               </div>
               <div class="connRow" id="ghDevice" hidden>
                 <span id="ghCode" style="font-size:20px;letter-spacing:3px;font-weight:600"></span>
-                <button id="ghOpenBtn" class="iconbtn outlineBtn" type="button" aria-label="Open GitHub to authorize" title="Open GitHub to authorize"><svg class="ic"><use href="#i-login"/></svg></button>
+                <button id="ghOpenBtn" class="iconbtn outlineBtn" type="button" aria-label="Open GitHub to authorize" title="Open GitHub to authorize"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-login"/></svg></button>
               </div>
               <div class="connRow" id="ghDisconnect" hidden>
                 <span style="opacity:.7;font-size:13px">blud can act on this GitHub account (repos, issues, pull requests).</span>
-                <button id="ghDisconnectBtn" class="iconbtn outlineBtn" type="button" aria-label="Disconnect GitHub" title="Disconnect GitHub"><svg class="ic"><use href="#i-trash"/></svg></button>
+                <button id="ghDisconnectBtn" class="iconbtn outlineBtn" type="button" aria-label="Disconnect GitHub" title="Disconnect GitHub"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-trash"/></svg></button>
               </div>
             </div>
           </section>
@@ -1787,9 +1790,9 @@ img,video,table,pre{max-width:100%}
           <section class="setPage" data-settings-view="appearance" hidden>
             <p class="setNote">System follows your device's light or dark setting.</p>
             <div class="seg" id="themeSeg">
-          <button type="button" data-mode="system" aria-label="System theme" title="System theme" aria-pressed="false"><svg class="ic"><use href="#i-auto"/></svg><span>System</span></button>
-          <button type="button" data-mode="light" aria-label="Light theme" title="Light theme" aria-pressed="false"><svg class="ic"><use href="#i-sun"/></svg><span>Light</span></button>
-          <button type="button" data-mode="dark" aria-label="Dark theme" title="Dark theme" aria-pressed="false"><svg class="ic"><use href="#i-moon"/></svg><span>Dark</span></button>
+          <button type="button" data-mode="system" aria-label="System theme" title="System theme" aria-pressed="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-auto"/></svg><span>System</span></button>
+          <button type="button" data-mode="light" aria-label="Light theme" title="Light theme" aria-pressed="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-sun"/></svg><span>Light</span></button>
+          <button type="button" data-mode="dark" aria-label="Dark theme" title="Dark theme" aria-pressed="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-moon"/></svg><span>Dark</span></button>
         </div>
           </section>
           <section class="setPage" data-settings-view="voice" hidden>
@@ -1870,18 +1873,18 @@ img,video,table,pre{max-width:100%}
     </div>
   </div>
   <nav id="tabBar" aria-label="Main tabs"><div class="tabBarPill">
-    <button class="tabBtn" type="button" data-tab="chat" aria-current="page" aria-label="Main chat" title="Main chat"><svg class="ic"><use href="#i-chat"/></svg></button>
-    <button class="tabBtn" type="button" data-tab="library" aria-label="Library" title="Library"><svg class="ic"><use href="#i-layers"/></svg></button>
-    <button class="tabBtn" type="button" data-tab="goals" aria-label="Goals" title="Goals"><svg class="ic"><use href="#i-target"/></svg></button>
-    <button class="tabBtn" type="button" data-tab="memory" aria-label="Memory" title="Memory"><svg class="ic"><use href="#i-book"/></svg></button>
+    <button class="tabBtn" type="button" data-tab="chat" aria-current="page" aria-label="Main chat" title="Main chat"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chat"/></svg></button>
+    <button class="tabBtn" type="button" data-tab="library" aria-label="Library" title="Library"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-layers"/></svg></button>
+    <button class="tabBtn" type="button" data-tab="goals" aria-label="Goals" title="Goals"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-target"/></svg></button>
+    <button class="tabBtn" type="button" data-tab="memory" aria-label="Memory" title="Memory"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-book"/></svg></button>
   </div></nav>
 </section>
 <div id="profileWrap" class="overlayWrap" hidden role="dialog" aria-modal="true" aria-labelledby="profileName">
   <div class="profileCard" id="profileCard">
     <div class="profileGrab" id="profileGrab" aria-hidden="true"></div>
-    <button id="profileClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic"><use href="#i-close"/></svg></button>
+    <button id="profileClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button>
     <div class="profileHead">
-      <div class="profileAvatar"><span class="profileAvatarClip"><img id="profileMascot" src="/mascot.png" data-mascot alt="" width="84" height="84"></span><button id="profileEdit" type="button" aria-label="Change mascot" title="Change mascot" aria-expanded="false"><svg class="ic"><use href="#i-pencil"/></svg></button></div>
+      <div class="profileAvatar"><span class="profileAvatarClip"><img id="profileMascot" src="/mascot.png" data-mascot alt="" width="84" height="84"></span><button id="profileEdit" type="button" aria-label="Change mascot" title="Change mascot" aria-expanded="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-pencil"/></svg></button></div>
       <h2 id="profileName">blud</h2>
       <p id="profileStatus" role="status">Checking…</p>
       <div id="avatarPicker" hidden role="group" aria-label="Mascot style">
@@ -1890,12 +1893,12 @@ img,video,table,pre{max-width:100%}
       </div>
     </div>
     <div class="profileTabs" role="tablist" aria-label="blud status sections">
-      <button class="profileTab" type="button" role="tab" data-profile-tab="activity" aria-selected="true" aria-label="Activity" title="Activity"><svg class="ic"><use href="#i-activity"/></svg><span class="ptLabel">Activity</span></button>
-      <button class="profileTab" type="button" role="tab" data-profile-tab="approvals" aria-selected="false" aria-label="Approvals and permissions" title="Approvals"><svg class="ic"><use href="#i-shield"/></svg><span class="ptLabel">Approvals</span></button>
-      <button class="profileTab" type="button" role="tab" data-profile-tab="computer" aria-selected="false" aria-label="Computer" title="Computer"><svg class="ic"><use href="#i-monitor"/></svg><span class="ptLabel">Computer</span></button>
-      <button class="profileTab" type="button" role="tab" data-profile-tab="browser" aria-selected="false" aria-label="Browser" title="Browser"><svg class="ic"><use href="#i-globe"/></svg><span class="ptLabel">Browser</span></button>
-      <button class="profileTab" type="button" role="tab" data-profile-tab="memory" aria-selected="false" aria-label="Memory" title="Memory"><svg class="ic"><use href="#i-book"/></svg><span class="ptLabel">Memory</span></button>
-      <button class="profileTab" type="button" role="tab" data-profile-tab="soul" aria-selected="false" aria-label="Soul and persona" title="Soul"><svg class="ic"><use href="#i-sparkle"/></svg><span class="ptLabel">Soul</span></button>
+      <button class="profileTab" type="button" role="tab" data-profile-tab="activity" aria-selected="true" aria-label="Activity" title="Activity"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-activity"/></svg><span class="ptLabel">Activity</span></button>
+      <button class="profileTab" type="button" role="tab" data-profile-tab="approvals" aria-selected="false" aria-label="Approvals and permissions" title="Approvals"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-shield"/></svg><span class="ptLabel">Approvals</span></button>
+      <button class="profileTab" type="button" role="tab" data-profile-tab="computer" aria-selected="false" aria-label="Computer" title="Computer"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-monitor"/></svg><span class="ptLabel">Computer</span></button>
+      <button class="profileTab" type="button" role="tab" data-profile-tab="browser" aria-selected="false" aria-label="Browser" title="Browser"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-globe"/></svg><span class="ptLabel">Browser</span></button>
+      <button class="profileTab" type="button" role="tab" data-profile-tab="memory" aria-selected="false" aria-label="Memory" title="Memory"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-book"/></svg><span class="ptLabel">Memory</span></button>
+      <button class="profileTab" type="button" role="tab" data-profile-tab="soul" aria-selected="false" aria-label="Soul and persona" title="Soul"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-sparkle"/></svg><span class="ptLabel">Soul</span></button>
     </div>
     <div id="profileBody" role="tabpanel"></div>
   </div>
@@ -1904,16 +1907,16 @@ img,video,table,pre{max-width:100%}
 
 <aside id="artifactPanel" hidden role="dialog" aria-label="Library">
   <div class="artHead">
-    <button id="artBack" class="iconbtn" type="button" hidden aria-label="All artifacts" title="All artifacts"><svg class="ic"><use href="#i-back"/></svg></button>
+    <button id="artBack" class="iconbtn" type="button" hidden aria-label="All artifacts" title="All artifacts"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-back"/></svg></button>
     <div style="flex:1;min-width:0">
       <div class="aTitle" id="artTitle">Library</div>
       <div class="aKind" id="artKind"></div>
     </div>
-    <button id="artEdit" class="iconbtn" type="button" hidden aria-label="Edit" title="Edit"><svg class="ic"><use href="#i-pencil"/></svg></button>
-    <button id="artCopy" class="iconbtn" type="button" hidden aria-label="Copy" title="Copy"><svg class="ic"><use href="#i-copy"/></svg></button>
-    <button id="artDownload" class="iconbtn" type="button" hidden aria-label="Download" title="Download"><svg class="ic"><use href="#i-download"/></svg></button>
-    <button id="artFull" class="iconbtn" type="button" aria-label="Fullscreen" title="Fullscreen"><svg class="ic"><use href="#i-expand"/></svg></button>
-    <button id="artClose" class="iconbtn" type="button" aria-label="Close library" title="Close"><svg class="ic"><use href="#i-close"/></svg></button>
+    <button id="artEdit" class="iconbtn" type="button" hidden aria-label="Edit" title="Edit"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-pencil"/></svg></button>
+    <button id="artCopy" class="iconbtn" type="button" hidden aria-label="Copy" title="Copy"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg></button>
+    <button id="artDownload" class="iconbtn" type="button" hidden aria-label="Download" title="Download"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-download"/></svg></button>
+    <button id="artFull" class="iconbtn" type="button" aria-label="Fullscreen" title="Fullscreen"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-expand"/></svg></button>
+    <button id="artClose" class="iconbtn" type="button" aria-label="Close library" title="Close"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button>
   </div>
   <div class="artNote" id="artNote" hidden></div>
   <div id="artifactBody"></div>
@@ -1921,7 +1924,7 @@ img,video,table,pre{max-width:100%}
 
 <div id="panelWrap" class="overlayWrap" hidden role="dialog" aria-modal="true" aria-labelledby="panelTitle">
   <div class="panelCard">
-    <div class="panelHead"><h2 id="panelTitle"></h2><button id="panelClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <div class="panelHead"><h2 id="panelTitle"></h2><button id="panelClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button></div>
     <div class="panelBody" id="panelBody"></div>
   </div>
 </div>
@@ -1929,7 +1932,7 @@ img,video,table,pre{max-width:100%}
 <div id="searchWrap" class="overlayWrap" hidden role="dialog" aria-modal="true" aria-label="Search chats">
   <div class="panelCard searchCard">
     <div class="searchInputRow">
-      <svg class="ic"><use href="#i-search"/></svg>
+      <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-search"/></svg>
       <input id="globalSearch" type="search" placeholder="Search all chats…" aria-label="Search all chats" aria-controls="searchResults" role="combobox" aria-expanded="false" aria-autocomplete="list" autocomplete="off">
       <span class="kbd">esc</span>
     </div>
@@ -1939,8 +1942,8 @@ img,video,table,pre{max-width:100%}
 </div>
 
 <div id="voiceWrap" hidden role="dialog" aria-modal="true" aria-label="Voice mode">
-  <button id="voiceClose" class="iconbtn outlineBtn" type="button" aria-label="End voice mode" title="End voice mode"><svg class="ic"><use href="#i-close"/></svg></button>
-  <button id="voiceOrb" class="voiceOrb" type="button" aria-label="Tap to talk or interrupt" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-wave"/></svg></button>
+  <button id="voiceClose" class="iconbtn outlineBtn" type="button" aria-label="End voice mode" title="End voice mode"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button>
+  <button id="voiceOrb" class="voiceOrb" type="button" aria-label="Tap to talk or interrupt" aria-pressed="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-wave"/></svg></button>
   <p id="voiceStatus">Voice mode</p>
   <div id="voiceText" aria-live="polite"></div>
   <p id="voiceHint">Tap the orb to talk or interrupt · close to end</p>
@@ -2796,14 +2799,14 @@ async function copyText(text, btn) {
     ta.select(); try { ok = document.execCommand("copy"); } catch {} ta.remove();
   }
   toast(ok ? "Copied" : "Couldn't copy — select the text and copy it manually.");
-  if (ok && btn) { const old = btn.innerHTML; btn.innerHTML = '<svg class="ic"><use href="#i-check"/></svg>'; setTimeout(() => { btn.innerHTML = old; }, 1400); }
+  if (ok && btn) { const old = btn.innerHTML; btn.innerHTML = '<svg class="ic" aria-hidden="true" focusable="false"><use href="#i-check"/></svg>'; setTimeout(() => { btn.innerHTML = old; }, 1400); }
 }
 for (const btn of document.querySelectorAll(".pwToggle")) {
   btn.onclick = () => {
     const input = $(btn.dataset.pw);
     const showPw = input.type === "password";
     input.type = showPw ? "text" : "password";
-    btn.innerHTML = '<svg class="ic"><use href="#i-' + (showPw ? "eyeOff" : "eye") + '"/></svg>';
+    btn.innerHTML = '<svg class="ic" aria-hidden="true" focusable="false"><use href="#i-' + (showPw ? "eyeOff" : "eye") + '"/></svg>';
     btn.setAttribute("aria-label", showPw ? "Hide password" : "Show password");
     btn.title = showPw ? "Hide password" : "Show password";
     input.focus();
@@ -2878,7 +2881,7 @@ async function loadHealth() {
       b.className = "starter";
       b.setAttribute("aria-label", s.label + ": " + s.hint);
       b.title = s.hint;
-      b.innerHTML = '<span class="icwrap"><svg class="ic"><use href="#i-' + s.icon + '"/></svg></span><span class="stxt"><span class="slabel"></span><span class="shint"></span></span>';
+      b.innerHTML = '<span class="icwrap"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-' + s.icon + '"/></svg></span><span class="stxt"><span class="slabel"></span><span class="shint"></span></span>';
       b.querySelector(".slabel").textContent = s.label;
       b.querySelector(".shint").textContent = s.hint;
       b.onclick = () => { if (s.prompt.endsWith(" ")) setInput(s.prompt); else send(s.prompt); };
@@ -3000,7 +3003,7 @@ function sessionRow(s) {
   menu.setAttribute("aria-label", "Chat options");
   menu.setAttribute("aria-haspopup", "menu");
   menu.title = "Chat options";
-  menu.innerHTML = '<svg class="ic"><use href="#i-dots"/></svg>';
+  menu.innerHTML = '<svg class="ic" aria-hidden="true" focusable="false"><use href="#i-dots"/></svg>';
   menu.onclick = (e) => { e.stopPropagation(); sessionMenu(s, menu, row); };
   if (s.kind === "main") row.append(open, el("span", "kindBadge", "Main"), menu);
   else row.append(open, menu);
@@ -3151,7 +3154,7 @@ function renderSessions() {
       meta.textContent = connectorsSummary
         ? connectorsSummary.connected ? connectorsSummary.connected + " connected" : "None connected"
         : drawerGh.connected ? "GitHub @" + drawerGh.login : "GitHub";
-      row.insertAdjacentHTML("afterbegin", '<svg class="ic"><use href="#i-plug"/></svg>');
+      row.insertAdjacentHTML("afterbegin", '<svg class="ic" aria-hidden="true" focusable="false"><use href="#i-plug"/></svg>');
       row.append(name, meta, dot);
       row.onclick = () => goTab("connectors");
       box.appendChild(row);
@@ -3194,7 +3197,7 @@ $("q").addEventListener("input", () => { autoGrow(); scheduleSaveDraft(); });
 function actionBtn(icon, label, fn) {
   const b = document.createElement("button");
   b.type = "button"; b.className = "iconbtn"; b.setAttribute("aria-label", label); b.title = label;
-  b.innerHTML = '<svg class="ic"><use href="#i-' + icon + '"/></svg>';
+  b.innerHTML = '<svg class="ic" aria-hidden="true" focusable="false"><use href="#i-' + icon + '"/></svg>';
   b.onclick = () => fn(b);
   return b;
 }
@@ -3246,7 +3249,7 @@ function renderTurns(streamText) {
     }
     if (t.role === "err") {
       const card = document.createElement("div"); card.className = "errCard m"; card.setAttribute("role", "alert");
-      card.innerHTML = '<svg class="ic"><use href="#i-alert"/></svg>';
+      card.innerHTML = '<svg class="ic" aria-hidden="true" focusable="false"><use href="#i-alert"/></svg>';
       const body = document.createElement("div");
       const msg = document.createElement("div"); msg.textContent = t.text; body.appendChild(msg);
       const errActs = document.createElement("div"); errActs.className = "errActions";
@@ -3453,7 +3456,7 @@ function renderRich(el, text) {
       const head = document.createElement("div"); head.className = "codeHead";
       const lab = document.createElement("span"); lab.textContent = lang || "code";
       const cp = document.createElement("button"); cp.type = "button"; cp.className = "codeCopy";
-      cp.innerHTML = '<svg class="ic"><use href="#i-copy"/></svg><span>Copy</span>';
+      cp.innerHTML = '<svg class="ic" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg><span>Copy</span>';
       const codeText = buf.join("\n");
       cp.onclick = () => copyText(codeText, cp);
       head.append(lab, cp);
@@ -3653,7 +3656,7 @@ function speakButton(text) {
   btn.setAttribute("aria-label", "Read aloud");
   btn.setAttribute("aria-pressed", "false");
   btn.title = "Read aloud";
-  btn.innerHTML = '<svg class="ic"><use href="#i-speaker"/></svg>';
+  btn.innerHTML = '<svg class="ic" aria-hidden="true" focusable="false"><use href="#i-speaker"/></svg>';
   btn.onclick = () => {
     if (speakingBtn === btn) { stopSpeaking(); return; }
     stopSpeaking();
@@ -4900,7 +4903,7 @@ function iconEl(name) {
   const s = document.createElement("span");
   s.style.display = "inline-flex";
   const safe = /^[A-Za-z]+$/.test(String(name || "")) ? name : "file";
-  s.innerHTML = '<svg class="ic"><use href="#i-' + safe + '"/></svg>';
+  s.innerHTML = '<svg class="ic" aria-hidden="true" focusable="false"><use href="#i-' + safe + '"/></svg>';
   return s;
 }
 async function apiJson(path, opts) {
@@ -6065,7 +6068,10 @@ function personalRow(item, kind) {
   const row = el("div", "listRow");
   const main = el("div", "lrMain");
   const title = item.title || item.name || item.text || item.label || "Untitled";
-  main.appendChild(el("div", "lrTitle", (item.done || item.completed ? "✓ " : "") + title));
+  const t = el("div", "lrTitle");
+  if (item.done || item.completed) { const ck = iconEl("check"); ck.classList.add("doneCheck"); t.append(ck, document.createTextNode(title)); }
+  else t.textContent = title;
+  main.appendChild(t);
   const due = item.dueAt || item.due;
   const sub = [item.status ? String(item.status).replace(/[_-]+/g, " ") : "",
     due ? "Due " + new Date(due).toLocaleDateString() : "",
@@ -6231,7 +6237,10 @@ function goalRow(goal, reload) {
   const notes = goalProgressNotes(goal);
   const latest = notes[notes.length - 1];
   const done = goal.status === "done" || goal.done || goal.completed;
-  main.appendChild(el("div", "lrTitle", (done ? "✓ " : "") + (goal.title || goal.name || "Untitled goal")));
+  const gt = el("div", "lrTitle");
+  if (done) { const ck = iconEl("check"); ck.classList.add("doneCheck"); gt.append(ck, document.createTextNode(goal.title || goal.name || "Untitled goal")); }
+  else gt.textContent = goal.title || goal.name || "Untitled goal";
+  main.appendChild(gt);
   const sub = [goal.why || goal.notes || goal.description,
     goal.targetDate ? "By " + new Date(goal.targetDate).toLocaleDateString() : "",
     goal.status && goal.status !== "active" ? goal.status : ""].filter(Boolean).join(" · ");
@@ -6565,7 +6574,7 @@ function openConnectorsPanel() {
   openPanel("Connectors", (body, seq) => {
     const searchWrap = el("div", "drawerSearch");
     searchWrap.style.margin = "2px 0 4px";
-    searchWrap.innerHTML = '<svg class="ic"><use href="#i-search"/></svg>';
+    searchWrap.innerHTML = '<svg class="ic" aria-hidden="true" focusable="false"><use href="#i-search"/></svg>';
     const search = document.createElement("input");
     search.type = "search"; search.placeholder = "Search connectors";
     search.setAttribute("aria-label", "Search connectors"); search.autocomplete = "off";
@@ -7230,7 +7239,7 @@ function sessionMenu(s, anchor, row) {
     items.push({ sep: true }, { head: "Move to project" });
     items.push({ icon: "close", label: "No project", fn: () => patchSession(s, { projectId: null }) });
     for (const p of projects) {
-      items.push({ icon: "folder", label: p.name + (s.projectId === p.id ? " ✓" : ""),
+      items.push({ icon: "folder", label: p.name + (s.projectId === p.id ? " (current)" : ""),
         fn: () => patchSession(s, { projectId: p.id }) });
     }
   }
@@ -7924,7 +7933,7 @@ function renderProfileComputer(body) {
   input.spellcheck = false;
   termStopBtn = el("button", "termBtn danger");
   termStopBtn.type = "button";
-  termStopBtn.innerHTML = '<svg class="ic"><use href="#i-stop"/></svg><span>Stop</span>';
+  termStopBtn.innerHTML = '<svg class="ic" aria-hidden="true" focusable="false"><use href="#i-stop"/></svg><span>Stop</span>';
   termStopBtn.onclick = () => { if (termAbort) termAbort.abort(); };
   const clear = el("button", "termBtn", "Clear");
   clear.type = "button";

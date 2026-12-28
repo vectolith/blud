@@ -702,8 +702,13 @@ export function AuthScreen() {
               style={withPressed(styles.serverToggle)}
             >
               <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
-                {showServer ? "Server settings ▾" : "Server settings ▸"}
+                Server settings
               </Text>
+              <Icon
+                name={showServer ? "chevD" : "chevron"}
+                size={14}
+                color={palette.onSurfaceMuted}
+              />
             </Pressable>
             {showServer ? (
               <>
@@ -824,7 +829,10 @@ const styles = StyleSheet.create({
   },
   serverToggle: {
     minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
     justifyContent: "center",
+    gap: spacing.xs,
     alignSelf: "center",
     marginTop: spacing.lg,
     paddingHorizontal: spacing.lg

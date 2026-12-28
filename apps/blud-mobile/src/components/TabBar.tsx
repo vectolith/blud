@@ -67,7 +67,7 @@ export function TabBar({
                 selected ? { backgroundColor: palette.selectedPill } : null
               ])}
             >
-              <View>
+              <View style={selected ? styles.tabIconActive : null}>
                 <Icon
                   name={tab.icon}
                   size={20}
@@ -119,6 +119,9 @@ const styles = StyleSheet.create({
     paddingVertical: 3
   },
   label: { fontSize: 10, lineHeight: 13, fontWeight: "600" },
+  // Active tab glyph sits slightly larger optically; transform only, so
+  // the pill geometry never shifts between tabs.
+  tabIconActive: { transform: [{ scale: 1.08 }] },
   liveDot: {
     position: "absolute",
     top: -2,

@@ -85,7 +85,7 @@ const layoutChecks = [
   // Compact pill UI + send morphs to stop in the same spot.
   [/\.starter\{min-height:42px;[^}]*border-radius:999px\}/, "pill-shaped compact starters"],
   [/id="send"[^>]*><svg class="ic sendIcon"/, "send button carries send icon"],
-  [/class="ic stopIcon" hidden/, "send button carries stop icon (morph)"],
+  [/class="ic stopIcon"[^>]* hidden>/, "send button carries stop icon (morph)"],
   [/sendBtn\.classList\.toggle\("isStop", next\)/, "send morphs to stop when busy"],
   // Top-tier chat layout: flat neutral surfaces, soft gray assistant
   // bubbles, soft blue user bubbles, prominent rounded composer,
@@ -114,7 +114,7 @@ const layoutChecks = [
   [/#composer #send\{width:36px;height:36px;min-width:36px;min-height:36px;max-width:36px;max-height:36px;aspect-ratio:1\/1;flex:0 0 36px;padding:0;border:0;border-radius:50%/, "send disc is a locked perfect circle (no .primary padding/min-height oval)"],
   [/#composer #send\.isStop\{background:var\(--accent\)/, "stop morph keeps the accent color"],
   [/placeholder="Message"/, "Message placeholder"],
-  [/aria-label="Attach, research or voice"[^>]*><svg class="ic"><use href="#i-plus"/, "plus attach button"],
+  [/aria-label="Attach, research or voice"[^>]*><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-plus"/, "plus attach button"],
   [/"Previous 7 days"/, "drawer date grouping"],
   [/#scrollBottom\{left:50%/, "centered scroll-to-bottom"],
 ];
@@ -202,7 +202,7 @@ for (const [pattern, label] of [
   [/lastSubmittedCode/, "OTP auto-submit guarded against per-keystroke resubmit"],
   [/SLASH_ALIASES = \{ "\/clear": "\/new" \}/, "slash alias typed-only, no duplicate menu entry"],
   [/id="searchEmpty" hidden/, "search empty state outside the listbox"],
-  [/id="voiceOrb"[^>]*><svg class="ic" aria-hidden="true"><use href="#i-wave"/, "voice orb carries a waveform icon"],
+  [/id="voiceOrb"[^>]*><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-wave"/, "voice orb carries a waveform icon"],
   [/<span>System<\/span>/, "theme segment is labelled, not icon-only"],
   [/\.termBtn\{[^}]*border-radius:999px/, "computer terminal actions are pills like chat"],
   [/function restoreFocus\(el\)/, "overlay focus restore with drawer fallback"],
@@ -642,6 +642,57 @@ for (const [pattern, label] of [
   ]) {
     if (!pattern.test(privacy)) { console.error(`console privacy invariant missing: ${label}`); process.exit(1); }
   }
+}
+
+// Icon system invariants: blud's original blob-geometry set. Every sprite
+// symbol must be used, every referenced icon must be defined, decorative
+// glyphs stay aria-hidden, no emoji/glyph icons in UI chrome, and the
+// mobile Icon component must carry identical path data for shared names.
+{
+  const sprite = html.match(/<defs>([\s\S]*?)<\/defs>/);
+  if (!sprite) { console.error("icon sprite <defs> missing"); process.exit(1); }
+  const symbols = new Map();
+  for (const m of sprite[1].matchAll(/<symbol id="i-([A-Za-z]+)"[^>]*>([\s\S]*?)<\/symbol>/g)) {
+    const paths = [...m[2].matchAll(/<path([^>]*)\bd="([^"]+)"/g)].map((p) =>
+      (p[1].includes('fill="currentColor"') ? "!" : "") + p[2]);
+    symbols.set(m[1], paths);
+  }
+  const rest = html.replace(sprite[0], "");
+  const used = new Set();
+  for (const m of rest.matchAll(/#i-([A-Za-z]+)/g)) used.add(m[1]);
+  for (const name of symbols.keys()) {
+    if (new RegExp(`["']${name}["']`).test(rest)) used.add(name);
+  }
+  for (const name of used) {
+    if (!symbols.has(name)) { console.error(`icon referenced but not defined: ${name}`); process.exit(1); }
+  }
+  for (const name of symbols.keys()) {
+    if (!used.has(name)) { console.error(`icon defined but never used: ${name}`); process.exit(1); }
+  }
+  for (const m of html.matchAll(/<svg class="ic[^"]*"[^>]*>/g)) {
+    if (!m[0].includes('aria-hidden="true"')) {
+      console.error(`decorative icon svg missing aria-hidden: ${m[0]}`); process.exit(1);
+    }
+  }
+  if (/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}▾▸☑☐]/u.test(html)) {
+    console.error("emoji/glyph icon found in console UI chrome"); process.exit(1);
+  }
+  if (!/\.ic \{[^}]*stroke-width: 2\.05/.test(html)) {
+    console.error("icon stroke weight invariant missing (.ic 2.05)"); process.exit(1);
+  }
+  const mobileIcon = readFileSync(
+    join(root, "apps", "blud-mobile", "src", "components", "Icon.tsx"), "utf8");
+  for (const m of mobileIcon.matchAll(/^  ([A-Za-z]+): \[([^\]]*)\],$/gm)) {
+    const paths = [...m[2].matchAll(/"([^"]+)"/g)].map((p) => p[1]);
+    const web = symbols.get(m[1]);
+    if (web && JSON.stringify(web) !== JSON.stringify(paths)) {
+      console.error(`icon path data differs between console and mobile: ${m[1]}`); process.exit(1);
+    }
+  }
+  if (!/size <= 16 \? 2\.3/.test(mobileIcon)) {
+    console.error("mobile icon optical sizing invariant missing"); process.exit(1);
+  }
+  console.log(`icon system ok (${symbols.size} console glyphs, all used, mobile parity)`);
 }
 
 // Service-worker version embeds the shell content hash.

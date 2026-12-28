@@ -1,14 +1,20 @@
 /**
- * Icon set: a small stroke family drawn on a 24x24 grid, one component for
- * both platforms. Every control is a glyph, so buttons stay square and compact.
+ * blud icon system: original blob-geometry glyphs on a 24 grid — squircle
+ * corners, curved chevrons, filled blob-dot accents echoing the mascot.
+ * One stroke weight with optical sizing (heavier at small sizes), round
+ * caps/joins, theme color via `color`. The same path data drives the web
+ * console sprite (console/index.html), so both platforms match exactly.
+ * Brand marks (google/github, connector logos) keep their own artwork.
+ * A leading "!" in a path means filled, not stroked.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import Svg, { Circle, Line, Path, Polyline, Rect } from "react-native-svg";
+import Svg, { Path } from "react-native-svg";
 
 import { useTheme } from "../theme/theme";
 
 export type IconName =
+  | "chevD"
   | "back"
   | "close"
   | "settings"
@@ -20,8 +26,6 @@ export type IconName =
   | "logout"
   | "userPlus"
   | "swap"
-  | "google"
-  | "github"
   | "sun"
   | "moon"
   | "auto"
@@ -63,7 +67,9 @@ export type IconName =
   | "help"
   | "smartphone"
   | "scale"
-  | "user";
+  | "user"
+  | "google"
+  | "github";
 
 export interface IconProps {
   name: IconName;
@@ -71,6 +77,63 @@ export interface IconProps {
   /** Defaults to the theme's onSurface. */
   color?: string;
 }
+
+const PATHS: Record<Exclude<IconName, "google" | "github">, string[]> = {
+  chevD: ["M5.8 9.2Q12 18 18.2 9.2"],
+  back: ["M19.5 12H6.4", "M11.6 5.6Q7.4 8.4 5.4 12q2 3.6 6.2 6.4"],
+  close: ["M6.2 6.2Q12 12 17.8 17.8", "M17.8 6.2Q12 12 6.2 17.8"],
+  settings: ["M4.5 7h2.5", "M11.8 7h7.7", "M4.5 12h7.9", "M17.2 12h2.3", "M4.5 17h2.5", "M11.8 17h7.7", "M7.2 7a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0 -4.4 0", "M12.6 12a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0 -4.4 0", "M7.2 17a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0 -4.4 0"],
+  stop: ["!M9.8 6.4h4.4a3.4 3.4 0 0 1 3.4 3.4v4.4a3.4 3.4 0 0 1 -3.4 3.4h-4.4a3.4 3.4 0 0 1 -3.4 -3.4v-4.4a3.4 3.4 0 0 1 3.4 -3.4z"],
+  send: ["M12 18.6V6", "M6.1 11.3Q8.9 7.9 12 5.5q3.1 2.4 5.9 5.8"],
+  check: ["M4.6 12.9q2.4 2.1 4.7 4.3Q14.2 11.8 19.4 6.6"],
+  refresh: ["M19.6 12a7.6 7.6 0 1 1-2.3-5.4", "M20.1 3.6v4.2h-4.2"],
+  login: ["M14.5 4h3.2a2.8 2.8 0 0 1 2.8 2.8v10.4a2.8 2.8 0 0 1-2.8 2.8h-3.2", "M3.8 12h11", "M11.4 7.4q2.4 2.2 3.6 4.6-1.2 2.4-3.6 4.6"],
+  logout: ["M9.5 4H6.3a2.8 2.8 0 0 0-2.8 2.8v10.4A2.8 2.8 0 0 0 6.3 20h3.2", "M9.2 12h11", "M16.6 7.4q2.4 2.2 3.6 4.6-1.2 2.4-3.6 4.6"],
+  userPlus: ["M5.8 8.2a3.8 3.8 0 1 0 7.6 0a3.8 3.8 0 1 0 -7.6 0", "M3.4 20c.9-3.4 3.3-5.2 6.2-5.2 1.4 0 2.7.4 3.8 1.2", "M18.4 14.6v5.6", "M15.6 17.4h5.6"],
+  swap: ["M4.5 8.2h13.2", "M14.6 4.8q2.6 1.6 3.9 3.4-1.3 1.8-3.9 3.4", "M19.5 15.8H6.3", "M9.4 12.4q-2.6 1.6-3.9 3.4 1.3 1.8 3.9 3.4"],
+  sun: ["!M8.6 12a3.4 3.4 0 1 0 6.8 0a3.4 3.4 0 1 0 -6.8 0", "M12 3.4v2.4", "M12 18.2v2.4", "M3.4 12h2.4", "M18.2 12h2.4", "M5.9 5.9l1.7 1.7", "M16.4 16.4l1.7 1.7", "M18.1 5.9l-1.7 1.7", "M7.6 16.4l-1.7 1.7"],
+  moon: ["M19.8 14.6A8.4 8.4 0 1 1 9.4 4.2a6.8 6.8 0 0 0 10.4 10.4z", "!M16.25 5.6a1.35 1.35 0 1 0 2.7 0a1.35 1.35 0 1 0 -2.7 0"],
+  auto: ["M3.6 12a8.4 8.4 0 1 0 16.8 0a8.4 8.4 0 1 0 -16.8 0", "!M12 3.6a8.4 8.4 0 0 0 0 16.8z"],
+  trash: ["M4.4 6.4h15.2", "M9.4 6.4V5a1.6 1.6 0 0 1 1.6-1.6h2A1.6 1.6 0 0 1 14.6 5v1.4", "M6 6.4l.9 12.2a2.8 2.8 0 0 0 2.8 2.6h4.6a2.8 2.8 0 0 0 2.8-2.6L18 6.4", "M10 10.6v6", "M14 10.6v6"],
+  alert: ["M12 4.2l8 13.6a2.4 2.4 0 0 1-2.1 3.6H6.1A2.4 2.4 0 0 1 4 17.8z", "M12 10v4.2", "!M10.7 17.4a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0"],
+  calendar: ["M6.6 5.2h10.8a3 3 0 0 1 3 3v9.2a3 3 0 0 1 -3 3h-10.8a3 3 0 0 1 -3 -3v-9.2a3 3 0 0 1 3 -3z", "M3.6 10h16.8", "M8 3.4v3.6", "M16 3.4v3.6", "!M6.95 14.8a1.45 1.45 0 1 0 2.9 0a1.45 1.45 0 1 0 -2.9 0", "!M10.95 14.8a1.45 1.45 0 1 0 2.9 0a1.45 1.45 0 1 0 -2.9 0"],
+  sparkle: ["M11 3.6c.6 4.5 2.4 6.3 6.9 6.9-4.5.6-6.3 2.4-6.9 6.9-.6-4.5-2.4-6.3-6.9-6.9C8.6 9.9 10.4 8.1 11 3.6z", "!M16.8 17.6a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0"],
+  pencil: ["M5 19l1-3.9L16.7 4.4a2 2 0 0 1 2.9 2.9L8.9 18z", "M14.8 6.3l2.9 2.9", "!M4.7 18.4a0.9 0.9 0 1 0 1.8 0a0.9 0.9 0 1 0 -1.8 0"],
+  plus: ["M12 5.5v13", "M5.5 12h13"],
+  mic: ["M12 3.2h0a2.8 2.8 0 0 1 2.8 2.8v5.8a2.8 2.8 0 0 1 -2.8 2.8h0a2.8 2.8 0 0 1 -2.8 -2.8v-5.8a2.8 2.8 0 0 1 2.8 -2.8z", "M5.6 11.2a6.4 6.4 0 0 0 12.8 0", "M12 17.6v3.2", "!M10.65 8.9a1.35 1.35 0 1 0 2.7 0a1.35 1.35 0 1 0 -2.7 0"],
+  search: ["M4.2 10.8a6.6 6.6 0 1 0 13.2 0a6.6 6.6 0 1 0 -13.2 0", "M15.7 15.7Q18.2 18.2 20.3 20.3"],
+  menu: ["M4.5 7h15", "M4.5 12h10", "!M16.65 12a1.55 1.55 0 1 0 3.1 0a1.55 1.55 0 1 0 -3.1 0", "M4.5 17h15"],
+  chat: ["M12 4.2c4.6 0 8.2 3.1 8.2 7 0 3.9-3.6 7-8.2 7-1 0-2-.2-2.9-.5L4.6 19.4l1-3.9C4.4 14.3 3.8 12.8 3.8 11.2c0-3.9 3.6-7 8.2-7z", "!M7.3 11.2a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0", "!M10.7 11.2a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0", "!M14.1 11.2a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0"],
+  library: ["M12 6.6C10 4.9 7.1 4.3 4.6 4.8v13.8c2.5-.5 5.4.1 7.4 1.8 2-1.7 4.9-2.3 7.4-1.8V4.8C16.9 4.3 14 4.9 12 6.6z", "M12 6.6v13.8"],
+  target: ["M3.4 12a8.6 8.6 0 1 0 17.2 0a8.6 8.6 0 1 0 -17.2 0", "M7.1 12a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0 -9.8 0", "!M10.1 12a1.9 1.9 0 1 0 3.8 0a1.9 1.9 0 1 0 -3.8 0"],
+  memory: ["M12 3.8l8.4 4.4L12 12.6 3.6 8.2z", "M4.4 12.6L12 16.6l7.6-4", "!M10.55 19.4a1.45 1.45 0 1 0 2.9 0a1.45 1.45 0 1 0 -2.9 0"],
+  folder: ["M3.6 7.4A2.8 2.8 0 0 1 6.4 4.6h3.4l2.2 2.6h5.6a2.8 2.8 0 0 1 2.8 2.8v7.2a2.8 2.8 0 0 1-2.8 2.8H6.4a2.8 2.8 0 0 1-2.8-2.8z", "M3.6 10.6h16.8"],
+  file: ["M13.8 3.6H7.2A2.8 2.8 0 0 0 4.4 6.4v11.2a2.8 2.8 0 0 0 2.8 2.8h9.6a2.8 2.8 0 0 0 2.8-2.8V9.4z", "M13.8 3.6v5.8h5.8", "M8 14.6h8"],
+  chevron: ["M9.2 5.8Q18 12 9.2 18.2"],
+  globe: ["M3.4 12a8.6 8.6 0 1 0 17.2 0a8.6 8.6 0 1 0 -17.2 0", "M3.4 12h17.2", "M12 3.4c2.4 2.3 3.6 5.2 3.6 8.6s-1.2 6.3-3.6 8.6c-2.4-2.3-3.6-5.2-3.6-8.6s1.2-6.3 3.6-8.6z"],
+  shield: ["M12 3.4l7 2.7v5.2c0 4.4-2.9 7.9-7 9.3-4.1-1.4-7-4.9-7-9.3V6.1z", "M9.2 11.9q1.2 1.1 2.1 2.1 1.7-2.3 3.6-4.1"],
+  activity: ["M3.6 12h4.2l2.4-6.4 3.6 12.8 2.4-6.4h4.2"],
+  clock: ["M3.4 12a8.6 8.6 0 1 0 17.2 0a8.6 8.6 0 1 0 -17.2 0", "M12 7.2V12l3.4 2"],
+  plug: ["M9.2 3.4v4.4", "M14.8 3.4v4.4", "M6.4 7.8h11.2v3.4a5.6 5.6 0 0 1-11.2 0z", "M12 16.8v3.6"],
+  pin: ["M9.2 3.8h5.6l-.9 6.8 2.9 2.9H7.2l2.9-2.9z", "M12 13.5v6.7"],
+  archive: ["M5.8 4.4h12.4a2.2 2.2 0 0 1 2.2 2.2v0.6a2.2 2.2 0 0 1 -2.2 2.2h-12.4a2.2 2.2 0 0 1 -2.2 -2.2v-0.6a2.2 2.2 0 0 1 2.2 -2.2z", "M5.4 9.4v8.4a2.6 2.6 0 0 0 2.6 2.6h8a2.6 2.6 0 0 0 2.6-2.6V9.4", "M10 13.4h4"],
+  lightbulb: ["M12 3.6a6.2 6.2 0 0 1 3.6 11.2c-.7.6-1.1 1.3-1.1 2.2h-5c0-.9-.4-1.6-1.1-2.2A6.2 6.2 0 0 1 12 3.6z", "M9.8 20.4h4.4", "!M10.6 10.2a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0 -2.8 0"],
+  download: ["M12 4v10.4", "M6.8 10.6q2.6 2.4 5.2 4.6 2.6-2.2 5.2-4.6", "M4.6 16.8v1.6a2.4 2.4 0 0 0 2.4 2.4h10a2.4 2.4 0 0 0 2.4-2.4v-1.6"],
+  image: ["M6.6 4.6h10.8a3 3 0 0 1 3 3v8.8a3 3 0 0 1 -3 3h-10.8a3 3 0 0 1 -3 -3v-8.8a3 3 0 0 1 3 -3z", "!M7 9.6a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0", "M4.4 17.4l4.8-4.6 3.4 3.2 3-2.8 4 3.8"],
+  code: ["M8.4 6.4Q5.2 9.2 3.8 12q1.4 2.8 4.6 5.6", "M15.6 6.4q3.2 2.8 4.6 5.6-1.4 2.8-4.6 5.6", "!M10.65 12a1.35 1.35 0 1 0 2.7 0a1.35 1.35 0 1 0 -2.7 0"],
+  table: ["M6.6 4.4h10.8a3 3 0 0 1 3 3v9.2a3 3 0 0 1 -3 3h-10.8a3 3 0 0 1 -3 -3v-9.2a3 3 0 0 1 3 -3z", "M3.6 9.6h16.8", "M9.2 9.6v10", "M14.8 9.6v10"],
+  slides: ["M6.6 4.4h10.8a3 3 0 0 1 3 3v5.8a3 3 0 0 1 -3 3h-10.8a3 3 0 0 1 -3 -3v-5.8a3 3 0 0 1 3 -3z", "M8.4 12.6l2.8-3.4 2.4 2.6 2-2.2", "M12 16.2v2.6", "M8.6 20.8h6.8"],
+  audio: ["M4 9.6v4.8h3.2l4.6 3.9V5.7L7.2 9.6z", "M15.2 9.4a3.9 3.9 0 0 1 0 5.2", "M17.8 6.9a7.6 7.6 0 0 1 0 10.2"],
+  video: ["M6.6 6.2h6.4a3 3 0 0 1 3 3v5.6a3 3 0 0 1 -3 3h-6.4a3 3 0 0 1 -3 -3v-5.6a3 3 0 0 1 3 -3z", "M16 10.6l4.4-2.7v8.2L16 13.4"],
+  users: ["M5.7 8.4a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0", "M3.2 20c.8-3.2 3-4.9 6-4.9s5.2 1.7 6 4.9", "M15.6 5.3a3.5 3.5 0 0 1 .4 6.8", "M17.4 15.5c1.8.7 3 2.2 3.4 4.5"],
+  queue: ["M9 6.4h11.4", "M9 12h11.4", "M9 17.6h11.4", "!M3.3 6.4a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0", "!M3.3 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0", "!M3.3 17.6a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0"],
+  bell: ["M17.8 15.8H6.2c1-1.5 1.6-3.4 1.6-6.4a4.2 4.2 0 0 1 8.4 0c0 3 .6 4.9 1.6 6.4z", "!M10.3 19.2a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0"],
+  key: ["M3.8 15.8a4.4 4.4 0 1 0 8.8 0a4.4 4.4 0 1 0 -8.8 0", "M11.3 12.7L19.8 4.2", "M16.6 7.4l2.8 2.8", "M13.9 10.1l2.1 2.1", "!M6.95 15.8a1.25 1.25 0 1 0 2.5 0a1.25 1.25 0 1 0 -2.5 0"],
+  help: ["M3.4 12a8.6 8.6 0 1 0 17.2 0a8.6 8.6 0 1 0 -17.2 0", "M9.6 9.4a2.5 2.5 0 1 1 2.4 2.9v1.4", "!M10.7 16.9a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0"],
+  smartphone: ["M10 3h4a2.8 2.8 0 0 1 2.8 2.8v12.4a2.8 2.8 0 0 1 -2.8 2.8h-4a2.8 2.8 0 0 1 -2.8 -2.8v-12.4a2.8 2.8 0 0 1 2.8 -2.8z", "!M10.85 17.8a1.15 1.15 0 1 0 2.3 0a1.15 1.15 0 1 0 -2.3 0"],
+  scale: ["M12 4.4v14.4", "M5.2 7.2h13.6", "!M10.7 4.4a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0", "M5.2 7.2L2.9 12.4a3.2 3.2 0 0 0 4.6 0z", "M18.8 7.2l-2.3 5.2a3.2 3.2 0 0 0 4.6 0z", "M8.2 20.4h7.6"],
+  user: ["M8.1 8.2a3.9 3.9 0 1 0 7.8 0a3.9 3.9 0 1 0 -7.8 0", "M4.8 20.2c1-3.5 3.8-5.4 7.2-5.4s6.2 1.9 7.2 5.4"],
+};
 
 export function Icon({ name, size = 22, color }: IconProps) {
   const { palette } = useTheme();
@@ -95,416 +158,26 @@ export function Icon({ name, size = 22, color }: IconProps) {
     );
   }
 
-  const s = { stroke: c, strokeWidth: 2, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, fill: "none" };
-
-  switch (name) {
-        case "search":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Circle cx={11} cy={11} r={7} {...s} />
-          <Line x1={21} y1={21} x2={16.5} y2={16.5} {...s} />
-        </Svg>
-      );
-    case "back":
-          return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Line x1={19} y1={12} x2={5} y2={12} {...s} />
-          <Polyline points="12 19 5 12 12 5" {...s} />
-        </Svg>
-      );
-    case "close":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Line x1={18} y1={6} x2={6} y2={18} {...s} />
-          <Line x1={6} y1={6} x2={18} y2={18} {...s} />
-        </Svg>
-      );
-    case "settings":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Line x1={4} y1={7} x2={20} y2={7} {...s} />
-          <Circle cx={9} cy={7} r={2.4} fill={c} />
-          <Line x1={4} y1={12} x2={20} y2={12} {...s} />
-          <Circle cx={15} cy={12} r={2.4} fill={c} />
-          <Line x1={4} y1={17} x2={20} y2={17} {...s} />
-          <Circle cx={9} cy={17} r={2.4} fill={c} />
-        </Svg>
-      );
-    case "pencil":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M4 20l1-4.2L16.8 4a2.12 2.12 0 0 1 3 3L8 18.8z" {...s} />
-          <Line x1={14.5} y1={6.5} x2={17.5} y2={9.5} {...s} />
-        </Svg>
-      );
-    case "stop":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Rect x={6} y={6} width={12} height={12} rx={2.5} fill={c} />
-        </Svg>
-      );
-    case "plus":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Line x1={12} y1={5} x2={12} y2={19} {...s} />
-          <Line x1={5} y1={12} x2={19} y2={12} {...s} />
-        </Svg>
-      );
-    case "mic":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Rect x={9} y={2} width={6} height={12} rx={3} {...s} />
-          <Path d="M5 10a7 7 0 0 0 14 0" {...s} />
-          <Line x1={12} y1={19} x2={12} y2={22} {...s} />
-        </Svg>
-      );
-    case "send":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Line x1={12} y1={19} x2={12} y2={5} {...s} />
-          <Polyline points="5 12 12 5 19 12" {...s} />
-        </Svg>
-      );
-    case "check":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Polyline points="20 6 9 17 4 12" {...s} />
-        </Svg>
-      );
-    case "refresh":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Polyline points="23 4 23 10 17 10" {...s} />
-          <Polyline points="1 20 1 14 7 14" {...s} />
-          <Path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" {...s} />
-        </Svg>
-      );
-    case "logout":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" {...s} />
-          <Polyline points="16 17 21 12 16 7" {...s} />
-          <Line x1={21} y1={12} x2={9} y2={12} {...s} />
-        </Svg>
-      );
-    case "login":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" {...s} />
-          <Polyline points="10 17 15 12 10 7" {...s} />
-          <Line x1={15} y1={12} x2={3} y2={12} {...s} />
-        </Svg>
-      );
-    case "userPlus":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Circle cx={9} cy={8} r={4} {...s} />
-          <Path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1" {...s} />
-          <Line x1={19} y1={8} x2={19} y2={14} {...s} />
-          <Line x1={16} y1={11} x2={22} y2={11} {...s} />
-        </Svg>
-      );
-    case "swap":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Line x1={4} y1={8} x2={20} y2={8} {...s} />
-          <Polyline points="16 4 20 8 16 12" {...s} />
-          <Line x1={20} y1={16} x2={4} y2={16} {...s} />
-          <Polyline points="8 12 4 16 8 20" {...s} />
-        </Svg>
-      );
-    case "sun":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Circle cx={12} cy={12} r={4} {...s} />
-          <Line x1={12} y1={2} x2={12} y2={4} {...s} />
-          <Line x1={12} y1={20} x2={12} y2={22} {...s} />
-          <Line x1={2} y1={12} x2={4} y2={12} {...s} />
-          <Line x1={20} y1={12} x2={22} y2={12} {...s} />
-          <Line x1={5.6} y1={5.6} x2={7} y2={7} {...s} />
-          <Line x1={17} y1={17} x2={18.4} y2={18.4} {...s} />
-          <Line x1={18.4} y1={5.6} x2={17} y2={7} {...s} />
-          <Line x1={7} y1={17} x2={5.6} y2={18.4} {...s} />
-        </Svg>
-      );
-    case "moon":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" {...s} />
-        </Svg>
-      );
-    case "auto":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Circle cx={12} cy={12} r={9} {...s} />
-          <Path d="M12 3a9 9 0 0 0 0 18z" fill={c} />
-        </Svg>
-      );
-    case "trash":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Line x1={3} y1={6} x2={21} y2={6} {...s} />
-          <Path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" {...s} />
-          <Path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" {...s} />
-          <Line x1={10} y1={11} x2={10} y2={17} {...s} />
-          <Line x1={14} y1={11} x2={14} y2={17} {...s} />
-        </Svg>
-      );
-    case "alert":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" {...s} />
-          <Line x1={12} y1={9} x2={12} y2={13} {...s} />
-          <Line x1={12} y1={17} x2={12.01} y2={17} {...s} />
-        </Svg>
-      );
-    case "calendar":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Rect x={3} y={5} width={18} height={16} rx={2} {...s} />
-          <Line x1={16} y1={3} x2={16} y2={7} {...s} />
-          <Line x1={8} y1={3} x2={8} y2={7} {...s} />
-          <Line x1={3} y1={10} x2={21} y2={10} {...s} />
-        </Svg>
-      );
-
-    case "menu":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Line x1={4} y1={7} x2={20} y2={7} {...s} />
-          <Line x1={4} y1={12} x2={16} y2={12} {...s} />
-          <Line x1={4} y1={17} x2={20} y2={17} {...s} />
-        </Svg>
-      );
-    case "chat":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5z" {...s} />
-        </Svg>
-      );
-    case "library":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4a1 1 0 0 0-1-1H6.5A2.5 2.5 0 0 0 4 5.5z" {...s} />
-          <Path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5" {...s} />
-        </Svg>
-      );
-    case "target":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Circle cx={12} cy={12} r={9} {...s} />
-          <Circle cx={12} cy={12} r={5} {...s} />
-          <Circle cx={12} cy={12} r={1.4} fill={c} />
-        </Svg>
-      );
-    case "memory":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M12 3l9 5-9 5-9-5z" {...s} />
-          <Path d="M3 13l9 5 9-5" {...s} />
-        </Svg>
-      );
-    case "folder":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" {...s} />
-        </Svg>
-      );
-    case "file":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" {...s} />
-          <Polyline points="14 3 14 8 19 8" {...s} />
-        </Svg>
-      );
-    case "chevron":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Polyline points="9 5 16 12 9 19" {...s} />
-        </Svg>
-      );
-    case "globe":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Circle cx={12} cy={12} r={9} {...s} />
-          <Line x1={3} y1={12} x2={21} y2={12} {...s} />
-          <Path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z" {...s} />
-        </Svg>
-      );
-    case "shield":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z" {...s} />
-          <Polyline points="9 12 11.2 14.2 15 10" {...s} />
-        </Svg>
-      );
-    case "activity":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Polyline points="3 12 8 12 11 5 14 19 17 12 21 12" {...s} />
-        </Svg>
-      );
-    case "clock":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Circle cx={12} cy={12} r={9} {...s} />
-          <Polyline points="12 7 12 12 15.5 14" {...s} />
-        </Svg>
-      );
-    case "plug":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M9 2v6M15 2v6" {...s} />
-          <Path d="M6 8h12v3a6 6 0 0 1-12 0z" {...s} />
-          <Line x1={12} y1={17} x2={12} y2={22} {...s} />
-        </Svg>
-      );
-    case "pin":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M9 4h6l-1 7 3 3H7l3-3z" {...s} />
-          <Line x1={12} y1={14} x2={12} y2={21} {...s} />
-        </Svg>
-      );
-    case "archive":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Rect x={3} y={4} width={18} height={5} rx={1} {...s} />
-          <Path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9" {...s} />
-          <Line x1={10} y1={13} x2={14} y2={13} {...s} />
-        </Svg>
-      );
-    case "lightbulb":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M9 18h6M10 21h4" {...s} />
-          <Path d="M12 3a6 6 0 0 1 3.5 10.9c-.7.5-1 1.2-1 2.1h-5c0-.9-.3-1.6-1-2.1A6 6 0 0 1 12 3z" {...s} />
-        </Svg>
-      );
-    case "download":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Line x1={12} y1={3} x2={12} y2={15} {...s} />
-          <Polyline points="6 10 12 16 18 10" {...s} />
-          <Path d="M4 20h16" {...s} />
-        </Svg>
-      );
-    case "image":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Rect x={3} y={5} width={18} height={14} rx={2} {...s} />
-          <Circle cx={8.5} cy={10} r={1.6} {...s} />
-          <Path d="M21 16l-5-5-9 8" {...s} />
-        </Svg>
-      );
-    case "code":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Polyline points="8 6 3 12 8 18" {...s} />
-          <Polyline points="16 6 21 12 16 18" {...s} />
-        </Svg>
-      );
-    case "table":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Rect x={3} y={4} width={18} height={16} rx={2} {...s} />
-          <Line x1={3} y1={10} x2={21} y2={10} {...s} />
-          <Line x1={9} y1={10} x2={9} y2={20} {...s} />
-          <Line x1={15} y1={10} x2={15} y2={20} {...s} />
-        </Svg>
-      );
-    case "slides":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Rect x={3} y={4} width={18} height={12} rx={2} {...s} />
-          <Line x1={12} y1={16} x2={12} y2={20} {...s} />
-          <Line x1={8} y1={21} x2={16} y2={21} {...s} />
-        </Svg>
-      );
-    case "audio":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M4 10v4h3l5 4V6l-5 4z" {...s} />
-          <Path d="M15.5 9.5a4 4 0 0 1 0 5M18 7a7.5 7.5 0 0 1 0 10" {...s} />
-        </Svg>
-      );
-    case "video":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Rect x={3} y={6} width={13} height={12} rx={2} {...s} />
-          <Path d="M16 10.5l5-3v9l-5-3" {...s} />
-        </Svg>
-      );
-    case "users":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Circle cx={9} cy={8} r={3.5} {...s} />
-          <Path d="M3 20c.8-3.2 3-5 6-5s5.2 1.8 6 5" {...s} />
-          <Path d="M16 5.2a3.5 3.5 0 0 1 0 5.9M17.5 15.4c1.9.7 3.1 2.2 3.5 4.6" {...s} />
-        </Svg>
-      );
-    case "queue":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Line x1={8} y1={6} x2={21} y2={6} {...s} />
-          <Line x1={8} y1={12} x2={21} y2={12} {...s} />
-          <Line x1={8} y1={18} x2={21} y2={18} {...s} />
-          <Circle cx={4} cy={6} r={1} fill={c} />
-          <Circle cx={4} cy={12} r={1} fill={c} />
-          <Circle cx={4} cy={18} r={1} fill={c} />
-        </Svg>
-      );
-    case "bell":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9z" {...s} />
-          <Path d="M10 20a2.2 2.2 0 0 0 4 0" {...s} />
-        </Svg>
-      );
-    case "key":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Circle cx={8} cy={15.5} r={4.5} {...s} />
-          <Path d="M11.2 12.3L20 3.5M16.5 7l3 3M13.8 9.7l2.2 2.2" {...s} />
-        </Svg>
-      );
-    case "help":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Circle cx={12} cy={12} r={9} {...s} />
-          <Path d="M9.5 9.3A2.6 2.6 0 1 1 12 12v1.5" {...s} />
-          <Line x1={12} y1={17} x2={12.01} y2={17} {...s} />
-        </Svg>
-      );
-    case "smartphone":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Rect x={7} y={2.5} width={10} height={19} rx={2} {...s} />
-          <Line x1={11} y1={18.5} x2={13} y2={18.5} {...s} />
-        </Svg>
-      );
-    case "scale":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Line x1={12} y1={4} x2={12} y2={20} {...s} />
-          <Line x1={5} y1={7} x2={19} y2={7} {...s} />
-          <Path d="M5 7l-2.5 5.5a3.4 3.4 0 0 0 5 0zM19 7l-2.5 5.5a3.4 3.4 0 0 0 5 0z" {...s} />
-          <Line x1={8} y1={20.5} x2={16} y2={20.5} {...s} />
-        </Svg>
-      );
-    case "user":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Circle cx={12} cy={8} r={4} {...s} />
-          <Path d="M4.5 20.5c1-3.6 3.9-5.5 7.5-5.5s6.5 1.9 7.5 5.5" {...s} />
-        </Svg>
-      );
-    case "sparkle":
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          <Path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" {...s} />
-          <Path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" {...s} />
-        </Svg>
-      );
-  }
+  // Optical sizing: small glyphs get a heavier stroke so they stay crisp
+  // at 13-16px; large glyphs lighten so they do not look blobby.
+  const strokeWidth = size <= 16 ? 2.3 : size <= 20 ? 2.1 : 1.9;
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      {PATHS[name].map((d, i) =>
+        d.startsWith("!") ? (
+          <Path key={i} d={d.slice(1)} fill={c} />
+        ) : (
+          <Path
+            key={i}
+            d={d}
+            fill="none"
+            stroke={c}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )
+      )}
+    </Svg>
+  );
 }
