@@ -1262,8 +1262,45 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
     }
   }
 
+  /**
+   * Read a body-less response (provider answered with plain JSON)
+   * under the attempt's idle timeout: race the text read against the
+   * attempt abort so a stalled body cannot hang forever.
+   */
+  private readWholeBody(attempt: Attempt): Promise<string> {
+    const signal = attempt.signal;
+    if (signal.aborted) {
+      return Promise.reject(
+        signal.reason instanceof Error ? signal.reason : new Error("aborted")
+      );
+    }
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        reject(signal.reason instanceof Error ? signal.reason : new Error("aborted"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      readTextCapped(attempt.response, MAX_MODEL_RESPONSE_CHARS).then(
+        (text) => {
+          if (settled) return;
+          settled = true;
+          signal.removeEventListener("abort", onAbort);
+          resolve(text);
+        },
+        (error: unknown) => {
+          if (settled) return;
+          settled = true;
+          signal.removeEventListener("abort", onAbort);
+          reject(error instanceof Error ? error : new Error(String(error)));
+        }
+      );
+    });
+  }
+
   private async readBody(attempt: Attempt): Promise<string> {
-    if (!attempt.response.body) return readTextCapped(attempt.response, MAX_MODEL_RESPONSE_CHARS);
+    if (!attempt.response.body) return this.readWholeBody(attempt);
     const reader = attempt.response.body.getReader();
     const decoder = new TextDecoder();
     let text = "";
@@ -1304,7 +1341,8 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
         if (!attempt.response.body) {
           // No stream to read: fall back to a plain completion. Deltas
           // have not been emitted, so a failure here may still retry.
-          const text = await readTextCapped(attempt.response, MAX_MODEL_RESPONSE_CHARS).catch(() => "");
+          // readWholeBody keeps this read subject to the idle timeout.
+          const text = await this.readWholeBody(attempt).catch(() => "");
           let payload: unknown;
           try {
             payload = JSON.parse(text);
