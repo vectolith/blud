@@ -265,7 +265,11 @@ export interface CronJobDeps {
  * account (so workspace, memories and GitHub token are the owner's);
  * operator/legacy jobs run in the operator scope with no account token.
  */
-export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void> {
+export async function runCronJob(
+  deps: CronJobDeps,
+  jobId: string,
+  options: { notifyFailure?: boolean } = {}
+): Promise<void> {
   const job = await deps.store.get<JobRecord>(JOBS, jobId);
   if (!job || !job.enabled) return;
   const accountKey = job.accountId ?? "operator";
@@ -356,7 +360,7 @@ export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void
         current.runsToday = runsToday + 1;
         await deps.store.put(JOBS, current).catch(() => undefined);
       }
-      if (deps.deliverResult) {
+      if (deps.deliverResult && options.notifyFailure !== false) {
         await deps.deliverResult(job, "Scheduled task \"" + job.name + "\" failed: " + message.slice(0, 300))
           .catch(() => undefined);
       }
@@ -3473,7 +3477,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       // state ride along from deps.health when wired.
       if (path === "/v1/metrics" && method === "GET") {
         const [sessions, memories, jobs] = await Promise.all([
-          store.list("sessions"),
+          agent.listSessionSummaries(),
           store.list("memories"),
           store.list(JOBS)
         ]);
@@ -5158,14 +5162,16 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       /* ---- usage (own counts; process model totals, no model names) ---- */
 
       if (path === "/v1/account/usage" && method === "GET") {
-        const [sessions, uploads] = await Promise.all([
-          agent.listSessions(),
+        const [summaries, uploads] = await Promise.all([
+          agent.listSessionSummaries(
+            who.kind === "account" ? { accountId: who.account.id } : {}
+          ),
           scopedList<UploadRecord>(who, UPLOADS_TABLE)
         ]);
         const own =
           who.kind === "account"
-            ? sessions.filter((session) => session.accountId === who.account.id)
-            : sessions.filter((session) => !session.accountId);
+            ? summaries
+            : summaries.filter((session) => !session.accountId);
         // Model totals come from the health deps (process-wide meter);
         // only the numeric fields are surfaced — never model names or
         // the chain status that rides along in health().
@@ -5184,7 +5190,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
         json(res, 200, {
           sessions: own.length,
-          messages: own.reduce((sum, session) => sum + session.messages.length, 0),
+          messages: own.reduce((sum, session) => sum + session.messageCount, 0),
           uploads: uploads.length,
           uploadsBytes: uploads.reduce((sum, upload) => sum + upload.size, 0),
           modelUsage,
@@ -5742,8 +5748,12 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           json(res, 400, { error: "expression and prompt are required" });
           return;
         }
-        if (body.prompt.length > 8000 || (body.name !== undefined && (typeof body.name !== "string" || body.name.length > 200))) {
+        if (body.prompt.length > 8000) {
           json(res, 400, { error: "prompt is too long (max 8000 chars)" });
+          return;
+        }
+        if (body.name !== undefined && (typeof body.name !== "string" || body.name.length > 200)) {
+          json(res, 400, { error: "name must be a string of at most 200 chars" });
           return;
         }
         try {
