@@ -1,0 +1,261 @@
+name: One-off audit fixes
+
+on:
+  push:
+    paths:
+      - .github/workflows/oneoff-audit-fixes.yml
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - name: Apply fixes (local commits, no push)
+        shell: bash
+        run: |
+          node <<'APPLY_SCRIPT'
+          import { readFileSync, writeFileSync } from "node:fs";
+          import { execFileSync } from "node:child_process";
+
+          function swap(path, oldText, newText) {
+            const before = readFileSync(path, "utf8");
+            const first = before.indexOf(oldText);
+            if (first === -1) throw new Error("target not found in " + path + ": " + oldText.slice(0, 80));
+            if (before.indexOf(oldText, first + 1) !== -1) throw new Error("target appears more than once in " + path);
+            writeFileSync(path, before.replace(oldText, newText));
+          }
+
+          function git(args) {
+            execFileSync("git", args, { stdio: "inherit" });
+          }
+
+          git(["config", "user.email", "228337069+vectolith@users.noreply.github.com"]);
+          git(["config", "user.name", "VECTOLITH"]);
+
+          /* 1. core: bound the streaming no-body fallback by the idle timeout */
+          swap(
+            "packages/core/src/model.ts",
+            `  private async readBody(attempt: Attempt): Promise<string> {
+              if (!attempt.response.body) return readTextCapped(attempt.response, MAX_MODEL_RESPONSE_CHARS);`,
+            `  /**
+             * Read a body-less response (provider answered with plain JSON)
+             * under the attempt's idle timeout: race the text read against the
+             * attempt abort so a stalled body cannot hang forever.
+             */
+            private readWholeBody(attempt: Attempt): Promise<string> {
+              const signal = attempt.signal;
+              if (signal.aborted) {
+                return Promise.reject(
+                  signal.reason instanceof Error ? signal.reason : new Error("aborted")
+                );
+              }
+              return new Promise((resolve, reject) => {
+                let settled = false;
+                const onAbort = () => {
+                  if (settled) return;
+                  settled = true;
+                  reject(signal.reason instanceof Error ? signal.reason : new Error("aborted"));
+                };
+                signal.addEventListener("abort", onAbort, { once: true });
+                readTextCapped(attempt.response, MAX_MODEL_RESPONSE_CHARS).then(
+                  (text) => {
+                    if (settled) return;
+                    settled = true;
+                    signal.removeEventListener("abort", onAbort);
+                    resolve(text);
+                  },
+                  (error: unknown) => {
+                    if (settled) return;
+                    settled = true;
+                    signal.removeEventListener("abort", onAbort);
+                    reject(error instanceof Error ? error : new Error(String(error)));
+                  }
+                );
+              });
+            }
+
+            private async readBody(attempt: Attempt): Promise<string> {
+              if (!attempt.response.body) return this.readWholeBody(attempt);`
+          );
+          swap(
+            "packages/core/src/model.ts",
+            `        if (!attempt.response.body) {
+                    // No stream to read: fall back to a plain completion. Deltas
+                    // have not been emitted, so a failure here may still retry.
+                    const text = await readTextCapped(attempt.response, MAX_MODEL_RESPONSE_CHARS).catch(() => "");`,
+            `        if (!attempt.response.body) {
+                    // No stream to read: fall back to a plain completion. Deltas
+                    // have not been emitted, so a failure here may still retry.
+                    // readWholeBody keeps this read subject to the idle timeout.
+                    const text = await this.readWholeBody(attempt).catch(() => "");`
+          );
+          git(["add", "packages/core/src/model.ts"]);
+          git(["commit", "-m", "fix(core): bound streaming no-body fallback by the idle timeout"]);
+
+          /* 2. runtime: summary counts, job name validation, one failure notice */
+          swap(
+            "packages/runtime/src/server.ts",
+            `export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void> {`,
+            `export async function runCronJob(
+            deps: CronJobDeps,
+            jobId: string,
+            options: { notifyFailure?: boolean } = {}
+          ): Promise<void> {`
+          );
+          swap(
+            "packages/runtime/src/server.ts",
+            `      if (deps.deliverResult) {
+                  await deps.deliverResult(job, "Scheduled task \\"" + job.name + "\\" failed: " + message.slice(0, 300))`,
+            `      if (deps.deliverResult && options.notifyFailure !== false) {
+                  await deps.deliverResult(job, "Scheduled task \\"" + job.name + "\\" failed: " + message.slice(0, 300))`
+          );
+          swap(
+            "packages/runtime/src/server.ts",
+            `      if (path === "/v1/metrics" && method === "GET") {
+                  const [sessions, memories, jobs] = await Promise.all([
+                    store.list("sessions"),
+                    store.list("memories"),
+                    store.list(JOBS)
+                  ]);`,
+            `      if (path === "/v1/metrics" && method === "GET") {
+                  const [sessions, memories, jobs] = await Promise.all([
+                    agent.listSessionSummaries(),
+                    store.list("memories"),
+                    store.list(JOBS)
+                  ]);`
+          );
+          swap(
+            "packages/runtime/src/server.ts",
+            `      if (path === "/v1/account/usage" && method === "GET") {
+                  const [sessions, uploads] = await Promise.all([
+                    agent.listSessions(),
+                    scopedList<UploadRecord>(who, UPLOADS_TABLE)
+                  ]);
+                  const own =
+                    who.kind === "account"
+                      ? sessions.filter((session) => session.accountId === who.account.id)
+                      : sessions.filter((session) => !session.accountId);`,
+            `      if (path === "/v1/account/usage" && method === "GET") {
+                  const [summaries, uploads] = await Promise.all([
+                    agent.listSessionSummaries(
+                      who.kind === "account" ? { accountId: who.account.id } : {}
+                    ),
+                    scopedList<UploadRecord>(who, UPLOADS_TABLE)
+                  ]);
+                  const own =
+                    who.kind === "account"
+                      ? summaries
+                      : summaries.filter((session) => !session.accountId);`
+          );
+          swap(
+            "packages/runtime/src/server.ts",
+            `          sessions: own.length,
+                    messages: own.reduce((sum, session) => sum + session.messages.length, 0),`,
+            `          sessions: own.length,
+                    messages: own.reduce((sum, session) => sum + session.messageCount, 0),`
+          );
+          swap(
+            "packages/runtime/src/server.ts",
+            `        if (body.prompt.length > 8000 || (body.name !== undefined && (typeof body.name !== "string" || body.name.length > 200))) {
+                    json(res, 400, { error: "prompt is too long (max 8000 chars)" });
+                    return;
+                  }`,
+            `        if (body.prompt.length > 8000) {
+                    json(res, 400, { error: "prompt is too long (max 8000 chars)" });
+                    return;
+                  }
+                  if (body.name !== undefined && (typeof body.name !== "string" || body.name.length > 200)) {
+                    json(res, 400, { error: "name must be a string of at most 200 chars" });
+                    return;
+                  }`
+          );
+          swap(
+            "packages/runtime/src/main.ts",
+            `    log("reminder firing " + job.name + " (runAt " + (job.runAt ?? "?") + ")");
+              let failed = false;
+              try {
+                await runCronJob(cronDeps, id);`,
+            `    log("reminder firing " + job.name + " (runAt " + (job.runAt ?? "?") + ")");
+              // One failure notice per reminder: retries stay quiet and only the
+              // final attempt (attempts already at 3) tells the owner it failed.
+              const priorAttempts = job.attempts ?? 0;
+              let failed = false;
+              try {
+                await runCronJob(cronDeps, id, { notifyFailure: priorAttempts >= 3 });`
+          );
+          git(["add", "packages/runtime/src/server.ts", "packages/runtime/src/main.ts"]);
+          git(["commit", "-m", "fix(runtime): count from summaries, validate job names, notify once on reminder failure"]);
+
+          /* 3. mobile: push API parity; remove the one-off workflow */
+          swap(
+            "apps/blud-mobile/src/lib/api.ts",
+            `export interface WorkspaceEntry {`,
+            `/** Web Push subscription payload stored for this account. */
+          export interface PushSubscriptionPayload {
+            endpoint: string;
+            keys: { p256dh: string; auth: string };
+          }
+
+          export interface PushSubscriptionEntry {
+            subscribed: boolean;
+            id: string;
+          }
+
+          export interface WorkspaceEntry {`
+          );
+          swap(
+            "apps/blud-mobile/src/lib/api.ts",
+            `  async jobs(): Promise<JobEntry[]> {`,
+            `  /** VAPID public key for registering this device's push subscription. */
+            async pushKey(): Promise<{ publicKey: string }> {
+              const body = await this.request<{ publicKey?: string }>("/v1/push/key");
+              return { publicKey: typeof body?.publicKey === "string" ? body.publicKey : "" };
+            }
+
+            /** Register (or refresh) this device's push subscription for the account. */
+            async subscribePush(subscription: PushSubscriptionPayload): Promise<PushSubscriptionEntry> {
+              const body = await this.request<{ subscribed?: boolean; id?: string }>("/v1/push/subscribe", {
+                method: "POST",
+                body: JSON.stringify(subscription)
+              });
+              return {
+                subscribed: body?.subscribed === true,
+                id: typeof body?.id === "string" ? body.id : ""
+              };
+            }
+
+            /** Remove this device's push subscription (e.g. on sign-out). */
+            async unsubscribePush(endpoint: string): Promise<void> {
+              await this.request("/v1/push/subscribe?endpoint=" + encodeURIComponent(endpoint), {
+                method: "DELETE"
+              });
+            }
+
+            async jobs(): Promise<JobEntry[]> {`
+          );
+          git(["add", "apps/blud-mobile/src/lib/api.ts"]);
+          git(["rm", ".github/workflows/oneoff-audit-fixes.yml"]);
+          git(["commit", "-m", "feat(mobile): add push registration and unsubscribe API parity"]);
+          APPLY_SCRIPT
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Build
+        run: npm run build
+      - name: Test
+        run: npm test
+      - name: Architecture rules
+        run: npm run depcruise
+      - name: Script checks
+        run: npm run check:scripts
+      - name: Push to main
+        run: git push origin HEAD:main
