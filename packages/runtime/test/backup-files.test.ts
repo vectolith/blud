@@ -119,6 +119,11 @@ test("snapshot v2: workspace files included with skips and cap; restore only whe
     await writeFile(join(workspaceDir, "node_modules", "pkg", "index.js"), "module.exports = 1");
     await writeFile(join(workspaceDir, ".git", "config"), "[core]");
     await writeFile(join(workspaceDir, "huge.bin"), Buffer.alloc(4096, 1));
+    // Regenerable output is excluded at collect time (bandwidth diet).
+    await mkdir(join(workspaceDir, "dist"), { recursive: true });
+    await writeFile(join(workspaceDir, "dist", "bundle.js"), "built");
+    await writeFile(join(workspaceDir, "server.log"), "log lines");
+    await writeFile(join(workspaceDir, ".DS_Store"), "junk");
 
     const github = fakeGithub();
     const config = parseBackupConfig({ ...ENV, BLUD_BACKUP_FILE_MAX_BYTES: "1024" });
@@ -218,5 +223,54 @@ test("snapshot v2: total cap keeps newest files first", async () => {
     assert.equal(backup.status().workspaceBytes, 100);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("restore seeds skip-unchanged: redeploy with identical state uploads nothing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "blud-backup-seed-"));
+  const fresh = await mkdtemp(join(tmpdir(), "blud-backup-seed-fresh-"));
+  try {
+    const dataDir = join(root, "data");
+    const workspaceDir = join(root, "workspace");
+    await mkdir(dataDir, { recursive: true });
+    await mkdir(workspaceDir, { recursive: true });
+    makeDb(join(dataDir, "blud.db"), "seeded");
+    await writeFile(join(workspaceDir, "note.txt"), "same-bytes");
+    const github = fakeGithub();
+    const config = parseBackupConfig(ENV);
+    const first = new GithubBackup({
+      config,
+      files: [{ name: "blud.db", path: join(dataDir, "blud.db") }],
+      workspaceDir,
+      env: {},
+      log: () => undefined,
+      fetchFn: github.fetchFn
+    });
+    assert.equal(await first.snapshotNow(true), true);
+    assert.equal(github.state.puts.length, 1);
+
+    const freshData = join(fresh, "data");
+    const freshWorkspace = join(fresh, "workspace");
+    await mkdir(freshData, { recursive: true });
+    await mkdir(freshWorkspace, { recursive: true });
+    const restored = new GithubBackup({
+      config,
+      files: [{ name: "blud.db", path: join(freshData, "blud.db") }],
+      workspaceDir: freshWorkspace,
+      env: {},
+      log: () => undefined,
+      fetchFn: github.fetchFn
+    });
+    await restored.restoreIfEmpty();
+    // Nothing changed since restore: the boot snapshot must skip.
+    assert.equal(await restored.snapshotNow(true), true);
+    assert.equal(github.state.puts.length, 1, "identical state not re-uploaded");
+    // A real change uploads again.
+    await writeFile(join(freshWorkspace, "note.txt"), "changed-bytes");
+    assert.equal(await restored.snapshotNow(true), true);
+    assert.equal(github.state.puts.length, 2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(fresh, { recursive: true, force: true });
   }
 });

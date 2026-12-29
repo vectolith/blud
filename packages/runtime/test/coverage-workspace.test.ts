@@ -1665,7 +1665,7 @@ test("backup config: path/repo validation and numeric clamping", () => {
     BLUD_BACKUP_INTERVAL_MS: "soon",
     BLUD_BACKUP_FILES_MAX_BYTES: "-1"
   });
-  assert.equal(garbage.intervalMs, 300_000);
+  assert.equal(garbage.intervalMs, 1_800_000);
   assert.equal(garbage.filesMaxBytes, 48 * 1024 * 1024);
 });
 
@@ -1853,14 +1853,14 @@ test("backup snapshot: failure records error, retry after throttle, 409 retry-on
     // retry is allowed once the interval since boot has passed, and
     // success clears the error.
     failPuts = false;
-    clock += 61_000;
+    clock += 301_000;
     assert.equal(await backup.snapshotNow(), true);
     assert.equal(backup.status().ok, true);
     assert.equal(backup.status().lastError, undefined);
     assert.ok(backup.status().lastBackupAt);
     // Now throttled from the success.
     assert.equal(await backup.snapshotNow(), false);
-    clock += 61_000;
+    clock += 301_000;
     assert.equal(await backup.snapshotNow(), true);
 
     // 409 on PUT (sha moved under us): re-read sha, retry exactly once.

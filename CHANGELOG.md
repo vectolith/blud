@@ -7,6 +7,17 @@ and the mobile app.
 
 ## Unreleased
 
+### Changed
+- Bandwidth diet (Render free 5 GB/month exhausted by snapshots):
+  snapshot interval 5 -> 30 minutes (shutdown final snapshot
+  unchanged), brotli instead of gzip in snapshot format v3 (v1/v2
+  still restore), skip-unchanged fingerprint seeded from the
+  restored manifest so redeploys don't re-upload identical state,
+  regenerable workspace dirs (dist/build/.next/coverage/caches,
+  *.log) excluded, console shell served brotli-first with 30-day
+  icon caching + cache-first service-worker images, and large JSON
+  API responses gzipped.
+
 ### Added
 - Secret-optional OAuth for Linear, Trello, Calendly and Todoist:
   each documents a public-client PKCE route, so the connector is

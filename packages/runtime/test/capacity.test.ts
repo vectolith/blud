@@ -49,7 +49,7 @@ test("TurnGate.acquireAsync queues FIFO and honors abort/timeout", async () => {
   assert.equal(gate.queuedTurns, 0);
 });
 
-test("backup: gzip format round-trips, old format still decrypts, dedupe refs resolve", async () => {
+test("backup: brotli v3 round-trips, gzip v2 and raw v1 still decrypt, dedupe refs resolve", async () => {
   const key = Buffer.alloc(32, 7);
   const shared = Buffer.from("shared-content ".repeat(1000));
   const plain = packBundle(
@@ -67,8 +67,19 @@ test("backup: gzip format round-trips, old format still decrypts, dedupe refs re
   assert.ok(plain.length < shared.length * 2, "duplicate payload stored once");
 
   const compressed = await encryptSnapshotCompressed(plain, key);
-  assert.ok(compressed.length < plain.length, "gzip shrinks the snapshot");
+  assert.ok(compressed.length < plain.length, "brotli shrinks the snapshot");
+  assert.equal(compressed[8], 3, "format version 3");
   assert.deepEqual(decryptSnapshot(compressed, key), plain);
+  // Version-2 (gzip) snapshots from the previous release still restore.
+  const { createCipheriv, randomBytes } = await import("node:crypto");
+  const { gzipSync } = await import("node:zlib");
+  const iv = randomBytes(12);
+  const header = Buffer.concat([Buffer.from("BLUDBK1\0", "latin1"), Buffer.from([2]), iv]);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(header);
+  const body = Buffer.concat([cipher.update(gzipSync(plain)), cipher.final()]);
+  const v2 = Buffer.concat([header, cipher.getAuthTag(), body]);
+  assert.deepEqual(decryptSnapshot(v2, key), plain);
   // Version-1 snapshots from older releases still restore.
   assert.deepEqual(decryptSnapshot(encryptSnapshot(plain, key), key), plain);
   assert.throws(() => decryptSnapshot(compressed, Buffer.alloc(32, 9)));
@@ -373,6 +384,106 @@ test("backup memory guard: databases-only snapshot past the RSS soft limit", asy
     assert.equal(puts, 1);
     assert.ok(logs.some((line) => line.includes("databases only")), logs.join("\n"));
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("bandwidth: static shell brotli-first + long icon cache; large JSON gzipped", async () => {
+  const root = await mkdtemp(join(tmpdir(), "blud-bandwidth-"));
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  const consoleDir = join(root, "console");
+  await mkdir(consoleDir, { recursive: true });
+  await writeFile(join(consoleDir, "index.html"), "<html>" + "shell ".repeat(2000) + "</html>");
+  await writeFile(join(consoleDir, "icon-512.png"), Buffer.alloc(2048, 3));
+  const store = new FileStore(join(root, "store"));
+  await store.init();
+  const config = {
+    ...loadConfig({
+      BLUD_API_KEY: "test-operator-key",
+      BLUD_DATA_DIR: root,
+      BLUD_WORKSPACE_DIR: join(root, "workspace")
+    }),
+    dataDir: root,
+    workspaceDir: join(root, "workspace")
+  };
+  const tools = new ToolRegistry();
+  const skills = new SkillRegistry([]);
+  const agent = new Agent({ config, store, tools, provider: new EchoModel(), skills });
+  const sentCodes: string[] = [];
+  const server = createRuntimeServer({
+    config,
+    store,
+    agent,
+    tools,
+    skills,
+    channels: new ChannelRegistry(store),
+    adapters: buildAdapters({}),
+    scheduler: new Scheduler(),
+    consoleDir,
+    log: () => undefined,
+    sendVerificationCode: async (_email: string, code: string) => {
+      sentCodes.push(code);
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = "http://127.0.0.1:" + (server.address() as { port: number }).port;
+  try {
+    const br = await fetch(base + "/", { headers: { "accept-encoding": "gzip, deflate, br" } });
+    assert.equal(br.headers.get("content-encoding"), "br");
+    assert.match(await br.text(), /shell/);
+    const gz = await fetch(base + "/", { headers: { "accept-encoding": "gzip" } });
+    assert.equal(gz.headers.get("content-encoding"), "gzip");
+    const plain = await fetch(base + "/", { headers: { "accept-encoding": "identity" } });
+    assert.equal(plain.headers.get("content-encoding"), null);
+    const icon = await fetch(base + "/icon-512.png");
+    assert.match(icon.headers.get("cache-control") ?? "", /max-age=2592000/);
+    const etag = icon.headers.get("etag") ?? "";
+    const cached = await fetch(base + "/icon-512.png", { headers: { "if-none-match": etag } });
+    assert.equal(cached.status, 304);
+    // Large JSON API response gzips when accepted, plain otherwise.
+    await fetch(base + "/v1/auth/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "bw@example.com", password: "correct horse battery" })
+    });
+    const verify = await fetch(base + "/v1/auth/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "bw@example.com", code: sentCodes.at(-1) ?? "" })
+    });
+    const { token } = (await verify.json()) as { token: string };
+    for (let i = 0; i < 50; i++) {
+      await store.put("memories", { id: "bw-" + i, text: "bandwidth memory ".repeat(20) } as never);
+    }
+    // Raw http: fetch transparently decompresses gzip and strips
+    // the header, hiding the wire encoding this test verifies.
+    const { get } = await import("node:http");
+    const { gunzipSync } = await import("node:zlib");
+    const raw = await new Promise<{ status: number; encoding?: string; body: Buffer }>((resolve, reject) => {
+      get(
+        base + "/v1/data/export",
+        { headers: { authorization: "Bearer test-operator-key", "accept-encoding": "gzip" } },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer) => chunks.push(chunk));
+          res.on("end", () =>
+            resolve({ status: res.statusCode ?? 0, encoding: res.headers["content-encoding"], body: Buffer.concat(chunks) })
+          );
+        }
+      ).on("error", reject);
+    });
+    assert.equal(raw.status, 200);
+    assert.equal(raw.encoding, "gzip");
+    const parsed = JSON.parse(gunzipSync(raw.body).toString("utf8")) as Record<string, unknown>;
+    assert.ok(Object.keys(parsed).length > 0);
+    const catalogPlain = await fetch(base + "/v1/connections", {
+      headers: { authorization: "Bearer " + token, "accept-encoding": "identity" }
+    });
+    assert.equal(catalogPlain.headers.get("content-encoding"), null);
+    await catalogPlain.text();
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await store.close();
     await rm(root, { recursive: true, force: true });
   }
 });

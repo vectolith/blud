@@ -75,6 +75,24 @@ self.addEventListener("fetch", (event) => {
   // Tight scope: only the allowlisted shell assets are ever cached;
   // downloads, previews and anything else go straight to the network.
   if (!SHELL_PATHS.has(url.pathname)) return;
+  // Images/icons: cache-first (no revalidation fetch at all);
+  // shell-version bumps refresh them. Manifest stays SWR.
+  if (/\.(png|ico)$/.test(url.pathname)) {
+    event.respondWith(
+      caches.match(url.pathname).then(
+        (cached) =>
+          cached ||
+          fetch(event.request).then((response) => {
+            if (response.ok && response.type === "basic") {
+              const copy = response.clone();
+              caches.open(SHELL_VERSION).then((cache) => cache.put(url.pathname, copy));
+            }
+            return response;
+          })
+      )
+    );
+    return;
+  }
   event.respondWith(
     caches.match(url.pathname).then((cached) => {
       const network = fetch(event.request)

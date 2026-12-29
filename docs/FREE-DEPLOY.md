@@ -185,15 +185,18 @@ jobs), `accounts.db` (accounts, sign-in sessions) and
 AES-256-GCM, to a **private** GitHub repo via the Contents API, and
 restore them on boot into missing files only (local files are never
 overwritten). Workspace files are capped at 48 MB total (newest
-first) and 16 MB per file; the bundle is gzip-compressed before
+first) and 16 MB per file; the bundle is brotli-compressed before
 encryption, identical files are stored once, and a snapshot whose
 content is unchanged since the last upload is skipped entirely.
 `node_modules`, `.git`, `data` and `.tmp`
 directories are skipped, so dependencies are reinstalled and repos
 re-cloned after a redeploy. No new service, no card: GitHub is already
-where the code lives. Snapshots run every 5 minutes while awake, once
-shortly after boot, and best-effort on shutdown (so a redeploy usually
-loses nothing; a hard crash loses at most the last ~5 minutes).
+where the code lives. Snapshots run every 30 minutes while awake (changed content only),
+once shortly after boot, and best-effort on shutdown (so a redeploy
+usually loses nothing; a hard crash loses at most the last ~30
+minutes). The 30-minute default is a bandwidth budget: every
+snapshot upload is host egress, and 5-minute snapshots exhausted
+Render's 5 GB free monthly bandwidth.
 
 Activate it:
 
@@ -262,7 +265,7 @@ Know the edges:
   file. Contents API uploads also cap at 100 MB; a database that
   large has outgrown this route.
 - Optional knobs: `BLUD_BACKUP_PATH` (default `blud-snapshot.enc`),
-  `BLUD_BACKUP_INTERVAL_MS` (default `300000`),
+  `BLUD_BACKUP_INTERVAL_MS` (default `1800000`, 30 min — 5-min snapshots burned free-host bandwidth),
   `BLUD_BACKUP_MIN_INTERVAL_MS` (throttle, default `60000`),
   `BLUD_BACKUP_FILES_MAX_BYTES` (workspace total cap, default
   `50331648`; `0` disables workspace files),
@@ -461,3 +464,54 @@ Render's blueprint is the maintained path; Railway is a fallback.
 - [ ] Users told: slow first load after idle, shared free model quotas
 - [ ] (Optional) Browser chain set: `BLUD_BROWSER_CHAIN` + at least
       one lane token in Render; existing services add them manually
+
+## Emergency host evaluation (2026-12-28, Render bandwidth suspension)
+
+Render's Hobby workspace exhausted its 5 GB free monthly bandwidth
+and suspended services until the monthly reset or a card/upgrade.
+Egress audit: the dominant term was snapshot uploads — a full
+encrypted bundle (base64-inflated +33% by the GitHub Contents API)
+every 5 awake-minutes whenever content changed, plus a debounced
+upload per sign-in burst. At a 2 MB compressed snapshot and 12
+awake-hours/day that is ~144 uploads/day ≈ 380 MB/day ≈ 11 GB/month;
+even a 0.5 MB snapshot is ~2.9 GB/month before any user traffic.
+Static shell was 494 KB raw / 129 KB gzip with 1-day icon caching
+and stale-while-revalidate image refetches; large JSON API responses
+and the data export were uncompressed.
+
+Bandwidth diet shipped with this note: 30-minute snapshot interval
+(shutdown final snapshot unchanged), brotli snapshot format v3,
+skip-unchanged fingerprint seeded from the restored manifest
+(redeploys no longer re-upload identical state), regenerable
+workspace dirs excluded, brotli-first shell (114 KB) with 30-day
+icon caching and cache-first service-worker images, gzipped large
+JSON + streamed export. Same 2 MB/12 h assumptions now give
+~24 uploads/day of ~1.7 MB ≈ 54 MB/day ≈ 1.6 GB/month worst case,
+and unchanged periods upload nothing.
+
+Options while suspended:
+
+- **Wait for Render reset (recommended).** No card, no domain
+  change: OAuth redirect URIs, Google consent authorized domains
+  and every registered connector app keep working untouched. Ship
+  the bandwidth diet before/with the first post-reset deploy so the
+  5 GB lasts the month.
+- **Hugging Face Spaces Docker: not free anymore.** Official Spaces
+  docs (checked 2026-12-28): "Gradio and Docker Spaces run on
+  compute and require a paid plan to create: PRO for personal
+  accounts" ($9/mo); free accounts get static Spaces and up to 2
+  ZeroGPU Gradio Spaces only. CPU Basic itself is 2 vCPU/16 GB/50 GB
+  ephemeral, port 7860, secrets as env vars, sleeps when unused,
+  custom domain is PRO-only. Even if paid, moving means a new
+  `*.hf.space` origin: every connector OAuth redirect URI, Google
+  consent authorized domain, Supabase redirect and PWA origin must
+  be re-registered, and ephemeral disk still needs the GitHub
+  snapshot restore. Rejected under the no-card rule.
+- **Oracle Always Free:** needs a real credit/debit card for
+  verification (virtual/prepaid cards are rejected); rejected
+  under the no-card rule unless Ganiyu decides otherwise.
+
+Any future domain change must update, in one pass: all connector
+app redirect URIs (`/v1/connectors/<id>/oauth/callback`), Google
+Cloud consent authorized domains + homepage/privacy/terms URLs,
+Supabase auth redirect URLs, and the service-worker/PWA origin.

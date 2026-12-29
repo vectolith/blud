@@ -39,10 +39,10 @@ import { lstat, mkdtemp, readdir, readFile, rm, utimes } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { gunzipSync, gzip } from "node:zlib";
+import { brotliCompress, brotliDecompressSync, constants as zlibConstants, gunzipSync } from "node:zlib";
 import { promisify } from "node:util";
 
-const gzipAsync = promisify(gzip);
+const brotliAsync = promisify(brotliCompress);
 import { applySqliteMemoryPragmas } from "@blud/core/store_sqlite.js";
 
 export interface BackupConfig {
@@ -108,12 +108,14 @@ const HEADER_BYTES = MAGIC.length + 1 + IV_BYTES + TAG_BYTES;
 const BUNDLE_MAGIC = "BLUDDB1\n";
 const SQLITE_HEADER = "SQLite format 3\0";
 const DEFAULT_PATH = "blud-snapshot.enc";
-const DEFAULT_INTERVAL_MS = 300_000;
-const DEFAULT_MIN_INTERVAL_MS = 60_000;
+const DEFAULT_INTERVAL_MS = 1_800_000; // 30 min: 5-min snapshots burned Render free bandwidth
+const DEFAULT_MIN_INTERVAL_MS = 300_000; // session-issued snapshots debounce to 5 min
 const DEFAULT_FILES_MAX_BYTES = 48 * 1024 * 1024;
 const DEFAULT_FILE_MAX_BYTES = 16 * 1024 * 1024;
 /** Directory names never snapshotted from the workspace. */
 const WORKSPACE_SKIP_DIRS = new Set(["node_modules", ".git", "data", ".tmp"]);
+/** Regenerable dirs excluded at collect time only (restore set stays narrow so old bundles still unpack). */
+const COLLECT_SKIP_DIRS = new Set([...WORKSPACE_SKIP_DIRS, "dist", "build", ".next", "coverage", "__pycache__", ".cache", "target", ".turbo", ".venv"]);
 const WORKSPACE_MAX_FILES = 20000;
 const FETCH_TIMEOUT_MS = 30_000;
 
@@ -214,17 +216,17 @@ export function encryptSnapshot(plain: Buffer, key: Buffer): Buffer {
 }
 
 /**
- * encryptSnapshot over gzip-compressed plaintext (format version 2).
- * Databases and workspace text compress several-fold, so the same
- * GitHub upload carries a much larger workspace and repo history
- * grows slower. Compression is async (threadpool) so a 48 MB pack
- * does not stall the event loop; decryptSnapshot reads both
- * versions, so older snapshots still restore.
+ * encryptSnapshot over brotli-compressed plaintext (format
+ * version 3; v2 was gzip, v1 raw). Brotli beats gzip ~10-20% on
+ * database/workspace text, and every snapshot byte is host egress
+ * (Render free bandwidth), so ratio matters. Compression is async
+ * (threadpool); decryptSnapshot reads all versions, so older
+ * snapshots still restore.
  */
 export async function encryptSnapshotCompressed(plain: Buffer, key: Buffer): Promise<Buffer> {
-  const compressed = await gzipAsync(plain, { level: 6 });
+  const compressed = await brotliAsync(plain, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 6 } });
   const iv = randomBytes(IV_BYTES);
-  const header = Buffer.concat([MAGIC, Buffer.from([2]), iv]);
+  const header = Buffer.concat([MAGIC, Buffer.from([3]), iv]);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
   cipher.setAAD(header);
   const out = Buffer.alloc(HEADER_BYTES + compressed.length);
@@ -247,7 +249,7 @@ export function decryptSnapshot(blob: Buffer, key: Buffer): Buffer {
     throw new Error("not a blud backup snapshot (bad magic)");
   }
   const version = blob[MAGIC.length];
-  if (version !== VERSION && version !== 2) {
+  if (version !== VERSION && version !== 2 && version !== 3) {
     throw new Error("unsupported backup snapshot version " + version);
   }
   const header = blob.subarray(0, MAGIC.length + 1 + IV_BYTES);
@@ -270,11 +272,11 @@ export function decryptSnapshot(blob: Buffer, key: Buffer): Buffer {
   const tail = decipher.final();
   tail.copy(out, offset);
   const plain = out.subarray(0, offset + tail.length);
-  // Version 2 plaintext is gzip; cap decompression so a crafted
-  // snapshot cannot zip-bomb the boot restore.
-  return version === 2
-    ? gunzipSync(plain, { maxOutputLength: 512 * 1024 * 1024 })
-    : plain;
+  // v2 plaintext is gzip, v3 brotli; cap decompression so a
+  // crafted snapshot cannot zip-bomb the boot restore.
+  if (version === 2) return gunzipSync(plain, { maxOutputLength: 512 * 1024 * 1024 });
+  if (version === 3) return brotliDecompressSync(plain, { maxOutputLength: 512 * 1024 * 1024 });
+  return plain;
 }
 
 interface BundleManifest {
@@ -284,6 +286,8 @@ interface BundleManifest {
   files: { name: string; size: number; sha256: string }[];
   /** Configured databases that did not exist at snapshot time. */
   absentFiles?: string[];
+  /** Normalized content fingerprint (see snapshotFingerprint); seeds skip-unchanged after restore. */
+  fingerprint?: string;
   workspaceFiles?: {
     path: string;
     size: number;
@@ -320,6 +324,36 @@ export function isSafeWorkspacePath(path: string): boolean {
         segment !== ".." &&
         !WORKSPACE_SKIP_DIRS.has(segment)
     );
+}
+
+/**
+ * Content fingerprint for skip-unchanged. Database hashes zero the
+ * SQLite change-counter / schema-cookie / version-valid-for
+ * header fields (bytes 24-27, 40-43, 92-95): VACUUM INTO bumps
+ * them, so raw hashes differ
+ * after every restore even when no row changed.
+ */
+export function snapshotFingerprint(
+  databases: { name: string; data: Buffer }[],
+  workspaceFiles: { path: string; data: Buffer }[]
+): string {
+  const hash = createHash("sha256");
+  const zeros = Buffer.alloc(4);
+  for (const db of databases) {
+    const inner = createHash("sha256");
+    inner.update(db.data.subarray(0, 24));
+    inner.update(zeros);
+    inner.update(db.data.subarray(28, 40));
+    inner.update(zeros);
+    inner.update(db.data.subarray(44, 92));
+    inner.update(zeros);
+    inner.update(db.data.subarray(96));
+    hash.update(db.name + "\0" + inner.digest("hex") + "\n");
+  }
+  for (const file of workspaceFiles) {
+    hash.update(file.path + "\0" + createHash("sha256").update(file.data).digest("hex") + "\n");
+  }
+  return hash.digest("hex");
 }
 
 /**
@@ -361,6 +395,7 @@ export function packBundle(
       sha256: createHash("sha256").update(file.data).digest("hex")
     })),
     absentFiles,
+    fingerprint: snapshotFingerprint(files, workspaceFiles),
     workspaceFiles: entries
   };
   const manifestJson = Buffer.from(JSON.stringify(manifest), "utf8");
@@ -841,6 +876,10 @@ export class GithubBackup {
       const blob = await this.downloadSnapshot();
       this.knownRemoteSha = sha;
       const { manifest, files, workspaceFiles } = unpackBundle(decryptSnapshot(blob, config.key));
+      // Seed skip-unchanged from the restored manifest: without it
+      // every redeploy re-uploads a full snapshot even when nothing
+      // changed since restore (pure egress).
+      if (manifest.fingerprint) this.lastFingerprint = manifest.fingerprint;
       // A snapshot missing a database we need is a bad restore:
       // throwing here blocks snapshots (see catch) instead of
       // letting fresh empty DBs overwrite the only remote copy.
@@ -961,10 +1000,11 @@ export class GithubBackup {
         if (child.isSymbolicLink()) continue;
         const childRel = dirRel === "" ? child.name : dirRel + "/" + child.name;
         if (child.isDirectory()) {
-          if (!WORKSPACE_SKIP_DIRS.has(child.name)) {
+          if (!COLLECT_SKIP_DIRS.has(child.name)) {
             await walk(join(dirAbs, child.name), childRel, depth + 1);
           }
         } else if (child.isFile()) {
+          if (child.name.endsWith(".log") || child.name === ".DS_Store") continue;
           const info = await lstat(join(dirAbs, child.name)).catch(() => undefined);
           if (!info || info.size > this.config.fileMaxBytes) continue;
           candidates.push({
@@ -1067,14 +1107,7 @@ export class GithubBackup {
         // over names+content hashes, so createdAt churn cannot hide
         // or fake a change. Only skip when we know the remote holds
         // that generation (knownRemoteSha from restore/upload).
-        const fingerprintHash = createHash("sha256");
-        for (const db of databases) {
-          fingerprintHash.update(db.name + "\0" + createHash("sha256").update(db.data).digest("hex") + "\n");
-        }
-        for (const file of workspaceFiles) {
-          fingerprintHash.update(file.path + "\0" + createHash("sha256").update(file.data).digest("hex") + "\n");
-        }
-        const fingerprint = fingerprintHash.digest("hex");
+        const fingerprint = snapshotFingerprint(databases, workspaceFiles);
         if (fingerprint === this.lastFingerprint && this.knownRemoteSha) {
           // The remote already holds exactly this state, so this is
           // a successful snapshot for health purposes: refresh the

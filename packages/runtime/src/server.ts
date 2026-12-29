@@ -1,7 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { createReadStream, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { gzipSync } from "node:zlib";
+import { brotliCompressSync, constants as zlibConstants, createGzip, gzipSync } from "node:zlib";
 import { lstat, mkdir, open, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { request as httpsRequest, type RequestOptions as HttpsRequestOptions } from "node:https";
@@ -433,6 +433,23 @@ function json(
   headers: Record<string, string> = {}
 ): void {
   const payload = JSON.stringify(body);
+  // Large JSON (catalogs, histories) gzips several-fold; host
+  // egress is metered, so compress when the client accepts it.
+  // Accept-Encoding is stashed on the response by the handler.
+  const accept = (res as ServerResponse & { bludAcceptEncoding?: string }).bludAcceptEncoding ?? "";
+  if (payload.length >= 1024 && /(^|,)\s*gzip\s*(;|,|$)/.test(accept) && !headers["content-encoding"]) {
+    const gzipped = gzipSync(payload, { level: 6 });
+    res.writeHead(status, {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": gzipped.length,
+      "content-encoding": "gzip",
+      vary: "Accept-Encoding",
+      "cache-control": "no-store",
+      ...headers
+    });
+    res.end(gzipped);
+    return;
+  }
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "content-length": Buffer.byteLength(payload),
@@ -1962,6 +1979,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   interface StaticFile {
     body: Buffer;
     gzip?: Buffer;
+    brotli?: Buffer;
     etag: string;
     type: string;
     cache: string;
@@ -1995,10 +2013,13 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         const revalidate = ext === ".html" || entry.name === "sw.js" || entry.name === "manifest.json";
         staticFiles.set(key, {
           body,
-          gzip: COMPRESSIBLE.has(ext) && body.length >= 1024 ? gzipSync(body, { level: 6 }) : undefined,
+          gzip: COMPRESSIBLE.has(ext) && body.length >= 1024 ? gzipSync(body, { level: 9 }) : undefined,
+          brotli: COMPRESSIBLE.has(ext) && body.length >= 1024
+            ? brotliCompressSync(body, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 9 } })
+            : undefined,
           etag: '"' + createHash("sha256").update(body).digest("hex").slice(0, 32) + '"',
           type: MIME[ext] ?? "application/octet-stream",
-          cache: revalidate ? "no-cache" : "public, max-age=86400",
+          cache: revalidate ? "no-cache" : "public, max-age=2592000, stale-while-revalidate=86400",
           modified: stat.mtime.toUTCString()
         });
       }
@@ -2045,14 +2066,20 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     const file = staticFiles.get(key);
     if (!file) return false;
     const acceptEncoding = String(req.headers["accept-encoding"] ?? "");
-    const wantsGzip = acceptEncoding
-      .split(",")
-      .some((part) => {
-        const [token, ...params] = part.trim().split(";");
-        return token === "gzip" && !params.some((param) => /^\s*q=0(\.0+)?\s*$/.test(param));
-      });
-    const gzipped = wantsGzip && file.gzip !== undefined;
-    const etag = gzipped ? file.etag.slice(0, -1) + '-gz"' : file.etag;
+    const accepts = (coding: string): boolean =>
+      acceptEncoding
+        .split(",")
+        .some((part) => {
+          const [token, ...params] = part.trim().split(";");
+          return token === coding && !params.some((param) => /^\s*q=0(\.0+)?\s*$/.test(param));
+        });
+    // Brotli first (smaller shell = less host egress), gzip fallback.
+    const encoding = accepts("br") && file.brotli !== undefined
+      ? "br"
+      : accepts("gzip") && file.gzip !== undefined
+        ? "gzip"
+        : undefined;
+    const etag = encoding ? file.etag.slice(0, -1) + "-" + encoding + '"' : file.etag;
     const headers: Record<string, string> = {
       "content-type": file.type,
       "cache-control": file.cache,
@@ -2090,9 +2117,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       res.end();
       return true;
     }
-    const body = gzipped && file.gzip ? file.gzip : file.body;
+    const body = encoding === "br" && file.brotli ? file.brotli
+      : encoding === "gzip" && file.gzip ? file.gzip : file.body;
     headers["content-length"] = String(body.length);
-    if (gzipped) headers["content-encoding"] = "gzip";
+    if (encoding) headers["content-encoding"] = encoding;
     res.writeHead(200, headers);
     res.end(req.method === "HEAD" ? undefined : body);
     return true;
@@ -2118,6 +2146,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         : newId("req");
     res.setHeader("x-request-id", requestId);
     counters.requests += 1;
+    (res as ServerResponse & { bludAcceptEncoding?: string }).bludAcceptEncoding =
+      String(req.headers["accept-encoding"] ?? "");
     const requestStartedAt = Date.now();
     res.on("finish", () => {
       if (res.statusCode >= 500) counters.responses5xx += 1;
@@ -5242,20 +5272,27 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         // at once plus one giant JSON.stringify was the single
         // largest transient allocation in the runtime (all sessions
         // with image dataUrls included). Same wire shape as before.
+        // Gzip the stream when accepted: exports are the largest
+        // JSON the runtime sends and host egress is metered.
+        const gzipExport = /(^|,)\s*gzip\s*(;|,|$)/.test(String(req.headers["accept-encoding"] ?? ""));
         res.writeHead(200, {
           "content-type": "application/json; charset=utf-8",
-          "cache-control": "no-store"
+          "cache-control": "no-store",
+          ...(gzipExport ? { "content-encoding": "gzip", vary: "Accept-Encoding" } : {})
         });
+        const sink = gzipExport ? createGzip({ level: 6 }) : undefined;
+        if (sink) sink.pipe(res);
         const writeChunk = async (chunk: string): Promise<void> => {
           if (res.writableEnded || res.destroyed) return;
-          if (!res.write(chunk)) {
+          const target = sink ?? res;
+          if (!target.write(chunk)) {
             await new Promise<void>((resolvePromise) => {
               const done = (): void => {
-                res.off("drain", done);
+                target.off("drain", done);
                 res.off("close", done);
                 resolvePromise();
               };
-              res.once("drain", done);
+              target.once("drain", done);
               res.once("close", done);
             });
           }
@@ -5279,7 +5316,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             await writeChunk("]");
           }
           await writeChunk("}}");
-          res.end();
+          if (sink) sink.end();
+          else res.end();
         } catch (error) {
           // Headers are already sent; a truncated export must look
           // truncated, not like a successful short one.

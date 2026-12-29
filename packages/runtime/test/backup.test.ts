@@ -72,7 +72,8 @@ test("backup config: disabled, partial, invalid, valid", () => {
   const ok = parseBackupConfig(ENV);
   assert.equal(ok.enabled, true);
   assert.equal(ok.path, "blud-snapshot.enc");
-  assert.equal(ok.intervalMs, 300_000);
+  assert.equal(ok.intervalMs, 1_800_000, "30-min bandwidth-diet default");
+  assert.equal(ok.minIntervalMs, 300_000);
 });
 
 test("encrypt/decrypt roundtrip; tamper and wrong key are rejected", () => {
@@ -221,7 +222,7 @@ test("disabled backup is a no-op; existing local DBs skip restore; throttle hold
     assert.equal(github.state.gets, 0);
     assert.equal(await backup.snapshotNow(), true);
     assert.equal(await backup.snapshotNow(), false); // min-interval throttle
-    clock += 61_000;
+    clock += 301_000;
     // Past throttle but content unchanged: succeeds without uploading.
     assert.equal(await backup.snapshotNow(), true);
     assert.equal(github.state.puts.length, 1);
