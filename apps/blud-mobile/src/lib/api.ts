@@ -205,6 +205,17 @@ export interface JobEntry {
   lastError?: string;
 }
 
+/** Web Push subscription payload stored for this account. */
+export interface PushSubscriptionPayload {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+}
+
+export interface PushSubscriptionEntry {
+  subscribed: boolean;
+  id: string;
+}
+
 export interface WorkspaceEntry {
   path: string;
   name: string;
@@ -912,6 +923,31 @@ export class RuntimeApi {
 
   async usage(): Promise<UsageEntry> {
     return this.request<UsageEntry>("/v1/account/usage");
+  }
+
+  /** VAPID public key for registering this device's push subscription. */
+  async pushKey(): Promise<{ publicKey: string }> {
+    const body = await this.request<{ publicKey?: string }>("/v1/push/key");
+    return { publicKey: typeof body?.publicKey === "string" ? body.publicKey : "" };
+  }
+
+  /** Register (or refresh) this device's push subscription for the account. */
+  async subscribePush(subscription: PushSubscriptionPayload): Promise<PushSubscriptionEntry> {
+    const body = await this.request<{ subscribed?: boolean; id?: string }>("/v1/push/subscribe", {
+      method: "POST",
+      body: JSON.stringify(subscription)
+    });
+    return {
+      subscribed: body?.subscribed === true,
+      id: typeof body?.id === "string" ? body.id : ""
+    };
+  }
+
+  /** Remove this device's push subscription (e.g. on sign-out). */
+  async unsubscribePush(endpoint: string): Promise<void> {
+    await this.request("/v1/push/subscribe?endpoint=" + encodeURIComponent(endpoint), {
+      method: "DELETE"
+    });
   }
 
   async jobs(): Promise<JobEntry[]> {
