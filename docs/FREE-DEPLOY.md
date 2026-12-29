@@ -515,3 +515,34 @@ Any future domain change must update, in one pass: all connector
 app redirect URIs (`/v1/connectors/<id>/oauth/callback`), Google
 Cloud consent authorized domains + homepage/privacy/terms URLs,
 Supabase auth redirect URLs, and the service-worker/PWA origin.
+
+## Emergency host: Railway Free (checked 2026-12-29)
+
+If Render is suspended (bandwidth) and blud must move before the
+reset, Railway's Free plan is the no-card emergency host:
+$0/month, $5 of usage credit every month, no credit card, 1 project
+/ up to 3 services, up to 1 vCPU + 0.5 GB RAM per service, 1 GB
+ephemeral storage, `*.up.railway.app` HTTPS domain. New accounts
+also get a one-time $5 / 30-day trial with higher limits and no
+sleep; after the trial, downgrade the workspace to Free explicitly
+(it does not move automatically) and redeploy. On Free, container
+services sleep after 5–10 minutes without *outbound* traffic and
+wake on the next request; when the $5 credit is used up, services
+stop until the next cycle. RAM is billed $10/GB/month, CPU
+$20/vCPU/month, egress $0.05/GB, so an always-awake 0.5 GB service
+alone consumes the whole $5 — sleep must actually engage (no
+outbound polling/keepalive), and usage must be watched in the
+workspace Usage tab.
+
+Deploy: sign up at railway.com with Google/GitHub (no card), New
+Project → Deploy from GitHub repo `vectolith/blud`, branch `main`.
+Railway always builds with the root `Dockerfile` when one exists and
+injects `PORT` (runtime honors `BLUD_PORT ?? PORT ?? 8080`), so no
+code change is needed; do not add `railway.toml` (config-as-code is
+deprecated for new services). Set healthcheck path `/healthz` in
+service settings, generate a public domain, then copy the env vars
+from `render.yaml` (names there; secret values must be re-created
+at each provider — Render masks them). A domain change requires
+updating every connector OAuth redirect URI, Google consent
+authorized domains + homepage/privacy/terms, Supabase redirect
+URLs, and the mobile app's `extra.bludBaseUrl` in one pass.
