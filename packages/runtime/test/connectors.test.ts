@@ -420,6 +420,11 @@ test("github/gmail wired stay visible; token paste routes refuse with 410", asyn
     // and keep verifying, with no operator env at all.
     h.connections.set(account.id, "github", "ghp_good", "octo", ["repo"]);
     h.connections.set(account.id, "google_gmail", "ya29.pasted", "a@example.com", []);
+    assert.deepEqual(
+      [...h.connections.connectedProviderIds(account.id)].sort(),
+      ["github", "google_gmail"]
+    );
+    assert.deepEqual(h.connections.connectedProviderIds("no-such-account"), []);
     const entries = await catalog(h, account.token);
     const githubEntry = entries.find((entry) => entry.id === "github");
     assert.equal(githubEntry?.status, "connected");

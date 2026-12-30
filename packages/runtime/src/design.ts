@@ -121,11 +121,23 @@ export class SessionQueues {
     if (!entry) return false;
     const before = entry.items.length;
     entry.items = entry.items.filter((item) => item.id !== itemId);
+    this.prune(sessionId, entry);
     return entry.items.length < before;
   }
 
   setRunning(sessionId: string, running: boolean): void {
-    this.entry(sessionId).running = running;
+    const entry = this.entry(sessionId);
+    entry.running = running;
+    this.prune(sessionId, entry);
+  }
+
+  // Idle empty entries are deleted so the map cannot grow by one
+  // entry per session ever run for the life of the process.
+  private prune(
+    sessionId: string,
+    entry: { running: boolean; items: QueueItem[] }
+  ): void {
+    if (!entry.running && entry.items.length === 0) this.queues.delete(sessionId);
   }
 
   /** Take the next item in drain order, removing it. */
@@ -134,6 +146,7 @@ export class SessionQueues {
     if (!entry || entry.items.length === 0) return undefined;
     const next = this.ordered(entry.items)[0] as QueueItem;
     entry.items = entry.items.filter((item) => item.id !== next.id);
+    this.prune(sessionId, entry);
     return next;
   }
 }

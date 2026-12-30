@@ -684,11 +684,19 @@ export function stripToolCallMarkupStreaming(text: string): string {
  * still an estimate — budget fitting keeps a safety margin on top.
  */
 export function estimateTokens(text: string): number {
+  // Index loop + arithmetic classification: identical weights to a
+  // per-char regex scan, several times faster on long histories
+  // (this runs per model step over the whole context).
   let weighted = 0;
-  for (const char of text) {
-    const code = char.codePointAt(0) ?? 0;
-    if (code < 128) weighted += /[A-Za-z0-9 ]/.test(char) ? 0.25 : 0.4;
-    else if (
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.codePointAt(i) ?? 0;
+    if (code > 0xffff) i += 1; // surrogate pair is one code point
+    if (code < 128) {
+      const alnumSpace =
+        code === 32 || (code >= 48 && code <= 57) ||
+        (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+      weighted += alnumSpace ? 0.25 : 0.4;
+    } else if (
       (code >= 0x4e00 && code <= 0x9fff) || (code >= 0x3040 && code <= 0x30ff) ||
       (code >= 0xac00 && code <= 0xd7af) || code >= 0x1f300
     ) weighted += 1;
@@ -710,7 +718,7 @@ export function estimateMessageTokens(message: ChatMessage): number {
     } else if (attachment.text) {
       const inlined = Math.min(attachment.text.length, INLINE_TEXT_PER_ATTACHMENT_CHARS, inlineBudget);
       inlineBudget -= inlined;
-      tokens += estimateTokens("x".repeat(Math.max(0, inlined))) + 8;
+      tokens += Math.ceil(Math.max(0, inlined) / 4) + 8;
     } else {
       tokens += 8; // filename/mime note only
     }
@@ -1262,45 +1270,8 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
     }
   }
 
-  /**
-   * Read a body-less response (provider answered with plain JSON)
-   * under the attempt's idle timeout: race the text read against the
-   * attempt abort so a stalled body cannot hang forever.
-   */
-  private readWholeBody(attempt: Attempt): Promise<string> {
-    const signal = attempt.signal;
-    if (signal.aborted) {
-      return Promise.reject(
-        signal.reason instanceof Error ? signal.reason : new Error("aborted")
-      );
-    }
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const onAbort = () => {
-        if (settled) return;
-        settled = true;
-        reject(signal.reason instanceof Error ? signal.reason : new Error("aborted"));
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
-      readTextCapped(attempt.response, MAX_MODEL_RESPONSE_CHARS).then(
-        (text) => {
-          if (settled) return;
-          settled = true;
-          signal.removeEventListener("abort", onAbort);
-          resolve(text);
-        },
-        (error: unknown) => {
-          if (settled) return;
-          settled = true;
-          signal.removeEventListener("abort", onAbort);
-          reject(error instanceof Error ? error : new Error(String(error)));
-        }
-      );
-    });
-  }
-
   private async readBody(attempt: Attempt): Promise<string> {
-    if (!attempt.response.body) return this.readWholeBody(attempt);
+    if (!attempt.response.body) return readTextCapped(attempt.response, MAX_MODEL_RESPONSE_CHARS);
     const reader = attempt.response.body.getReader();
     const decoder = new TextDecoder();
     let text = "";
@@ -1341,8 +1312,7 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
         if (!attempt.response.body) {
           // No stream to read: fall back to a plain completion. Deltas
           // have not been emitted, so a failure here may still retry.
-          // readWholeBody keeps this read subject to the idle timeout.
-          const text = await this.readWholeBody(attempt).catch(() => "");
+          const text = await readTextCapped(attempt.response, MAX_MODEL_RESPONSE_CHARS).catch(() => "");
           let payload: unknown;
           try {
             payload = JSON.parse(text);

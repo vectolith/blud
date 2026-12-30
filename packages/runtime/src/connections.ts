@@ -328,6 +328,19 @@ export class Connections {
     };
   }
 
+  /**
+   * Provider ids with a stored connection for this account — one
+   * indexed query, token column untouched (no decrypt, no refresh).
+   * The agent uses this to decide which connector tools to offer;
+   * the credential itself is only read when a tool actually runs.
+   */
+  connectedProviderIds(accountId: string): string[] {
+    const rows = this.db
+      .prepare("SELECT provider FROM connections WHERE account_id = ?")
+      .all(accountId) as unknown as { provider: string }[];
+    return rows.map((row) => row.provider);
+  }
+
   status(accountId: string): ProviderStatus[] {
     return PROVIDERS.map((provider) => {
       const connection = this.get(accountId, provider);

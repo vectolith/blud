@@ -238,6 +238,8 @@ export interface CronJobDeps {
   connectionTokenForAccount?: (
     accountId: string
   ) => (provider: string) => Promise<string | undefined>;
+  /** Connected provider ids for a job owner (one lookup, no probing). */
+  connectedProvidersForAccount?: (accountId: string) => Iterable<string>;
   /** Mark a job owner's stored connection stale (provider rejected its token). */
   connectionStaleForAccount?: (
     accountId: string
@@ -265,11 +267,7 @@ export interface CronJobDeps {
  * account (so workspace, memories and GitHub token are the owner's);
  * operator/legacy jobs run in the operator scope with no account token.
  */
-export async function runCronJob(
-  deps: CronJobDeps,
-  jobId: string,
-  options: { notifyFailure?: boolean } = {}
-): Promise<void> {
+export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void> {
   const job = await deps.store.get<JobRecord>(JOBS, jobId);
   if (!job || !job.enabled) return;
   const accountKey = job.accountId ?? "operator";
@@ -306,6 +304,10 @@ export async function runCronJob(
       job.accountId && deps.connectionTokenForAccount
         ? deps.connectionTokenForAccount(job.accountId)
         : undefined;
+    const connectedProviders =
+      job.accountId && deps.connectedProvidersForAccount
+        ? () => (deps.connectedProvidersForAccount as (id: string) => Iterable<string>)(job.accountId as string)
+        : undefined;
     const connectionStale =
       job.accountId && deps.connectionStaleForAccount
         ? deps.connectionStaleForAccount(job.accountId)
@@ -328,6 +330,7 @@ export async function runCronJob(
         },
         {
           ...(connectionToken ? { connectionToken } : {}),
+          ...(connectedProviders ? { connectedProviders } : {}),
           ...(connectionStale ? { connectionStale } : {}),
           // Owner account's cron turns keep its unjailed-exec
           // privilege; data scope stays the job account's own.
@@ -360,7 +363,7 @@ export async function runCronJob(
         current.runsToday = runsToday + 1;
         await deps.store.put(JOBS, current).catch(() => undefined);
       }
-      if (deps.deliverResult && options.notifyFailure !== false) {
+      if (deps.deliverResult) {
         await deps.deliverResult(job, "Scheduled task \"" + job.name + "\" failed: " + message.slice(0, 300))
           .catch(() => undefined);
       }
@@ -1036,6 +1039,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     // freshToken refreshes an expiring OAuth grant before the tool runs.
     connectionTokenForAccount: (accountId) => async (provider) =>
       connectorService.freshToken(accountId, provider),
+    connectedProvidersForAccount: (accountId) => connections.connectedProviderIds(accountId),
     connectionStaleForAccount: (accountId) => (provider) => {
       connections.markStale(accountId, provider);
     },
@@ -1425,6 +1429,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     session: SessionRecord
   ): {
     connectionToken?: (provider: string) => Promise<string | undefined>;
+    connectedProviders?: () => string[];
     connectionStale?: (provider: string) => void;
     owner?: boolean;
   } => {
@@ -1432,6 +1437,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     if (!account || !session.accountId || session.accountId !== account.id) return {};
     return {
       connectionToken: async (provider: string) => connectorService.freshToken(account.id, provider),
+      connectedProviders: () => connections.connectedProviderIds(account.id),
       connectionStale: (provider: string) => {
         connections.markStale(account.id, provider);
       },
@@ -1471,28 +1477,6 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     store.get<SessionMetaRecord>(SESSION_META_TABLE, sessionId);
   const allSessionMeta = async (): Promise<Map<string, SessionMetaRecord>> =>
     new Map((await store.list<SessionMetaRecord>(SESSION_META_TABLE)).map((row) => [row.id, row]));
-
-  // Session + message totals for a scope without projecting every
-  // summary: the store answers in SQL when it can, else we fall back
-  // to summaries. Operator scope = sessions with no owning account.
-  const sessionStatsFor = async (
-    who: Principal
-  ): Promise<{ sessions: number; messages: number }> => {
-    if (who.kind === "account") {
-      if (store.sessionStats) return store.sessionStats({ accountId: who.account.id });
-      const summaries = await agent.listSessionSummaries({ accountId: who.account.id });
-      return {
-        sessions: summaries.length,
-        messages: summaries.reduce((sum, session) => sum + session.messageCount, 0)
-      };
-    }
-    if (store.sessionStats) return store.sessionStats({ accountId: null });
-    const summaries = (await agent.listSessionSummaries()).filter((session) => !session.accountId);
-    return {
-      sessions: summaries.length,
-      messages: summaries.reduce((sum, session) => sum + session.messageCount, 0)
-    };
-  };
 
   const settingsFor = async (who: Principal): Promise<SettingsRecord> => {
     const id = scopeOf(who) ?? "operator";
@@ -1683,6 +1667,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         if (released) return;
         released = true;
         controllers.delete(controller);
+        if (controllers.size === 0) activeTurns.delete(callerKey);
         release();
       },
       signal: controller.signal
@@ -1844,7 +1829,11 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     } finally {
       queues.setRunning(sessionId, false);
       emitQueueState(sessionId);
-      if (input.emitExtra) queueListeners.get(sessionId)?.delete(input.emitExtra);
+      if (input.emitExtra) {
+        const listeners = queueListeners.get(sessionId);
+        listeners?.delete(input.emitExtra);
+        if (listeners && listeners.size === 0) queueListeners.delete(sessionId);
+      }
     }
     return events;
   };
@@ -1921,6 +1910,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       })
       .finally(() => {
         controllers.delete(controller);
+        if (controllers.size === 0) activeTurns.delete(callerKey);
       });
   };
 
@@ -2041,7 +2031,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           body,
           gzip: COMPRESSIBLE.has(ext) && body.length >= 1024 ? gzipSync(body, { level: 9 }) : undefined,
           brotli: COMPRESSIBLE.has(ext) && body.length >= 1024
-            ? brotliCompressSync(body, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 9 } })
+            ? brotliCompressSync(body, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 6 } })
             : undefined,
           etag: '"' + createHash("sha256").update(body).digest("hex").slice(0, 32) + '"',
           type: MIME[ext] ?? "application/octet-stream",
@@ -3498,17 +3488,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       // counters are HTTP-only by nature); model usage and socket
       // state ride along from deps.health when wired.
       if (path === "/v1/metrics" && method === "GET") {
-        const [stats, memoriesCount, jobsCount] = await Promise.all([
-          store.sessionStats
-            ? store.sessionStats()
-            : agent.listSessionSummaries().then((list) => ({
-                sessions: list.length,
-                messages: 0
-              })),
-          store.count
-            ? store.count("memories")
-            : store.list("memories").then((rows) => rows.length),
-          store.count ? store.count(JOBS) : store.list(JOBS).then((rows) => rows.length)
+        const [sessions, memories, jobs] = await Promise.all([
+          store.list("sessions"),
+          store.list("memories"),
+          store.list(JOBS)
         ]);
         let extra: Record<string, unknown> = {};
         try {
@@ -3522,9 +3505,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           store: config.store.kind,
           model: config.model.model,
           accounts: accounts.count(),
-          sessions: stats.sessions,
-          memories: memoriesCount,
-          jobs: jobsCount,
+          sessions: sessions.length,
+          memories: memories.length,
+          jobs: jobs.length,
           jobsScheduled: scheduler.list().length,
           channelsRegistered: [...adapters.keys()],
           pendingWebhooks: pendingWebhooks.size,
@@ -3677,17 +3660,11 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           });
           return;
         }
-        const ownCount = store.sessionStats
-          ? (
-              await store.sessionStats(
-                who.kind === "account" ? { accountId: who.account.id } : {}
-              )
-            ).sessions
-          : (
-              await agent.listSessionSummaries(
-                who.kind === "account" ? { accountId: who.account.id } : {}
-              )
-            ).length;
+        const ownCount = (
+          await agent.listSessionSummaries(
+            who.kind === "account" ? { accountId: who.account.id } : {}
+          )
+        ).length;
         if (ownCount >= envLimit(config.env, "BLUD_MAX_SESSIONS_PER_ACCOUNT", 500)) {
           json(res, 413, { error: "session limit reached — delete some chats first" });
           return;
@@ -5197,10 +5174,14 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       /* ---- usage (own counts; process model totals, no model names) ---- */
 
       if (path === "/v1/account/usage" && method === "GET") {
-        const [stats, uploads] = await Promise.all([
-          sessionStatsFor(who),
+        const [sessions, uploads] = await Promise.all([
+          agent.listSessions(),
           scopedList<UploadRecord>(who, UPLOADS_TABLE)
         ]);
+        const own =
+          who.kind === "account"
+            ? sessions.filter((session) => session.accountId === who.account.id)
+            : sessions.filter((session) => !session.accountId);
         // Model totals come from the health deps (process-wide meter);
         // only the numeric fields are surfaced — never model names or
         // the chain status that rides along in health().
@@ -5218,8 +5199,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           modelUsage = null;
         }
         json(res, 200, {
-          sessions: stats.sessions,
-          messages: stats.messages,
+          sessions: own.length,
+          messages: own.reduce((sum, session) => sum + session.messages.length, 0),
           uploads: uploads.length,
           uploadsBytes: uploads.reduce((sum, upload) => sum + upload.size, 0),
           modelUsage,
@@ -5777,12 +5758,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           json(res, 400, { error: "expression and prompt are required" });
           return;
         }
-        if (body.prompt.length > 8000) {
+        if (body.prompt.length > 8000 || (body.name !== undefined && (typeof body.name !== "string" || body.name.length > 200))) {
           json(res, 400, { error: "prompt is too long (max 8000 chars)" });
-          return;
-        }
-        if (body.name !== undefined && (typeof body.name !== "string" || body.name.length > 200)) {
-          json(res, 400, { error: "name must be a string of at most 200 chars" });
           return;
         }
         try {

@@ -83,7 +83,7 @@ export function Drawer({
   const email = session?.email ?? "";
   const now = useNow(open && working !== null);
 
-  const width = Math.min(Dimensions.get("window").width * 0.86, 348);
+  const width = Math.min(Dimensions.get("window").width * 0.84, 320);
   const progress = useRef(new Animated.Value(0)).current;
   const [mounted, setMounted] = useState(false);
   const [chats, setChats] = useState<ChatEntry[] | null>(null);

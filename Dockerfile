@@ -113,6 +113,6 @@ EXPOSE 8080
 # Port follows the runtime's BLUD_PORT ?? PORT ?? 8080 resolution so
 # PaaS hosts that inject PORT (Render/Railway/Fly) health-check the
 # port actually being listened on.
-HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=6 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=6 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.BLUD_PORT||process.env.PORT||8080)+'/healthz',{signal:AbortSignal.timeout(4000)}).then(async r=>{const b=await r.json().catch(()=>null);process.exit(r.ok&&b&&b.ok===true?0:1)}).catch(()=>process.exit(1))"
 CMD ["node", "packages/runtime/dist/src/main.js"]

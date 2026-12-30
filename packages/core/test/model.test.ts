@@ -47,3 +47,15 @@ test("costOf prices cached input separately and a meter accumulates", () => {
   assert.ok(summary.dollars > 0);
   assert.ok(estimateTokens("abcd") >= 1);
 });
+
+test("estimateTokens weights are exact across scripts and surrogates", () => {
+  assert.equal(estimateTokens(""), 0);
+  assert.equal(estimateTokens("abcd"), 1); // 4 x 0.25
+  assert.equal(estimateTokens("a b!"), 2); // .25+.25+.25+.4 = 1.15 -> 2
+  assert.equal(estimateTokens("!!!!"), 2); // 4 x 0.4 = 1.6 -> 2
+  assert.equal(estimateTokens("\u4e2d\u6587"), 2); // CJK 1 each
+  assert.equal(estimateTokens("\u3042\u30a2\ud55c"), 3); // kana + hangul
+  assert.equal(estimateTokens("\u{1f600}\u{1f600}"), 2); // emoji pairs count once
+  assert.equal(estimateTokens("\u00e9\u00e9"), 1); // other scripts 0.5 each
+  assert.equal(estimateTokens("\ud83d"), 1); // lone surrogate 0.5 -> 1
+});

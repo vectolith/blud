@@ -432,7 +432,7 @@ export function AuthScreen() {
         keyboardDismissMode="interactive"
       >
         <View style={styles.mascot}>
-          <MascotHeader size={72} />
+          <MascotHeader size={60} />
         </View>
         <Text style={[typography.body, styles.subtitle, { color: palette.onSurfaceMuted }]}>
           {stage === "verify" || stage === "reset-confirm"

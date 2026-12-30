@@ -518,6 +518,7 @@ async function main(): Promise<void> {
     counters,
     connectionTokenForAccount: (accountId) => async (provider) =>
       connectorService.freshToken(accountId, provider),
+    connectedProvidersForAccount: (accountId) => connections.connectedProviderIds(accountId),
     connectionStaleForAccount: (accountId) => (provider) => {
       connections.markStale(accountId, provider);
     },
@@ -695,6 +696,9 @@ async function main(): Promise<void> {
           // carries over, data scope unchanged.
           ...(ctx.owner && ctx.accountId ? { owner: true } : {}),
           ...(connectionToken ? { connectionToken } : {}),
+          ...(ctx.accountId
+            ? { connectedProviders: () => connections.connectedProviderIds(ctx.accountId as string) }
+            : {}),
           ...(connectionStale ? { connectionStale } : {})
         }
       );
@@ -833,12 +837,9 @@ async function main(): Promise<void> {
     const job = await store.get<StoredJob>(JOBS, id).catch(() => undefined);
     if (!job || !job.enabled || !isReminderJob(job)) return;
     log("reminder firing " + job.name + " (runAt " + (job.runAt ?? "?") + ")");
-    // One failure notice per reminder: retries stay quiet and only the
-    // final attempt (attempts already at 3) tells the owner it failed.
-    const priorAttempts = job.attempts ?? 0;
     let failed = false;
     try {
-      await runCronJob(cronDeps, id, { notifyFailure: priorAttempts >= 3 });
+      await runCronJob(cronDeps, id);
     } catch (error) {
       failed = true;
       log("reminder " + id + " failed: " + String(error));

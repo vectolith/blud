@@ -683,6 +683,27 @@ test("agent: connector tools offered only when connected; manifest names the rea
       model2.systems[0] ?? "",
       /No external platforms are connected for this account \(not/
     );
+
+    // One-lookup connectedProviders path: no per-provider probing,
+    // unknown ids ignored, same offered set + manifest.
+    let probes = 0;
+    const model3 = new CapturingModel([{ content: "ok", toolCalls: [] }]);
+    const agent3 = new Agent({
+      config: loadConfig({ BLUD_DATA_DIR: dir, BLUD_WORKSPACE_DIR: join(dir, "ws") }),
+      store,
+      tools: registryWith(fetchFn),
+      provider: model3,
+      skills: new SkillRegistry([])
+    });
+    const session3 = await agent3.createSession("web", undefined, [], "acct-c");
+    await agent3.run(session3.id, "search my notion pages and post to slack", () => undefined, {
+      connectionToken: async () => { probes += 1; return undefined; },
+      connectedProviders: () => ["notion", "not-a-provider"]
+    });
+    assert.equal(probes, 0, "connectedProviders replaces probing entirely");
+    assert.ok((model3.offered[0] ?? []).includes("notion_search"));
+    assert.ok(!(model3.offered[0] ?? []).some((name) => name.startsWith("slack_")));
+    assert.match(model3.systems[0] ?? "", /Connected platforms for this account: Notion\./);
   } finally {
     await store.close();
     await rm(dir, { recursive: true, force: true });

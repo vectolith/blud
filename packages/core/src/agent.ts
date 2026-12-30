@@ -114,6 +114,13 @@ export type AgentMode = "chat" | "research";
 export interface AgentRunOptions {
   signal?: AbortSignal;
   connectionToken?: (provider: string) => Promise<string | undefined>;
+  /**
+   * Provider ids connected for the session account, when the caller
+   * can answer in one lookup. Preferred over probing connectionToken
+   * for every catalog provider (39 credential reads + decrypts, and
+   * a possible OAuth refresh, before the first token of every turn).
+   */
+  connectedProviders?: () => Promise<Iterable<string>> | Iterable<string>;
   /** Mark the session account's stored connection stale (see ToolContext.connectionStale). */
   connectionStale?: (provider: string) => Promise<void> | void;
   /**
@@ -527,7 +534,23 @@ export function fitRequestBudget(
 ): ChatMessage[] {
   const budget = Math.max(400, Math.floor(tokenBudget * 0.9));
   let out = messages.map((message) => ({ ...message }));
-  const total = () => requestTokens(out, specs);
+  // Every shrink phase replaces message objects instead of mutating
+  // them, so per-object estimates cache safely for this call; specs
+  // are fixed. Without this, total() rescanned the whole history
+  // (and re-stringified all tool schemas) on every loop check —
+  // seconds of sync CPU on long tool-heavy chats.
+  const specTokens = estimateTokens(JSON.stringify(specs));
+  const estimateCache = new WeakMap<ChatMessage, number>();
+  const total = () =>
+    specTokens +
+    out.reduce((sum, message) => {
+      let tokens = estimateCache.get(message);
+      if (tokens === undefined) {
+        tokens = estimateMessageTokens(message);
+        estimateCache.set(message, tokens);
+      }
+      return sum + tokens;
+    }, 0);
   if (total() <= budget) return out;
 
   const toolIndexes = () =>
@@ -2017,7 +2040,12 @@ export class Agent {
       // the friendly reconnect error and marks the connection stale
       // instead of silently pretending it was never connected.
       const connectedProviders = new Set<string>();
-      if (options.connectionToken) {
+      if (options.connectedProviders) {
+        const catalogIds = new Set<string>(CONNECTOR_CATALOG.map((definition) => definition.id));
+        for (const provider of await options.connectedProviders()) {
+          if (catalogIds.has(provider)) connectedProviders.add(provider);
+        }
+      } else if (options.connectionToken) {
         for (const provider of CONNECTOR_CATALOG.map((definition) => definition.id)) {
           try {
             if (await options.connectionToken(provider)) connectedProviders.add(provider);

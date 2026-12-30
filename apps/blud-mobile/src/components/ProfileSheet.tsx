@@ -318,7 +318,7 @@ export function ProfileSheet({
           <View style={[styles.grabber, { backgroundColor: palette.border }]} />
           <View style={styles.hero}>
             <View>
-              <MascotAvatar size={84} />
+              <MascotAvatar size={64} />
               <Pressable
                 onPress={() => setSegment("soul")}
                 hitSlop={8}

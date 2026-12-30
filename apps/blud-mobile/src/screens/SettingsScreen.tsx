@@ -1891,7 +1891,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.md,
-    minHeight: 56,
+    minHeight: 52,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm
   },
@@ -1917,7 +1917,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.md,
-    minHeight: 56,
+    minHeight: 52,
     paddingHorizontal: spacing.md,
     marginTop: spacing.lg
   },
@@ -1925,7 +1925,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.md,
-    minHeight: 56,
+    minHeight: 52,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm
   },
