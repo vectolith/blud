@@ -15,8 +15,8 @@
 <meta property="og:title" content="blud — your personal AI assistant">
 <meta property="og:description" content="Chat, search the web, set reminders and more. Free to use; create an account in seconds.">
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://blud-yzae.onrender.com/">
-<meta property="og:image" content="https://blud-yzae.onrender.com/icon-512.png">
+<meta property="og:url" content="https://blud.up.railway.app/">
+<meta property="og:image" content="https://blud.up.railway.app/icon-512.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="512">
 <meta property="og:image:height" content="512">
@@ -24,7 +24,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="blud — your personal AI assistant">
 <meta name="twitter:description" content="Chat, search the web, set reminders and more. Free to use; create an account in seconds.">
-<meta name="twitter:image" content="https://blud-yzae.onrender.com/icon-512.png">
+<meta name="twitter:image" content="https://blud.up.railway.app/icon-512.png">
 <script>
 (function () {
   var mode = "system"; try { mode = localStorage.getItem("blud.theme") || "system"; } catch (e) {}
@@ -1474,11 +1474,22 @@ img,video,table,pre{max-width:100%}
        sidebar) avatar instead of doubling it. visibility (not
        display) keeps the header pill geometry and the status dot /
        approval badge in place; the mascot stays freeform. */
-    body.homeMode .brandAvatarClip,body.workingMascot .brandAvatarClip,body.drawerOpen .brandAvatarClip{visibility:hidden}
-    body.homeMode .drawerMascot,body.workingMascot .drawerMascot{display:none}
-    body.drawerOpen .drawerMascot{display:block}
-    body.drawerOpen #homeMascot,body.drawerOpen .working{visibility:hidden}
-    body:has(#profileWrap:not([hidden])) .brandAvatarClip,body:has(#profileWrap:not([hidden])) .drawerMascot,body:has(#profileWrap:not([hidden])) #homeMascot,body:has(#profileWrap:not([hidden])) .working{visibility:hidden}
+        body.homeMode .drawerMascot,body.workingMascot .drawerMascot{display:none}
+        body.drawerOpen #homeMascot,body.drawerOpen .working{visibility:hidden}
+    body:has(#profileWrap:not([hidden])) .drawerMascot,body:has(#profileWrap:not([hidden])) #homeMascot,body:has(#profileWrap:not([hidden])) .working{visibility:hidden}
+    /* ===== solid surfaces + single mascot (live defect fix 2026-12-30) =====
+       Drawer and dialogs are solid: glass translucency let chat text
+       bleed through. Header mascot never hides (visibility:hidden
+       left an orphan status dot + pale square halo); the drawer
+       carries no mascot on mobile where the header pill is present,
+       only in the desktop sidebar where the top bar is hidden. */
+    #drawer{background:var(--drawer-bg);-webkit-backdrop-filter:none;backdrop-filter:none}
+    .panelCard,.profileCard,#confirmCard,#ctxMenu,.toast{background:var(--surface);-webkit-backdrop-filter:none;backdrop-filter:none}
+    .brandAvatarClip,.profileAvatarClip{animation:none;box-shadow:none}
+    .brandNameRow{display:inline-flex;align-items:center;gap:6px}
+    .approvalBadge{position:static;flex:none}
+    @media(max-width:899px){.drawerMascot{display:none}}
+    @media(min-width:900px){.drawerMascot{display:block}}
     </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -1596,7 +1607,7 @@ img,video,table,pre{max-width:100%}
       <button id="menuBtn" class="iconbtn" type="button" aria-label="Conversations" title="Conversations" aria-expanded="false" aria-controls="drawer"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-menu"/></svg></button>
       <button id="settingsBack" class="iconbtn" type="button" hidden aria-label="Back" title="Back"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-back"/></svg></button>
     </div>
-    <h1 id="brand"><button id="brandBtn" type="button" aria-label="blud status and profile" aria-haspopup="dialog"><span class="brandAvatar"><span class="brandAvatarClip"><img src="/mascot.png" data-mascot alt="" width="44" height="44"></span><span id="approvalBadge" class="approvalBadge" hidden></span><span id="statusDot" class="statusDot" role="img" title="Connection status: checking" aria-label="Connection status: checking"></span></span><span class="brandName"><span id="brandNameText">blud</span><span id="brandStatus" hidden></span></span></button></h1>
+    <h1 id="brand"><button id="brandBtn" type="button" aria-label="blud status and profile" aria-haspopup="dialog"><span class="brandAvatar"><span class="brandAvatarClip"><img src="/mascot.png" data-mascot alt="" width="44" height="44"></span><span id="statusDot" class="statusDot" role="img" title="Connection status: checking" aria-label="Connection status: checking"></span></span><span class="brandName"><span class="brandNameRow"><span id="brandNameText">blud</span><span id="approvalBadge" class="approvalBadge" hidden></span></span><span id="brandStatus" hidden></span></span></button></h1>
     <div class="tbSide tbRight">
       <button id="newChatTop" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-compose"/></svg></button>
     </div>
@@ -6558,7 +6569,7 @@ async function refreshConnectorsSummary() {
   const { ok, entries } = await fetchConnectors(false);
   if (!ok) return;
   connectorsSummary = {
-    connected: entries.filter((e) => e.status === "connected").length,
+    connected: entries.filter((e) => e.status === "connected" && !e.stale).length,
     total: entries.length
   };
   renderDrawerConnections();
@@ -6611,7 +6622,7 @@ function openConnectorsPanel() {
       entries = data.entries;
       fallback = data.fallback;
       connectorsSummary = {
-        connected: entries.filter((e) => e.status === "connected").length,
+        connected: entries.filter((e) => e.status === "connected" && !e.stale).length,
         total: entries.length
       };
       renderDrawerConnections();
@@ -6754,7 +6765,7 @@ function connectorRow(entry, fallback, reload) {
   main.append(el("div", "lrTitle", entry.name));
   const oauthReady = !!(entry.oauth && entry.oauth.ready && !entry.oauth.deviceOnly);
   const sub = [entry.description,
-    entry.status === "connected" && entry.accountLabel ? "Connected as " + entry.accountLabel : "",
+    entry.stale ? "Needs reconnecting" + (entry.accountLabel ? " (" + entry.accountLabel + ")" : "") : entry.status === "connected" && entry.accountLabel ? "Connected as " + entry.accountLabel : "",
     entry.status === "connected" && entry.accessLevel === "read"
       ? "This connection has read-only access." : ""]
     .filter(Boolean).join(" ");
@@ -6808,6 +6819,10 @@ function connectorRow(entry, fallback, reload) {
       } else {
         say(friendlyError(res.body.error, "The test didn't pass — try reconnecting.", res.status));
       }
+      // A failed Test may have marked the grant stale server-side:
+      // reload so the pill flips Connected -> Reconnect immediately,
+      // never plain Connected over a dead grant.
+      if (res.body && (res.body.stale === true || res.body.needsReconnect === true)) reload();
     });
     const disc = el("button", "btnOutline small dangerText", "Disconnect");
     disc.type = "button";

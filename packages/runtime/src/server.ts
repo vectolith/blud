@@ -1342,15 +1342,27 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
    * the fallback is http://<Host>.
    */
   const webhookUrl = (req: IncomingMessage, path: string, search: string): string => {
-    const base = (config.env.BLUD_PUBLIC_URL ?? "").trim().replace(/\/+$/, "");
-    if (base) return base + path + search;
     const host = req.headers.host ?? "localhost";
     if (config.env.BLUD_TRUST_PROXY === "1") {
       const first = (value: string | string[] | undefined): string | undefined =>
         (Array.isArray(value) ? value[0] : value)?.split(",")[0]?.trim() || undefined;
-      const proto = first(req.headers["x-forwarded-proto"]) ?? "http";
-      const forwardedHost = first(req.headers["x-forwarded-host"]) ?? host;
-      return proto + "://" + forwardedHost + path + search;
+      const forwardedHost = first(req.headers["x-forwarded-host"]);
+      // The origin the browser actually used wins over a possibly
+      // stale BLUD_PUBLIC_URL (host migration left the old domain in
+      // env: OAuth redirect_uri then pointed at the dead host and
+      // Google exchange failed redirect_uri_mismatch). Only a real
+      // forwarded host counts; bare Host falls through to the pin.
+      if (forwardedHost) {
+        const proto = first(req.headers["x-forwarded-proto"]) ?? "https";
+        return proto + "://" + forwardedHost + path + search;
+      }
+    }
+    const base = (config.env.BLUD_PUBLIC_URL ?? "").trim().replace(/\/+$/, "");
+    if (base) return base + path + search;
+    if (config.env.BLUD_TRUST_PROXY === "1") {
+      const proto =
+        String(req.headers["x-forwarded-proto"] ?? "").split(",")[0]?.trim() || "http";
+      return proto + "://" + host + path + search;
     }
     return "http://" + host + path + search;
   };

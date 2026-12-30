@@ -554,7 +554,7 @@ test("exchange: GitHub form-encoded success and error bodies", async () => {
   );
   assert.equal(err.code, "github_oauth_failed");
   assert.equal(err.retryable, false);
-  assert.equal(err.detail, "status 200 bad_verification_code");
+  assert.equal(err.detail, "status 200 bad_verification_code: The code is wrong");
   assert.doesNotMatch(err.message, /code is wrong/);
 });
 

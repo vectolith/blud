@@ -982,14 +982,19 @@ export class ConnectorService {
         ...(this.deps.fetchFn ? { fetchFn: this.deps.fetchFn } : {})
       });
     } catch (error) {
+      const provider = oauthProvider(connectorId);
       const detail =
-        "OAuth code exchange failed: " +
+        "OAuth code exchange failed for " + connectorId +
+        " redirect_uri=" + pending.redirectUri +
+        " client_id_env=" + (provider?.clientIdEnv ?? "?") +
+        " client_secret_env=" + (provider?.clientSecretEnv ?? "?") +
+        ": " +
         (error instanceof ConnectorProblem && error.detail
           ? error.detail
           : error instanceof Error
             ? error.message
             : String(error));
-      const configFault = /invalid_client|redirect_uri|unauthorized_client/.test(detail);
+      const configFault = /invalid_client|redirect_uri_mismatch|unauthorized_client/.test(detail);
       throw new ConnectorServiceError(
         502,
         "oauth_exchange_failed",

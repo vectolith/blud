@@ -89,7 +89,7 @@ export function AuthScreen() {
   // default, then the public server, so the links always open.
   const openLegal = useCallback(
     (path: "/privacy.html" | "/terms.html") => {
-      const origin = baseUrl || defaultBaseUrl || "https://blud-yzae.onrender.com";
+      const origin = baseUrl || defaultBaseUrl || "https://blud.up.railway.app";
       void Linking.openURL(origin + path).catch(() =>
         setError("Couldn't open that page — check your connection.")
       );

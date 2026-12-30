@@ -703,9 +703,25 @@ function tokensFromPayload(
 ): OAuthTokens {
   const errorCode = providerErrorCode(payload);
   if (status >= 400 || errorCode || payload.ok === false) {
+    // Provider error_description is operator gold (Google says e.g.
+    // "redirect_uri_mismatch" / "The provided client secret is
+    // invalid."): keep a sanitized, capped copy in the detail so
+    // logs name the exact fault. Never echo credential-shaped text.
+    const rawDescription =
+      typeof payload.error_description === "string"
+        ? payload.error_description
+        : typeof asRecord(payload.error).message === "string"
+          ? (asRecord(payload.error).message as string)
+          : "";
+    const description = rawDescription
+      .replace(/[\u0000-\u001f\u007f]/g, " ")
+      .replace(/\b(client_secret|access_token|refresh_token|code)=[^\s&]+/gi, "$1=<redacted>")
+      .trim()
+      .slice(0, 200);
     throw oauthProblem(
       id,
-      "status " + status + (errorCode ? " " + errorCode : ""),
+      "status " + status + (errorCode ? " " + errorCode : "") +
+        (description ? ": " + description : ""),
       status >= 500
     );
   }
@@ -768,7 +784,7 @@ async function tokenRequest(
   const headers: Record<string, string> = {
     accept: "application/json",
     // Reddit and others reject generic user agents.
-    "user-agent": "blud/1.1 (personal AI assistant; +https://blud-yzae.onrender.com)"
+    "user-agent": "blud/1.1 (personal AI assistant; +https://blud.up.railway.app)"
   };
   if (!opts.clientSecret && provider.secretOptional) {
     // Public-client PKCE route: identify by client_id only, never
@@ -861,7 +877,7 @@ export async function revokeOAuthToken(
   );
   const headers: Record<string, string> = {
     accept: "application/json",
-    "user-agent": "blud/1.1 (personal AI assistant; +https://blud-yzae.onrender.com)"
+    "user-agent": "blud/1.1 (personal AI assistant; +https://blud.up.railway.app)"
   };
   let body: string | undefined;
   const form = (entries: Record<string, string>) => {

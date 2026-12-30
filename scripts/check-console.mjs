@@ -372,6 +372,7 @@ for (const [pattern, label] of [
   if (!pattern.test(html)) { console.error(`console navigation invariant missing: ${label}`); process.exit(1); }
 }
 for (const [pattern, label] of [
+  [/\.brandAvatarClip\{visibility:hidden\}/, "header mascot never hides (orphan dot defect)"],
   [/data-tab="code"|modeToggle|codeView|codeMode|bludSetMode|data-mode-btn/, "no Code tab/mode anywhere (computer lives behind chat)"],
   [/bludCode|decorateCodeBlock|blud:open-code|blud:show-diff|id="artCode"|id="diffWrap"/, "no IDE hooks, diff overlay or Open-in-Code affordance"],
   [/Searching sources|Synthesizing/, "no theatrical research phases"],
@@ -543,7 +544,7 @@ for (const [pattern, label] of [
   [/<title>blud — your personal AI assistant<\/title>/, "descriptive page title"],
   [/property="og:description" content="Chat, search the web, set reminders and more\. Free to use; create an account in seconds\."/, "og:description"],
   [/property="og:type" content="website"/, "og:type website"],
-  [/property="og:url" content="https:\/\/blud-yzae\.onrender\.com\/"/, "og:url canonical"],
+  [/property="og:url" content="https:\/\/blud\.up\.railway\.app\/"/, "og:url canonical"],
   [/name="twitter:title" content="blud — your personal AI assistant"/, "twitter:title"],
   [/name="twitter:description" content="Chat, search the web, set reminders and more\. Free to use; create an account in seconds\."/, "twitter:description"],
   [/Your personal AI assistant — chat, search, reminders and more\. Free to use; create an account in seconds\./, "sign-in lede says what blud is + free"],
@@ -615,7 +616,15 @@ for (const [pattern, label] of [
     }
   }
   for (const [pattern, label] of [
-    [/body\.homeMode \.brandAvatarClip,body\.workingMascot \.brandAvatarClip,body\.drawerOpen \.brandAvatarClip\{visibility:hidden\}/, "header mascot hides for home/working/drawer (one mascot per state)"],
+    [/#drawer\{background:var\(--drawer-bg\);-webkit-backdrop-filter:none;backdrop-filter:none\}/, "drawer solid, no text bleed-through"],
+    [/\.panelCard,\.profileCard,#confirmCard,#ctxMenu,\.toast\{background:var\(--surface\);-webkit-backdrop-filter:none;backdrop-filter:none\}/, "dialogs solid, no text bleed-through"],
+    [/@media\(max-width:899px\)\{\.drawerMascot\{display:none\}\}/, "no duplicate drawer mascot on mobile (header pill present)"],
+    [/@media\(min-width:900px\)\{\.drawerMascot\{display:block\}\}/, "desktop sidebar keeps the one mascot"],
+    [/\.brandAvatarClip,\.profileAvatarClip\{animation:none;box-shadow:none\}/, "no square halo behind freeform mascot"],
+    [/\.approvalBadge\{position:static;flex:none\}/, "approvals badge inline, never overlaps mascot/pill"],
+    [/class="brandNameRow"><span id="brandNameText">blud<\/span><span id="approvalBadge"/, "badge sits in name row"],
+    [/connected: entries\.filter\(\(e\) => e\.status === "connected" && !e\.stale\)\.length/, "summary counts healthy connections only"],
+    [/res\.body\.stale === true \|\| res\.body\.needsReconnect === true\)\) reload\(\)/, "failed Test reloads catalog, pill flips to Reconnect"],
     [/body\.homeMode \.drawerMascot,body\.workingMascot \.drawerMascot\{display:none\}/, "sidebar mascot hides for home/working"],
     [/body\.drawerOpen #homeMascot,body\.drawerOpen \.working\{visibility:hidden\}/, "drawer mascot replaces home/working behind scrim"],
     [/classList\.toggle\("workingMascot", streamText === ""\)/, "workingMascot tracks the blinking indicator exactly"],

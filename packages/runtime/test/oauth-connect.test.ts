@@ -1217,6 +1217,59 @@ test("oauth routes: rate limit and insecure public origin are refused", async ()
   } finally {
     await insecure.close();
   }
+
+  // Stale BLUD_PUBLIC_URL (dead pre-migration host) must not win over
+  // the trusted forwarded origin the browser actually used: OAuth
+  // redirect_uri is built from the live host.
+  const migrated = await httpHarness({
+    GOOGLE_OAUTH_CLIENT_ID: "cid",
+    GOOGLE_OAUTH_CLIENT_SECRET: "secret",
+    BLUD_PUBLIC_URL: "https://blud-yzae.onrender.com",
+    BLUD_TRUST_PROXY: "1"
+  });
+  try {
+    const token = await migrated.signUp("migrated@example.com");
+    const start = await fetch(migrated.base + "/v1/connectors/google_gmail/oauth/start", {
+      method: "POST",
+      headers: {
+        ...bearer(token),
+        "x-forwarded-host": "blud.up.railway.app",
+        "x-forwarded-proto": "https"
+      },
+      body: "{}"
+    });
+    assert.equal(start.status, 200);
+    const started = (await start.json()) as { authorizeUrl: string; redirectUri: string };
+    assert.equal(
+      started.redirectUri,
+      "https://blud.up.railway.app/v1/connectors/google_gmail/oauth/callback"
+    );
+    assert.match(started.authorizeUrl, /redirect_uri=https%3A%2F%2Fblud\.up\.railway\.app/);
+  } finally {
+    await migrated.close();
+  }
+
+  // Trust-proxy without a forwarded host or public pin: forwarded
+  // proto + Host still reconstruct the https origin.
+  const proxied = await httpHarness({
+    GOOGLE_OAUTH_CLIENT_ID: "cid",
+    GOOGLE_OAUTH_CLIENT_SECRET: "secret",
+    BLUD_TRUST_PROXY: "1"
+  });
+  try {
+    const token = await proxied.signUp("proxied@example.com");
+    const start = await fetch(proxied.base + "/v1/connectors/google_drive/oauth/start", {
+      method: "POST",
+      headers: { ...bearer(token), "x-forwarded-proto": "https" },
+      body: "{}"
+    });
+    assert.equal(start.status, 200);
+    const started = (await start.json()) as { redirectUri: string };
+    assert.ok(started.redirectUri.startsWith("https://127.0.0.1:"));
+    assert.ok(started.redirectUri.endsWith("/v1/connectors/google_drive/oauth/callback"));
+  } finally {
+    await proxied.close();
+  }
 });
 
 test("oauth hardening: deviceOnly, browser-bound state, supersede, orphan revoke, disconnect revoked", async () => {
