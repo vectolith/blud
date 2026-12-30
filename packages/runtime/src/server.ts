@@ -1727,6 +1727,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
 
   const queues = new SessionQueues();
   const approvals = new Approvals(store, approvalTimeoutMs(config.env));
+  // Boot cleanup: approvals orphaned by a restart past their
+  // deadline expire now, not whenever someone next lists them.
+  void approvals.expireStale().catch(() => undefined);
   // Live SSE streams per session, so a queue POST from another request
   // can push a queue event into the running turn's stream.
   const queueListeners = new Map<string, Set<(type: string, data: unknown) => void>>();
@@ -1753,7 +1756,12 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   type ExtraEmit = (type: string, data: unknown) => void;
 
   /** Approval gate for one chat turn: record + SSE card + activity. */
-  const approvalGateFor = (who: Principal, sessionId: string, emitExtra?: ExtraEmit) =>
+  const approvalGateFor = (
+    who: Principal,
+    sessionId: string,
+    emitExtra?: ExtraEmit,
+    chatTitle?: string
+  ) =>
     async (request: {
       tool: string;
       args: Record<string, unknown>;
@@ -1767,7 +1775,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           sessionId,
           tool: request.tool,
           args: request.args,
-          classification: request.classification as never
+          classification: request.classification as never,
+          ...(chatTitle ? { chatTitle } : {}),
+          requestedBy:
+            who.kind === "account" ? who.account.email : "operator"
         },
         async (approval) => {
           emitExtra?.("approval_required", { type: "approval_required", approval });
@@ -1795,7 +1806,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     ...runOptionsFor(req, session),
     signal: input.signal,
     caution: (await settingsFor(who)).caution ?? "balanced",
-    approvalGate: approvalGateFor(who, session.id, input.emitExtra),
+    approvalGate: approvalGateFor(who, session.id, input.emitExtra, session.title),
     ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments } : {}),
     ...(input.mode ? { mode: input.mode } : {}),
     ...(await instructionsFor(who, input.projectId))

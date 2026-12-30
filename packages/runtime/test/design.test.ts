@@ -14,7 +14,9 @@ import { ChannelRegistry } from "@blud/runtime/channel-registry.js";
 import {
   ACTIVITY_TABLE,
   Approvals,
+  type ApprovalRecord,
   SessionQueues,
+  approvalMessage,
   approvalTarget,
   approvalTimeoutMs,
   approvalWhy,
@@ -431,6 +433,60 @@ test("design: approvals approve/reject/expire, scoping, idempotent decide", asyn
   });
   const after = await approvals.list("acct-a");
   assert.equal(after.find((row) => row.id === "appr_stale2")?.status, "expired");
+});
+
+test("design: expired approvals auto-expire, carry message + attribution", async () => {
+  const { store } = fakeStore();
+  const approvals = new Approvals(store, 60_000);
+  // Two orphaned pending rows past deadline (restart, Dec 26/27 shape).
+  for (const id of ["appr_old1", "appr_old2"]) {
+    await store.put("approvals", {
+      id,
+      accountId: "acct-a",
+      sessionId: "sess_1",
+      tool: "slack_post_message",
+      action: "post a Slack message",
+      why: "x",
+      target: "channel: general",
+      status: "pending",
+      createdAt: "2026-12-26T00:00:00Z",
+      expiresAt: "2026-12-26T00:10:00Z"
+    });
+  }
+  // Boot sweep expires both; list shows them as expired history only.
+  assert.equal(await approvals.expireStale(), 2);
+  assert.equal(await approvals.expireStale(), 0);
+  const listed = await approvals.list("acct-a");
+  assert.equal(listed.filter((row) => row.status === "pending").length, 0);
+  assert.equal(listed.filter((row) => row.status === "expired").length, 2);
+  // Approve after expiry is impossible.
+  assert.equal((await approvals.decide("acct-a", "appr_old1", "approve"))?.status, "expired");
+
+  // New request carries message text + chat/user attribution.
+  let created: ApprovalRecord | undefined;
+  const pending = approvals.request(
+    {
+      accountId: "acct-a",
+      sessionId: "sess_9",
+      tool: "slack_post_message",
+      args: { channel: "general", text: "hello team", token: "sekret" },
+      classification: classifyToolCall("slack_post_message", {}, "balanced"),
+      chatTitle: "Launch planning",
+      requestedBy: "a@example.com"
+    },
+    (approval) => {
+      created = approval;
+    }
+  );
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(created?.message, "hello team");
+  assert.equal(created?.chatTitle, "Launch planning");
+  assert.equal(created?.requestedBy, "a@example.com");
+  assert.doesNotMatch(JSON.stringify(created), /sekret/);
+  await approvals.decide("acct-a", created?.id as string, "reject");
+  assert.equal(await pending, "reject");
+  assert.equal(approvalMessage({ body: "  hi   there " }), "hi there");
+  assert.equal(approvalMessage({ count: 3 }), undefined);
 });
 
 /* ------------------------------ activity ------------------------------ */

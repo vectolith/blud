@@ -649,15 +649,15 @@ test("persist failure after rotation: new token serves, failure logged, no stale
     const expired = gmailGrant("ya29.old", "1//a", NOW - 1000);
     h.connections.set("user-a", "google_gmail", expired, "a@example.com");
     h.setHandler(googleHandler());
-    const original = h.connections.replaceCredential.bind(h.connections);
-    h.connections.replaceCredential = () => {
+    const original = h.connections.replaceAll.bind(h.connections);
+    h.connections.replaceAll = () => {
       throw new Error("disk full");
     };
     const fresh = await h.service.freshToken("user-a", "google_gmail");
     assert.equal(parseOAuthCredential(fresh ?? "")?.accessToken, "ya29.fresh-for-1//a");
     assert.match(h.logs.join("\n"), /could not be persisted/);
     assert.equal(h.connections.get("user-a", "google_gmail")?.stale, false);
-    h.connections.replaceCredential = original;
+    h.connections.replaceAll = original;
   } finally {
     await h.close();
   }
@@ -1161,11 +1161,14 @@ test("hook through the service: refreshed event already sees the rotated credent
     await h.service.freshToken("user-a", "google_gmail");
     await h.service.test("user-a", "google_gmail");
     await h.service.disconnectAsync("user-a", "google_gmail");
+    // Shared Google grant: heal/refresh/test/disconnect each move
+    // all four family rows, one event per row, after the write.
     assert.deepEqual(seen, [
       { reason: "connected", storedAccess: "ya29.old" },
-      { reason: "refreshed", storedAccess: "ya29.fresh-for-1//a" },
-      { reason: "verified", storedAccess: "ya29.fresh-for-1//a" },
-      { reason: "disconnected", storedAccess: undefined }
+      ...Array.from({ length: 4 }, () => ({ reason: "verified", storedAccess: "ya29.old" })),
+      ...Array.from({ length: 4 }, () => ({ reason: "refreshed", storedAccess: "ya29.fresh-for-1//a" })),
+      ...Array.from({ length: 4 }, () => ({ reason: "verified", storedAccess: "ya29.fresh-for-1//a" })),
+      ...Array.from({ length: 4 }, () => ({ reason: "disconnected", storedAccess: undefined }))
     ]);
   } finally {
     await h.close();

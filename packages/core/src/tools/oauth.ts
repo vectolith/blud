@@ -123,14 +123,61 @@ export interface OAuthProvider {
   defaultTtlSeconds?: number;
 }
 
+/**
+ * Gmail/Calendar/Drive/YouTube share ONE Google OAuth client and
+ * therefore ONE grant: Google keeps a single refresh token per
+ * (client, user, scope-set), so a separate consent per connector
+ * invalidates the siblings' refresh tokens (live-proven 2026-12-30:
+ * connecting YouTube expired Gmail/Calendar/Drive). Every Google
+ * connector therefore requests the UNION of all four scope sets
+ * with include_granted_scopes, and the runtime stores the resulting
+ * grant as one shared credential across the family (connecting any
+ * one connects all four; disconnecting any one disconnects all).
+ *
+ * Meta (facebook/instagram/messenger/whatsapp) shares a client too
+ * but is NOT a shared grant: each connector captures different
+ * credential fields at connect (Page token/id, IG business id,
+ * WhatsApp phone/WABA ids), Login-for-Business config_ids scope
+ * each dialog separately, and the stored long-lived/Page tokens do
+ * not rotate through a shared refresh token, so per-connector rows
+ * stay correct. Grant-wide revocation there is still guarded
+ * (runtime hasSharedClientSibling).
+ */
+export const GOOGLE_SHARED_FAMILY = [
+  "google_gmail",
+  "google_calendar",
+  "google_drive",
+  "youtube"
+] as const;
+
+const GOOGLE_UNION_SCOPES = [
+  // gmail.modify covers read/compose/send/labels/trash (not
+  // permanent delete); same restricted tier as readonly.
+  "https://www.googleapis.com/auth/gmail.modify",
+  "https://www.googleapis.com/auth/gmail.settings.basic",
+  // Full calendar scope: events CRUD + calendar list/create.
+  "https://www.googleapis.com/auth/calendar",
+  "https://www.googleapis.com/auth/drive",
+  "https://www.googleapis.com/auth/drive.activity.readonly",
+  "https://www.googleapis.com/auth/drive.appdata",
+  "https://www.googleapis.com/auth/youtube.force-ssl",
+  "https://www.googleapis.com/auth/youtube.upload",
+  "https://www.googleapis.com/auth/yt-analytics.readonly"
+].join(" ");
+
 const GOOGLE = {
   authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
   tokenUrl: "https://oauth2.googleapis.com/token",
+  scopes: GOOGLE_UNION_SCOPES,
   pkce: true,
   appUrl: "https://console.cloud.google.com/auth/clients",
   clientIdEnv: "GOOGLE_OAUTH_CLIENT_ID",
   clientSecretEnv: "GOOGLE_OAUTH_CLIENT_SECRET",
-  extraAuthParams: { access_type: "offline", prompt: "consent" },
+  extraAuthParams: {
+    access_type: "offline",
+    prompt: "consent",
+    include_granted_scopes: "true"
+  },
   revokeUrl: "https://oauth2.googleapis.com/revoke"
 };
 
@@ -226,21 +273,10 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     tokenAuth: "basic",
     revokeUrl: "https://accounts.spotify.com/api/token/revoke"
   },
-  google_gmail: {
-    ...GOOGLE,
-    // gmail.modify covers read/compose/send/labels/trash (not
-    // permanent delete); same restricted tier as readonly.
-    scopes: "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.settings.basic"
-  },
-  google_calendar: {
-    ...GOOGLE,
-    // Full calendar scope: events CRUD + calendar list/create.
-    scopes: "https://www.googleapis.com/auth/calendar"
-  },
-  google_drive: {
-    ...GOOGLE,
-    scopes: "https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/drive.activity.readonly https://www.googleapis.com/auth/drive.appdata"
-  },
+  // Google family: identical shared grant (see GOOGLE above).
+  google_gmail: { ...GOOGLE },
+  google_calendar: { ...GOOGLE },
+  google_drive: { ...GOOGLE },
   huggingface: {
     authorizeUrl: "https://huggingface.co/oauth/authorize",
     tokenUrl: "https://huggingface.co/oauth/token",
@@ -336,11 +372,7 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     extraAuthParams: { duration: "permanent" },
     revokeUrl: "https://www.reddit.com/api/v1/revoke_token"
   },
-  youtube: {
-    ...GOOGLE,
-    scopes:
-      "https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/yt-analytics.readonly"
-  },
+  youtube: { ...GOOGLE },
   twitch: {
     authorizeUrl: "https://id.twitch.tv/oauth2/authorize",
     tokenUrl: "https://id.twitch.tv/oauth2/token",

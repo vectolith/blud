@@ -1469,25 +1469,18 @@ test("shared OAuth client: failed sibling connect/disconnect never revokes the g
     assert.equal(tested.stale, false);
     assert.equal(tested.needsReconnect, false);
 
-    // Disconnecting Gmail while Drive (same client) stays connected
-    // also skips revoke; disconnecting the last sibling revokes.
-    h.connections.set(
-      "acct",
-      "google_drive",
-      encodeOAuthCredential({ accessToken: "ya29.drive", refreshToken: "1//drive" }),
-      "a@example.com",
-      []
-    );
+    // Shared grant: disconnecting Gmail disconnects the whole
+    // Google family and revokes the one grant exactly once.
     const goneGmail = await h.service.disconnectAsync("acct", "google_gmail");
     assert.equal(goneGmail.removed, true);
-    assert.equal(goneGmail.revoked, false, "sibling connected: revoke skipped");
+    assert.equal(goneGmail.revoked, true, "family disconnect revokes the shared grant");
     assert.equal(
-      h.calls.some((call) => call.url === "https://oauth2.googleapis.com/revoke"),
-      false
+      h.calls.filter((call) => call.url === "https://oauth2.googleapis.com/revoke").length,
+      1
     );
-    const goneDrive = await h.service.disconnectAsync("acct", "google_drive");
-    assert.equal(goneDrive.revoked, true, "last sibling: revoke runs");
-    assert.ok(h.calls.some((call) => call.url === "https://oauth2.googleapis.com/revoke"));
+    for (const id of ["google_gmail", "google_calendar", "google_drive", "youtube"]) {
+      assert.equal(h.connections.get("acct", id), undefined, id);
+    }
   } finally {
     await h.close();
   }

@@ -531,6 +531,106 @@ export class Connections {
   }
 
   /**
+   * Store ONE credential across several provider rows atomically
+   * (shared-grant families: the Google connectors share a single
+   * OAuth grant, mirrored per row so per-provider AAD, labels and
+   * connectedProviderIds keep working). One SQLite transaction:
+   * either every row holds the new grant or none does. Labels are
+   * per provider; scopes/reason apply to all.
+   */
+  setAll(
+    accountId: string,
+    entries: { provider: string; login: string }[],
+    token: string,
+    scopes: string[] = [],
+    options: { reason?: CredentialChangeReason } = {}
+  ): void {
+    const reason = options.reason ?? "connected";
+    this.db.exec("BEGIN");
+    try {
+      for (const entry of entries) {
+        const now = new Date().toISOString();
+        this.db
+          .prepare(
+            "INSERT INTO connections (account_id, provider, token, login, scopes, connected_at, stale_at, last_verified_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?) " +
+              "ON CONFLICT(account_id, provider) DO UPDATE SET token = excluded.token, login = excluded.login, " +
+              "scopes = excluded.scopes, stale_at = NULL, last_verified_at = excluded.last_verified_at, " +
+              "connected_at = CASE WHEN ? THEN excluded.connected_at ELSE connections.connected_at END"
+          )
+          .run(
+            accountId,
+            entry.provider,
+            this.encrypt(accountId, entry.provider, token),
+            entry.login,
+            scopes.join(","),
+            now,
+            now,
+            reason === "connected" ? 1 : 0
+          );
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    for (const entry of entries) {
+      this.emitCredentialChanged(accountId, entry.provider, reason);
+    }
+  }
+
+  /**
+   * CAS replace across a shared-grant family: every listed row must
+   * still hold exactly `expectedToken` (a missing row means a
+   * concurrent disconnect won; never resurrect it), then all rows move to the
+   * new credential in one transaction. False (writing nothing) when
+   * any existing row holds a different credential — a concurrent
+   * reconnect/disconnect wins over a refresh rotation.
+   */
+  replaceAll(
+    accountId: string,
+    entries: { provider: string; login: string }[],
+    expectedToken: string,
+    token: string,
+    scopes: string[] = [],
+    reason: CredentialChangeReason = "refreshed"
+  ): boolean {
+    for (const entry of entries) {
+      const row = this.row(accountId, entry.provider);
+      if (!row) return false;
+      const current = row.token.startsWith(ENCRYPTED_PREFIX)
+        ? this.decrypt(accountId, entry.provider, row.token)
+        : row.token;
+      if (current !== expectedToken) return false;
+    }
+    this.setAll(accountId, entries, token, scopes, { reason });
+    return true;
+  }
+
+  /** Remove several provider rows atomically; returns rows removed. */
+  removeAll(accountId: string, providers: string[]): number {
+    let removed = 0;
+    this.db.exec("BEGIN");
+    try {
+      for (const provider of providers) {
+        const result = this.db
+          .prepare("DELETE FROM connections WHERE account_id = ? AND provider = ?")
+          .run(accountId, provider);
+        removed += Number(result.changes);
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    if (removed > 0) {
+      for (const provider of providers) {
+        this.emitCredentialChanged(accountId, provider, "disconnected");
+      }
+    }
+    return removed;
+  }
+
+  /**
    * Record that the provider rejected the stored token (GitHub 401 /
    * bad credentials, or an unreadable stored token): status then
    * reports stale/needsReconnect until a fresh token is set.

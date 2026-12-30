@@ -1164,9 +1164,24 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                       {approval.detail}
                     </Text>
                   ) : null}
+                  {approval.message ? (
+                    <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                      {"\u201C" + approval.message + "\u201D"}
+                    </Text>
+                  ) : null}
                   {approval.action ? (
                     <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
                       {approval.action}
+                    </Text>
+                  ) : null}
+                  {approval.chatTitle || approval.requestedBy ? (
+                    <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                      {[
+                        approval.chatTitle ? "From chat: " + approval.chatTitle : "",
+                        approval.requestedBy ? "Requested by " + approval.requestedBy : ""
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </Text>
                   ) : null}
                   <View style={styles.approvalActions}>

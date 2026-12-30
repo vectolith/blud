@@ -237,7 +237,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "gmail_vacation"
     ],
     setupSteps: [
-      "Tap Connect and approve Google sign-in granting Gmail API access. Signing in to blud with Google alone only proves identity and grants no Gmail access — this separate approval is what connects Gmail."
+      "Tap Connect and approve Google sign-in. Gmail, Google Calendar, Google Drive and YouTube share one Google grant: connecting any one connects all four, and disconnecting any one disconnects all four. Signing in to blud with Google alone only proves identity and grants no API access — this separate approval is what connects them."
     ]
   },
   {
@@ -248,7 +248,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
     auth: "oauth",
     tools: ["google_calendar_list_events", "google_calendar_create_event", "google_calendar_list_calendars", "google_calendar_update_event", "google_calendar_delete_event", "google_calendar_create_calendar"],
     setupSteps: [
-      "Tap Connect and approve Google sign-in granting Google Calendar API access. Signing in to blud with Google alone only proves identity and grants no Calendar access — this separate approval is what connects Calendar."
+      "Tap Connect and approve Google sign-in. Gmail, Google Calendar, Google Drive and YouTube share one Google grant: connecting any one connects all four, and disconnecting any one disconnects all four."
     ]
   },
   {
@@ -262,7 +262,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "drive_appdata_upload"
     ],
     setupSteps: [
-      "Tap Connect and approve Google sign-in granting Google Drive API access. Signing in to blud with Google alone only proves identity and grants no Drive access — this separate approval is what connects Drive."
+      "Tap Connect and approve Google sign-in. Gmail, Google Calendar, Google Drive and YouTube share one Google grant: connecting any one connects all four, and disconnecting any one disconnects all four."
     ]
   },
   {
@@ -703,7 +703,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "youtube_analytics"
     ],
     "setupSteps": [
-      "Tap Connect and approve Google sign-in granting YouTube access. There is no API key to paste.",
+      "Tap Connect and approve Google sign-in. Gmail, Google Calendar, Google Drive and YouTube share one Google grant: connecting any one connects all four, and disconnecting any one disconnects all four. There is no API key to paste.",
       "Free quota: about 100 searches a day per project, plus 10,000 units for other calls; uploads cost more quota."
     ]
   },

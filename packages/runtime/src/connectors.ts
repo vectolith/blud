@@ -40,10 +40,13 @@
  *                 is on; then expires_in+refresh_token are stored
  *                 and refreshed like any envelope grant.
  *   gmail/calendar/drive/youtube
- *                 Google: ~1h access, offline refresh token that
- *                 does NOT rotate (refresh response omits it; the
- *                 stored one is kept). prompt=consent+offline at
- *                 authorize so a refresh token is always issued.
+ *                 ONE shared Google grant (see core oauth.ts):
+ *                 union scopes + include_granted_scopes, one
+ *                 credential mirrored atomically across the four
+ *                 rows. Connecting any one connects all four;
+ *                 disconnecting any one disconnects (and revokes)
+ *                 the family. ~1h access, offline refresh token
+ *                 that does NOT rotate (kept when omitted).
  *   huggingface   expiring access + refresh token (kept/rotated
  *                 per response); access:<level> scope preserved
  *                 across refresh.
@@ -84,6 +87,7 @@ import {
   type ConnectorId
 } from "@blud/core/tools/connectors.js";
 import {
+  GOOGLE_SHARED_FAMILY,
   OAUTH_PROVIDERS,
   buildAuthorizeUrl,
   encodeOAuthCredential,
@@ -157,6 +161,12 @@ export interface ConnectorCatalogEntry {
   /** Stored credential was rejected by the provider; reconnect needed. */
   stale: boolean;
   needsReconnect: boolean;
+  /**
+   * Shared-grant family members (Google): connecting/disconnecting
+   * this connector connects/disconnects these too. Clients must say
+   * so in the disconnect confirmation.
+   */
+  sharedWith?: string[];
   connectedAt?: string;
   /**
    * When the stored credential was last proven good (connect,
@@ -330,6 +340,18 @@ function classifyRefreshFailure(error: unknown): RefreshFailureKind {
 /** Split an OAuth scope string ("a b,c") into stored scope names. */
 function splitScopes(scope: string | undefined): string[] {
   return (scope ?? "").split(/[\s,]+/).filter(Boolean);
+}
+
+/** Shared-grant family for a connector, or null (Google only). */
+function sharedFamily(id: string): readonly ConnectorId[] | null {
+  return (GOOGLE_SHARED_FAMILY as readonly string[]).includes(id)
+    ? GOOGLE_SHARED_FAMILY
+    : null;
+}
+
+/** Lock key: family members serialize against each other. */
+function lockId(id: string): string {
+  return sharedFamily(id) ? "google-shared-grant" : id;
 }
 
 /** Normalize a user-entered Shopify shop to its myshopify.com domain. */
@@ -521,6 +543,76 @@ export class ConnectorService {
   }
 
   /**
+   * Migrate/heal the Google family to one shared credential.
+   * Pre-shared-grant rows hold separate grants of which only the
+   * newest consent is still valid at Google (siblings were
+   * invalidated), so the newest non-stale readable row wins and is
+   * mirrored to every member, preserving per-member labels. Rows
+   * already holding one identical credential are left untouched
+   * (including stale flags: a dead shared grant stays honestly
+   * stale until reconnect). No-op when nothing is stored.
+   */
+  private healSharedFamily(accountId: string): void {
+    const rows = GOOGLE_SHARED_FAMILY.map((member) => ({
+      member,
+      connection: this.deps.connections.get(accountId, member)
+    })).filter((row) => row.connection !== undefined);
+    if (rows.length === 0) return;
+    const readable = rows.flatMap((row) => {
+      try {
+        const token = this.deps.connections.token(accountId, row.member);
+        return token ? [{ ...row, token }] : [];
+      } catch {
+        return []; // corrupt row: a readable sibling still heals it
+      }
+    });
+    if (readable.length === 0) return;
+    const stamp = (row: (typeof readable)[number]): string =>
+      row.connection?.lastVerifiedAt ?? row.connection?.connectedAt ?? "";
+    const winner = [...readable].sort((a, b) =>
+      a.connection?.stale === b.connection?.stale
+        ? stamp(b).localeCompare(stamp(a))
+        : a.connection?.stale
+          ? 1
+          : -1
+    )[0] as (typeof readable)[number];
+    const uniform =
+      rows.length === GOOGLE_SHARED_FAMILY.length &&
+      readable.length === rows.length &&
+      readable.every((row) => row.token === winner.token);
+    if (uniform) return;
+    const scopes = [
+      ...new Set([
+        ...splitScopes(oauthProvider(winner.member)?.scopes),
+        ...rows.flatMap((row) => row.connection?.scopes ?? [])
+      ])
+    ];
+    this.deps.connections.setAll(
+      accountId,
+      GOOGLE_SHARED_FAMILY.map((member) => ({
+        provider: member,
+        login:
+          rows.find((row) => row.member === member)?.connection?.login ??
+          (winner.connection as { login: string }).login
+      })),
+      winner.token,
+      scopes,
+      { reason: "verified" }
+    );
+    if (winner.connection?.stale) this.markFamilyStale(accountId, winner.member);
+  }
+
+  /** Mark every family row stale (the shared grant is dead). */
+  private markFamilyStale(accountId: string, id: string): void {
+    const family = sharedFamily(id);
+    if (!family) {
+      this.deps.connections.markStale(accountId, id);
+      return;
+    }
+    for (const member of family) this.deps.connections.markStale(accountId, member);
+  }
+
+  /**
    * One connector's truthful status for this account. Direct entry()
    * works for every known connector — including one the catalog
    * hides (unconfigured OAuth, or legacyOnly and not connected),
@@ -534,6 +626,7 @@ export class ConnectorService {
     if (!definition) {
       throw new ConnectorServiceError(404, "connector_unknown", "Unknown connector: " + id);
     }
+    if (sharedFamily(id)) this.healSharedFamily(accountId);
     const connection = this.deps.connections.get(accountId, id);
     const oauth = this.oauthInfo(id);
     const status: ConnectorStatus = connection
@@ -561,6 +654,13 @@ export class ConnectorService {
         : {}),
       ...(connection && id === "huggingface" ? hfAccessFields(connection.scopes) : {}),
       tools: [...definition.tools],
+      ...(sharedFamily(id)
+        ? {
+            sharedWith: GOOGLE_SHARED_FAMILY.filter((member) => member !== id).map(
+              (member) => connectorDefinition(member)?.name ?? member
+            )
+          }
+        : {}),
       connectMethod: oauth ? "oauth" : "legacy",
       oauth,
       stale: connection?.stale ?? false,
@@ -625,13 +725,14 @@ export class ConnectorService {
    */
   async test(accountId: string, id: string): Promise<ConnectorTestResult> {
     const connectorId = this.requireDefinition(id);
-    return this.withLock(accountId, connectorId, () => this.testLocked(accountId, connectorId));
+    return this.withLock(accountId, lockId(connectorId), () => this.testLocked(accountId, connectorId));
   }
 
   private async testLocked(
     accountId: string,
     connectorId: ConnectorId
   ): Promise<ConnectorTestResult> {
+    if (sharedFamily(connectorId)) this.healSharedFamily(accountId);
     const connection = this.deps.connections.get(accountId, connectorId);
     if (!connection) {
       throw new ConnectorServiceError(
@@ -654,7 +755,7 @@ export class ConnectorService {
       // ours, not the grant's, and must not flip state.
       const message = error instanceof Error ? error.message : String(error);
       if (!/cannot be decrypted|corrupt/.test(message)) throw error;
-      this.deps.connections.markStale(accountId, connectorId);
+      this.markFamilyStale(accountId, connectorId);
       this.deps.log?.(
         "connector " + connectorId + " stored credential unreadable: " + message
       );
@@ -723,15 +824,35 @@ export class ConnectorService {
       // disconnected or reconnected during the probe, never
       // resurrect or clobber the newer state.
       const current = this.deps.connections.get(accountId, connectorId);
-      const replaced = this.deps.connections.replaceCredential(
-        accountId,
-        connectorId,
-        stored,
-        stored,
-        verified.accountLabel,
-        verified.scopes.length ? verified.scopes : (current?.scopes ?? connection.scopes),
-        "verified"
-      );
+      const testScopes = verified.scopes.length
+        ? verified.scopes
+        : (current?.scopes ?? connection.scopes);
+      const family = sharedFamily(connectorId);
+      const replaced = family
+        ? this.deps.connections.replaceAll(
+            accountId,
+            family.map((member) => ({
+              provider: member,
+              login:
+                member === connectorId
+                  ? verified.accountLabel
+                  : (this.deps.connections.get(accountId, member)?.login ??
+                    verified.accountLabel)
+            })),
+            stored,
+            stored,
+            testScopes,
+            "verified"
+          )
+        : this.deps.connections.replaceCredential(
+            accountId,
+            connectorId,
+            stored,
+            stored,
+            verified.accountLabel,
+            testScopes,
+            "verified"
+          );
       if (!replaced && !this.deps.connections.get(accountId, connectorId)) {
         throw new ConnectorServiceError(409, "connector_not_connected", "That connector was just disconnected.", {
           action: "connect_" + connectorId
@@ -763,7 +884,7 @@ export class ConnectorService {
         // failures leave the stored state exactly as it was.
         const stale =
           error.code === connectorId + "_reconnect" && !error.retryable;
-        if (stale) this.deps.connections.markStale(accountId, connectorId);
+        if (stale) this.markFamilyStale(accountId, connectorId);
         const current = this.deps.connections.get(accountId, connectorId);
         return {
           id: connectorId,
@@ -785,7 +906,10 @@ export class ConnectorService {
   /** Disconnect deletes the stored credential row. Idempotent. */
   disconnect(accountId: string, id: string): { removed: boolean; connector: ConnectorCatalogEntry } {
     const connectorId = this.requireDefinition(id);
-    const removed = this.deps.connections.remove(accountId, connectorId);
+    const family = sharedFamily(connectorId);
+    const removed = family
+      ? this.deps.connections.removeAll(accountId, [...family]) > 0
+      : this.deps.connections.remove(accountId, connectorId);
     return { removed, connector: this.entry(accountId, connectorId) };
   }
 
@@ -802,17 +926,28 @@ export class ConnectorService {
     id: string
   ): Promise<{ removed: boolean; revoked: boolean; connector: ConnectorCatalogEntry }> {
     const connectorId = this.requireDefinition(id);
-    return this.withLock(accountId, connectorId, async () => {
+    return this.withLock(accountId, lockId(connectorId), async () => {
       // Delete first so a reconnect during revocation is never
       // clobbered, and the credential stops working immediately.
+      // Shared-grant family: every member row goes, and the one
+      // grant is revoked once below.
+      const family = sharedFamily(connectorId);
       const stored = this.deps.connections.token(accountId, connectorId);
-      const removed = this.deps.connections.remove(accountId, connectorId);
+      const removed = family
+        ? this.deps.connections.removeAll(accountId, [...family]) > 0
+        : this.deps.connections.remove(accountId, connectorId);
       let revoked = false;
       const provider = oauthProvider(connectorId);
       const parsed = stored ? parseOAuthCredential(stored) : null;
       // Grant-wide revocation must not kill connected siblings
-      // sharing this OAuth client (see hasSharedClientSibling).
-      if (provider && parsed && !this.hasSharedClientSibling(accountId, connectorId)) {
+      // sharing this OAuth client (see hasSharedClientSibling) —
+      // except the Google shared-grant family, whose rows were
+      // just removed together precisely so this revoke is correct.
+      if (
+        provider &&
+        parsed &&
+        (family !== null || !this.hasSharedClientSibling(accountId, connectorId))
+      ) {
         const clientId = (this.deps.env[provider.clientIdEnv] ?? "").trim();
         const clientSecret = (this.deps.env[provider.clientSecretEnv] ?? "").trim();
         if (clientId && (clientSecret || provider.secretOptional)) {
@@ -1055,12 +1190,40 @@ export class ConnectorService {
     // Keep both the granted scopes and verify-derived scopes (HF
     // access:<level> must survive beside write-repos etc.).
     const scopes = [...new Set([...splitScopes(tokens.scope), ...verified.scopes])];
-    await this.withLock(pending.accountId, connectorId, async () => {
-      this.deps.connections.set(
+    const family = sharedFamily(connectorId);
+    if (!family) {
+      await this.withLock(pending.accountId, connectorId, async () => {
+        this.deps.connections.set(
+          pending.accountId,
+          connectorId,
+          stored,
+          verified.accountLabel,
+          scopes
+        );
+      });
+      return this.entry(pending.accountId, connectorId);
+    }
+    // Shared Google grant: one consent connects the whole family.
+    // Capture each member's own label best-effort (a sibling verify
+    // blip must not fail a grant the initiator just proved; its
+    // label heals on its first Test).
+    const labels = new Map<string, string>([[connectorId, verified.accountLabel]]);
+    for (const member of family) {
+      if (member === connectorId) continue;
+      try {
+        labels.set(member, (await this.verify(member, stored)).accountLabel);
+      } catch {
+        labels.set(member, verified.accountLabel);
+      }
+    }
+    await this.withLock(pending.accountId, lockId(connectorId), async () => {
+      this.deps.connections.setAll(
         pending.accountId,
-        connectorId,
+        family.map((member) => ({
+          provider: member,
+          login: labels.get(member) ?? verified.accountLabel
+        })),
         stored,
-        verified.accountLabel,
         scopes
       );
     });
@@ -1131,7 +1294,7 @@ export class ConnectorService {
    * Non-OAuth credentials pass through untouched.
    */
   async freshToken(accountId: string, id: string): Promise<string | undefined> {
-    const fresh = await this.withLock(accountId, id, () =>
+    const fresh = await this.withLock(accountId, lockId(id), () =>
       this.freshTokenLocked(accountId, id)
     );
     return fresh.token;
@@ -1141,6 +1304,7 @@ export class ConnectorService {
     accountId: string,
     id: string
   ): Promise<FreshTokenResult> {
+    if (sharedFamily(id)) this.healSharedFamily(accountId);
     const stored = this.deps.connections.token(accountId, id);
     if (!stored) return { outcome: "none", accessExpired: false };
     const parsed = parseOAuthCredential(stored);
@@ -1184,7 +1348,7 @@ export class ConnectorService {
     } catch (error) {
       const kind = classifyRefreshFailure(error);
       if (kind === "dead") {
-        this.deps.connections.markStale(accountId, id);
+        this.markFamilyStale(accountId, id);
       }
       this.deps.log?.(
         "connector " + id + " OAuth token refresh failed (" + kind + "): " +
@@ -1230,15 +1394,32 @@ export class ConnectorService {
     // resurrection or a clobber of the newer grant.
     let replaced: boolean;
     try {
-      replaced = this.deps.connections.replaceCredential(
-        accountId,
-        id,
-        stored,
-        next,
-        connection?.login ?? id,
-        scopes.length ? scopes : (connection?.scopes ?? []),
-        "refreshed"
-      );
+      const family = sharedFamily(id);
+      const refreshScopes = scopes.length ? scopes : (connection?.scopes ?? []);
+      replaced = family
+        ? this.deps.connections.replaceAll(
+            accountId,
+            family.map((member) => ({
+              provider: member,
+              login:
+                this.deps.connections.get(accountId, member)?.login ??
+                connection?.login ??
+                id
+            })),
+            stored,
+            next,
+            refreshScopes,
+            "refreshed"
+          )
+        : this.deps.connections.replaceCredential(
+            accountId,
+            id,
+            stored,
+            next,
+            connection?.login ?? id,
+            refreshScopes,
+            "refreshed"
+          );
     } catch (error) {
       // The provider already rotated; the new access token works
       // now even though persistence failed. Log loudly (the stored

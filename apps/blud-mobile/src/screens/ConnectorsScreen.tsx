@@ -244,7 +244,10 @@ export function ConnectorsScreen({ onBack, onOpenSettings }: ConnectorsScreenPro
       if (!api) return;
       Alert.alert(
         "Disconnect " + entry.name + "?",
-        oauthReady(entry) || entry.id === "github"
+        entry.sharedWith && entry.sharedWith.length
+          ? entry.name + " shares one Google grant with " + entry.sharedWith.join(", ") +
+            " — disconnecting removes all of them. You can reconnect any time."
+          : oauthReady(entry) || entry.id === "github"
           ? "blud will stop using this connection. You can reconnect any time."
           : "blud will stop using this connection. Reconnecting won't be possible " +
             "until sign-in is available on this server.",

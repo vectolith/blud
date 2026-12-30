@@ -5348,6 +5348,13 @@ function scheduleQueuePoll() {
 $("queueSend").onclick = () => { $("composer").requestSubmit(); };
 
 /* ---------- approvals badge (SSE + GET /v1/approvals) ---------- */
+/* Only a pending, unexpired approval is waiting. Expired/decided
+   rows are history: never badged, never Approve/Reject-able. */
+function isWaitingApproval(a) {
+  if (!a || (a.status && a.status !== "pending")) return false;
+  const expires = a.expiresAt || a.expiry || a.expires;
+  return !expires || Date.parse(expires) > Date.now();
+}
 function renderApprovalBadge() {
   const badge = $("approvalBadge");
   if (!badge) return;
@@ -5371,7 +5378,8 @@ async function loadApprovalsBadge() {
   const res = await apiJson("/v1/approvals");
   if (staleAccount(epoch) || !res.ok) return;
   const list = res.body.approvals || res.body.items || [];
-  pendingApprovalIds = new Set(list.map((a) => String(a.id || a.approvalId)).filter(Boolean));
+  pendingApprovalIds = new Set(list.filter(isWaitingApproval)
+    .map((a) => String(a.id || a.approvalId)).filter(Boolean));
   renderApprovalBadge();
 }
 
@@ -6828,7 +6836,11 @@ function connectorRow(entry, fallback, reload) {
     disc.type = "button";
     disc.onclick = () => busyBtn(disc, async () => {
       if (!(await confirmDialog(
-        "Disconnect " + entry.name + "? blud will no longer be able to act on it.",
+        "Disconnect " + entry.name + "? blud will no longer be able to act on it." +
+          (entry.sharedWith && entry.sharedWith.length
+            ? " " + entry.name + " shares one Google grant with " +
+              entry.sharedWith.join(", ") + " — disconnecting removes all of them."
+            : ""),
         "Disconnect", true))) return;
       let res = fallback
         ? await apiJson("/v1/connections/github", { method: "DELETE" })
@@ -7575,15 +7587,23 @@ function approvalCard(approval, onDone) {
   card.appendChild(el("div", "aWhat", what));
   const why = approval.why || approval.reason || approval.detail || approval.description;
   if (why) card.appendChild(el("div", "aWhy", why));
+  if (approval.message) {
+    card.appendChild(el("div", "aWhy", "\u201C" + approval.message + "\u201D"));
+  }
   const target = approval.target || approval.resource || approval.destination;
   const expires = approval.expiresAt || approval.expiry || approval.expires;
   const meta = [target ? "Target: " + target : "",
+    approval.chatTitle ? "From chat: " + approval.chatTitle : "",
+    approval.requestedBy ? "Requested by " + approval.requestedBy : "",
+    approval.status && approval.status !== "pending"
+      ? approval.status.charAt(0).toUpperCase() + approval.status.slice(1) : "",
     approval.risk ? "Risk: " + approval.risk : "",
     expires ? "Expires " + relativeTime(expires) + " (" +
       new Date(expires).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + ")" : "",
     approval.createdAt ? "Asked " + relativeTime(approval.createdAt) : ""]
     .filter(Boolean).join(" · ");
   if (meta) card.appendChild(el("div", "aMeta", meta));
+  if (!isWaitingApproval(approval)) return card; // history: no buttons
   const btns = el("div", "approvalBtns");
   const decide = async (decision, btn) => {
     for (const b of btns.querySelectorAll("button")) b.disabled = true;
@@ -7593,7 +7613,10 @@ function approvalCard(approval, onDone) {
       pendingApprovalIds.delete(String(approval.id));
       renderApprovalBadge();
       card.remove();
-      toast(decision === "approve" ? "Approved" : "Rejected");
+      const finalStatus = res.body && res.body.approval && res.body.approval.status;
+      toast(finalStatus === "expired"
+        ? "That approval had already expired — nothing was sent."
+        : decision === "approve" ? "Approved" : "Rejected");
       if (onDone) onDone();
     } else {
       for (const b of btns.querySelectorAll("button")) b.disabled = false;
@@ -7671,7 +7694,10 @@ async function renderProfileApprovals(body, seq) {
       : "Couldn't load approvals. Check your connection."));
   } else {
     const list = approvalsRes.body.approvals || approvalsRes.body.items || [];
-    pendingApprovalIds = new Set(list.map((a) => String(a.id || a.approvalId)).filter((id) => id !== "undefined"));
+    const waiting = list.filter(isWaitingApproval);
+    const history = list.filter((a) => !isWaitingApproval(a));
+    pendingApprovalIds = new Set(waiting
+      .map((a) => String(a.id || a.approvalId)).filter((id) => id !== "undefined"));
     renderApprovalBadge();
     const paintEmpty = () => {
       if (!cards.querySelector(".approvalCard")) {
@@ -7679,8 +7705,16 @@ async function renderProfileApprovals(body, seq) {
           "Nothing waiting. When blud needs your go-ahead, it will ask here."));
       }
     };
-    if (!list.length) paintEmpty();
-    for (const approval of list) cards.appendChild(approvalCard(approval, paintEmpty));
+    if (!waiting.length) paintEmpty();
+    for (const approval of waiting) cards.appendChild(approvalCard(approval, paintEmpty));
+    if (history.length) {
+      body.appendChild(el("p", "sectionLabel", "History"));
+      const historyCards = el("div", "");
+      body.appendChild(historyCards);
+      for (const approval of history.slice(0, 20)) {
+        historyCards.appendChild(approvalCard(approval, null));
+      }
+    }
   }
   body.appendChild(el("p", "sectionLabel", "Permissions"));
   const owner = !!(accountDetails && accountDetails.isOwner);

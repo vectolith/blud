@@ -163,6 +163,12 @@ export interface ApprovalRecord {
   action: string;
   why: string;
   target: string;
+  /** Message text being sent, when the gated call carries one. */
+  message?: string;
+  /** Title of the chat that requested this, for attribution. */
+  chatTitle?: string;
+  /** Who asked (account email / operator), for attribution. */
+  requestedBy?: string;
   status: "pending" | "approved" | "rejected" | "expired";
   createdAt: string;
   expiresAt: string;
@@ -225,6 +231,19 @@ export interface ApprovalRequestInput {
   tool: string;
   args: Record<string, unknown>;
   classification: ToolCallClassification;
+  chatTitle?: string;
+  requestedBy?: string;
+}
+
+/** Message text a gated send carries, capped; never secret-named. */
+export function approvalMessage(args: Record<string, unknown>): string | undefined {
+  for (const key of ["text", "message", "body", "content"]) {
+    const value = args[key];
+    if (typeof value === "string" && value.trim().length > 0) {
+      return value.replace(/\s+/g, " ").trim().slice(0, 500);
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -259,6 +278,11 @@ export class Approvals {
       action: input.classification.action,
       why: approvalWhy(input.classification),
       target: approvalTarget(input.args),
+      ...(approvalMessage(input.args)
+        ? { message: approvalMessage(input.args) }
+        : {}),
+      ...(input.chatTitle ? { chatTitle: input.chatTitle.slice(0, 200) } : {}),
+      ...(input.requestedBy ? { requestedBy: input.requestedBy.slice(0, 200) } : {}),
       status: "pending",
       createdAt: new Date(now).toISOString(),
       expiresAt: new Date(now + this.timeoutMs).toISOString()
@@ -331,18 +355,35 @@ export class Approvals {
     return record;
   }
 
-  /** Scoped approvals, newest first; stale pending rows read expired. */
-  async list(accountId: string | undefined): Promise<ApprovalRecord[]> {
-    const rows = (await this.store.list<ApprovalRecord>(APPROVALS_TABLE))
-      .filter((row) => (row.accountId ?? undefined) === (accountId ?? undefined))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    for (const row of rows) {
-      if (row.status === "pending" && Date.parse(row.expiresAt) <= Date.now()) {
+  /**
+   * Auto-expire every pending row past its deadline, all scopes.
+   * Runs at boot (restart orphans waiters; rows must not sit
+   * "waiting" forever) and on every list read. Returns rows expired.
+   */
+  async expireStale(): Promise<number> {
+    const now = Date.now();
+    let expired = 0;
+    for (const row of await this.store.list<ApprovalRecord>(APPROVALS_TABLE)) {
+      if (row.status === "pending" && Date.parse(row.expiresAt) <= now) {
         row.status = "expired";
         row.decidedAt = nowIso();
         await this.store.put(APPROVALS_TABLE, row);
+        expired += 1;
       }
     }
+    return expired;
+  }
+
+  /**
+   * Scoped approvals, newest first. Expired rows stay as history
+   * with status "expired" — clients must only count status
+   * "pending" (and unexpired) as waiting.
+   */
+  async list(accountId: string | undefined): Promise<ApprovalRecord[]> {
+    await this.expireStale();
+    const rows = (await this.store.list<ApprovalRecord>(APPROVALS_TABLE))
+      .filter((row) => (row.accountId ?? undefined) === (accountId ?? undefined))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return rows.slice(0, 100);
   }
 }

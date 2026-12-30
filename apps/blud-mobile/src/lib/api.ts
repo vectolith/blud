@@ -59,6 +59,10 @@ export interface ApprovalEntry {
   id: string;
   title: string;
   detail?: string;
+  message?: string;
+  chatTitle?: string;
+  requestedBy?: string;
+  expiresAt?: string;
   action?: string;
   risk?: string;
   createdAt?: string;
@@ -205,17 +209,6 @@ export interface JobEntry {
   lastError?: string;
 }
 
-/** Web Push subscription payload stored for this account. */
-export interface PushSubscriptionPayload {
-  endpoint: string;
-  keys: { p256dh: string; auth: string };
-}
-
-export interface PushSubscriptionEntry {
-  subscribed: boolean;
-  id: string;
-}
-
 export interface WorkspaceEntry {
   path: string;
   name: string;
@@ -265,6 +258,7 @@ export interface ConnectorEntry {
   } | null;
   stale?: boolean;
   needsReconnect?: boolean;
+  sharedWith?: string[];
   /**
    * Already wired before OAuth-only (e.g. with a pasted key/token).
    * Such a connection keeps working and can be tested/disconnected;
@@ -801,6 +795,10 @@ export class RuntimeApi {
           // Runtime shape: action + why + target. The raw tool name
           // is deliberately not surfaced.
           detail: str(record, "why", "detail", "description", "reason", "body"),
+          message: str(record, "message"),
+          chatTitle: str(record, "chatTitle"),
+          requestedBy: str(record, "requestedBy"),
+          expiresAt: str(record, "expiresAt"),
           action: str(record, "target", "actionLabel"),
           risk: str(record, "risk", "riskLevel"),
           createdAt: str(record, "createdAt", "requestedAt"),
@@ -808,7 +806,11 @@ export class RuntimeApi {
         };
       })
       .filter((entry): entry is ApprovalEntry => entry !== null)
-      .filter((entry) => !entry.status || entry.status === "pending");
+      .filter(
+        (entry) =>
+          (!entry.status || entry.status === "pending") &&
+          (!entry.expiresAt || Date.parse(entry.expiresAt) > Date.now())
+      );
   }
 
   async decideApproval(id: string, decision: "approve" | "reject"): Promise<void> {
@@ -923,31 +925,6 @@ export class RuntimeApi {
 
   async usage(): Promise<UsageEntry> {
     return this.request<UsageEntry>("/v1/account/usage");
-  }
-
-  /** VAPID public key for registering this device's push subscription. */
-  async pushKey(): Promise<{ publicKey: string }> {
-    const body = await this.request<{ publicKey?: string }>("/v1/push/key");
-    return { publicKey: typeof body?.publicKey === "string" ? body.publicKey : "" };
-  }
-
-  /** Register (or refresh) this device's push subscription for the account. */
-  async subscribePush(subscription: PushSubscriptionPayload): Promise<PushSubscriptionEntry> {
-    const body = await this.request<{ subscribed?: boolean; id?: string }>("/v1/push/subscribe", {
-      method: "POST",
-      body: JSON.stringify(subscription)
-    });
-    return {
-      subscribed: body?.subscribed === true,
-      id: typeof body?.id === "string" ? body.id : ""
-    };
-  }
-
-  /** Remove this device's push subscription (e.g. on sign-out). */
-  async unsubscribePush(endpoint: string): Promise<void> {
-    await this.request("/v1/push/subscribe?endpoint=" + encodeURIComponent(endpoint), {
-      method: "DELETE"
-    });
   }
 
   async jobs(): Promise<JobEntry[]> {
