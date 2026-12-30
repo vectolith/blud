@@ -592,9 +592,22 @@ export class Accounts {
       )
       .get(sha256(token)) as unknown as SessionRow | undefined;
     if (!row || row.revoked_at !== null) return null;
-    if (Date.parse(row.expires_at) <= Date.now()) {
+    const now = Date.now();
+    const expiresMs = Date.parse(row.expires_at);
+    if (expiresMs <= now) {
       this.db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(sha256(token));
       return null;
+    }
+    // Sliding renewal on any authenticated use, not only
+    // /v1/auth/me: a mobile/API session used daily must not expire
+    // 30 days after issue. The write happens only once less than
+    // half the session life remains, so this is not a per-request
+    // write. (The renewed expiry rides the next snapshot; losing it
+    // to a restore only shortens the session back toward its
+    // pre-renewal expiry, never below the snapshot's copy.)
+    if (expiresMs - now <= (SESSION_DAYS * 24 * 60 * 60 * 1000) / 2) {
+      this.db.prepare("UPDATE sessions SET expires_at = ? WHERE token_hash = ?")
+        .run(new Date(now + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString(), sha256(token));
     }
     return { id: row.account_id, email: row.email };
   }

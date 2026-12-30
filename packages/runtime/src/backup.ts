@@ -30,6 +30,15 @@
  *   Fix the cause and restart; the remote snapshot is untouched.
  * - Snapshot failures log and record lastError; they never throw
  *   into request handling or shutdown.
+ * - Credential changes (any account's connect/disconnect/token
+ *   refresh/sign-in) call requestSnapshot(): a debounced urgent
+ *   snapshot that bypasses the min-interval throttle. Connect-once
+ *   must not depend on the periodic timer surviving host sleep or
+ *   suspension — the Dec 2026 loss was exactly that: connects landed
+ *   after a forced boot snapshot, the only prompt trigger was
+ *   throttled-and-dropped, and the host was suspended before the
+ *   next periodic snapshot. Skip-unchanged keeps urgent snapshots
+ *   bandwidth-cheap when nothing actually changed.
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
@@ -87,6 +96,8 @@ export interface BackupStatus {
   lastRestoreAt?: string;
   lastError?: string;
   blocked: boolean;
+  /** An urgent credential-change snapshot is debouncing/retrying. */
+  snapshotPending?: boolean;
   /** Workspace files in the last snapshot/restore, when known. Operator detail only. */
   workspaceFiles?: number;
   workspaceBytes?: number;
@@ -608,6 +619,12 @@ export interface GithubBackupOptions {
   workspaceDir?: string;
   /** Env for workspace-dir derivation. Defaults to process.env. */
   env?: Record<string, string | undefined>;
+  /** Urgent (credential-change) snapshot debounce. Default 30s. */
+  urgentDebounceMs?: number;
+  /** Cap on total urgent debounce wait under a burst. Default 60s. */
+  urgentMaxWaitMs?: number;
+  /** First urgent-snapshot failure retry delay (doubles). Default 60s. */
+  urgentRetryMs?: number;
 }
 
 function deriveWorkspaceDir(
@@ -650,6 +667,17 @@ export class GithubBackup {
   private lastWorkspaceBytes: number | undefined;
   /** Content fingerprint of the last uploaded snapshot (skip-unchanged). */
   private lastFingerprint: string | undefined;
+  private readonly urgentDebounceMs: number;
+  private readonly urgentMaxWaitMs: number;
+  private readonly urgentRetryMs: number;
+  private urgentTimer: ReturnType<typeof setTimeout> | undefined;
+  private urgentFirstMs: number | undefined;
+  private urgentReason = "credential-change";
+  private urgentRetries = 0;
+  /** A credential changed while a snapshot was in flight: that
+      snapshot may have read the databases before the change, so a
+      follow-up urgent snapshot is owed when it lands. */
+  private urgentDirty = false;
 
   constructor(options: GithubBackupOptions) {
     this.config = options.config;
@@ -660,6 +688,9 @@ export class GithubBackup {
     this.startedMs = this.now();
     this.workspaceDir =
       options.workspaceDir ?? deriveWorkspaceDir(options.files, options.env ?? process.env);
+    this.urgentDebounceMs = options.urgentDebounceMs ?? 30_000;
+    this.urgentMaxWaitMs = Math.max(this.urgentDebounceMs, options.urgentMaxWaitMs ?? 60_000);
+    this.urgentRetryMs = options.urgentRetryMs ?? 60_000;
   }
 
   private recordError(message: string): void {
@@ -739,6 +770,7 @@ export class GithubBackup {
       ...(this.lastWorkspaceFiles !== undefined
         ? { workspaceFiles: this.lastWorkspaceFiles, workspaceBytes: this.lastWorkspaceBytes ?? 0 }
         : {}),
+      ...(this.urgentTimer || this.urgentDirty ? { snapshotPending: true } : {}),
       blocked: this.blocked
     };
   }
@@ -888,6 +920,29 @@ export class GithubBackup {
         if (!files.has(file.name) && manifest.absentFiles !== undefined && !absent.has(file.name)) {
           throw new Error("backup snapshot is missing " + file.name);
         }
+      }
+      // Per-user isolation / no cross-clobber: databases already
+      // present locally (e.g. on a persistent volume) are NEVER
+      // overwritten by the snapshot, whatever the timestamps say —
+      // the snapshot is one generation of every account together,
+      // and replacing a present database could roll back accounts
+      // whose only newer state is local. Compare and log so an
+      // operator can see which generation is newer; only
+      // missing/empty files are filled, from the same generation.
+      const manifestMs = Date.parse(manifest.createdAt);
+      for (const file of this.files) {
+        if (missing.includes(file)) continue;
+        let localMs = 0;
+        for (const suffix of ["", "-wal"]) {
+          try { localMs = Math.max(localMs, statSync(file.path + suffix).mtimeMs); } catch { /* absent */ }
+        }
+        this.log(
+          "backup: keeping local " + file.name + " (modified " +
+            new Date(localMs).toISOString() + ", snapshot " + manifest.createdAt +
+            (Number.isFinite(manifestMs) && localMs >= manifestMs
+              ? "; local is newer)"
+              : "; snapshot is newer but present local databases are never overwritten)")
+        );
       }
       let restored = 0;
       for (const file of missing) {
@@ -1202,9 +1257,71 @@ export class GithubBackup {
         return false;
       } finally {
         this.inFlight = undefined;
+        if (this.urgentDirty) {
+          this.urgentDirty = false;
+          this.requestSnapshot(this.urgentReason);
+        }
       }
     })();
     return this.inFlight;
+  }
+
+  /**
+   * Prompt snapshot after a credential change (any account's
+   * connect/disconnect/token-refresh/sign-in/session-revoke).
+   * Debounced (trailing, capped) so a burst of connects uploads
+   * once; bypasses minIntervalMs — that throttle silently dropping
+   * the prompt snapshot is how connected providers were lost when
+   * the host slept/suspended before the next periodic snapshot.
+   * Skip-unchanged fingerprinting inside snapshotNow keeps a
+   * no-op request at zero egress. Failures retry with backoff
+   * (bounded), because the next periodic tick may never come on a
+   * sleeping/suspended host. Never throws.
+   */
+  requestSnapshot(reason = "credential-change"): void {
+    if (!this.config.enabled || !this.config.key || this.blocked) return;
+    this.urgentReason = reason;
+    if (this.inFlight) {
+      this.urgentDirty = true;
+      return;
+    }
+    const nowMs = this.now();
+    if (this.urgentTimer && this.urgentFirstMs !== undefined) {
+      // Trailing debounce, but never push past the max wait: a
+      // steady stream of changes must still land promptly.
+      if (nowMs - this.urgentFirstMs + this.urgentDebounceMs > this.urgentMaxWaitMs) return;
+      clearTimeout(this.urgentTimer);
+    } else {
+      this.urgentFirstMs = nowMs;
+    }
+    this.urgentTimer = setTimeout(() => {
+      this.urgentTimer = undefined;
+      this.urgentFirstMs = undefined;
+      void this.snapshotNow(true).then((ok) => {
+        if (ok) {
+          this.urgentRetries = 0;
+          return;
+        }
+        if (this.blocked || this.urgentRetries >= 3) {
+          this.urgentRetries = 0;
+          return;
+        }
+        this.urgentRetries += 1;
+        const delay = this.urgentRetryMs * 2 ** (this.urgentRetries - 1);
+        this.log(
+          "backup: urgent snapshot (" + this.urgentReason + ") failed; retry " +
+            this.urgentRetries + "/3 in " + Math.round(delay / 1000) + "s"
+        );
+        this.urgentFirstMs = this.now();
+        this.urgentTimer = setTimeout(() => {
+          this.urgentTimer = undefined;
+          this.urgentFirstMs = undefined;
+          this.requestSnapshot(this.urgentReason);
+        }, delay);
+        this.urgentTimer.unref();
+      });
+    }, this.urgentDebounceMs);
+    this.urgentTimer.unref();
   }
 
   /** Periodic snapshots plus one shortly after boot. Timers unref'd. */
@@ -1223,7 +1340,12 @@ export class GithubBackup {
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     if (this.initialTimer) clearTimeout(this.initialTimer);
+    // The shutdown path takes a final forced snapshot itself, which
+    // covers any pending urgent request.
+    if (this.urgentTimer) clearTimeout(this.urgentTimer);
     this.timer = undefined;
     this.initialTimer = undefined;
+    this.urgentTimer = undefined;
+    this.urgentFirstMs = undefined;
   }
 }

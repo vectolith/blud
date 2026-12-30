@@ -53,6 +53,7 @@ import {
   type PersistedEntry
 } from "./persistent-state.js";
 import { countedRun, createMetricsCounters, type MetricsCounters } from "./metrics.js";
+import { encodeOAuthCredential } from "@blud/core/tools/oauth.js";
 import { SUPABASE_URL_DEFAULT, verifySupabaseToken } from "./supabase.js";
 import { sendMail } from "./smtp.js";
 import { appendShare, deleteSharesForAccount } from "./sharing.js";
@@ -193,6 +194,15 @@ export interface ServerDeps {
       snapshot immediately — a deploy/restart restoring an older snapshot
       must not roll back a just-issued session into a forced re-login. */
   onSessionIssued?: () => void;
+  /**
+   * Called after ANY account's stored credential changes: connector
+   * connect/disconnect/token-refresh, GitHub device connect/remove,
+   * logout/session-revoke/password-reset/account-delete. main wires
+   * this to a prompt debounced snapshot so connect-once survives
+   * host sleep/suspension/redeploy for every user, not just the
+   * owner. Reason is operator-log material only (no secrets/ids).
+   */
+  onCredentialChanged?: (reason: string) => void;
   /**
    * Webhook dedupe store. main.ts shares one instance between the HTTP
    * webhooks and the Slack socket pump so an event delivered both ways
@@ -949,7 +959,11 @@ function authToken(req: IncomingMessage): string {
 }
 function sessionCookieHeader(req: IncomingMessage, token: string): string {
   const proto = String(req.headers["x-forwarded-proto"] ?? "").split(",")[0]?.trim();
-  const secure = proto === "https" ? "; Secure" : "";
+  // Secure whenever the deployment is https, even if a proxy hop
+  // dropped x-forwarded-proto: BLUD_PUBLIC_URL is the operator's
+  // declared public origin.
+  const publicHttps = (process.env.BLUD_PUBLIC_URL ?? "").trim().startsWith("https://");
+  const secure = proto === "https" || publicHttps ? "; Secure" : "";
   const value = token ? encodeURIComponent(token) : "";
   const maxAge = token ? SESSION_COOKIE_MAX_AGE : 0;
   return SESSION_COOKIE + "=" + value + "; HttpOnly; Path=/; SameSite=Lax; Max-Age=" + maxAge + secure;
@@ -1031,6 +1045,19 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     verifyGitHubToken: (token) => github.verifyToken(token),
     log: deps.log
   });
+  // Prompt-snapshot trigger for credential changes (see
+  // ServerDeps.onCredentialChanged). Route handlers below call it
+  // directly for session/account events; the connections store
+  // hook covers credential writes themselves.
+  const credentialChanged = (reason: string): void => {
+    try { deps.onCredentialChanged?.(reason); } catch { /* snapshot trigger must never break a request */ }
+  };
+  // The connections store fires this after every landed credential
+  // write (connect/refresh-rotation/verified/stale/disconnect, any
+  // account), including off-route refreshes during turns.
+  connections.setOnCredentialChanged((event) =>
+    credentialChanged(event.reason + ":" + event.provider)
+  );
   const cronDeps: CronJobDeps = {
     store,
     agent,
@@ -1041,7 +1068,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       connectorService.freshToken(accountId, provider),
     connectedProvidersForAccount: (accountId) => connections.connectedProviderIds(accountId),
     connectionStaleForAccount: (accountId) => (provider) => {
-      connections.markStale(accountId, provider);
+      if (connections.markStale(accountId, provider)) credentialChanged("stale:" + provider);
     },
     isOwnerAccount: (accountId) => accounts.details(accountId, config.env)?.isOwner ?? false,
     // Jobs created through this API deliver like main.ts-scheduled ones:
@@ -1439,7 +1466,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       connectionToken: async (provider: string) => connectorService.freshToken(account.id, provider),
       connectedProviders: () => connections.connectedProviderIds(account.id),
       connectionStale: (provider: string) => {
-        connections.markStale(account.id, provider);
+        if (connections.markStale(account.id, provider)) credentialChanged("stale:" + provider);
       },
       ...(accounts.isOwner(account, config.env) ? { owner: true } : {})
     };
@@ -2512,6 +2539,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               return;
             }
             limiter.clear(key);
+            credentialChanged("password-reset");
             json(res, 200, { reset: true, message: "password updated - sign in with the new password" });
             return;
           }
@@ -2624,7 +2652,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             // Sliding renewal + cookie migration: a still-valid
             // localStorage session gains the httpOnly cookie here, so
             // the next refresh survives even if storage is evicted.
-            accounts.touchSession(presented);
+            if (accounts.touchSession(presented)) credentialChanged("session-renewed");
             const details = accounts.details(account.id, config.env);
             json(res, 200, { account: details ?? account },
               { "set-cookie": sessionCookieHeader(req, presented) });
@@ -2748,6 +2776,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               return;
             }
             accounts.revokeAllSessions(account.id, body.keepCurrent === true ? bearer(req) : undefined);
+            credentialChanged("sessions-revoked");
             if (body.keepCurrent !== true) workspaceApi.invalidateScope(account.id);
             json(res, 200, { revoked: true, keptCurrent: body.keepCurrent === true });
             return;
@@ -2879,6 +2908,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             // account from here on, in-flight turns abort, jobs stop.
             deletedAccounts.add(account.id);
             accounts.revokeAllSessions(account.id);
+            credentialChanged("account-deleted");
             workspaceApi.invalidateScope(account.id);
             for (const controller of activeTurns.get(account.id) ?? []) {
               controller.abort(new Error("account deleted"));
@@ -3071,7 +3101,20 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                 return;
               }
               const scopes = polled.scopes.length > 0 ? polled.scopes : user.scopes;
-              const connection = connections.set(account.id, "github", polled.token, user.login, scopes);
+              // Expiring-token GitHub apps: store the OAuth envelope
+              // so refresh can renew it; classic apps keep bare token.
+              const stored = polled.refreshToken
+                ? encodeOAuthCredential(
+                    {
+                      accessToken: polled.token,
+                      refreshToken: polled.refreshToken,
+                      expiresAt: polled.expiresAt
+                    },
+                    {}
+                  )
+                : polled.token;
+              const connection = connections.set(account.id, "github", stored, user.login, scopes);
+              credentialChanged("connect:github");
               json(res, 200, { state: "connected", provider: "github", connected: true, login: connection.login });
             } catch (error) {
               deps.log("github device flow failed: " + (error instanceof Error ? error.message : String(error)));
@@ -3086,7 +3129,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               json(res, 401, { error: "sign in first" });
               return;
             }
-            json(res, 200, { removed: connections.remove(account.id, "github") });
+            const removed = connections.remove(account.id, "github");
+            if (removed) credentialChanged("disconnect:github");
+            json(res, 200, { removed });
             return;
           }
 
@@ -3158,6 +3203,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                   ...(Object.keys(callbackFields).length ? { callbackFields } : {}),
                   redirectUri: webhookUrl(req, path, "")
                 });
+                credentialChanged("connect:" + connectorId);
                 sendPage(
                   200,
                   "Connected",
@@ -3183,7 +3229,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                 return;
               }
               if (connectorId && !connectorAction && method === "DELETE") {
-                json(res, 200, await connectorService.disconnectAsync(account.id, connectorId));
+                const result = await connectorService.disconnectAsync(account.id, connectorId);
+                credentialChanged("disconnect:" + connectorId);
+                json(res, 200, result);
                 return;
               }
               if (connectorId && connectorAction && method === "POST") {
@@ -3197,7 +3245,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                   return;
                 }
                 if (connectorAction === "test") {
-                  json(res, 200, await connectorService.test(account.id, connectorId));
+                  const result = await connectorService.test(account.id, connectorId);
+                  // Test may have refreshed (rotated) the stored grant.
+                  credentialChanged("test:" + connectorId);
+                  json(res, 200, result);
                   return;
                 }
                 if (connectorAction === "oauth/start") {
@@ -3252,6 +3303,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                 // with 410 oauth_only and stores nothing.
                 await readJson(req).catch(() => undefined);
                 const connector = await connectorService.connect(account.id, connectorId);
+                credentialChanged("connect:" + connectorId);
                 json(res, 200, { connector });
                 return;
               }
@@ -3282,6 +3334,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           if (path === "/v1/auth/logout" && method === "POST") {
             const loggingOut = accounts.authenticate(authToken(req));
             accounts.logout(authToken(req));
+            if (loggingOut) credentialChanged("logout");
             if (loggingOut) workspaceApi.invalidateScope(loggingOut.id);
             res.writeHead(204, { "set-cookie": sessionCookieHeader(req, "") });
             res.end();

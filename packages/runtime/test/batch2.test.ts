@@ -368,7 +368,13 @@ test("github device flow: device code never leaves the server, poll is account-b
       },
       async pollDeviceFlow(_clientId, deviceCode) {
         assert.equal(deviceCode, "secret-device-code");
-        return { state: "connected", token: "gho_token", scopes: ["repo", "read:user"] };
+        return {
+          state: "connected",
+          token: "gho_token",
+          scopes: ["repo", "read:user"],
+          refreshToken: "ghr_refresh",
+          expiresAt: 1893456000000
+        };
       },
       async verifyToken(token) {
         return token === "gho_token" || token === "ghp_pat"
@@ -408,6 +414,14 @@ test("github device flow: device code never leaves the server, poll is account-b
     });
     assert.equal(polled.status, 200);
     assert.deepEqual(connections.get(a.id, "github")?.scopes, ["repo", "read:user"]);
+    // Expiring-token app: refresh token persisted in OAuth envelope,
+    // so the connection renews instead of dying at expiry.
+    const envelope = JSON.parse(connections.token(a.id, "github") ?? "{}") as {
+      oauth?: { accessToken?: string; refreshToken?: string; expiresAt?: number };
+    };
+    assert.equal(envelope.oauth?.accessToken, "gho_token");
+    assert.equal(envelope.oauth?.refreshToken, "ghr_refresh");
+    assert.equal(envelope.oauth?.expiresAt, 1893456000000);
 
     // Consumed: polling again fails.
     const again = await fetch(h.base + "/v1/connections/github/device/poll", {
@@ -446,9 +460,19 @@ test("github device flow: device code never leaves the server, poll is account-b
     });
     assert.equal(status.status, 200);
     const providers = ((await status.json()) as { providers: Record<string, unknown>[] }).providers;
-    assert.deepEqual(providers, [
-      { provider: "github", connected: true, login: "octo", stale: true, needsReconnect: true }
-    ]);
+    assert.equal(providers.length, 1);
+    assert.equal(typeof providers[0]?.lastVerifiedAt, "string");
+    const { lastVerifiedAt: _lastVerifiedAt, ...providerRest } = providers[0] as Record<
+      string,
+      unknown
+    >;
+    assert.deepEqual(providerRest, {
+      provider: "github",
+      connected: true,
+      login: "octo",
+      stale: true,
+      needsReconnect: true
+    });
   } finally {
     await h.close();
     await rm(root, { recursive: true, force: true });

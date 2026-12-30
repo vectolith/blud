@@ -562,7 +562,14 @@ test("connections: set/get/token/status/remove/clear with account isolation", as
     assert.deepEqual(connections.get("acct-a", "github")?.scopes, ["repo", "read:user"]);
     assert.equal(connections.token("acct-a", "github"), "tok-1");
     assert.deepEqual(connections.status("acct-a"), [
-      { provider: "github", connected: true, login: "octocat", stale: false, needsReconnect: false }
+      {
+        provider: "github",
+        connected: true,
+        login: "octocat",
+        stale: false,
+        needsReconnect: false,
+        lastVerifiedAt: connections.get("acct-a", "github")?.lastVerifiedAt
+      }
     ]);
     assert.equal(connections.token("acct-b", "github"), undefined, "tokens are per-account");
 
@@ -574,6 +581,7 @@ test("connections: set/get/token/status/remove/clear with account isolation", as
       login: "hubot",
       scopes: [],
       connectedAt: connections.get("acct-a", "github")?.connectedAt,
+      lastVerifiedAt: connections.get("acct-a", "github")?.lastVerifiedAt,
       stale: false,
       needsReconnect: false
     });
@@ -636,12 +644,17 @@ test("github token verify: login + scopes from X-OAuth-Scopes, rejection is null
   await withFetch(async () => jsonResponse({ login: "fine" }), async () => {
     assert.deepEqual((await verifyGitHubToken("github_pat_x"))?.scopes, []);
   });
-  // Rejected token and a body without a login both read as "not connected".
+  // Only a definitive 401 rejection reads as "not connected"; a
+  // body without a login (or 403/429/5xx) throws transient so a
+  // GitHub blip never marks a healthy connection stale.
   await withFetch(async () => jsonResponse({ message: "Bad credentials" }, 401), async () => {
     assert.equal(await verifyGitHubToken("bad"), null);
   });
   await withFetch(async () => jsonResponse({ name: "no login here" }), async () => {
-    assert.equal(await verifyGitHubToken("odd"), null);
+    await assert.rejects(verifyGitHubToken("odd"), /without a login/);
+  });
+  await withFetch(async () => jsonResponse({ message: "rate limited" }, 403), async () => {
+    await assert.rejects(verifyGitHubToken("ok"), /answered 403/);
   });
 });
 

@@ -26,6 +26,50 @@
  * account+provider AAD) and are never returned, logged or included in
  * any response shape built here.
  *
+ * Token lifecycle (connect once, never reconnect — per user; every
+ * row, lock and refresh below is keyed by (accountId, connector), so
+ * one user's revocation or provider blip can never touch another's):
+ *
+ *   github        device OAuth; classic app token non-expiring, no
+ *                 refresh. Expiring-token apps return refresh+expiry
+ *                 (pollGitHubDeviceFlow surfaces them; store an
+ *                 envelope then). 401 only = stale; 403/429/5xx
+ *                 are transient (verifyGitHubToken throws).
+ *   notion        non-expiring integration token, no refresh.
+ *   slack         bot token non-expiring unless app token-rotation
+ *                 is on; then expires_in+refresh_token are stored
+ *                 and refreshed like any envelope grant.
+ *   gmail/calendar/drive/youtube
+ *                 Google: ~1h access, offline refresh token that
+ *                 does NOT rotate (refresh response omits it; the
+ *                 stored one is kept). prompt=consent+offline at
+ *                 authorize so a refresh token is always issued.
+ *   huggingface   expiring access + refresh token (kept/rotated
+ *                 per response); access:<level> scope preserved
+ *                 across refresh.
+ *   linear        secretless PKCE (client_id only at exchange AND
+ *                 refresh); expiring access + rotating refresh
+ *                 when issued.
+ *   trello        Atlassian 3LO, secretless PKCE public client;
+ *                 1h access + rotating refresh (offline_access).
+ *   calendly      secretless PKCE (S256 mandatory); expiring access
+ *                 + rotating refresh, client_id only when no
+ *                 secret is configured.
+ *   airtable      ~1h access + single-use rotating refresh:
+ *                 persisting the rotation before use is critical.
+ *   asana         ~1h access + refresh token (kept when the
+ *                 response does not rotate it).
+ *
+ * Refresh rules (freshToken): refresh ahead of expiry (5-minute
+ * window absorbs clock skew + tool runtime), single-flight per
+ * (account, connector) with a global concurrency cap so many users
+ * expiring together cannot thundering-herd a provider, rotated
+ * credential persisted (CAS, see Connections.replaceCredential)
+ * BEFORE the new access token is handed out, one retry on transient
+ * failure, and ONLY a definitive invalid_grant-class answer marks
+ * the connection stale. Network/429/5xx/invalid_client (operator
+ * config) never mark stale or disconnect anyone.
+ *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
 import { createHash, randomBytes } from "node:crypto";
@@ -113,6 +157,12 @@ export interface ConnectorCatalogEntry {
   stale: boolean;
   needsReconnect: boolean;
   connectedAt?: string;
+  /**
+   * When the stored credential was last proven good (connect,
+   * refresh, or Test). "connected" rests on the stored row + this
+   * stamp, never on a live probe at catalog time.
+   */
+  lastVerifiedAt?: string;
 }
 
 export interface ConnectorTestResult {
@@ -129,6 +179,28 @@ export interface ConnectorTestResult {
   message?: string;
   action?: string;
   retryable?: boolean;
+}
+
+/**
+ * Internal freshToken outcome. Test needs the distinction a bare
+ * token cannot carry: a transient refresh failure over an expired
+ * access token must not be probed (the inevitable 401 would falsely
+ * mark a healthy grant stale), and a dead grant must short-circuit
+ * to the reconnect state.
+ */
+interface FreshTokenResult {
+  token?: string;
+  outcome:
+    | "none"
+    | "current"
+    | "refreshed"
+    | "superseded"
+    | "expired_no_refresh"
+    | "refresh_dead"
+    | "refresh_transient"
+    | "refresh_unavailable";
+  /** Recorded access-token expiry has passed (our clock). */
+  accessExpired: boolean;
 }
 
 /** HTTP-shaped failure for the route layer; message is user-safe. */
@@ -181,6 +253,15 @@ export interface ConnectorServiceDeps {
   log?: (message: string) => void;
   /** Clock seam for OAuth state expiry / token refresh tests. */
   now?: () => number;
+  /** Sleep seam for the transient-refresh retry delay. */
+  sleep?: (ms: number) => Promise<void>;
+  /**
+   * Global cap on simultaneous provider refresh calls across ALL
+   * users/connectors (default 8): per-(user, connector) refresh is
+   * already single-flight, this stops a many-user expiry wave from
+   * bursting a provider into 429s. Excess refreshes queue FIFO.
+   */
+  maxConcurrentRefreshes?: number;
 }
 
 /** One in-flight OAuth authorization, bound to its account by state. */
@@ -197,7 +278,53 @@ interface OAuthPending {
 }
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
-const OAUTH_REFRESH_WINDOW_MS = 60 * 1000;
+/**
+ * Refresh this far ahead of recorded expiry. Five minutes absorbs
+ * clock skew in both directions (our clock behind the provider's
+ * would otherwise hand out an already-dead token; ahead would
+ * refresh early, which is harmless) plus the runtime of the tool
+ * call the token is being fetched for.
+ */
+export const OAUTH_REFRESH_WINDOW_MS = 5 * 60 * 1000;
+/** One retry after this delay on a transient refresh failure. */
+const OAUTH_REFRESH_RETRY_DELAY_MS = 400;
+
+/**
+ * Refresh-failure classes. Only "dead" (the grant itself is gone:
+ * invalid_grant / invalid_token / revoked, on a 4xx) may mark a
+ * connection stale. "transient" (network, 429, 5xx) and "config"
+ * (invalid_client / unauthorized_client / other 4xx: operator app
+ * problem, not the user's grant) must never flip connection state.
+ * Detail comes from core oauthProblem: "status <n> <code>" or
+ * "network", never a credential.
+ */
+type RefreshFailureKind = "dead" | "transient" | "config";
+
+const DEAD_GRANT_CODES = new Set([
+  "invalid_grant",
+  "invalid_token",
+  // Slack token-rotation / GitHub expiring-token spellings.
+  "invalid_refresh_token",
+  "bad_refresh_token",
+  "token_revoked",
+  "revoked_token",
+  "revoked"
+]);
+
+function classifyRefreshFailure(error: unknown): RefreshFailureKind {
+  const detail =
+    error instanceof ConnectorProblem && error.detail ? error.detail : "";
+  if (detail === "network") return "transient";
+  const match = /^status (\d{3})(?:\s+(\S+))?/.exec(detail);
+  if (!match) return "config";
+  const status = Number(match[1]);
+  const code = match[2] ?? "";
+  // A 429/5xx is a provider blip even if its body names a grant
+  // error; only a definitive 4xx rejection kills the grant.
+  if (status === 429 || status >= 500) return "transient";
+  if (DEAD_GRANT_CODES.has(code)) return "dead";
+  return "config";
+}
 
 /** Split an OAuth scope string ("a b,c") into stored scope names. */
 function splitScopes(scope: string | undefined): string[] {
@@ -242,6 +369,9 @@ export class ConnectorService {
   private readonly pending = new Map<string, OAuthPending>();
   /** Per-(account, connector) serialization for refresh/test/disconnect/store. */
   private readonly locks = new Map<string, Promise<unknown>>();
+  /** Global refresh concurrency cap state (see maxConcurrentRefreshes). */
+  private refreshInFlight = 0;
+  private readonly refreshWaiters: Array<() => void> = [];
 
   private withLock<T>(accountId: string, id: string, run: () => Promise<T>): Promise<T> {
     const key = accountId + "\u0000" + id;
@@ -251,6 +381,32 @@ export class ConnectorService {
     return next.finally(() => {
       if (this.locks.get(key) === next) this.locks.delete(key);
     });
+  }
+
+  /**
+   * Run one provider refresh call under the global cap. Callers
+   * already hold their per-(account, connector) lock, so the same
+   * user's refresh is single-flight; this only bounds how many
+   * DIFFERENT users/connectors hit providers at once.
+   */
+  private async withRefreshSlot<T>(run: () => Promise<T>): Promise<T> {
+    const cap = Math.max(1, this.deps.maxConcurrentRefreshes ?? 8);
+    if (this.refreshInFlight >= cap) {
+      await new Promise<void>((resolve) => this.refreshWaiters.push(resolve));
+    } else {
+      this.refreshInFlight += 1;
+    }
+    try {
+      return await run();
+    } finally {
+      const next = this.refreshWaiters.shift();
+      if (next) {
+        // Hand the slot straight to the next waiter (count unchanged).
+        next();
+      } else {
+        this.refreshInFlight -= 1;
+      }
+    }
   }
 
   constructor(deps: ConnectorServiceDeps) {
@@ -393,7 +549,15 @@ export class ConnectorService {
       status,
       setupSteps: definition.setupSteps,
       legacy: definition.legacyOnly === true,
-      ...(connection ? { accountLabel: connection.login, connectedAt: connection.connectedAt } : {}),
+      ...(connection
+        ? {
+            accountLabel: connection.login,
+            connectedAt: connection.connectedAt,
+            ...(connection.lastVerifiedAt
+              ? { lastVerifiedAt: connection.lastVerifiedAt }
+              : {})
+          }
+        : {}),
       ...(connection && id === "huggingface" ? hfAccessFields(connection.scopes) : {}),
       tools: [...definition.tools],
       connectMethod: oauth ? "oauth" : "legacy",
@@ -477,17 +641,21 @@ export class ConnectorService {
         { action: "connect_" + connectorId }
       );
     }
-    let stored: string | undefined;
+    const name = connectorDefinition(connectorId)?.name ?? connectorId;
+    let fresh: FreshTokenResult;
     try {
       // Refresh an expiring OAuth grant first, so a healthy connection
       // is never marked stale just for an aged access token.
-      stored = await this.freshTokenLocked(accountId, connectorId);
+      fresh = await this.freshTokenLocked(accountId, connectorId);
     } catch (error) {
-      // Unreadable stored credential = stale connection, friendly copy.
+      // Only an unreadable stored credential (corrupt row / rotated
+      // encryption key) is a stale connection; any other fault is
+      // ours, not the grant's, and must not flip state.
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/cannot be decrypted|corrupt/.test(message)) throw error;
       this.deps.connections.markStale(accountId, connectorId);
       this.deps.log?.(
-        "connector " + connectorId + " stored credential unreadable: " +
-          (error instanceof Error ? error.message : String(error))
+        "connector " + connectorId + " stored credential unreadable: " + message
       );
       return {
         id: connectorId,
@@ -497,13 +665,51 @@ export class ConnectorService {
         stale: true,
         needsReconnect: true,
         code: connectorId + "_reconnect",
-        message:
-          "Your " + (connectorDefinition(connectorId)?.name ?? connectorId) +
-          " connection needs to be reconnected in Settings.",
+        message: "Your " + name + " connection needs to be reconnected in Settings.",
         action: "reconnect_" + connectorId,
         retryable: false
       };
     }
+    if (fresh.outcome === "refresh_dead") {
+      // Definitive invalid_grant-class answer; freshTokenLocked has
+      // already marked stale. Verifying the dead access token would
+      // only add a misleading second failure.
+      return {
+        id: connectorId,
+        ok: false,
+        status: "connected",
+        accountLabel: connection.login,
+        stale: true,
+        needsReconnect: true,
+        code: connectorId + "_reconnect",
+        message: "Your " + name + " connection needs to be reconnected in Settings.",
+        action: "reconnect_" + connectorId,
+        retryable: false
+      };
+    }
+    if (
+      (fresh.outcome === "refresh_transient" ||
+        fresh.outcome === "refresh_unavailable") &&
+      fresh.accessExpired
+    ) {
+      // Refresh could not run (provider blip / operator config) and
+      // the access token is already expired: probing it would 401
+      // and falsely mark a healthy grant stale. Report retryable,
+      // change nothing. (When the access token is still valid, fall
+      // through and verify with it.)
+      return {
+        id: connectorId,
+        ok: false,
+        status: "connected",
+        accountLabel: connection.login,
+        stale: connection.stale,
+        needsReconnect: connection.needsReconnect,
+        code: connectorId + "_unreachable",
+        message: name + " could not be reached just now — try again in a moment.",
+        retryable: true
+      };
+    }
+    const stored = fresh.token;
     if (!stored) {
       // Row vanished between get and token (concurrent disconnect).
       throw new ConnectorServiceError(409, "connector_not_connected", "That connector was just disconnected.", {
@@ -512,14 +718,24 @@ export class ConnectorService {
     }
     try {
       const verified = await this.verify(connectorId, stored);
-      this.deps.connections.clearStale(accountId, connectorId);
-      this.deps.connections.set(
+      // CAS re-store (label/scopes/last-verified): if the user
+      // disconnected or reconnected during the probe, never
+      // resurrect or clobber the newer state.
+      const current = this.deps.connections.get(accountId, connectorId);
+      const replaced = this.deps.connections.replaceCredential(
         accountId,
         connectorId,
         stored,
+        stored,
         verified.accountLabel,
-        verified.scopes.length ? verified.scopes : connection.scopes
+        verified.scopes.length ? verified.scopes : (current?.scopes ?? connection.scopes),
+        "verified"
       );
+      if (!replaced && !this.deps.connections.get(accountId, connectorId)) {
+        throw new ConnectorServiceError(409, "connector_not_connected", "That connector was just disconnected.", {
+          action: "connect_" + connectorId
+        });
+      }
       const entry = this.entry(accountId, connectorId);
       return {
         id: connectorId,
@@ -528,20 +744,33 @@ export class ConnectorService {
         ...(entry.accountLabel ? { accountLabel: entry.accountLabel } : {}),
         ...(entry.accessLevel ? { accessLevel: entry.accessLevel } : {}),
         ...(entry.accessWarning ? { accessWarning: entry.accessWarning } : {}),
-        stale: false,
-        needsReconnect: false
+        stale: entry.stale,
+        needsReconnect: entry.needsReconnect
       };
     } catch (error) {
+      if (
+        error instanceof ConnectorServiceError &&
+        error.code === "connector_not_connected"
+      ) {
+        // Disconnected mid-probe: same 409 as disconnect-before-test,
+        // not a probe failure result.
+        throw error;
+      }
       if (error instanceof ConnectorServiceError) {
-        const stale = error.code === connectorId + "_reconnect";
+        // Only a definitive, non-retryable auth rejection marks
+        // stale. Transient (429/5xx/network) and missing-scope
+        // failures leave the stored state exactly as it was.
+        const stale =
+          error.code === connectorId + "_reconnect" && !error.retryable;
         if (stale) this.deps.connections.markStale(accountId, connectorId);
+        const current = this.deps.connections.get(accountId, connectorId);
         return {
           id: connectorId,
           ok: false,
           status: "connected",
-          accountLabel: connection.login,
-          stale,
-          needsReconnect: stale,
+          accountLabel: current?.login ?? connection.login,
+          stale: current?.stale ?? stale,
+          needsReconnect: current?.needsReconnect ?? stale,
           code: error.code,
           message: error.message,
           ...(error.action ? { action: error.action } : {}),
@@ -852,81 +1081,183 @@ export class ConnectorService {
 
   /**
    * The stored credential for tool use, refreshed first when it is an
-   * OAuth grant expiring within a minute. A successful refresh
-   * re-encodes and re-stores the rotated tokens (preserving fields
-   * like the Shopify shop and any refresh token the provider did not
-   * rotate). Refresh failure marks the connection stale and returns
-   * the old credential, so the tool fails with its classified
-   * reconnect error instead of a token-provider crash. Non-OAuth
-   * credentials pass through untouched.
+   * OAuth grant inside the refresh window. Contract with tool
+   * callers (core marks stale on a thrown resolver or an authFailure
+   * tool error), so this never throws for a provider fault:
+   * - refreshed/current credential: returned as-is;
+   * - dead grant (invalid_grant-class): marked stale, old credential
+   *   returned so the tool surfaces its classified reconnect error;
+   * - transient/config refresh failure with the access token still
+   *   valid: current credential returned, state untouched;
+   * - transient/config refresh failure with the access token already
+   *   expired: undefined, state untouched — handing out the dead
+   *   access token would guarantee a 401 that falsely marks a
+   *   healthy grant stale; the next call retries the refresh.
+   * Non-OAuth credentials pass through untouched.
    */
   async freshToken(accountId: string, id: string): Promise<string | undefined> {
-    return this.withLock(accountId, id, () => this.freshTokenLocked(accountId, id));
+    const fresh = await this.withLock(accountId, id, () =>
+      this.freshTokenLocked(accountId, id)
+    );
+    return fresh.token;
   }
 
   private async freshTokenLocked(
     accountId: string,
     id: string
-  ): Promise<string | undefined> {
+  ): Promise<FreshTokenResult> {
     const stored = this.deps.connections.token(accountId, id);
-    if (!stored) return undefined;
+    if (!stored) return { outcome: "none", accessExpired: false };
     const parsed = parseOAuthCredential(stored);
-    if (!parsed) return stored;
-    if (parsed.expiresAt === undefined || parsed.expiresAt > this.now() + OAUTH_REFRESH_WINDOW_MS) {
-      return stored;
+    if (!parsed) return { token: stored, outcome: "current", accessExpired: false };
+    if (
+      parsed.expiresAt === undefined ||
+      parsed.expiresAt > this.now() + OAUTH_REFRESH_WINDOW_MS
+    ) {
+      return { token: stored, outcome: "current", accessExpired: false };
     }
-    if (!parsed.refreshToken) return stored;
+    const accessExpired = parsed.expiresAt <= this.now();
+    if (!parsed.refreshToken) {
+      // Nothing to refresh with: the access token itself is the only
+      // evidence left, so hand it out and let a definitive provider
+      // 401 (not our expiry guess) decide staleness.
+      return { token: stored, outcome: "expired_no_refresh", accessExpired };
+    }
     const provider = oauthProvider(id);
     const clientId = provider ? (this.deps.env[provider.clientIdEnv] ?? "").trim() : "";
     const clientSecret = provider ? (this.deps.env[provider.clientSecretEnv] ?? "").trim() : "";
-    if (!provider || !clientId || (!clientSecret && !provider.secretOptional)) return stored;
+    if (!provider || !clientId || (!clientSecret && !provider.secretOptional)) {
+      // Operator app env removed: not the user's grant fault. Never
+      // mark stale; withhold only an already-expired access token.
+      this.deps.log?.(
+        "connector " + id + " OAuth refresh unavailable: operator app env missing"
+      );
+      return {
+        ...(accessExpired ? {} : { token: stored }),
+        outcome: "refresh_unavailable",
+        accessExpired
+      };
+    }
+    let refreshed: Awaited<ReturnType<typeof refreshOAuthToken>>;
     try {
-      const refreshed = await refreshOAuthToken(id, {
+      refreshed = await this.refreshWithRetry(id, {
         refreshToken: parsed.refreshToken,
         clientId,
         clientSecret,
-        ...(parsed.fields.shop ? { shop: parsed.fields.shop } : {}),
-        ...(this.deps.fetchFn ? { fetchFn: this.deps.fetchFn } : {})
+        ...(parsed.fields.shop ? { shop: parsed.fields.shop } : {})
       });
-      const extra = { ...(parsed.extra ?? {}), ...(refreshed.extra ?? {}) };
-      // tokensFromPayload already applies provider default TTLs.
-      const expiresAt = refreshed.expiresAt ?? parsed.expiresAt;
-      const tokens = {
-        accessToken: refreshed.accessToken,
-        refreshToken: refreshed.refreshToken ?? parsed.refreshToken,
-        ...(expiresAt !== undefined ? { expiresAt } : {}),
-        ...((refreshed.scope ?? parsed.scope) ? { scope: refreshed.scope ?? parsed.scope } : {}),
-        ...(Object.keys(extra).length ? { extra } : {})
-      };
-      const next = encodeOAuthCredential(tokens, parsed.fields ?? {});
-      const connection = this.deps.connections.get(accountId, id);
-      const scopes = [
-        ...new Set([
-          ...splitScopes(tokens.scope),
-          ...(connection?.scopes ?? []).filter((scope) => scope.startsWith("access:"))
-        ])
-      ];
-      this.deps.connections.set(
-        accountId,
-        id,
-        next,
-        connection?.login ?? id,
-        scopes.length ? scopes : (connection?.scopes ?? [])
-      );
-      return next;
     } catch (error) {
-      // Only a dead grant marks stale; a network/5xx blip must not
-      // flag a healthy connection as needing reconnect.
-      const detail =
-        error instanceof ConnectorProblem && error.detail ? error.detail : "";
-      if (/invalid_grant|invalid_token|revoked/.test(detail)) {
+      const kind = classifyRefreshFailure(error);
+      if (kind === "dead") {
         this.deps.connections.markStale(accountId, id);
       }
       this.deps.log?.(
-        "connector " + id + " OAuth token refresh failed: " +
+        "connector " + id + " OAuth token refresh failed (" + kind + "): " +
           (error instanceof Error ? error.message : String(error))
       );
-      return stored;
+      if (kind === "dead") {
+        return { token: stored, outcome: "refresh_dead", accessExpired };
+      }
+      return {
+        ...(accessExpired ? {} : { token: stored }),
+        outcome: kind === "transient" ? "refresh_transient" : "refresh_unavailable",
+        accessExpired
+      };
+    }
+    const extra = { ...(parsed.extra ?? {}), ...(refreshed.extra ?? {}) };
+    const tokens = {
+      accessToken: refreshed.accessToken,
+      // Keep the stored refresh token when the provider does not
+      // rotate (Google, Asana); adopt the rotated one when it does
+      // (Airtable, Atlassian/Trello, Calendly, Linear).
+      refreshToken: refreshed.refreshToken ?? parsed.refreshToken,
+      // tokensFromPayload applies provider default TTLs. When the
+      // refresh response carries no expiry at all, do NOT inherit
+      // the old (past) expiry: that would refresh — and burn a
+      // rotation — on every single call.
+      ...(refreshed.expiresAt !== undefined
+        ? { expiresAt: refreshed.expiresAt }
+        : {}),
+      ...((refreshed.scope ?? parsed.scope) ? { scope: refreshed.scope ?? parsed.scope } : {}),
+      ...(Object.keys(extra).length ? { extra } : {})
+    };
+    const next = encodeOAuthCredential(tokens, parsed.fields ?? {});
+    const connection = this.deps.connections.get(accountId, id);
+    const scopes = [
+      ...new Set([
+        ...splitScopes(tokens.scope),
+        ...(connection?.scopes ?? []).filter((scope) => scope.startsWith("access:"))
+      ])
+    ];
+    // Persist the rotation BEFORE handing out the new access token,
+    // and only over the exact credential we refreshed from: a
+    // disconnect/reconnect during the provider call wins, never a
+    // resurrection or a clobber of the newer grant.
+    let replaced: boolean;
+    try {
+      replaced = this.deps.connections.replaceCredential(
+        accountId,
+        id,
+        stored,
+        next,
+        connection?.login ?? id,
+        scopes.length ? scopes : (connection?.scopes ?? []),
+        "refreshed"
+      );
+    } catch (error) {
+      // The provider already rotated; the new access token works
+      // now even though persistence failed. Log loudly (the stored
+      // refresh token may be dead at the provider) instead of
+      // throwing, which tool callers would turn into a stale mark.
+      this.deps.log?.(
+        "connector " + id + " refreshed credential could not be persisted: " +
+          (error instanceof Error ? error.message : String(error))
+      );
+      return { token: next, outcome: "refreshed", accessExpired: false };
+    }
+    if (!replaced) {
+      const current = this.deps.connections.token(accountId, id);
+      return {
+        ...(current ? { token: current } : {}),
+        outcome: "superseded",
+        accessExpired: false
+      };
+    }
+    return { token: next, outcome: "refreshed", accessExpired: false };
+  }
+
+  /**
+   * One refresh attempt, plus exactly one retry on a transient
+   * failure (network/429/5xx) after a short delay. Dead-grant and
+   * operator-config answers are never retried. Each attempt runs
+   * under the global refresh cap; the retry delay does not hold a
+   * slot.
+   */
+  private async refreshWithRetry(
+    id: string,
+    options: {
+      refreshToken: string;
+      clientId: string;
+      clientSecret: string;
+      shop?: string;
+    }
+  ): Promise<Awaited<ReturnType<typeof refreshOAuthToken>>> {
+    const attempt = (): Promise<Awaited<ReturnType<typeof refreshOAuthToken>>> =>
+      this.withRefreshSlot(() =>
+        refreshOAuthToken(id, {
+          ...options,
+          ...(this.deps.fetchFn ? { fetchFn: this.deps.fetchFn } : {})
+        })
+      );
+    try {
+      return await attempt();
+    } catch (error) {
+      if (classifyRefreshFailure(error) !== "transient") throw error;
+      const sleep =
+        this.deps.sleep ??
+        ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+      await sleep(OAUTH_REFRESH_RETRY_DELAY_MS);
+      return attempt();
     }
   }
 

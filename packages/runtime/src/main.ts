@@ -1118,21 +1118,18 @@ async function main(): Promise<void> {
       const status = backup.status();
       return { ok: status.ok, detail: status.detail };
     },
-    // A just-issued session must reach the snapshot promptly: on an
-    // ephemeral-disk host a deploy/restart restores the last snapshot,
-    // and a session created after it would vanish -> forced re-login
-    // on refresh. Debounced so sign-in bursts snapshot once.
-    onSessionIssued: (() => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      return () => {
-        if (timer) return;
-        timer = setTimeout(() => {
-          timer = undefined;
-          void backup.snapshotNow().catch(() => undefined);
-        }, 2000);
-        timer.unref?.();
-      };
-    })()
+    // A just-issued session (any account) must reach the snapshot
+    // promptly: on an ephemeral-disk host a deploy/restart restores
+    // the last snapshot, and a session created after it would vanish
+    // -> forced re-login on refresh. requestSnapshot debounces and
+    // bypasses the min-interval throttle — the previous wiring
+    // called throttled snapshotNow(), which silently dropped the
+    // prompt snapshot whenever one had landed <5 min earlier.
+    onSessionIssued: () => backup.requestSnapshot("session-issued"),
+    // Same for every account's connector connect/disconnect/refresh/
+    // revoke: connect once, never reconnect, even if the host sleeps
+    // or is suspended before the next periodic snapshot.
+    onCredentialChanged: (reason: string) => backup.requestSnapshot(reason)
   });
 
   // Any sender may talk on a channel with no allowlist (in their own

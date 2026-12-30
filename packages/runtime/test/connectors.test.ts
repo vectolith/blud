@@ -438,9 +438,17 @@ test("github/gmail wired stay visible; token paste routes refuse with 410", asyn
     const legacy = await fetch(h.base + "/v1/connections", { headers: auth(account.token) });
     const providers = ((await legacy.json()) as { providers: { provider: string; connected: boolean }[] })
       .providers;
-    assert.deepEqual(providers, [
-      { provider: "github", connected: true, login: "octo", stale: false, needsReconnect: false }
-    ]);
+    assert.equal(providers.length, 1);
+    assert.equal(providers[0]?.provider, "github");
+    assert.equal(typeof (providers[0] as { lastVerifiedAt?: unknown }).lastVerifiedAt, "string");
+    const { lastVerifiedAt: _verifiedAt, ...providerRest } = providers[0] as Record<string, unknown>;
+    assert.deepEqual(providerRest, {
+      provider: "github",
+      connected: true,
+      login: "octo",
+      stale: false,
+      needsReconnect: false
+    });
 
     const gmailTest = await fetch(h.base + "/v1/connectors/google_gmail/test", {
       method: "POST",

@@ -832,9 +832,13 @@ test("oauth freshToken: refresh failure marks stale and returns the old credenti
     assert.match(h.logs.join("\n"), /OAuth token refresh failed/);
     h.state.tokenStatus = 200;
 
-    // Operator env gone: cannot refresh, old credential returned as-is.
+    // Operator env gone: cannot refresh. The access token is already
+    // expired, so it is withheld (undefined) instead of handed out
+    // to guarantee a 401 that would falsely mark the grant stale;
+    // the stored credential itself is untouched.
     delete h.env.GOOGLE_OAUTH_CLIENT_ID;
-    assert.equal(await h.service.freshToken("acct", "google_gmail"), expiring);
+    assert.equal(await h.service.freshToken("acct", "google_gmail"), undefined);
+    assert.equal(h.connections.token("acct", "google_gmail"), expiring);
 
     // An OAuth envelope under a non-OAuth connector: passthrough.
     const telegramEnvelope = encodeOAuthCredential(
@@ -842,7 +846,10 @@ test("oauth freshToken: refresh failure marks stale and returns the old credenti
       {}
     );
     h.connections.set("acct", "telegram", telegramEnvelope, "@bot", []);
-    assert.equal(await h.service.freshToken("acct", "telegram"), telegramEnvelope);
+    // The mock token endpoint 404s (operator-config class, not a dead
+    // grant): no stale mark, expired access token withheld.
+    assert.equal(await h.service.freshToken("acct", "telegram"), undefined);
+    assert.equal(h.connections.get("acct", "telegram")?.stale, false);
   } finally {
     await h.close();
   }

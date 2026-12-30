@@ -35,10 +35,52 @@ export interface Connection {
   login: string;
   scopes: string[];
   connectedAt: string;
+  /**
+   * Last instant the stored credential was proven good: connect,
+   * successful token refresh, or a successful live Test. Catalog
+   * "connected" is derived from the stored row + this stamp, never
+   * from a live probe, so a provider outage cannot flip a healthy
+   * connection to disconnected. Absent on rows stored before this
+   * column existed (they were verified at connect all the same).
+   */
+  lastVerifiedAt?: string;
   /** True once the provider rejected the stored token (needs reconnect). */
   stale: boolean;
   needsReconnect: boolean;
 }
+
+/**
+ * Why a stored credential changed. "connected" = fresh grant stored
+ * (connect/reconnect), "refreshed" = OAuth refresh rotation persisted,
+ * "verified" = live Test re-proved the same credential, "stale" =
+ * definitive provider rejection (invalid_grant/revoked/401), and
+ * "disconnected" = row removed (disconnect or account clear).
+ */
+export type CredentialChangeReason =
+  | "connected"
+  | "refreshed"
+  | "verified"
+  | "stale"
+  | "disconnected";
+
+export interface CredentialChangedEvent {
+  accountId: string;
+  provider: string;
+  reason: CredentialChangeReason;
+}
+
+/**
+ * Persistence hook: fired synchronously AFTER the credential write
+ * has landed in SQLite (never before), so a listener can snapshot
+ * state knowing the new/rotated credential is already durable
+ * locally. Default is a no-op; the composition root wires it to the
+ * backup snapshotter (snapshot-after-connect/refresh/disconnect).
+ * Listener errors (sync or async) are swallowed: a snapshot failure
+ * must never break connect/refresh/test for the user.
+ */
+export type OnCredentialChanged = (
+  event: CredentialChangedEvent
+) => void | Promise<void>;
 
 export interface ProviderStatus {
   provider: string;
@@ -52,6 +94,8 @@ export interface ProviderStatus {
    */
   stale: boolean;
   needsReconnect: boolean;
+  /** See Connection.lastVerifiedAt. */
+  lastVerifiedAt?: string;
 }
 
 export const PROVIDERS = ["github"] as const;
@@ -64,6 +108,7 @@ interface Row {
   scopes: string;
   connected_at: string;
   stale_at: string | null;
+  last_verified_at: string | null;
 }
 
 const GITHUB_API = "https://api.github.com";
@@ -95,7 +140,20 @@ export type DevicePollResult =
   | { state: "slow_down" }
   | { state: "expired" }
   | { state: "denied" }
-  | { state: "connected"; token: string; scopes: string[] };
+  | {
+      state: "connected";
+      token: string;
+      scopes: string[];
+      /**
+       * Present only when the GitHub app has expiring user tokens
+       * enabled: the caller must then store an OAuth envelope
+       * (encodeOAuthCredential) instead of the bare token, or the
+       * connection dies at expiresAt with nothing to refresh with.
+       * Classic OAuth apps issue neither field (non-expiring token).
+       */
+      refreshToken?: string;
+      expiresAt?: number;
+    };
 
 /**
  * Pending device flows, held server-side. The client only ever sees an
@@ -202,11 +260,17 @@ function resolveConnectionsKey(
 export class Connections {
   private readonly db: DatabaseSync;
   private readonly key: Buffer;
+  private onCredentialChanged: OnCredentialChanged | null;
 
   constructor(
     path: string,
-    options: { key?: string | Buffer; env?: Record<string, string | undefined> } = {}
+    options: {
+      key?: string | Buffer;
+      env?: Record<string, string | undefined>;
+      onCredentialChanged?: OnCredentialChanged;
+    } = {}
   ) {
+    this.onCredentialChanged = options.onCredentialChanged ?? null;
     this.key = resolveConnectionsKey(options.key, options.env ?? process.env);
     this.db = new DatabaseSync(path);
     // WAL + small page cache (see store_sqlite.ts). synchronous
@@ -217,18 +281,49 @@ export class Connections {
       "CREATE TABLE IF NOT EXISTS connections (" +
         "account_id TEXT NOT NULL, provider TEXT NOT NULL, token TEXT NOT NULL, " +
         "login TEXT NOT NULL, scopes TEXT NOT NULL DEFAULT '', connected_at TEXT NOT NULL, " +
-        "stale_at TEXT, " +
+        "stale_at TEXT, last_verified_at TEXT, " +
         "PRIMARY KEY (account_id, provider))"
     );
-    // Additive migration for databases created before stale marking:
-    // one nullable column, no rewrite of existing rows.
+    // Additive migrations for databases created before stale marking /
+    // last-verified stamping: nullable columns, no row rewrite. A
+    // restored snapshot with the old schema gains the columns here;
+    // existing rows keep working with last_verified_at NULL.
     const columns = this.db.prepare("PRAGMA table_info(connections)").all() as unknown as {
       name: string;
     }[];
-    if (!columns.some((column) => column.name === "stale_at")) {
-      this.db.exec("ALTER TABLE connections ADD COLUMN stale_at TEXT");
+    for (const column of ["stale_at", "last_verified_at"]) {
+      if (!columns.some((existing) => existing.name === column)) {
+        this.db.exec("ALTER TABLE connections ADD COLUMN " + column + " TEXT");
+      }
     }
     this.migratePlaintext();
+  }
+
+  /**
+   * Wire (or clear, with null) the persistence hook after
+   * construction — the composition root builds Connections before
+   * the backup snapshotter exists. See OnCredentialChanged.
+   */
+  setOnCredentialChanged(listener: OnCredentialChanged | null): void {
+    this.onCredentialChanged = listener;
+  }
+
+  /** Fire the hook after a landed write; listener faults never propagate. */
+  private emitCredentialChanged(
+    accountId: string,
+    provider: string,
+    reason: CredentialChangeReason
+  ): void {
+    const listener = this.onCredentialChanged;
+    if (!listener) return;
+    try {
+      const result = listener({ accountId, provider, reason });
+      if (result && typeof result.catch === "function") {
+        result.catch(() => undefined);
+      }
+    } catch {
+      // Snapshot/persistence listeners must not break the user flow.
+    }
   }
 
   private encrypt(accountId: string, provider: string, token: string): string {
@@ -296,7 +391,7 @@ export class Connections {
 
   private row(accountId: string, provider: string): Row | undefined {
     return this.db
-      .prepare("SELECT provider, token, login, scopes, connected_at, stale_at FROM connections WHERE account_id = ? AND provider = ?")
+      .prepare("SELECT provider, token, login, scopes, connected_at, stale_at, last_verified_at FROM connections WHERE account_id = ? AND provider = ?")
       .get(accountId, provider) as unknown as Row | undefined;
   }
 
@@ -323,6 +418,7 @@ export class Connections {
       login: row.login,
       scopes: row.scopes ? row.scopes.split(",").filter(Boolean) : [],
       connectedAt: row.connected_at,
+      ...(row.last_verified_at ? { lastVerifiedAt: row.last_verified_at } : {}),
       stale,
       needsReconnect: stale
     };
@@ -349,7 +445,10 @@ export class Connections {
         connected: Boolean(connection),
         login: connection?.login ?? null,
         stale: connection?.stale ?? false,
-        needsReconnect: connection?.needsReconnect ?? false
+        needsReconnect: connection?.needsReconnect ?? false,
+        ...(connection?.lastVerifiedAt
+          ? { lastVerifiedAt: connection.lastVerifiedAt }
+          : {})
       };
     });
   }
@@ -360,16 +459,75 @@ export class Connections {
    * stays the legacy /v1/connections status list; the connectors
    * catalog derives its own per-account status from get().
    */
-  set(accountId: string, provider: string, token: string, login: string, scopes: string[] = []): Connection {
+  set(
+    accountId: string,
+    provider: string,
+    token: string,
+    login: string,
+    scopes: string[] = [],
+    options: { reason?: CredentialChangeReason } = {}
+  ): Connection {
+    const reason = options.reason ?? "connected";
     const now = new Date().toISOString();
     this.db
       .prepare(
-        "INSERT INTO connections (account_id, provider, token, login, scopes, connected_at, stale_at) VALUES (?, ?, ?, ?, ?, ?, NULL) " +
+        "INSERT INTO connections (account_id, provider, token, login, scopes, connected_at, stale_at, last_verified_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?) " +
           "ON CONFLICT(account_id, provider) DO UPDATE SET token = excluded.token, login = excluded.login, " +
-          "scopes = excluded.scopes, stale_at = NULL"
+          "scopes = excluded.scopes, stale_at = NULL, last_verified_at = excluded.last_verified_at, " +
+          // A genuine (re)connect restarts "connected since"; a refresh
+          // or Test re-store of the same grant must not.
+          "connected_at = CASE WHEN ? THEN excluded.connected_at ELSE connections.connected_at END"
       )
-      .run(accountId, provider, this.encrypt(accountId, provider, token), login, scopes.join(","), now);
-    return { provider, login, scopes, connectedAt: now, stale: false, needsReconnect: false };
+      .run(
+        accountId,
+        provider,
+        this.encrypt(accountId, provider, token),
+        login,
+        scopes.join(","),
+        now,
+        now,
+        reason === "connected" ? 1 : 0
+      );
+    this.emitCredentialChanged(accountId, provider, reason);
+    const stored = this.get(accountId, provider) as Connection;
+    return stored;
+  }
+
+  /**
+   * Compare-and-swap credential replace: overwrite the row ONLY if it
+   * still holds exactly `expectedToken`. Refresh/Test complete
+   * asynchronously while the user may disconnect or reconnect the
+   * same connector; a plain set() would resurrect a disconnected
+   * credential or clobber the newer grant with the older rotation.
+   * The read-compare-write is one synchronous turn on this process's
+   * single SQLite connection, so no other writer can interleave.
+   * Returns false (writing nothing, firing no hook) when the row is
+   * gone or holds a different credential.
+   */
+  replaceCredential(
+    accountId: string,
+    provider: string,
+    expectedToken: string,
+    token: string,
+    login: string,
+    scopes: string[] = [],
+    reason: CredentialChangeReason = "refreshed"
+  ): boolean {
+    const row = this.row(accountId, provider);
+    if (!row) return false;
+    const current = row.token.startsWith(ENCRYPTED_PREFIX)
+      ? this.decrypt(accountId, provider, row.token)
+      : row.token;
+    if (current !== expectedToken) return false;
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        "UPDATE connections SET token = ?, login = ?, scopes = ?, stale_at = NULL, " +
+          "last_verified_at = ? WHERE account_id = ? AND provider = ?"
+      )
+      .run(this.encrypt(accountId, provider, token), login, scopes.join(","), now, accountId, provider);
+    this.emitCredentialChanged(accountId, provider, reason);
+    return true;
   }
 
   /**
@@ -380,30 +538,47 @@ export class Connections {
    * connection row exists to mark.
    */
   markStale(accountId: string, provider: string): boolean {
+    // Transition-only write: the first stale instant is kept and the
+    // hook fires once, not on every repeated rejection.
     const result = this.db
       .prepare(
-        "UPDATE connections SET stale_at = COALESCE(stale_at, ?) WHERE account_id = ? AND provider = ?"
+        "UPDATE connections SET stale_at = ? WHERE account_id = ? AND provider = ? AND stale_at IS NULL"
       )
       .run(new Date().toISOString(), accountId, provider);
-    return Number(result.changes) > 0;
+    if (Number(result.changes) > 0) {
+      this.emitCredentialChanged(accountId, provider, "stale");
+      return true;
+    }
+    return Boolean(this.row(accountId, provider));
   }
 
   /** Clear the stale mark after a live re-verification succeeds. */
   clearStale(accountId: string, provider: string): boolean {
+    const wasStale = Boolean(this.row(accountId, provider)?.stale_at);
     const result = this.db
-      .prepare("UPDATE connections SET stale_at = NULL WHERE account_id = ? AND provider = ?")
-      .run(accountId, provider);
-    return Number(result.changes) > 0;
+      .prepare(
+        "UPDATE connections SET stale_at = NULL, last_verified_at = ? WHERE account_id = ? AND provider = ?"
+      )
+      .run(new Date().toISOString(), accountId, provider);
+    if (Number(result.changes) === 0) return false;
+    if (wasStale) this.emitCredentialChanged(accountId, provider, "verified");
+    return true;
   }
 
   remove(accountId: string, provider: string): boolean {
     const result = this.db.prepare("DELETE FROM connections WHERE account_id = ? AND provider = ?").run(accountId, provider);
-    return Number(result.changes) > 0;
+    const removed = Number(result.changes) > 0;
+    if (removed) this.emitCredentialChanged(accountId, provider, "disconnected");
+    return removed;
   }
 
   /** Drop every connection for an account (account deletion). */
   clear(accountId: string): void {
+    const providers = this.connectedProviderIds(accountId);
     this.db.prepare("DELETE FROM connections WHERE account_id = ?").run(accountId);
+    for (const provider of providers) {
+      this.emitCredentialChanged(accountId, provider, "disconnected");
+    }
   }
 }
 
@@ -443,18 +618,32 @@ async function readGitHubJson(response: Response): Promise<Record<string, unknow
   return JSON.parse(raw) as Record<string, unknown>;
 }
 
-/** GET /user with a token: resolves the GitHub login, or null when GitHub rejects it. */
+/**
+ * GET /user with a token: resolves the GitHub login, or null ONLY
+ * when GitHub definitively rejects the credential (401 Bad
+ * credentials). Every other failure — 403 (rate limit, abuse
+ * detection, SSO enforcement), 429, 5xx, network, malformed body —
+ * throws, so callers classify it as transient/unreachable and never
+ * mark a healthy connection stale or tell the user to reconnect
+ * over a GitHub blip.
+ */
 export async function verifyGitHubToken(token: string): Promise<GitHubUser | null> {
   const response = await fetch(GITHUB_API + "/user", {
     headers: { ...GITHUB_HEADERS, authorization: "Bearer " + token },
     signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS)
   });
-  if (!response.ok) {
+  if (response.status === 401) {
     await response.body?.cancel().catch(() => undefined);
     return null;
   }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error("GitHub /user answered " + response.status);
+  }
   const body = (await readGitHubJson(response)) as Omit<GitHubUser, "scopes">;
-  if (typeof body.login !== "string" || body.login.length === 0) return null;
+  if (typeof body.login !== "string" || body.login.length === 0) {
+    throw new Error("GitHub /user answered 200 without a login");
+  }
   // Classic OAuth/PAT tokens report their scopes here; fine-grained
   // tokens send no header, which records as an empty scope list.
   const scopes = (response.headers.get("x-oauth-scopes") ?? "")
@@ -518,5 +707,19 @@ export async function pollGitHubDeviceFlow(clientId: string, deviceCode: string)
   if (error) throw new Error("GitHub device flow failed: " + (typeof body.error_description === "string" ? body.error_description : error));
   if (typeof body.access_token !== "string") throw new Error("GitHub device flow returned no access token");
   const scopes = typeof body.scope === "string" ? body.scope.split(/[\s,]+/).filter(Boolean) : [];
-  return { state: "connected", token: body.access_token, scopes };
+  // Expiring-token apps also return refresh_token + expires_in;
+  // surface them so the caller can store a refreshable envelope
+  // instead of a bare token that silently dies (see DevicePollResult).
+  const expiresIn = Number(body.expires_in);
+  return {
+    state: "connected",
+    token: body.access_token,
+    scopes,
+    ...(typeof body.refresh_token === "string" && body.refresh_token
+      ? { refreshToken: body.refresh_token }
+      : {}),
+    ...(Number.isFinite(expiresIn) && expiresIn > 0
+      ? { expiresAt: Date.now() + expiresIn * 1000 }
+      : {})
+  };
 }

@@ -162,8 +162,17 @@ test("connections markStale: status needsReconnect until a fresh token is set", 
     const path = join(dir, "connections.db");
     const connections = new Connections(path, { key: KEY });
     connections.set("acct-a", "github", "tok-1", "octo", ["repo"]);
+    const verifiedAt = connections.get("acct-a", "github")?.lastVerifiedAt;
+    assert.equal(typeof verifiedAt, "string", "connect stamps last-verified");
     assert.deepEqual(connections.status("acct-a"), [
-      { provider: "github", connected: true, login: "octo", stale: false, needsReconnect: false }
+      {
+        provider: "github",
+        connected: true,
+        login: "octo",
+        stale: false,
+        needsReconnect: false,
+        lastVerifiedAt: verifiedAt
+      }
     ]);
 
     assert.equal(connections.markStale("acct-a", "github"), true);
@@ -171,7 +180,14 @@ test("connections markStale: status needsReconnect until a fresh token is set", 
     assert.equal(connections.markStale("acct-a", "github"), true);
     assert.equal(connections.markStale("acct-b", "github"), false);
     assert.deepEqual(connections.status("acct-a"), [
-      { provider: "github", connected: true, login: "octo", stale: true, needsReconnect: true }
+      {
+        provider: "github",
+        connected: true,
+        login: "octo",
+        stale: true,
+        needsReconnect: true,
+        lastVerifiedAt: verifiedAt
+      }
     ]);
     assert.equal(connections.get("acct-a", "github")?.needsReconnect, true);
     assert.deepEqual(connections.status("acct-b"), [
@@ -181,7 +197,14 @@ test("connections markStale: status needsReconnect until a fresh token is set", 
     // Reconnecting with a fresh token clears the stale mark.
     connections.set("acct-a", "github", "tok-2", "octo", ["repo"]);
     assert.deepEqual(connections.status("acct-a"), [
-      { provider: "github", connected: true, login: "octo", stale: false, needsReconnect: false }
+      {
+        provider: "github",
+        connected: true,
+        login: "octo",
+        stale: false,
+        needsReconnect: false,
+        lastVerifiedAt: connections.get("acct-a", "github")?.lastVerifiedAt
+      }
     ]);
     assert.equal(connections.token("acct-a", "github"), "tok-2");
   });
