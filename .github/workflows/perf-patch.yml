@@ -1,0 +1,35 @@
+name: Perf patch applier
+
+on:
+  push:
+    paths:
+      - ".github/scripts/perf_patch.mjs"
+      - ".github/workflows/perf-patch.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - name: Apply performance patch
+        run: node .github/scripts/perf_patch.mjs
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+      - run: npm run depcruise
+      - name: Commit and push
+        run: |
+          git config user.name "pally[bot]"
+          git config user.email "pally[bot]@users.noreply.github.com"
+          git add -A
+          git rm -q .github/scripts/perf_patch.mjs .github/workflows/perf-patch.yml
+          git commit -m "perf: store-level session stats and counts for metrics, usage and session limits"
+          git push
