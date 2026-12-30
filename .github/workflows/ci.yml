@@ -28,6 +28,8 @@ jobs:
         run: npm test
       - name: Architecture rules
         run: npm run depcruise
+      - name: Script checks
+        run: npm run check:scripts
 
   smoke:
     runs-on: ubuntu-24.04
