@@ -42,6 +42,20 @@ export interface SessionSummaryQuery {
   query?: string;
 }
 
+/**
+ * Session + message totals for one scope, answered without building
+ * summaries. accountId undefined = every session; null = only
+ * sessions with no owning account (the operator scope).
+ */
+export interface SessionStatsQuery {
+  accountId?: string | null;
+}
+
+export interface SessionStats {
+  sessions: number;
+  messages: number;
+}
+
 /** First-user-message preview exactly as the session list renders it. */
 export function sessionPreview(firstUserContent: string | undefined): string {
   return firstUserContent
@@ -135,6 +149,13 @@ export interface Store {
    * callers needing full Unicode folding use the fallback.
    */
   listSessionSummaries?(query: SessionSummaryQuery): Promise<SessionSummary[]>;
+  /** Row count for a table without loading its rows. Optional. */
+  count?(table: string): Promise<number>;
+  /**
+   * Session and message totals for a scope without projecting
+   * summaries. Optional: callers fall back to listSessionSummaries.
+   */
+  sessionStats?(query?: SessionStatsQuery): Promise<SessionStats>;
   /**
    * Physically reclaim space after deletions (checkpoint + VACUUM for
    * SQLite, compaction for files) so deleted bytes actually leave disk.
@@ -417,6 +438,32 @@ export class FileStore implements Store {
       out.push(summarizeSession(session, query.query));
     }
     return out;
+  }
+
+  async count(table: string): Promise<number> {
+    const state = this.table(table);
+    await state.loaded;
+    await state.queue;
+    return state.map.size;
+  }
+
+  async sessionStats(query: SessionStatsQuery = {}): Promise<SessionStats> {
+    const state = this.table("sessions");
+    await state.loaded;
+    await state.queue;
+    let sessions = 0;
+    let messages = 0;
+    for (const value of state.map.values()) {
+      const session = value as Entity & { channel?: unknown; accountId?: unknown; messages?: unknown };
+      if (typeof session.channel !== "string") continue;
+      if (query.accountId !== undefined) {
+        const owner = typeof session.accountId === "string" ? session.accountId : null;
+        if (owner !== query.accountId) continue;
+      }
+      sessions += 1;
+      if (Array.isArray(session.messages)) messages += session.messages.length;
+    }
+    return { sessions, messages };
   }
 
   private async compactLocked(name: string, state: TableState): Promise<number> {

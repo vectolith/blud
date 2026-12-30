@@ -8,6 +8,10 @@ and the mobile app.
 ## Unreleased
 
 ### Changed
+- Performance pass: /v1/metrics, /v1/account/usage and session
+  creation use store-level counts and session totals instead of
+  projecting every session summary; /v1/metrics no longer loads all
+  memories or jobs to count them.
 - Bandwidth diet (Render free 5 GB/month exhausted by snapshots):
   snapshot interval 5 -> 30 minutes (shutdown final snapshot
   unchanged), brotli instead of gzip in snapshot format v3 (v1/v2

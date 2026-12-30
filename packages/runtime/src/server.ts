@@ -1472,6 +1472,28 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   const allSessionMeta = async (): Promise<Map<string, SessionMetaRecord>> =>
     new Map((await store.list<SessionMetaRecord>(SESSION_META_TABLE)).map((row) => [row.id, row]));
 
+  // Session + message totals for a scope without projecting every
+  // summary: the store answers in SQL when it can, else we fall back
+  // to summaries. Operator scope = sessions with no owning account.
+  const sessionStatsFor = async (
+    who: Principal
+  ): Promise<{ sessions: number; messages: number }> => {
+    if (who.kind === "account") {
+      if (store.sessionStats) return store.sessionStats({ accountId: who.account.id });
+      const summaries = await agent.listSessionSummaries({ accountId: who.account.id });
+      return {
+        sessions: summaries.length,
+        messages: summaries.reduce((sum, session) => sum + session.messageCount, 0)
+      };
+    }
+    if (store.sessionStats) return store.sessionStats({ accountId: null });
+    const summaries = (await agent.listSessionSummaries()).filter((session) => !session.accountId);
+    return {
+      sessions: summaries.length,
+      messages: summaries.reduce((sum, session) => sum + session.messageCount, 0)
+    };
+  };
+
   const settingsFor = async (who: Principal): Promise<SettingsRecord> => {
     const id = scopeOf(who) ?? "operator";
     const stored = await store.get<SettingsRecord>(SETTINGS_TABLE, id);
@@ -3476,10 +3498,17 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       // counters are HTTP-only by nature); model usage and socket
       // state ride along from deps.health when wired.
       if (path === "/v1/metrics" && method === "GET") {
-        const [sessions, memories, jobs] = await Promise.all([
-          agent.listSessionSummaries(),
-          store.list("memories"),
-          store.list(JOBS)
+        const [stats, memoriesCount, jobsCount] = await Promise.all([
+          store.sessionStats
+            ? store.sessionStats()
+            : agent.listSessionSummaries().then((list) => ({
+                sessions: list.length,
+                messages: 0
+              })),
+          store.count
+            ? store.count("memories")
+            : store.list("memories").then((rows) => rows.length),
+          store.count ? store.count(JOBS) : store.list(JOBS).then((rows) => rows.length)
         ]);
         let extra: Record<string, unknown> = {};
         try {
@@ -3493,9 +3522,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           store: config.store.kind,
           model: config.model.model,
           accounts: accounts.count(),
-          sessions: sessions.length,
-          memories: memories.length,
-          jobs: jobs.length,
+          sessions: stats.sessions,
+          memories: memoriesCount,
+          jobs: jobsCount,
           jobsScheduled: scheduler.list().length,
           channelsRegistered: [...adapters.keys()],
           pendingWebhooks: pendingWebhooks.size,
@@ -3648,11 +3677,17 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           });
           return;
         }
-        const ownCount = (
-          await agent.listSessionSummaries(
-            who.kind === "account" ? { accountId: who.account.id } : {}
-          )
-        ).length;
+        const ownCount = store.sessionStats
+          ? (
+              await store.sessionStats(
+                who.kind === "account" ? { accountId: who.account.id } : {}
+              )
+            ).sessions
+          : (
+              await agent.listSessionSummaries(
+                who.kind === "account" ? { accountId: who.account.id } : {}
+              )
+            ).length;
         if (ownCount >= envLimit(config.env, "BLUD_MAX_SESSIONS_PER_ACCOUNT", 500)) {
           json(res, 413, { error: "session limit reached — delete some chats first" });
           return;
@@ -5162,16 +5197,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       /* ---- usage (own counts; process model totals, no model names) ---- */
 
       if (path === "/v1/account/usage" && method === "GET") {
-        const [summaries, uploads] = await Promise.all([
-          agent.listSessionSummaries(
-            who.kind === "account" ? { accountId: who.account.id } : {}
-          ),
+        const [stats, uploads] = await Promise.all([
+          sessionStatsFor(who),
           scopedList<UploadRecord>(who, UPLOADS_TABLE)
         ]);
-        const own =
-          who.kind === "account"
-            ? summaries
-            : summaries.filter((session) => !session.accountId);
         // Model totals come from the health deps (process-wide meter);
         // only the numeric fields are surfaced — never model names or
         // the chain status that rides along in health().
@@ -5189,8 +5218,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           modelUsage = null;
         }
         json(res, 200, {
-          sessions: own.length,
-          messages: own.reduce((sum, session) => sum + session.messageCount, 0),
+          sessions: stats.sessions,
+          messages: stats.messages,
           uploads: uploads.length,
           uploadsBytes: uploads.reduce((sum, upload) => sum + upload.size, 0),
           modelUsage,

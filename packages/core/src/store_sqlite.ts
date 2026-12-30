@@ -9,6 +9,8 @@ import {
   type SessionLookup,
   type SessionSummary,
   type SessionSummaryQuery,
+  type SessionStats,
+  type SessionStatsQuery,
   type Store
 } from "./store.js";
 
@@ -282,6 +284,39 @@ export class SqliteStore implements Store {
       });
     }
     return out;
+  }
+
+  async count(table: string): Promise<number> {
+    const row = this.handle()
+      .prepare("select count(*) as n from entities where table_name = ?")
+      .get(table) as { n: number };
+    return Number(row.n);
+  }
+
+  async sessionStats(query: SessionStatsQuery = {}): Promise<SessionStats> {
+    const messages =
+      "case when json_type(value, '$.messages') = 'array' " +
+      "then json_extract(value, '$.messages') else '[]' end";
+    const accountClause =
+      query.accountId === undefined
+        ? ""
+        : query.accountId === null
+          ? " and json_extract(value, '$.accountId') is null"
+          : " and json_extract(value, '$.accountId') = ?";
+    const row = this.handle()
+      .prepare(
+        "select count(*) as sessions, " +
+          "coalesce(sum(json_array_length(" + messages + ")), 0) as messages " +
+          "from entities where table_name = 'sessions' and json_valid(value) " +
+          "and json_type(value, '$.channel') = 'text'" + accountClause
+      )
+      .get(
+        ...(typeof query.accountId === "string" ? [query.accountId] : [])
+      ) as { sessions: number; messages: number } | undefined;
+    return {
+      sessions: Number(row?.sessions ?? 0),
+      messages: Number(row?.messages ?? 0)
+    };
   }
 
   async remove(table: string, id: string): Promise<boolean> {
