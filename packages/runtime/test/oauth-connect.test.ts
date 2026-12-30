@@ -139,6 +139,13 @@ function mockFetch(calls: Call[], state: MockState): ConnectorFetch {
     if (url === "https://accounts.spotify.com/api/token/revoke") {
       return reply(url, state.revokeStatus, {});
     }
+    if (url === "https://oauth2.googleapis.com/revoke") {
+      return reply(url, state.revokeStatus, {});
+    }
+    if (url.startsWith("https://www.googleapis.com/youtube/v3/channels")) {
+      if (state.verifyFails) return reply(url, 400, { error: { message: "No filter selected" } });
+      return reply(url, 200, { items: [{ snippet: { title: "Chan" } }] });
+    }
     if (url === "https://slack.com/api/auth.revoke") {
       if (state.revokeThrows) throw new Error("network down");
       return reply(url, state.revokeStatus, { ok: state.revokeStatus === 200 });
@@ -1416,6 +1423,71 @@ test("oauth edges: pending cap, callback fields, orphan revoke failure, TTL fall
     const parsed = parseOAuthCredential(fresh ?? "");
     assert.equal(parsed?.accessToken, "fb-refreshed");
     assert.ok((parsed?.expiresAt ?? 0) > Date.now() + 59 * 24 * 3600 * 1000);
+  } finally {
+    await h.close();
+  }
+});
+
+
+test("shared OAuth client: failed sibling connect/disconnect never revokes the grant", async () => {
+  const h = await serviceHarness(fullEnv());
+  try {
+    // Connect Gmail on the shared Google client.
+    const gmailStart = h.service.startOAuth("acct", "google_gmail", {
+      redirectUri: redirectFor("google_gmail")
+    });
+    const gmail = await h.service.handleOAuthCallback("google_gmail", {
+      code: "c",
+      state: stateOf(gmailStart.authorizeUrl),
+      redirectUri: redirectFor("google_gmail")
+    });
+    assert.equal(gmail.status, "connected");
+
+    // YouTube connect fails identity verify. Orphan cleanup must NOT
+    // call Google revoke: it is grant-wide for client+user and would
+    // kill Gmail/Calendar/Drive tokens (the first-Test stale flip).
+    h.state.verifyFails = true;
+    const ytStart = h.service.startOAuth("acct", "youtube", {
+      redirectUri: redirectFor("youtube")
+    });
+    await assert.rejects(
+      h.service.handleOAuthCallback("youtube", {
+        code: "c",
+        state: stateOf(ytStart.authorizeUrl),
+        redirectUri: redirectFor("youtube")
+      })
+    );
+    h.state.verifyFails = false;
+    assert.equal(
+      h.calls.some((call) => call.url === "https://oauth2.googleapis.com/revoke"),
+      false,
+      "no grant-wide revoke while a Google sibling is connected"
+    );
+    // First Test after connect passes and does not flip stale.
+    const tested = await h.service.test("acct", "google_gmail");
+    assert.equal(tested.ok, true);
+    assert.equal(tested.stale, false);
+    assert.equal(tested.needsReconnect, false);
+
+    // Disconnecting Gmail while Drive (same client) stays connected
+    // also skips revoke; disconnecting the last sibling revokes.
+    h.connections.set(
+      "acct",
+      "google_drive",
+      encodeOAuthCredential({ accessToken: "ya29.drive", refreshToken: "1//drive" }),
+      "a@example.com",
+      []
+    );
+    const goneGmail = await h.service.disconnectAsync("acct", "google_gmail");
+    assert.equal(goneGmail.removed, true);
+    assert.equal(goneGmail.revoked, false, "sibling connected: revoke skipped");
+    assert.equal(
+      h.calls.some((call) => call.url === "https://oauth2.googleapis.com/revoke"),
+      false
+    );
+    const goneDrive = await h.service.disconnectAsync("acct", "google_drive");
+    assert.equal(goneDrive.revoked, true, "last sibling: revoke runs");
+    assert.ok(h.calls.some((call) => call.url === "https://oauth2.googleapis.com/revoke"));
   } finally {
     await h.close();
   }

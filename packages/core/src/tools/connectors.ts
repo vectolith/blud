@@ -3474,11 +3474,18 @@ export async function verifyConnectorCredential(
       return { accountLabel: "u/" + (str(me.name) ?? "reddit"), scopes: [] };
     }
     case "youtube": {
+      // channels.list requires a filter (mine/id/forHandle/…);
+      // chart=mostPopular is a videos.list filter and 400s here
+      // ("No filter selected"). OAuth grants identify via mine=true;
+      // a legacy API key cannot, so it proves itself on the chart.
       const reply = await apiRequest("youtube", options, "GET",
-        "https://www.googleapis.com/youtube/v3/channels?part=snippet&chart=mostPopular&maxResults=1",
+        credential.oauth
+          ? "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true"
+          : "https://www.googleapis.com/youtube/v3/videos?part=snippet&chart=mostPopular&maxResults=1",
         { headers: youtubeHeaders(token) });
-      void reply;
-      return { accountLabel: "YouTube", scopes: [] };
+      const channel = rows(reply.json.items)[0];
+      const snippet = channel?.snippet as Record<string, unknown> | undefined;
+      return { accountLabel: str(snippet?.title) ?? "YouTube", scopes: [] };
     }
     case "twitch": {
       const appToken = await twitchToken(credential, options, true);

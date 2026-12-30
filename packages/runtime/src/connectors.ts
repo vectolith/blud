@@ -84,6 +84,7 @@ import {
   type ConnectorId
 } from "@blud/core/tools/connectors.js";
 import {
+  OAUTH_PROVIDERS,
   buildAuthorizeUrl,
   encodeOAuthCredential,
   enrichOAuthGrant,
@@ -809,7 +810,9 @@ export class ConnectorService {
       let revoked = false;
       const provider = oauthProvider(connectorId);
       const parsed = stored ? parseOAuthCredential(stored) : null;
-      if (provider && parsed) {
+      // Grant-wide revocation must not kill connected siblings
+      // sharing this OAuth client (see hasSharedClientSibling).
+      if (provider && parsed && !this.hasSharedClientSibling(accountId, connectorId)) {
         const clientId = (this.deps.env[provider.clientIdEnv] ?? "").trim();
         const clientSecret = (this.deps.env[provider.clientSecretEnv] ?? "").trim();
         if (clientId && (clientSecret || provider.secretOptional)) {
@@ -1020,7 +1023,7 @@ export class ConnectorService {
         telegramBotToken: (this.deps.env.TELEGRAM_BOT_TOKEN ?? "").trim() || undefined
       });
     } catch (error) {
-      await this.revokeOrphan(connectorId, tokens, clientId, clientSecret);
+      await this.revokeOrphan(pending.accountId, connectorId, tokens, clientId, clientSecret);
       if (error instanceof ConnectorProblem) {
         throw new ConnectorServiceError(400, error.code, error.message, {
           ...(error.action ? { action: error.action } : {}),
@@ -1046,7 +1049,7 @@ export class ConnectorService {
     try {
       verified = await this.verify(connectorId, stored);
     } catch (error) {
-      await this.revokeOrphan(connectorId, tokens, clientId, clientSecret);
+      await this.revokeOrphan(pending.accountId, connectorId, tokens, clientId, clientSecret);
       throw error;
     }
     // Keep both the granted scopes and verify-derived scopes (HF
@@ -1064,13 +1067,40 @@ export class ConnectorService {
     return this.entry(pending.accountId, connectorId);
   }
 
+  /**
+   * True when another connected connector shares this one's OAuth
+   * client (Google: Gmail/Calendar/Drive/YouTube; Meta:
+   * Facebook/Instagram/Messenger/Threads/WhatsApp). Revocation at
+   * those providers is grant-wide for the client+user, not
+   * per-connector: revoking one connector's token kills every
+   * sibling's access AND refresh tokens. That is exactly how a
+   * failed YouTube connect (orphan revoke) flipped freshly
+   * connected Gmail/Calendar/Drive to Needs reconnecting. While a
+   * sibling is connected, never revoke; the last sibling's
+   * disconnect revokes for real.
+   */
+  private hasSharedClientSibling(accountId: string, id: ConnectorId): boolean {
+    const provider = oauthProvider(id);
+    if (!provider) return false;
+    return Object.entries(OAUTH_PROVIDERS).some(
+      ([siblingId, sibling]) =>
+        siblingId !== id &&
+        sibling?.clientIdEnv === provider.clientIdEnv &&
+        this.deps.connections.get(accountId, siblingId) !== undefined
+    );
+  }
+
   /** Best-effort revoke of a grant that failed enrich/verify. */
   private async revokeOrphan(
+    accountId: string,
     id: ConnectorId,
     tokens: { accessToken: string; refreshToken?: string; extra?: Record<string, string> },
     clientId: string,
     clientSecret: string
   ): Promise<void> {
+    // Grant-wide revocation would kill connected siblings sharing
+    // this OAuth client (see hasSharedClientSibling); skip it.
+    if (this.hasSharedClientSibling(accountId, id)) return;
     try {
       await revokeOAuthToken(id, {
         token: tokens.refreshToken ?? tokens.accessToken,

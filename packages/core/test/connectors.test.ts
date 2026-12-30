@@ -1507,6 +1507,7 @@ test("x + reddit + twitch + youtube: signed/minted auth and shaping", async () =
         snippet: { title: "Video", channelTitle: "Chan", publishedAt: "2026-01-01T00:00:00Z" } }] } };
     }
     if (call.url.includes("youtube/v3/channels")) return { status: 200, json: { items: [] } };
+    if (call.url.includes("youtube/v3/videos")) return { status: 200, json: { items: [] } };
     return { status: 404, json: {} };
   });
   const x = storedFields("x", { apiKey: "k", apiSecret: "s", accessToken: "at", accessTokenSecret: "ats" });
@@ -1532,14 +1533,32 @@ test("x + reddit + twitch + youtube: signed/minted auth and shaping", async () =
   const ytCall = calls.find((call) => call.url.includes("youtube/v3/search"));
   assert.equal(ytCall?.headers["x-goog-api-key"], "yt-key", "legacy stored API key still works");
   assert.ok(!ytCall?.url.includes("yt-key"), "key never in URL");
-  // An OAuth access token rides as a bearer instead, at verify and tool time.
+  // OAuth identity: channels.list needs a filter — mine=true exactly
+  // (chart=mostPopular is a videos filter and 400s "No filter selected").
+  const ytOAuth = encodeOAuthCredential({ accessToken: "ya29.oauth-token", refreshToken: "1//r" });
   assert.equal(
-    (await verifyConnectorCredential("youtube", "ya29.oauth-token", { fetchFn })).accountLabel,
+    (await verifyConnectorCredential("youtube", ytOAuth, { fetchFn })).accountLabel,
     "YouTube"
   );
   const ytVerify = calls.filter((call) => call.url.includes("youtube/v3/channels")).at(-1);
+  assert.equal(
+    ytVerify?.url,
+    "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true"
+  );
   assert.equal(ytVerify?.headers.authorization, "Bearer ya29.oauth-token");
   assert.equal(ytVerify?.headers["x-goog-api-key"], undefined);
+  // Legacy API key cannot use mine=true; it proves itself on the
+  // videos chart (a valid filter there) with the key header.
+  assert.equal(
+    (await verifyConnectorCredential("youtube", "yt-key", { fetchFn })).accountLabel,
+    "YouTube"
+  );
+  const ytLegacy = calls.filter((call) => call.url.includes("youtube/v3/videos")).at(-1);
+  assert.equal(
+    ytLegacy?.url,
+    "https://www.googleapis.com/youtube/v3/videos?part=snippet&chart=mostPopular&maxResults=1"
+  );
+  assert.equal(ytLegacy?.headers["x-goog-api-key"], "yt-key");
 });
 
 test("dev platforms: vercel/cloudflare/render/gitlab/bitbucket/supabase", async () => {
