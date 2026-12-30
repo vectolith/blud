@@ -30,7 +30,7 @@ no settings to learn. You open it, you sign in, and you chat.
 Current release: **1.1.0** (2026-12-27) — see
 [CHANGELOG.md](./CHANGELOG.md).
 
-- **On the web:** <https://blud-yzae.onrender.com> — open it, sign
+- **On the web:** <https://blud.up.railway.app> — open it, sign
   in, chat. Add it to your Home Screen and it opens like a normal
   app (it's an installable PWA). It runs on a free tier, so it can
   be slow to wake after idle and heavy use may hit shared limits.
@@ -91,7 +91,7 @@ under your account. Sharing chats to help improve blud is opt-in
 and off by default, and you can export or delete your data from
 Settings. There are no ads, analytics or trackers. The full policy
 is in [PRIVACY.md](./PRIVACY.md); the web app also serves a plain
-[terms page](https://blud-yzae.onrender.com/terms.html).
+[terms page](https://blud.up.railway.app/terms.html).
 
 ## Repository layout
 
