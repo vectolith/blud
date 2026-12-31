@@ -214,6 +214,21 @@ services:
         sync: false
       - key: REDDIT_OAUTH_CLIENT_SECRET
         sync: false
+      # Batch-2 OAuth apps: register each with redirect
+      # <public origin>/v1/connectors/<id>/oauth/callback and the
+      # blud logo where the console offers one. App-fixed
+      # permissions to select in the dashboard: Bitbucket consumer
+      # Account/Repositories/Pull requests/Pipelines/Projects
+      # Read+Write; Dropbox Full Dropbox + its seven scopes
+      # (Permissions tab, Submit); Box Read+Write all files and
+      # folders; Supabase Read+Write Auth/Database/Domains/Edge
+      # Functions/Environment/Projects/Rest/Secrets/Storage +
+      # Organizations Read; Vercel User/Team Read, Projects/
+      # Deployments/Domain/Global Project Environment Variables/
+      # Integration Configuration Read-Write; Jira classic scopes
+      # read:jira-work/write:jira-work/read:jira-user/
+      # manage:jira-project; GitLab api+read_user; Twitch
+      # Confidential client; Telegram needs TELEGRAM_BOT_TOKEN too.
       - key: TWITCH_OAUTH_CLIENT_ID
         sync: false
       - key: TWITCH_OAUTH_CLIENT_SECRET

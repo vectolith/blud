@@ -432,6 +432,8 @@ test("full-permissions tools: every adopted scope has a working tool", async () 
   await call("bitbucket_trigger_pipeline", { repo: "app", confirm: true });
   await call("bitbucket_create_branch", { repo: "app", name: "feat/x", target: "dev" });
   await call("bitbucket_create_branch", { repo: "app", name: "feat/y" });
+  const workspaces = await call("bitbucket_workspaces", {}) as { workspaces: unknown[] };
+  assert.ok(Array.isArray(workspaces.workspaces));
   await call("gitlab_create_merge_request",
     { project: "group/app", sourceBranch: "feat", targetBranch: "main", title: "Feat" });
   await call("gitlab_create_branch", { project: "group/app", branch: "feat", ref: "dev" });
@@ -452,6 +454,8 @@ test("full-permissions tools: every adopted scope has a working tool", async () 
     { chatId: "999", photoUrl: "https://example.com/p.jpg" }), /only message you/);
   await assert.rejects(call("telegram_send_photo",
     { chatId: "123", photoUrl: "http://example.com/p.jpg" }), /https URL/);
+  await assert.rejects(call("telegram_send_photo",
+    { chatId: "not a chat", photoUrl: "https://example.com/p.jpg" }), /chatId must be/);
 
   await call("gmail_create_filter", { query: "from:news@x.co", removeLabelIds: ["INBOX"] });
   await call("gmail_vacation", {});

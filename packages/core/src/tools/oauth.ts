@@ -113,9 +113,13 @@ export interface OAuthProvider {
   revokeUrl?: string;
   /** Revoke verb/shape when not a plain form POST of token+client. */
   revokeMethod?: "POST" | "DELETE";
-  /** "bearer" sends the token as Authorization; "stripe" deauthorizes
-   * by connected-account id; "github" deletes the app token. */
-  revokeAuth?: "client" | "bearer" | "stripe" | "github" | "meta";
+  /** "bearer" sends the token as Authorization with no body;
+   * "stripe" deauthorizes by connected-account id; "github" deletes
+   * the app token; "supabase" posts client credentials +
+   * refresh_token; "atlassian" posts JSON client credentials +
+   * token; "dropbox" revokes with an access token (minting one
+   * from the refresh token first when that is what was passed). */
+  revokeAuth?: "client" | "bearer" | "stripe" | "github" | "meta" | "supabase" | "atlassian" | "dropbox";
   /** Env holding a Facebook-Login-for-Business configuration id;
    * when set, authorize uses config_id instead of raw scope. */
   configIdEnv?: string;
@@ -260,6 +264,8 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     clientIdEnv: "TELEGRAM_OAUTH_CLIENT_ID",
     clientSecretEnv: "TELEGRAM_OAUTH_CLIENT_SECRET",
     tokenAuth: "basic"
+    // No revoke endpoint: disconnect is local; the user can block
+    // the bot / remove Web Login access in Telegram/BotFather.
   },
   spotify: {
     authorizeUrl: "https://accounts.spotify.com/authorize",
@@ -438,25 +444,42 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     authorizeUrl: "https://api.supabase.com/v1/oauth/authorize",
     tokenUrl: "https://api.supabase.com/v1/oauth/token",
     // Supabase fixes scopes on the app (the authorize scope param is
-    // deprecated); the operator selects them in the dashboard.
+    // deprecated); the operator selects them in the dashboard:
+    // Read+Write for Auth, Database, Domains, Edge Functions,
+    // Environment, Projects, Rest, Secrets, Storage, plus
+    // Organizations Read (Write is N/A). Database token access is
+    // Trusted-Partner-only and not used by the tools.
     scopes: "",
     pkce: true,
     appUrl: "https://supabase.com/dashboard/org/_/settings/oauth-apps",
     clientIdEnv: "SUPABASE_OAUTH_CLIENT_ID",
     clientSecretEnv: "SUPABASE_OAUTH_CLIENT_SECRET",
     tokenAuth: "basic",
-    revokeUrl: "https://api.supabase.com/v1/oauth/revoke"
+    // Revoke takes client_id/client_secret/refresh_token in the
+    // form body (not Basic, not a generic token field).
+    revokeUrl: "https://api.supabase.com/v1/oauth/revoke",
+    revokeAuth: "supabase"
   },
   vercel: {
-    // Integration OAuth; permissions are chosen in the integrations
-    // console, and the exchange returns team_id/installation_id.
+    // Integration OAuth; API scopes are chosen in the integrations
+    // console (User/Team Read, Projects/Deployments/Domain/Global
+    // Project Environment Variables/Integration Configuration
+    // Read-Write for the tools), and the exchange returns
+    // team_id/installation_id. No refresh token is issued; the
+    // integration token is long-lived until revoked/uninstalled.
     authorizeUrl: "https://vercel.com/oauth/authorize",
     tokenUrl: "https://api.vercel.com/v2/oauth/access_token",
     scopes: "",
     pkce: false,
     appUrl: "https://vercel.com/dashboard/integrations/console",
     clientIdEnv: "VERCEL_OAUTH_CLIENT_ID",
-    clientSecretEnv: "VERCEL_OAUTH_CLIENT_SECRET"
+    clientSecretEnv: "VERCEL_OAUTH_CLIENT_SECRET",
+    // Best-effort: delete the token this request authenticates
+    // with. If Vercel refuses for an integration token, disconnect
+    // still deletes locally and the user uninstalls in Vercel.
+    revokeUrl: "https://api.vercel.com/v3/user/tokens/current",
+    revokeMethod: "DELETE",
+    revokeAuth: "bearer"
   },
   cloudflare: {
     authorizeUrl: "https://dash.cloudflare.com/oauth2/auth",
@@ -484,11 +507,18 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     revokeUrl: "https://gitlab.com/oauth/revoke"
   },
   bitbucket: {
+    // Permissions are fixed on the OAuth consumer itself (private
+    // consumer, in a workspace the operator admins); the scope
+    // param can only narrow them, so the consumer must tick the
+    // matching Account/Repositories/Pull requests/Pipelines/
+    // Projects permissions. Bitbucket has no token-revoke API:
+    // disconnect is local, users revoke in Bitbucket account
+    // settings (Access management > OAuth).
     authorizeUrl: "https://bitbucket.org/site/oauth2/authorize",
     tokenUrl: "https://bitbucket.org/site/oauth2/access_token",
     scopes: "account email repository repository:write pullrequest pullrequest:write pipeline pipeline:write project",
     pkce: false,
-    appUrl: "https://bitbucket.org/workspace/settings/oauth-consumers",
+    appUrl: "https://bitbucket.org/{workspace}/workspace/settings/oauth-consumers",
     clientIdEnv: "BITBUCKET_OAUTH_CLIENT_ID",
     clientSecretEnv: "BITBUCKET_OAUTH_CLIENT_SECRET",
     tokenAuth: "basic"
@@ -501,7 +531,12 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     appUrl: "https://developer.atlassian.com/console/myapps/",
     clientIdEnv: "JIRA_OAUTH_CLIENT_ID",
     clientSecretEnv: "JIRA_OAUTH_CLIENT_SECRET",
-    extraAuthParams: { audience: "api.atlassian.com", prompt: "consent" }
+    extraAuthParams: { audience: "api.atlassian.com", prompt: "consent" },
+    // Undocumented but live-verified Atlassian endpoint: JSON
+    // {client_id, client_secret, token} revokes that token family.
+    // Best-effort only; failure never blocks local disconnect.
+    revokeUrl: "https://auth.atlassian.com/oauth/revoke",
+    revokeAuth: "atlassian"
   },
   asana: {
     authorizeUrl: "https://app.asana.com/-/oauth_authorize",
@@ -535,13 +570,15 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     tokenUrl: "https://api.dropboxapi.com/oauth2/token",
     scopes:
       "account_info.read files.metadata.read files.metadata.write files.content.read files.content.write sharing.read sharing.write",
-    pkce: false,
+    // Dropbox documents PKCE S256 for the code flow; the
+    // confidential secret is still sent at exchange.
+    pkce: true,
     appUrl: "https://www.dropbox.com/developers/apps/create",
     clientIdEnv: "DROPBOX_OAUTH_CLIENT_ID",
     clientSecretEnv: "DROPBOX_OAUTH_CLIENT_SECRET",
     extraAuthParams: { token_access_type: "offline" },
     revokeUrl: "https://api.dropboxapi.com/2/auth/token/revoke",
-    revokeAuth: "bearer"
+    revokeAuth: "dropbox"
   },
   box: {
     // User-context OAuth. An already-stored service-account (CCG)
@@ -838,8 +875,9 @@ async function tokenRequest(
     body.client_id = opts.clientId;
     body.client_secret = opts.clientSecret;
   }
-  // Notion and Trello token endpoints take JSON; everyone else form.
-  const json = id === "notion" || id === "trello";
+  // Notion and Atlassian (Trello/Jira) token endpoints take JSON
+  // (Atlassian rejects form bodies); everyone else form.
+  const json = id === "notion" || id === "trello" || id === "jira";
   headers["content-type"] = json ? "application/json" : "application/x-www-form-urlencoded";
   const fetchFn = opts.fetchFn ?? defaultFetch;
   let reply;
@@ -927,9 +965,41 @@ export async function revokeOAuthToken(
     Buffer.from(
       encodeURIComponent(opts.clientId) + ":" + encodeURIComponent(opts.clientSecret)
     ).toString("base64");
-  if (provider.revokeAuth === "bearer") {
+  if (provider.revokeAuth === "dropbox") {
+    // Dropbox revokes the access token used to authenticate (and
+    // its refresh token with it). Callers pass the refresh token
+    // when one is stored, so mint a fresh access token from it
+    // first; if that fails the passed token may already be an
+    // access token, so try it directly.
+    let accessToken = opts.token;
+    try {
+      accessToken = (
+        await refreshOAuthToken(id, {
+          clientId: opts.clientId,
+          clientSecret: opts.clientSecret,
+          refreshToken: opts.token,
+          ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {})
+        })
+      ).accessToken;
+    } catch {
+      /* fall through with the passed token */
+    }
+    headers.authorization = "Bearer " + accessToken;
+  } else if (provider.revokeAuth === "bearer") {
     headers.authorization = "Bearer " + opts.token;
-    body = form({});
+  } else if (provider.revokeAuth === "supabase") {
+    body = form({
+      client_id: opts.clientId,
+      client_secret: opts.clientSecret,
+      refresh_token: opts.token
+    });
+  } else if (provider.revokeAuth === "atlassian") {
+    headers["content-type"] = "application/json";
+    body = JSON.stringify({
+      client_id: opts.clientId,
+      client_secret: opts.clientSecret,
+      token: opts.token
+    });
   } else if (provider.revokeAuth === "stripe") {
     if (!opts.accountId) return false;
     headers.authorization = "Bearer " + opts.clientSecret;

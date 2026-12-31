@@ -710,7 +710,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   {
     "id": "twitch",
     "name": "Twitch",
-    "description": "Twitch channels, live streams and search.",
+    "description": "Twitch channels, streams, follows, clips, chat, polls, raids and moderation.",
     "icon": "twitch",
     "auth": "oauth",
     "tools": [
@@ -830,7 +830,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   {
     "id": "supabase",
     "name": "Supabase",
-    "description": "Supabase projects: list, health, read-only SQL, functions, pause/restore.",
+    "description": "Supabase organizations and projects: inspect, read-only SQL, functions, secrets list, buckets, pause/restore/delete.",
     "icon": "supabase",
     "auth": "oauth",
     "tools": [
@@ -852,7 +852,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   {
     "id": "vercel",
     "name": "Vercel",
-    "description": "Vercel projects, deployments and build logs; redeploy with confirmation.",
+    "description": "Vercel projects, deployments, logs, env var names and domains; create/redeploy with confirmation.",
     "icon": "vercel",
     "auth": "oauth",
     "tools": [
@@ -994,10 +994,12 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
       "bitbucket_merge_pr",
       "bitbucket_projects",
       "bitbucket_trigger_pipeline",
-      "bitbucket_create_branch"
+      "bitbucket_create_branch",
+      "bitbucket_workspaces"
     ],
     "setupSteps": [
-      "Tap Connect and approve OAuth sign-in on Bitbucket. There is no token or key to paste."
+      "Tap Connect and approve OAuth sign-in on Bitbucket. There is no token or key to paste.",
+      "Repo tools take a workspace slug; blud can list your workspaces to find it."
     ],
     "credentialFields": [
       {
@@ -3517,7 +3519,9 @@ export async function verifyConnectorCredential(
         accountLabel: login
           ? "@" + login
           : "Twitch app " + (str(validate.json.client_id) ?? credential.fields.clientId ?? ""),
-        scopes: []
+        scopes: Array.isArray(validate.json.scopes)
+          ? validate.json.scopes.filter((scope): scope is string => typeof scope === "string")
+          : []
       };
     }
     case "linear": {
@@ -7597,7 +7601,7 @@ export function registerConnectorTools(
       "https://api.bitbucket.org/2.0" + path, {
         headers: bitbucketHeaders(credential),
         ...(body !== undefined ? { body } : {}),
-        permissionHint: "Add the missing Bitbucket scope to the API token, then reconnect."
+        permissionHint: "The Bitbucket OAuth consumer is missing a permission for that; the operator must add it to the consumer, then reconnect."
       });
     return reply.json;
   };
@@ -10353,6 +10357,18 @@ export function registerConnectorTools(
         { name, target: { hash: target } });
       return { created: true, name: str(created.name) ?? name, target };
     });
+  ctool("bitbucket", "bitbucket_workspaces", "List Bitbucket workspaces you belong to (slugs for the other Bitbucket tools).",
+    { ...limitProp }, [],
+    async (args, credential, options) => {
+      const json = await bitbucketRequest(credential, options, "GET",
+        "/user/workspaces?pagelen=" + limitOf(args, 25, 100));
+      return { workspaces: rows(json.values).map((entry) => {
+        // /user/workspaces wraps each workspace; older shapes are flat.
+        const workspace = (entry.workspace as Record<string, unknown> | undefined) ?? entry;
+        return { slug: str(workspace.slug) ?? null, name: str(workspace.name) ?? null,
+          uuid: str(workspace.uuid) ?? null };
+      }) };
+    });
   ctool("gitlab", "gitlab_create_merge_request", "Create a GitLab merge request.",
     { project: idProp("Project id or group/project path."),
       sourceBranch: idProp("Source branch."), targetBranch: idProp("Target branch."),
@@ -10469,6 +10485,9 @@ export function registerConnectorTools(
       if (!/^https:\/\//.test(photoUrl)) throw new ToolError("photoUrl must be a public https URL");
       const caption = optionalTextArg(args, "caption", 1024);
       const chatId: number | string = /^-?\d+$/.test(chatIdRaw) ? Number(chatIdRaw) : chatIdRaw;
+      if (typeof chatId === "string" && !/^@[A-Za-z0-9_]{4,}$/.test(chatId)) {
+        throw new ToolError("chatId must be a numeric chat id or @channelusername, got: " + chatIdRaw);
+      }
       if (credential.oauth && String(chatId) !== (credential.fields.chatId ?? "")) {
         throw new ToolError("This Telegram connection can only message you. Other chats are not available through OAuth sign-in.");
       }

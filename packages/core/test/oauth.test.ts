@@ -19,6 +19,7 @@ import {
 
 interface Call {
   url: string;
+  method: string;
   headers: Record<string, string>;
   body: string;
 }
@@ -28,7 +29,7 @@ function mockFetch(
 ): { fetchFn: ConnectorFetch; calls: Call[] } {
   const calls: Call[] = [];
   const fetchFn: ConnectorFetch = async (url, options) => {
-    calls.push({ url, headers: options.headers ?? {}, body: options.body ?? "" });
+    calls.push({ url, method: options.method ?? "GET", headers: options.headers ?? {}, body: options.body ?? "" });
     if (reply instanceof Error) throw reply;
     return {
       url,
@@ -108,6 +109,14 @@ test("registry env names: shared Google/Meta apps, GitHub legacy, default patter
   assert.equal(oauthProvider("jira")?.extraAuthParams?.audience, "api.atlassian.com");
   assert.match(oauthProvider("jira")?.scopes ?? "", /offline_access/);
   assert.equal(oauthProvider("dropbox")?.extraAuthParams?.token_access_type, "offline");
+  assert.equal(oauthProvider("dropbox")?.pkce, true);
+  // Batch-2 env names + revoke endpoints.
+  for (const id of ["twitch", "gitlab", "bitbucket", "jira", "dropbox", "box", "supabase", "vercel", "telegram"]) {
+    assert.equal(oauthProvider(id)?.clientIdEnv, id.toUpperCase() + "_OAUTH_CLIENT_ID", id);
+    assert.equal(oauthProvider(id)?.clientSecretEnv, id.toUpperCase() + "_OAUTH_CLIENT_SECRET", id);
+  }
+  assert.equal(oauthProvider("bitbucket")?.revokeUrl, undefined, "Bitbucket has no revoke API");
+  assert.equal(oauthProvider("telegram")?.revokeUrl, undefined, "Telegram has no revoke API");
   assert.equal(oauthProvider("notion")?.extraAuthParams?.owner, "user");
   assert.match(oauthProvider("threads")?.tokenUrl ?? "", /graph\.threads\.net/);
   assert.equal(oauthProvider("threads")?.clientIdEnv, "THREADS_OAUTH_CLIENT_ID");
@@ -670,7 +679,7 @@ test("refresh: huggingface uses Basic auth + client_id body, no secret in body",
 test("revoke: no endpoint, body auth, basic auth, refusal, network", async () => {
   const unused = mockFetch({ status: 200, text: "{}" });
   assert.equal(
-    await revokeOAuthToken("vercel", {
+    await revokeOAuthToken("bitbucket", {
       token: "t",
       clientId: "cid",
       clientSecret: "s",
@@ -890,7 +899,9 @@ test("revoke shapes: bearer, stripe deauthorize, github delete, meta delete", as
     }),
     true
   );
-  assert.equal(dropbox.calls[0]?.headers.authorization, "Bearer rt");
+  // Refresh mint attempted first; mock grants no access token,
+  // so the passed token is revoked directly as Bearer.
+  assert.equal(dropbox.calls.at(-1)?.headers.authorization, "Bearer rt");
 
   const stripe = mockFetch({ status: 200, text: "{}" });
   assert.equal(
@@ -939,6 +950,80 @@ test("revoke shapes: bearer, stripe deauthorize, github delete, meta delete", as
     true
   );
   assert.equal(new URLSearchParams(meta.calls[0]?.body).get("access_token"), "t");
+});
+
+test("batch2: Jira JSON token exchange, Supabase/Jira/Vercel/Dropbox revoke shapes", async () => {
+  // Atlassian token endpoint takes JSON, not form.
+  const jira = mockFetch({ status: 200, text: json({ access_token: "at", refresh_token: "rt", expires_in: 3600 }) });
+  await exchangeOAuthCode("jira", {
+    code: "c", clientId: "cid", clientSecret: "s",
+    redirectUri: "https://blud.up.railway.app/v1/connectors/jira/oauth/callback",
+    fetchFn: jira.fetchFn
+  });
+  assert.equal(jira.calls[0]?.headers["content-type"], "application/json");
+  assert.equal(JSON.parse(jira.calls[0]?.body ?? "{}").grant_type, "authorization_code");
+  assert.equal(JSON.parse(jira.calls[0]?.body ?? "{}").client_secret, "s");
+
+  const jiraRevoke = mockFetch({ status: 200, text: "" });
+  assert.equal(await revokeOAuthToken("jira", {
+    token: "rt", clientId: "cid", clientSecret: "s", fetchFn: jiraRevoke.fetchFn
+  }), true);
+  assert.equal(jiraRevoke.calls[0]?.url, "https://auth.atlassian.com/oauth/revoke");
+  assert.deepEqual(JSON.parse(jiraRevoke.calls[0]?.body ?? "{}"),
+    { client_id: "cid", client_secret: "s", token: "rt" });
+
+  // Supabase revoke: form client credentials + refresh_token.
+  const supabase = mockFetch({ status: 204, text: "" });
+  assert.equal(await revokeOAuthToken("supabase", {
+    token: "rt", clientId: "cid", clientSecret: "s", fetchFn: supabase.fetchFn
+  }), true);
+  const supaBody = new URLSearchParams(supabase.calls[0]?.body);
+  assert.equal(supaBody.get("refresh_token"), "rt");
+  assert.equal(supaBody.get("client_id"), "cid");
+  assert.equal(supaBody.get("client_secret"), "s");
+  assert.equal(supabase.calls[0]?.headers.authorization, undefined);
+
+  // Vercel revoke: DELETE current token, Bearer, no body.
+  const vercel = mockFetch({ status: 200, text: "{}" });
+  assert.equal(await revokeOAuthToken("vercel", {
+    token: "vci_t", clientId: "cid", clientSecret: "s", fetchFn: vercel.fetchFn
+  }), true);
+  assert.equal(vercel.calls[0]?.method, "DELETE");
+  assert.equal(vercel.calls[0]?.url, "https://api.vercel.com/v3/user/tokens/current");
+  assert.equal(vercel.calls[0]?.headers.authorization, "Bearer vci_t");
+  assert.equal(vercel.calls[0]?.body, "");
+
+  // Dropbox revoke: refresh token passed in -> mint access, revoke that.
+  const dropboxCalls: Call[] = [];
+  const dropboxFetch: ConnectorFetch = async (url, options) => {
+    dropboxCalls.push({ url, method: options.method ?? "GET", headers: options.headers ?? {}, body: options.body ?? "" });
+    const text = url.includes("/oauth2/token")
+      ? json({ access_token: "fresh-at", expires_in: 14400 })
+      : "{}";
+    return { url, status: 200, contentType: "application/json", text, truncated: false, bytes: text.length };
+  };
+  assert.equal(await revokeOAuthToken("dropbox", {
+    token: "rt", clientId: "cid", clientSecret: "s", fetchFn: dropboxFetch
+  }), true);
+  assert.equal(dropboxCalls.length, 2);
+  assert.equal(new URLSearchParams(dropboxCalls[0]?.body).get("refresh_token"), "rt");
+  assert.equal(dropboxCalls[1]?.url, "https://api.dropboxapi.com/2/auth/token/revoke");
+  assert.equal(dropboxCalls[1]?.headers.authorization, "Bearer fresh-at");
+  assert.equal(dropboxCalls[1]?.body, "");
+
+  // Dropbox fallback: passed token already an access token (refresh
+  // mint refused) -> revoke it directly.
+  const fallbackCalls: Call[] = [];
+  const fallbackFetch: ConnectorFetch = async (url, options) => {
+    fallbackCalls.push({ url, method: options.method ?? "GET", headers: options.headers ?? {}, body: options.body ?? "" });
+    const refused = url.includes("/oauth2/token");
+    const text = refused ? json({ error: "invalid_grant" }) : "{}";
+    return { url, status: refused ? 400 : 200, contentType: "application/json", text, truncated: false, bytes: text.length };
+  };
+  assert.equal(await revokeOAuthToken("dropbox", {
+    token: "at", clientId: "cid", clientSecret: "s", fetchFn: fallbackFetch
+  }), true);
+  assert.equal(fallbackCalls[1]?.headers.authorization, "Bearer at");
 });
 
 test("token payload: Slack nested rotation fields and Meta default TTL", async () => {
