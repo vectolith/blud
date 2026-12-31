@@ -352,7 +352,7 @@ test("browser preview: sign-in required, inactive without a session", async () =
       headers: { authorization: "Bearer " + session.token }
     });
     assert.equal(preview.status, 200);
-    assert.deepEqual(await preview.json(), { active: false });
+    assert.deepEqual(await preview.json(), { active: false, url: "", title: "", image: null });
   } finally {
     server.close();
     await rm(root, { recursive: true, force: true });

@@ -47,6 +47,55 @@ function refArg(args: Record<string, unknown>): string {
   return ref;
 }
 
+/** Store table holding captured preview frames per chat session, so
+ * the in-chat Browser card survives reload with its picture+title.
+ * Kept out of message history: base64 in tool results would bloat
+ * model context and break JSON parsing when capped. */
+export const BROWSER_FRAMES_TABLE = "browser_frames";
+const FRAME_MAX_CHARS = 450_000;
+const FRAMES_PER_SESSION = 20;
+
+export interface BrowserFrameRecord {
+  id: string;
+  sessionId: string;
+  accountId?: string;
+  url: string;
+  title: string;
+  image: string;
+  createdAt: string;
+}
+
+/** Best-effort: capture the current frame and persist it for history.
+ * Never fails the tool call that triggered it. */
+async function persistFrame(
+  manager: BrowserManager,
+  ctx: ToolContext
+): Promise<void> {
+  if (!ctx.sessionId) return;
+  try {
+    const preview = await manager.preview(scopeOf(ctx));
+    if (!preview || !preview.image || preview.image.length > FRAME_MAX_CHARS) return;
+    const record: BrowserFrameRecord = {
+      id: "frame-" + randomUUID(),
+      sessionId: ctx.sessionId,
+      ...(ctx.accountId ? { accountId: ctx.accountId } : {}),
+      url: preview.url,
+      title: preview.title,
+      image: preview.image,
+      createdAt: new Date().toISOString()
+    };
+    await ctx.store.put(BROWSER_FRAMES_TABLE, record);
+    const mine = (await ctx.store.list<BrowserFrameRecord>(BROWSER_FRAMES_TABLE))
+      .filter((row) => row.sessionId === ctx.sessionId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    for (const old of mine.slice(0, Math.max(0, mine.length - FRAMES_PER_SESSION))) {
+      await ctx.store.remove(BROWSER_FRAMES_TABLE, old.id).catch(() => undefined);
+    }
+  } catch {
+    // Frame persistence is presentation only; the tool result stands.
+  }
+}
+
 export function registerBrowserTools(
   registry: ToolRegistry,
   manager: BrowserManager = browserManager
@@ -73,7 +122,9 @@ export function registerBrowserTools(
       let url = stringArg(args, "url").trim();
       if (url === "") throw new ToolError("argument url must not be empty");
       if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = "https://" + url;
-      return manager.open(scopeOf(ctx), url, ctx.config);
+      const result = await manager.open(scopeOf(ctx), url, ctx.config);
+      await persistFrame(manager, ctx);
+      return result;
     }
   });
 
@@ -103,7 +154,9 @@ export function registerBrowserTools(
       required: ["ref"]
     },
     async run(args, ctx) {
-      return manager.click(scopeOf(ctx), refArg(args), ctx.config);
+      const result = await manager.click(scopeOf(ctx), refArg(args), ctx.config);
+      await persistFrame(manager, ctx);
+      return result;
     }
   });
 
@@ -125,7 +178,9 @@ export function registerBrowserTools(
     async run(args, ctx) {
       const text = stringArg(args, "text");
       if (text.length > 20000) throw new ToolError("argument text must be 20000 characters or fewer");
-      return manager.type(scopeOf(ctx), refArg(args), text, args.submit === true, ctx.config);
+      const result = await manager.type(scopeOf(ctx), refArg(args), text, args.submit === true, ctx.config);
+      await persistFrame(manager, ctx);
+      return result;
     }
   });
 

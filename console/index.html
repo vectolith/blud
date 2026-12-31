@@ -1542,6 +1542,8 @@ img,video,table,pre{max-width:100%}
     .browserCardOpen{min-height:40px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--on);font:inherit;font-size:13.5px;font-weight:600}
     .browserOverlay{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.72);display:flex;flex-direction:column;padding:14px;gap:10px}
     .browserOverlay img{flex:1;min-height:0;width:100%;object-fit:contain;background:#fff;border-radius:14px}
+    .browserCardFallback{display:flex;align-items:center;justify-content:center;min-height:72px;border-radius:12px;border:1px dashed var(--hairline);background:var(--inset);color:var(--muted);font-size:12.5px;text-align:center;padding:10px}
+    .browserOverlayFallback{flex:1;display:flex;align-items:center;justify-content:center;color:#fff;font-size:14px;text-align:center;padding:20px}
     .browserOverlayBar{display:flex;gap:8px;align-items:center;color:#fff;font-size:13px}
     .browserOverlayBar span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .browserOverlayBar button{min-height:40px;padding:0 16px;border-radius:999px;border:0;font:inherit;font-weight:600}
@@ -2270,6 +2272,7 @@ function turnsOfSession(session) {
   // the next visible assistant reply, so the card survives reload.
   const out = [];
   let pendingBrowser = null;
+  const frames = Array.isArray(session && session.browserFrames) ? [...session.browserFrames] : [];
   for (const m of (session && session.messages) || []) {
     if (m.role === "assistant" && Array.isArray(m.toolCalls) &&
         m.toolCalls.some((c) => c && typeof c.name === "string" && c.name.startsWith("browser_"))) {
@@ -2286,7 +2289,26 @@ function turnsOfSession(session) {
         if (snap.url) pendingBrowser.url = snap.url;
         if (snap.title) pendingBrowser.title = snap.title;
         pendingBrowser.ok = true;
-      } catch { pendingBrowser.ok = false; }
+      } catch {
+        // Tool results are capped head+tail; a truncated JSON body
+        // still carries url/title near the head — recover them
+        // instead of regressing the card to "Working in the browser…".
+        const raw = String(m.content || "");
+        const urlMatch = /"url"\s*:\s*"([^"]+)"/.exec(raw);
+        const titleMatch = /"title"\s*:\s*"([^"]+)"/.exec(raw);
+        if (urlMatch) pendingBrowser.url = urlMatch[1];
+        if (titleMatch) pendingBrowser.title = titleMatch[1];
+        pendingBrowser.ok = Boolean(urlMatch || titleMatch);
+      }
+      // Persisted frame for this browser step (captured server-side
+      // after the tool ran): picture + title survive reload.
+      const frame = frames.shift();
+      if (frame) {
+        if (frame.image) pendingBrowser.image = frame.image;
+        if (frame.url) pendingBrowser.url = frame.url;
+        if (frame.title) pendingBrowser.title = frame.title;
+        pendingBrowser.ok = true;
+      }
     }
     if ((m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.length > 0) {
       const turn = {
@@ -3704,14 +3726,28 @@ let browserPreviewTimer = null;
 async function refreshBrowserPreview() {
   try {
     const r = await api("/v1/browser/preview");
-    if (r && r.ok) { const d = await r.json(); if (d && d.active) browserPreview = d; }
+    if (r && r.ok) {
+      const d = await r.json();
+      // Keep the last good frame; a capture failure (image:null +
+      // error) updates status honestly instead of blanking the card.
+      if (d && (d.active || d.image)) {
+        browserPreview = d.image ? d : { ...d, image: browserPreview && browserPreview.image };
+      }
+    }
   } catch {}
   for (const img of document.querySelectorAll(".browserCardPreview")) {
-    if (browserPreview && browserPreview.image) { img.src = browserPreview.image; img.hidden = false; }
+    if (browserPreview && browserPreview.image) {
+      img.src = browserPreview.image; img.hidden = false;
+      const fb = img.parentElement && img.parentElement.querySelector(".browserCardFallback");
+      if (fb) fb.hidden = true;
+    }
   }
   for (const el of document.querySelectorAll(".browserCardStatus")) {
-    if (browserPreview) el.textContent = (browserPreview.title || browserPreview.url || "Browsing") + "";
+    if (browserPreview && (browserPreview.title || browserPreview.url)) {
+      el.textContent = browserPreview.title || browserPreview.url;
+    }
   }
+  return browserPreview;
 }
 function browserCardEl(state) {
   const card = document.createElement("div");
@@ -3725,21 +3761,34 @@ function browserCardEl(state) {
   s.textContent = state && state.ok === false
     ? "Couldn't open the page" + (state.url ? " — " + state.url : "")
     : (state && (state.title || state.url)) ||
-      (browserPreview ? (browserPreview.title || browserPreview.url) : "Working in the browser\u2026");
+      (browserPreview && (browserPreview.title || browserPreview.url)) ||
+      (state && state.done ? "Browsed page" : "Working in the browser\u2026");
   titles.append(t, s); head.append(titles);
   const img = document.createElement("img");
   img.className = "browserCardPreview"; img.alt = "Live browser page preview";
+  const fallback = document.createElement("div");
+  fallback.className = "browserCardFallback";
+  fallback.textContent = state && state.done
+    ? "Preview unavailable for this page"
+    : "Preview will appear here";
   const cardImage = (state && state.image) || (browserPreview && browserPreview.image);
-  if (cardImage) img.src = cardImage; else img.hidden = true;
+  if (cardImage) { img.src = cardImage; fallback.hidden = true; } else img.hidden = true;
+  img.onerror = () => { img.hidden = true; fallback.hidden = false; };
   const open = document.createElement("button");
   open.type = "button"; open.className = "browserCardOpen"; open.textContent = "Open browser";
   open.onclick = () => openBrowserOverlay();
-  card.append(head, img, open);
+  card.append(head, img, fallback, open);
   if (state && state.done && state.image) return card;
   refreshBrowserPreview();
   if (browserPreviewTimer) clearInterval(browserPreviewTimer);
+  let previewPolls = 0;
   browserPreviewTimer = setInterval(() => {
-    if (!document.body.contains(card)) { clearInterval(browserPreviewTimer); browserPreviewTimer = null; return; }
+    previewPolls += 1;
+    // A finished card without a frame gets a bounded chance to fill
+    // from the cached/persisted frame, not a poll forever.
+    if (!document.body.contains(card) || (state && state.done && previewPolls > 12)) {
+      clearInterval(browserPreviewTimer); browserPreviewTimer = null; return;
+    }
     refreshBrowserPreview();
   }, 2500);
   return card;
@@ -3753,11 +3802,22 @@ function openBrowserOverlay() {
   const refresh = document.createElement("button"); refresh.textContent = "Refresh";
   const close = document.createElement("button"); close.textContent = "Close";
   const img = document.createElement("img"); img.alt = "Browser page, full view";
-  if (browserPreview && browserPreview.image) img.src = browserPreview.image;
-  refresh.onclick = async () => { await refreshBrowserPreview(); if (browserPreview) { img.src = browserPreview.image; label.textContent = browserPreview.url || ""; } };
+  const fallback = document.createElement("div");
+  fallback.className = "browserOverlayFallback";
+  fallback.textContent = "Preview unavailable — the page could not be captured.";
+  const showFrame = () => {
+    if (browserPreview && browserPreview.image) {
+      img.src = browserPreview.image; img.hidden = false; fallback.hidden = true;
+    } else { img.hidden = true; fallback.hidden = false; }
+    if (browserPreview) label.textContent = browserPreview.title || browserPreview.url || "Browser";
+  };
+  img.onerror = () => { img.hidden = true; fallback.hidden = false; };
+  showFrame();
+  refresh.onclick = async () => { await refreshBrowserPreview(); showFrame(); };
   close.onclick = () => ov.remove();
   ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
-  bar.append(label, refresh, close); ov.append(bar, img);
+  bar.append(label, refresh, close); ov.append(bar, img, fallback);
+  refreshBrowserPreview().then(showFrame).catch(() => {});
   document.body.append(ov);
 }
 let stickBottom = true;

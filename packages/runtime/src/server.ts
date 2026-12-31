@@ -21,6 +21,7 @@ import type { Config } from "@blud/core/config.js";
 import type { Entity, Store } from "@blud/core/store.js";
 import { ToolError, type ToolContext, type ToolRegistry } from "@blud/core/tools.js";
 import { browserManager } from "@blud/core/browser.js";
+import { BROWSER_FRAMES_TABLE, type BrowserFrameRecord } from "@blud/core/tools/browser.js";
 import type { SkillRegistry } from "@blud/skills";
 import { parseCron, type Scheduler } from "@blud/core/scheduler.js";
 import type { ChannelAdapter, InboundMessage } from "@blud/transport";
@@ -156,7 +157,8 @@ const EXPORT_TABLES = [
   "notes",
   ACTIVITY_TABLE,
   APPROVALS_TABLE,
-  IDEA_DISMISSALS_TABLE
+  IDEA_DISMISSALS_TABLE,
+  BROWSER_FRAMES_TABLE
 ] as const;
 const DELETE_ALL_CONFIRMATION = "DELETE ALL DATA";
 
@@ -3014,7 +3016,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             const account = accounts.authenticate(authToken(req));
             if (!account) { json(res, 401, { error: "sign in first" }); return; }
             const preview = await browserManager.preview(account.id).catch(() => null);
-            json(res, 200, preview ? { active: true, ...preview } : { active: false });
+            json(res, 200, preview ?? { active: false, url: "", title: "", image: null });
             return;
           }
 
@@ -3792,11 +3794,18 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           return;
         }
         const row = await sessionMeta(session.id);
+        // Persisted browser-card frames ride alongside history so a
+        // reloaded card keeps its picture and page title.
+        const browserFrames = (await store.list<BrowserFrameRecord>(BROWSER_FRAMES_TABLE).catch(() => []))
+          .filter((frame) => frame.sessionId === session.id)
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+          .map((frame) => ({ url: frame.url, title: frame.title, image: frame.image, createdAt: frame.createdAt }));
         // Messages pass through as stored (createdAt included when
         // core records it); meta fields ride alongside.
         json(res, 200, {
           session: {
             ...session,
+            browserFrames,
             title: row?.title ?? session.title ?? null,
             pinned: row?.pinned ?? false,
             archived: row?.archived ?? false,
@@ -3820,6 +3829,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
         await store.remove("sessions", sessionId);
         await store.remove(SESSION_META_TABLE, sessionId);
+        for (const frame of await store.list<BrowserFrameRecord>(BROWSER_FRAMES_TABLE).catch(() => [])) {
+          if (frame.sessionId === sessionId) await store.remove(BROWSER_FRAMES_TABLE, frame.id).catch(() => undefined);
+        }
         const state = await store.list<{ id: string; sessionId?: string }>("session_state");
         for (const row of state) {
           if (row.sessionId === sessionId || row.id.startsWith(sessionId + ":")) await store.remove("session_state", row.id);

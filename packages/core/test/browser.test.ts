@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { deflateSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -9,6 +10,7 @@ import {
   BrowserManager,
   isBlockedBrowserRequestUrl,
   parseBrowserChain,
+  validateScreenshotPng,
   type BrowserChildProcess,
   type BrowserConfig,
   type BrowserWebSocket,
@@ -28,11 +30,60 @@ interface SentCommand {
   sessionId?: string;
 }
 
+/** Real PNG bytes (gradient = content, solid = blank frame). */
+function pngBytes(width: number, height: number, blank = false): Buffer {
+  const crcTable: number[] = [];
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable.push(c >>> 0);
+  }
+  const crc = (buf: Buffer): number => {
+    let c = 0xffffffff;
+    for (const byte of buf) c = (crcTable[(c ^ byte) & 0xff] as number) ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, body: Buffer): Buffer => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(body.length, 0);
+    head.write(type, 4, "ascii");
+    const tail = Buffer.alloc(4);
+    tail.writeUInt32BE(crc(Buffer.concat([head.subarray(4), body])), 0);
+    return Buffer.concat([head, body, tail]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  const raw = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y += 1) {
+    const row = y * (width * 4 + 1);
+    for (let x = 0; x < width; x += 1) {
+      const at = row + 1 + x * 4;
+      raw[at] = blank ? 255 : (x * 255) / width;
+      raw[at + 1] = blank ? 255 : (y * 255) / height;
+      raw[at + 2] = blank ? 255 : 128;
+      raw[at + 3] = 255;
+    }
+  }
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0))
+  ]);
+}
+const REAL_PNG = pngBytes(64, 40);
+const BLANK_PNG = pngBytes(64, 40, true);
+
 class FakeSocket implements BrowserWebSocket {
   static instances: FakeSocket[] = [];
   static snapshotOverride: unknown;
   /** When set, Runtime.evaluate replies wait for this gate. */
   static evaluateGate: Promise<void> | null = null;
+  /** Screenshot payload override (blank/non-PNG lane behavior). */
+  static screenshotData: Buffer | null = null;
   readonly sent: SentCommand[] = [];
   private readonly listeners = new Map<string, Set<(event: BrowserWebSocketEvent) => void>>();
   closed = false;
@@ -95,7 +146,7 @@ class FakeSocket implements BrowserWebSocket {
         );
         break;
       case "Page.captureScreenshot":
-        reply({ data: Buffer.from("fake-png-bytes").toString("base64") });
+        reply({ data: (FakeSocket.screenshotData ?? REAL_PNG).toString("base64") });
         break;
       case "Runtime.evaluate": {
         const respond = () =>
@@ -164,6 +215,7 @@ function manager(config: BrowserConfig, extra: object = {}): BrowserManager {
   FakeSocket.instances = [];
   FakeSocket.snapshotOverride = undefined;
   FakeSocket.evaluateGate = null;
+  FakeSocket.screenshotData = null;
   return new BrowserManager({
     config,
     webSocketFactory: fakeFactory,
@@ -673,7 +725,7 @@ describe("browser tools", () => {
         "/v1/files/download?path=" + encodeURIComponent(shot.path)
       );
       const onDisk = await readFile(join(dir, shot.path));
-      assert.equal(onDisk.toString(), "fake-png-bytes");
+      assert.ok(onDisk.equals(REAL_PNG));
       assert.equal(shot.bytes, onDisk.length);
       const closed = (await registry.call("browser_close", {}, ctx)) as { closed: boolean };
       assert.equal(closed.closed, true);
@@ -710,9 +762,125 @@ describe("browser preview (in-chat card)", () => {
     assert.ok(preview);
     assert.equal(preview.title, "Example");
     assert.ok(preview.url.includes("example.com"));
-    assert.ok(preview.image.startsWith("data:image/png;base64,"));
+    assert.ok(preview.image?.startsWith("data:image/png;base64,"));
     assert.equal(await mgr.preview("someone-else"), null);
+    // The validated frame is a real PNG, not just a data-URI prefix.
+    const decoded = Buffer.from((preview.image as string).split(",")[1] as string, "base64");
+    assert.equal(validateScreenshotPng(decoded).ok, true);
+    // After close the last frame still serves the finished card.
+    await mgr.closeSession("operator");
+    const after = await mgr.preview("operator");
+    assert.equal(after?.active, false);
+    assert.equal(after?.title, "Example");
+    assert.ok(after?.image);
     await mgr.closeAll();
     assert.equal(await mgr.preview("operator"), null);
+  });
+
+  it("rejects blank captures and reports preview failure honestly", async () => {
+    assert.equal(validateScreenshotPng(REAL_PNG).ok, true);
+    assert.equal(validateScreenshotPng(BLANK_PNG).ok, false);
+    assert.equal(validateScreenshotPng(Buffer.from("fake-png-bytes")).ok, false);
+    const mgr = manager(oneProvider);
+    await mgr.open("operator", "https://example.com/");
+    FakeSocket.screenshotData = BLANK_PNG;
+    const preview = await mgr.preview("operator");
+    assert.ok(preview);
+    assert.equal(preview.active, true);
+    assert.equal(preview.image, null);
+    assert.match(preview.error ?? "", /blank/);
+    assert.equal(preview.title, "Example");
+    await assert.rejects(() => mgr.screenshot("operator"), /blank screenshot/);
+    // Validator branches: palette, grayscale, every PNG filter,
+    // truncated/undecodable/implausible payloads.
+    const variant = (colorType: number, filter: number, extra: Buffer[] = []): Buffer => {
+      const channels = colorType === 0 || colorType === 3 ? 1 : colorType === 2 ? 3 : 4;
+      const w = 32, h = 32, rowBytes = w * channels;
+      const plain: Buffer[] = [];
+      for (let y = 0; y < h; y += 1) {
+        const row = Buffer.alloc(rowBytes);
+        for (let x = 0; x < w; x += 1) {
+          for (let c = 0; c < channels; c += 1) row[x * channels + c] = (x * 8 + y * 4 + c * 40) % 256;
+        }
+        plain.push(row);
+      }
+      const raw = Buffer.alloc((rowBytes + 1) * h);
+      plain.forEach((row, y) => {
+        raw[y * (rowBytes + 1)] = filter;
+        for (let i = 0; i < rowBytes; i += 1) {
+          const left = i >= channels ? (row[i - channels] as number) : 0;
+          const up = y > 0 ? ((plain[y - 1] as Buffer)[i] as number) : 0;
+          const upLeft = y > 0 && i >= channels ? ((plain[y - 1] as Buffer)[i - channels] as number) : 0;
+          let predictor = 0;
+          if (filter === 1) predictor = left;
+          else if (filter === 2) predictor = up;
+          else if (filter === 3) predictor = Math.floor((left + up) / 2);
+          else if (filter === 4) {
+            const pp = left + up - upLeft;
+            const pa = Math.abs(pp - left), pb = Math.abs(pp - up), pc = Math.abs(pp - upLeft);
+            predictor = pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft;
+          }
+          raw[y * (rowBytes + 1) + 1 + i] = ((row[i] as number) - predictor) & 0xff;
+        }
+      });
+      const ihdr = Buffer.alloc(13);
+      ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4);
+      ihdr[8] = 8; ihdr[9] = colorType;
+      const chunkOf = (type: string, body: Buffer): Buffer => {
+        const head = Buffer.alloc(8);
+        head.writeUInt32BE(body.length, 0); head.write(type, 4, "ascii");
+        return Buffer.concat([head, body, Buffer.alloc(4)]);
+      };
+      return Buffer.concat([
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        chunkOf("IHDR", ihdr), ...extra,
+        chunkOf("IDAT", deflateSync(raw)), chunkOf("IEND", Buffer.alloc(0))
+      ]);
+    };
+    const palette = Buffer.alloc(768);
+    for (let i = 0; i < 256; i += 1) { palette[i * 3] = i; palette[i * 3 + 1] = 255 - i; palette[i * 3 + 2] = 90; }
+    const plteHead = Buffer.alloc(8);
+    plteHead.writeUInt32BE(palette.length, 0); plteHead.write("PLTE", 4, "ascii");
+    const plte = Buffer.concat([plteHead, palette, Buffer.alloc(4)]);
+    for (const filter of [0, 1, 2, 3, 4]) {
+      assert.equal(validateScreenshotPng(variant(6, filter)).ok, true, "filter " + filter);
+    }
+    assert.equal(validateScreenshotPng(variant(0, 0)).ok, true);
+    assert.equal(validateScreenshotPng(variant(2, 0)).ok, true);
+    assert.equal(validateScreenshotPng(variant(3, 0, [plte])).ok, true);
+    assert.equal(validateScreenshotPng(REAL_PNG.subarray(0, 40)).ok, false);
+    assert.equal(validateScreenshotPng(pngBytes(8, 8)).ok, false);
+    const corrupt = Buffer.from(REAL_PNG);
+    corrupt[corrupt.length - 20] = 0xff;
+    assert.equal(typeof validateScreenshotPng(corrupt).ok, "boolean");
+    // A later good capture recovers the card.
+    FakeSocket.screenshotData = null;
+    const recovered = await mgr.preview("operator");
+    assert.ok(recovered?.image);
+    await mgr.closeAll();
+  });
+
+  it("browser_open persists the captured frame for history reload", async () => {
+    const mgr = manager(oneProvider);
+    const registry = new ToolRegistry();
+    registerBrowserTools(registry, mgr);
+    const rows = new Map<string, Record<string, unknown>>();
+    const ctx = ctxWith(oneProvider, "/tmp", "alice");
+    ctx.sessionId = "session-1";
+    ctx.store = {
+      put: async (_table: string, value: Record<string, unknown>) => {
+        rows.set(String(value.id), value);
+        return value;
+      },
+      list: async () => [...rows.values()],
+      remove: async (_table: string, id: string) => rows.delete(id)
+    } as unknown as ToolContext["store"];
+    await registry.call("browser_open", { url: "https://example.com/" }, ctx);
+    const frames = [...rows.values()];
+    assert.equal(frames.length, 1);
+    assert.equal(frames[0]?.sessionId, "session-1");
+    assert.equal(frames[0]?.title, "Example");
+    assert.ok(String(frames[0]?.image).startsWith("data:image/png;base64,"));
+    await mgr.closeAll();
   });
 });

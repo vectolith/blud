@@ -1,5 +1,6 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
+import { inflateSync } from "node:zlib";
 import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -153,6 +154,140 @@ const EVAL_MAX_CHARS = 8_000;
 const EVAL_RESULT_CAP = 12_000;
 
 export class BrowserConnectionError extends ToolError {}
+
+/** A captured preview frame for the in-chat browser card. */
+export interface BrowserPreview {
+  url: string;
+  title: string;
+  /** Validated non-blank PNG data URI, or null when capture failed. */
+  image: string | null;
+  /** True while the browser session is still open. */
+  active: boolean;
+  /** Honest reason the image is missing, when it is. */
+  error?: string;
+}
+
+/**
+ * Validate screenshot bytes server-side: real PNG, sane dimensions,
+ * and not a blank/uniform frame. Remote lanes (Browserless/Kernel)
+ * can return a perfectly valid all-white PNG when the page surface
+ * was never presented — bytes exist, the card looks broken. Decode
+ * just enough (inflate IDAT, unfilter, sample a grid) to reject
+ * uniform frames instead of shipping them as a "preview".
+ */
+export function validateScreenshotPng(
+  data: Buffer
+): { ok: true; width: number; height: number } | { ok: false; reason: string } {
+  const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (data.length < 33 || signature.some((byte, i) => data[i] !== byte)) {
+    return { ok: false, reason: "provider returned non-PNG image data" };
+  }
+  let width = 0;
+  let height = 0;
+  let bitDepth = 8;
+  let colorType = 6;
+  let interlace = 0;
+  let palette: Buffer | undefined;
+  const idat: Buffer[] = [];
+  let offset = 8;
+  while (offset + 12 <= data.length) {
+    const length = data.readUInt32BE(offset);
+    const type = data.toString("ascii", offset + 4, offset + 8);
+    const body = data.subarray(offset + 8, offset + 8 + length);
+    if (body.length < length) return { ok: false, reason: "provider returned a truncated PNG" };
+    if (type === "IHDR" && length >= 13) {
+      width = body.readUInt32BE(0);
+      height = body.readUInt32BE(4);
+      bitDepth = body[8] as number;
+      colorType = body[9] as number;
+      interlace = body[12] as number;
+    } else if (type === "PLTE") {
+      palette = Buffer.from(body);
+    } else if (type === "IDAT") {
+      idat.push(Buffer.from(body));
+    } else if (type === "IEND") {
+      break;
+    }
+    offset += 12 + length;
+  }
+  if (width < 16 || height < 16 || width > 8192 || height > 8192) {
+    return { ok: false, reason: "provider returned an implausible screenshot size" };
+  }
+  const channels = colorType === 0 ? 1 : colorType === 2 ? 3 : colorType === 3 ? 1 : colorType === 4 ? 2 : colorType === 6 ? 4 : 0;
+  if (channels === 0 || (bitDepth !== 8 && bitDepth !== 16) || interlace !== 0 || idat.length === 0) {
+    // A format we cannot sample: accept only a payload far too large
+    // to be a uniform frame at these dimensions.
+    return data.length > 8192
+      ? { ok: true, width, height }
+      : { ok: false, reason: "provider returned a blank screenshot" };
+  }
+  const bytesPerChannel = bitDepth / 8;
+  const rowBytes = width * channels * bytesPerChannel;
+  let raw: Buffer;
+  try {
+    raw = inflateSync(Buffer.concat(idat), {
+      maxOutputLength: (rowBytes + 1) * height + 1024
+    });
+  } catch {
+    return { ok: false, reason: "provider returned an undecodable PNG" };
+  }
+  if (raw.length < (rowBytes + 1) * height) {
+    return { ok: false, reason: "provider returned a truncated PNG" };
+  }
+  // Unfilter in place (filters reference the previous row), sampling
+  // a grid of pixels for color diversity as rows are reconstructed.
+  const bpp = channels * bytesPerChannel;
+  const colors = new Set<string>();
+  const stepX = Math.max(1, Math.floor(width / 64));
+  const stepY = Math.max(1, Math.floor(height / 64));
+  let previous: Buffer | undefined;
+  for (let y = 0; y < height; y += 1) {
+    const rowStart = y * (rowBytes + 1);
+    const filter = raw[rowStart] as number;
+    const row = raw.subarray(rowStart + 1, rowStart + 1 + rowBytes);
+    for (let i = 0; i < rowBytes; i += 1) {
+      const left = i >= bpp ? (row[i - bpp] as number) : 0;
+      const up = previous ? (previous[i] as number) : 0;
+      const upLeft = previous && i >= bpp ? (previous[i - bpp] as number) : 0;
+      let predictor = 0;
+      if (filter === 1) predictor = left;
+      else if (filter === 2) predictor = up;
+      else if (filter === 3) predictor = Math.floor((left + up) / 2);
+      else if (filter === 4) {
+        const p = left + up - upLeft;
+        const pa = Math.abs(p - left);
+        const pb = Math.abs(p - up);
+        const pc = Math.abs(p - upLeft);
+        predictor = pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft;
+      } else if (filter !== 0) {
+        return { ok: false, reason: "provider returned an undecodable PNG" };
+      }
+      row[i] = ((row[i] as number) + predictor) & 0xff;
+    }
+    if (y % stepY === 0) {
+      for (let x = 0; x < width; x += stepX) {
+        const at = x * bpp;
+        let r = row[at] as number;
+        let g = channels > 1 ? (row[at + bytesPerChannel] as number) : r;
+        let b = channels > 2 ? (row[at + 2 * bytesPerChannel] as number) : r;
+        if (colorType === 3 && palette) {
+          const index = r * 3;
+          r = palette[index] ?? r;
+          g = palette[index + 1] ?? g;
+          b = palette[index + 2] ?? b;
+        }
+        // Quantize so anti-aliasing noise on an otherwise blank page
+        // does not count as content.
+        colors.add((r >> 4) + "," + (g >> 4) + "," + (b >> 4));
+        if (colors.size > 4) return { ok: true, width, height };
+      }
+    }
+    previous = Buffer.from(row);
+  }
+  return colors.size > 2
+    ? { ok: true, width, height }
+    : { ok: false, reason: "provider returned a blank screenshot" };
+}
 
 /* ------------------------------------------------------------------ */
 /* Config normalization                                                */
@@ -1237,6 +1372,9 @@ class BrowserSession {
   readonly createdAt: number;
   idleTimer: unknown;
   closed = false;
+  /** Last known page identity, for honest preview fallbacks. */
+  lastUrl = "";
+  lastTitle = "";
   /** Auto-attached child sessions (popups, workers, iframes). */
   readonly childSessionIds = new Set<string>();
 
@@ -1319,7 +1457,30 @@ class BrowserSession {
   async snapshot(): Promise<BrowserSnapshot> {
     this.touch();
     const result = await this.evaluateRaw(SNAPSHOT_EXPRESSION);
-    return normalizeSnapshot(result.value);
+    const snapshot = normalizeSnapshot(result.value);
+    if (snapshot.url) this.lastUrl = snapshot.url;
+    if (snapshot.title) this.lastTitle = snapshot.title;
+    return snapshot;
+  }
+
+  /**
+   * Wait for the page to actually paint. Remote headless lanes can
+   * answer Runtime.evaluate (snapshot text correct) before any frame
+   * is composited, so an immediate captureScreenshot returns a valid
+   * all-white PNG. Double-rAF after bringToFront forces presentation;
+   * bounded so a hung page cannot wedge the capture.
+   */
+  private async settleForCapture(): Promise<void> {
+    await this.client
+      .send("Page.bringToFront", {}, this.sessionId, 3_000)
+      .catch(() => undefined);
+    await Promise.race([
+      this.evaluateRaw(
+        "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))",
+        2_000
+      ).catch(() => undefined),
+      this.manager.sleep(600)
+    ]);
   }
 
   private async snapshotAfterAction(): Promise<BrowserSnapshot | undefined> {
@@ -1432,25 +1593,48 @@ class BrowserSession {
     };
   }
 
-  async screenshot(): Promise<{ data: Buffer; bytes: number }> {
+  async screenshot(
+    options: { preview?: boolean } = {}
+  ): Promise<{ data: Buffer; bytes: number }> {
     this.touch();
-    const result = await this.client.send(
-      "Page.captureScreenshot",
-      { format: "png", captureBeyondViewport: false },
-      this.sessionId
-    );
-    const base64 = typeof result.data === "string" ? result.data : "";
-    if (base64 === "") throw new ToolError("browser_screenshot: provider returned no image data");
-    // Reject on encoded size before decoding a huge payload into RAM
-    // (512MB instance; screenshots must stay a rounding error).
-    if (base64.length > Math.ceil(SCREENSHOT_MAX_BYTES / 3) * 4 + 4) {
-      throw new ToolError("browser_screenshot: image exceeds the 5MB cap; not saved");
+    let lastReason = "provider returned no image data";
+    // Two attempts: a blank first frame usually means the surface was
+    // not presented yet; settle and recapture before giving up.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await this.settleForCapture();
+      const result = await this.client.send(
+        "Page.captureScreenshot",
+        {
+          format: "png",
+          captureBeyondViewport: false,
+          // fromSurface captures the composited page; without it some
+          // remote lanes return a blank white frame.
+          fromSurface: true,
+          ...(options.preview
+            ? { clip: { x: 0, y: 0, width: 1280, height: 800, scale: 0.5 } }
+            : {})
+        },
+        this.sessionId
+      );
+      const base64 = typeof result.data === "string" ? result.data : "";
+      if (base64 === "") {
+        lastReason = "provider returned no image data";
+        continue;
+      }
+      // Reject on encoded size before decoding a huge payload into RAM
+      // (512MB instance; screenshots must stay a rounding error).
+      if (base64.length > Math.ceil(SCREENSHOT_MAX_BYTES / 3) * 4 + 4) {
+        throw new ToolError("browser_screenshot: image exceeds the 5MB cap; not saved");
+      }
+      const data = Buffer.from(base64, "base64");
+      if (data.length > SCREENSHOT_MAX_BYTES) {
+        throw new ToolError("browser_screenshot: image exceeds the 5MB cap; not saved");
+      }
+      const valid = validateScreenshotPng(data);
+      if (valid.ok) return { data, bytes: data.length };
+      lastReason = valid.reason;
     }
-    const data = Buffer.from(base64, "base64");
-    if (data.length > SCREENSHOT_MAX_BYTES) {
-      throw new ToolError("browser_screenshot: image exceeds the 5MB cap; not saved");
-    }
-    return { data, bytes: data.length };
+    throw new ToolError("browser_screenshot: " + lastReason);
   }
 
   async evaluate(expression: string): Promise<unknown> {
@@ -1523,6 +1707,9 @@ class BrowserSession {
 export class BrowserManager {
   private config: NormalizedBrowserConfig;
   private readonly sessions = new Map<string, BrowserSession>();
+  /** Last validated preview frame per scope; survives session close
+   * so a finished card keeps its picture instead of going blank. */
+  private readonly lastFrames = new Map<string, BrowserPreview>();
   private readonly providerState = new Map<string, ProviderState>();
   private cursor = 0;
   private readonly webSocketFactory: BrowserWebSocketFactory;
@@ -2218,25 +2405,50 @@ export class BrowserManager {
   }
 
   /** Live preview for the in-chat browser card: real screenshot +
-   * url/title of the EXISTING session; never creates one. */
-  async preview(scope: string): Promise<{ url: string; title: string; image: string } | null> {
+   * url/title of the EXISTING session; never creates one. A capture
+   * failure is reported honestly (image:null + error, last good frame
+   * when one exists) instead of collapsing to "no session", which
+   * left the card with no image and no explanation. */
+  async preview(scope: string): Promise<BrowserPreview | null> {
     const session = this.sessions.get(scope);
-    if (!session || session.closed) return null;
+    const cached = this.lastFrames.get(scope);
+    if (!session || session.closed) {
+      return cached ? { ...cached, active: false } : null;
+    }
     // Deliberately NOT under the scope lock: the lock is held for the
     // whole navigation/click, so a locked preview queued behind the
     // very operation it exists to show — the card stayed blank until
     // the tool finished, then blocked the next browser op while it
     // snapshotted. Snapshot+screenshot are read-only CDP calls; a
-    // mid-navigation failure just yields no preview this poll (the
-    // endpoint maps it to active:false and the card keeps its last
-    // frame), never a disturbed page.
+    // mid-navigation failure yields the last frame / honest error
+    // this poll, never a disturbed page.
+    let url = session.lastUrl;
+    let title = session.lastTitle;
     try {
       const snap = await session.snapshot();
-      const shot = await session.screenshot();
-      if (session.closed) return null;
-      return { url: snap.url, title: snap.title, image: "data:image/png;base64," + shot.data.toString("base64") };
+      url = snap.url || url;
+      title = snap.title || title;
     } catch {
-      return null;
+      // Identity from the last snapshot is still truthful; the
+      // screenshot attempt below decides the image.
+    }
+    try {
+      const shot = await session.screenshot({ preview: true });
+      const frame: BrowserPreview = {
+        url,
+        title,
+        image: "data:image/png;base64," + shot.data.toString("base64"),
+        active: !session.closed
+      };
+      this.lastFrames.set(scope, frame);
+      return frame;
+    } catch (error) {
+      const reason =
+        error instanceof Error ? error.message.replace(/^browser_screenshot: /, "") : "capture failed";
+      if (cached && cached.image) {
+        return { ...cached, url: url || cached.url, title: title || cached.title, active: !session.closed, error: reason };
+      }
+      return { url, title, image: null, active: !session.closed, error: reason };
     }
   }
 
@@ -2266,6 +2478,7 @@ export class BrowserManager {
   async closeAll(): Promise<void> {
     const sessions = [...this.sessions.values()];
     this.sessions.clear();
+    this.lastFrames.clear();
     await Promise.all(sessions.map((session) => session.close().catch(() => undefined)));
   }
 }
