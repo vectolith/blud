@@ -675,10 +675,7 @@ body{position:fixed;left:0;right:0;top:0;height:100vh;height:100dvh;height:var(-
    (auto margins collapse when content overflows, so no clipping). */
 [hidden]{display:none!important}
 body{bottom:0}
-#empty{justify-content:flex-start}
-#empty>#greeting{margin-top:auto}
-#empty>#topicsWrap{margin-bottom:auto}
-#empty:not(:has(#topicsWrap:not([hidden])))>.starters{margin-bottom:auto}
+#empty{justify-content:safe center}
 #composerHint{margin:3px 0 0}
 /* compact pill home + send/stop morph */
 #send{transition:background .15s ease,transform .15s ease}
@@ -1019,19 +1016,18 @@ input[type=email],input[type=password],input[type=text]{border-radius:14px}
 .authMascot{align-self:center;width:60px;height:60px;object-fit:contain;margin-bottom:-2px}
 #homeMascot{width:56px;height:56px;object-fit:contain;align-self:center;flex:none}
 #empty h2{margin-top:6px}
-/* home void: greeting + starters + topics + composer are one group,
-   centered vertically; in-chat the composer stays flush at the bottom.
-   Auto margins collapse when the group overflows (keyboard/small
-   screens) and the column scrolls instead of clipping. */
-body.homeMode #view{overflow-y:auto}
-body.homeMode #empty{flex:none;overflow:visible;margin-top:auto}
+/* home: greeting/starters/topics center in the space above the
+   bottom dock; the dock (composer + tab pill) stays at the screen
+   bottom in home and chat alike. */
+body.homeMode #view{overflow:hidden}
+body.homeMode #empty{flex:1 1 auto;min-height:0;overflow-y:auto;margin:0;justify-content:safe center}
 body.homeMode #empty>#homeMascot{margin-top:0}
 body.homeMode #empty>#topicsWrap{margin-bottom:0}
 body.homeMode #empty:not(:has(#topicsWrap:not([hidden])))>.starters{margin-bottom:0}
-body.homeMode #composerWrap{margin-bottom:auto;padding-top:14px}
+body.homeMode #composerWrap{margin-bottom:0;padding-top:6px}
 @media(max-height:700px){
   #homeMascot{width:58px;height:58px}
-  body.homeMode #composerWrap{padding-top:10px}
+  body.homeMode #composerWrap{padding-top:6px}
 }
 /* bubbles: assistant soft gray, user soft blue, consistent geometry */
 #log{gap:20px}
@@ -1547,6 +1543,29 @@ img,video,table,pre{max-width:100%}
     .browserOverlayBar{display:flex;gap:8px;align-items:center;color:#fff;font-size:13px}
     .browserOverlayBar span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .browserOverlayBar button{min-height:40px;padding:0 16px;border-radius:999px;border:0;font:inherit;font-weight:600}
+    
+    /* ===== bottom dock (2026-12-31, on-device screenshot) =====
+       Composer pill and tab pill are one stack docked at the screen
+       bottom like Muse: content flexes above, composer directly
+       above the tab pill (8px gap), dock bottom offset is
+       8px + safe-area. Home content centers in the space above the
+       dock instead of centering with the composer (which left the
+       dead gap between composer and tab pill). Disclaimer shows on
+       desktop only; on phone widths the dock is composer + tab,
+       nothing between. Keyboard open: tab pill + disclaimer hide,
+       composer docks 6px above the keyboard (shell ends at the
+       visual-viewport bottom), no dead space. */
+    #bottomDock{flex:none;width:100%;display:flex;flex-direction:column;align-items:center;padding:0 0 calc(8px + var(--safe-bottom))}
+    #bottomDock #composerWrap{padding-bottom:0;margin-bottom:0}
+    #bottomDock #tabBar{padding:0}
+    #toasts{bottom:calc(124px + var(--safe-bottom))}
+    @media(max-width:899px){
+      #bottomDock #composerWrap{padding-bottom:8px}
+      #composerHint{display:none}
+    }
+    html.kbOpen #bottomDock,body.qFocus #bottomDock{padding-bottom:6px}
+    html.kbOpen #bottomDock #composerWrap,body.qFocus #bottomDock #composerWrap{padding-bottom:0}
+    html.kbOpen #toasts{bottom:64px}
     </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -1717,6 +1736,7 @@ img,video,table,pre{max-width:100%}
       <div id="log" role="log" aria-live="off" aria-label="Conversation"></div>
       <div id="streamStatus" class="srOnly" aria-live="polite"></div>
       <button id="scrollBottom" class="iconbtn outlineBtn" type="button" hidden aria-label="Scroll to latest" title="Scroll to latest"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevD"/></svg></button>
+      <div id="bottomDock">
       <div id="composerWrap">
       <div id="composerAux"><div id="queueChips" aria-live="polite"></div><div id="composerBar"></div><div id="attachChips"></div></div>
       <form id="composer">
@@ -1731,6 +1751,13 @@ img,video,table,pre{max-width:100%}
         </div>
       </form>
       <p id="composerHint">blud can make mistakes — check important info.</p>
+      </div>
+      <nav id="tabBar" aria-label="Main tabs"><div class="tabBarPill">
+      <button class="tabBtn" type="button" data-tab="chat" aria-current="page" aria-label="Main chat" title="Main chat"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chat"/></svg></button>
+      <button class="tabBtn" type="button" data-tab="library" aria-label="Library" title="Library"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-layers"/></svg></button>
+      <button class="tabBtn" type="button" data-tab="goals" aria-label="Goals" title="Goals"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-target"/></svg></button>
+      <button class="tabBtn" type="button" data-tab="memory" aria-label="Memory" title="Memory"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-book"/></svg></button>
+      </div></nav>
       </div>
     </div>
 
@@ -1934,12 +1961,7 @@ img,video,table,pre{max-width:100%}
           </div>
     </div>
   </div>
-  <nav id="tabBar" aria-label="Main tabs"><div class="tabBarPill">
-    <button class="tabBtn" type="button" data-tab="chat" aria-current="page" aria-label="Main chat" title="Main chat"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chat"/></svg></button>
-    <button class="tabBtn" type="button" data-tab="library" aria-label="Library" title="Library"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-layers"/></svg></button>
-    <button class="tabBtn" type="button" data-tab="goals" aria-label="Goals" title="Goals"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-target"/></svg></button>
-    <button class="tabBtn" type="button" data-tab="memory" aria-label="Memory" title="Memory"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-book"/></svg></button>
-  </div></nav>
+
 </section>
 <div id="profileWrap" class="overlayWrap" hidden role="dialog" aria-modal="true" aria-labelledby="profileName">
   <div class="profileCard" id="profileCard">
@@ -3488,10 +3510,8 @@ function updateScrollBtn() {
   $("scrollBottom").hidden = near || log.hidden;
   // Sit just above the composer whatever its current height (multiline
   // text, attachment chips, mode chips) instead of a fixed offset.
-  const wrap = $("composerWrap");
-  const bar = $("tabBar");
-  const barH = bar && getComputedStyle(bar).display !== "none" ? bar.offsetHeight : 0;
-  if (wrap) $("scrollBottom").style.bottom = (wrap.offsetHeight + barH + 10) + "px";
+  const wrap = $("bottomDock");
+  if (wrap) $("scrollBottom").style.bottom = (wrap.offsetHeight + 10) + "px";
 }
 
 /* ---------- markdown (XSS-safe: DOM nodes only, never innerHTML from text) ---------- */

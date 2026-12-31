@@ -267,9 +267,10 @@ function Shell() {
   const workingStatus = working
     ? "Working · " + working.activity + " · " + elapsedLabel(working.startedAt, now)
     : null;
-  // Under the composer: safe area when the keyboard owns the bottom
-  // edge, a slim gap above the tab pill otherwise.
-  const bottomPad = keyboardOpen ? Math.max(insets.bottom, spacing.md) : spacing.sm;
+  // Bottom dock: composer directly above the tab pill (4px here +
+  // 4px tab wrap padding = 8px gap, like Muse); safe area when the
+  // keyboard owns the bottom edge and the tab pill hides.
+  const bottomPad = keyboardOpen ? Math.max(insets.bottom, spacing.md) : spacing.xs;
   const tabProps = { onOpenDrawer: openDrawer, onOpenProfile: openProfile };
 
   return (

@@ -100,7 +100,7 @@ const styles = StyleSheet.create({
     maxWidth: layout.maxWidth,
     alignSelf: "center",
     paddingHorizontal: layout.gutter,
-    paddingTop: spacing.sm
+    paddingTop: spacing.xs
   },
   pill: {
     flexDirection: "row",

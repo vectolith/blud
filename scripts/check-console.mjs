@@ -60,8 +60,8 @@ const layoutChecks = [
   [/--tap: 44px/, "44px tap targets"],
   [/forced-colors:active/, "forced-colors support"],
   [/\[hidden\]\{display:none!important\}/, "[hidden] beats display:flex (empty/log void)"],
-  [/body\.homeMode #empty\{flex:none;overflow:visible;margin-top:auto\}/, "home group margin-auto centering"],
-  [/body\.homeMode #composerWrap\{margin-bottom:auto/, "home composer directly under topics (one centered group)"],
+  [/body\.homeMode #empty\{flex:1 1 auto;min-height:0;overflow-y:auto;margin:0;justify-content:safe center\}/, "home content centers above the dock, scrolls when tall"],
+  [/body\.homeMode #composerWrap\{margin-bottom:0;padding-top:6px\}/, "home composer docked at bottom, never centered with content"],
   [/removeProperty\("--app-height"\)/, "shell height unpinned when no keyboard (flush bottom)"],
   // Session persistence: bootstrap always asks the server (httpOnly
   // cookie may hold the session when localStorage was evicted), token
@@ -214,7 +214,8 @@ for (const [pattern, label] of [
   [/function restoreFocus\(el\)/, "overlay focus restore with drawer fallback"],
   [/li\.className = "task"/, "markdown task lists render checkboxes"],
   [/wrap\.setAttribute\("role", "region"\); wrap\.setAttribute\("aria-label", "Table"\)/, "markdown tables are labelled regions"],
-  [/scrollBottom"\)\.style\.bottom = \(wrap\.offsetHeight \+ barH \+ 10\)/, "scroll-to-bottom pill tracks composer + tab bar height"],
+  [/scrollBottom"\)\.style\.bottom = \(wrap\.offsetHeight \+ 10\)/, "scroll-to-bottom pill tracks bottom dock height"],
+  [/bottomDock/, "scroll-to-bottom measures the dock container"],
   [/row\.setAttribute\("role", "option"\)/, "search results are listbox options"],
   [/scheduleSaveDraft/, "draft saving is debounced"],
   [/aria-activedescendant/, "combobox active-descendant wiring"],
@@ -470,7 +471,7 @@ for (const [pattern, label] of [
   if (!pattern.test(html)) { console.error(`console settings invariant missing: ${label}`); process.exit(1); }
 }
 {
-  const settingsRegion = html.slice(html.indexOf('id="view-settings"'), html.indexOf('id="tabBar"'));
+  const settingsRegion = html.slice(html.indexOf('id="view-settings"'), html.indexOf('id="profileWrap"'));
   const rows = [...settingsRegion.matchAll(/data-settings-page="([a-z-]+)"/g)].map((m) => m[1]);
   const expectedRows = ["account", "devices", "credentials", "connectors", "permissions",
     "channels", "notifications", "appearance", "browser", "voice", "reminders",
@@ -506,24 +507,36 @@ for (const [pattern, label] of [
   }
 }
 
-// Shell width geometry: #tabBar is a direct child of #main (column),
-// never of #body (row) — inside the row it stretched full-height and
-// squeezed the chat column to ~35% on iPhone (on-device screenshot).
+// Bottom dock geometry: #bottomDock is the last flex item of #view
+// (a column), holding composerWrap then tabBar as one stack docked
+// at the screen bottom in home and chat. It must never sit in #body
+// (a row), where stretch stole width/height from the chat column.
+// Arithmetic at phone widths: composer->tab gap is composerWrap
+// padding-bottom 8px + tabBar padding 0 = 8px (<=12), disclaimer
+// hidden, dock bottom offset 8px + safe-area; keyboard open hides
+// tab+disclaimer and docks the composer 6px above the keyboard.
 {
-  const bodyOpen = html.indexOf('<div id="body">');
+  const viewOpen = html.indexOf('<div id="view"');
+  const dockAt = html.indexOf('<div id="bottomDock">');
+  const composerAt = html.indexOf('<div id="composerWrap">');
   const tabBarAt = html.indexOf('<nav id="tabBar"');
-  const mainClose = html.indexOf("</section>", tabBarAt);
-  const between = html.slice(bodyOpen, tabBarAt);
-  // #body's closing tag is the last </div> before the tab bar, at the
-  // same two-space indent as its opening tag.
-  if (!/\n {2}<\/div>\n {2}$/.test(between) || tabBarAt < bodyOpen || mainClose < tabBarAt) {
-    console.error("console shell invariant broken: #tabBar must close #body first and sit directly under #main");
+  const settingsAt = html.indexOf('id="view-settings"');
+  if (!(viewOpen < dockAt && dockAt < composerAt && composerAt < tabBarAt && tabBarAt < settingsAt)) {
+    console.error("console shell invariant broken: #bottomDock must wrap composer then tab bar inside #view");
+    process.exit(1);
+  }
+  if (/margin-bottom:auto/.test(html)) {
+    console.error("console shell invariant broken: margin-bottom:auto re-centers the composer and reopens the dock gap");
     process.exit(1);
   }
   for (const [pattern, label] of [
+    [/#bottomDock\{flex:none;width:100%;display:flex;flex-direction:column;align-items:center;padding:0 0 calc\(8px \+ var\(--safe-bottom\)\)\}/, "dock bottom offset 8px + safe-area"],
+    [/#bottomDock #tabBar\{padding:0\}/, "tab pill flush in dock (no extra gap)"],
+    [/@media\(max-width:899px\)\{\s*#bottomDock #composerWrap\{padding-bottom:8px\}\s*#composerHint\{display:none\}/, "phone dock: 8px composer-to-tab gap, disclaimer hidden"],
+    [/html\.kbOpen #bottomDock,body\.qFocus #bottomDock\{padding-bottom:6px\}/, "keyboard: composer docks 6px above keyboard"],
+    [/html\.kbOpen #bottomDock #composerWrap,body\.qFocus #bottomDock #composerWrap\{padding-bottom:0\}/, "keyboard: no composer bottom padding dead space"],
     [/#tabBar\{flex:none;align-self:stretch;width:100%;max-width:100%;height:auto;max-height:64px\}/, "tab bar slim, never full-height"],
     [/\.tabBarPill\{flex:none;width:min\(340px,calc\(100vw - 24px\)\);height:52px;max-height:52px\}/, "tab pill full-width locked inside viewport"],
-
     [/html\.kbOpen body\.homeMode #composerWrap\{margin-bottom:0/, "keyboard: composer docks above keyboard, no dead gap"],
     [/html\.kbOpen #tabBar\{display:none\}/, "keyboard: tab pill hidden while typing"],
     [/\.topic\{min-height:32px/, "topic chips compact 32px"],
@@ -538,7 +551,8 @@ for (const [pattern, label] of [
     [/Preview unavailable/, "browser overlay honest fallback, never blank white"],
     [/id="githubSignIn"[^>]*aria-label="Continue with GitHub"/, "Continue with GitHub button"],
     [/startOAuth\("github"\)/, "GitHub sign-in via Supabase provider"],
-    [/hashParams\.has\("access_token"\)/, "implicit hash session consumed"],    [/#view\{flex:1 1 auto;min-width:0;width:auto;max-width:100%\}/, "chat view takes full remaining width"],
+    [/hashParams\.has\("access_token"\)/, "implicit hash session consumed"],
+    [/#view\{flex:1 1 auto;min-width:0;width:auto;max-width:100%\}/, "chat view takes full remaining width"],
     [/#log,#empty\{width:100%;max-width:min\(740px,100%\)\}/, "chat column full width, max 740 centered"],
     [/#composerWrap\{width:100%;max-width:min\(740px,100%\)\}/, "composer wrap full width, max 740"],
     [/#q::placeholder\{white-space:nowrap/, "composer placeholder never wraps"]
