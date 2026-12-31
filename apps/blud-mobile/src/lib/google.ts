@@ -34,7 +34,7 @@ export class GoogleSignInCancelled extends Error {}
  * signed-in Google account. Throws GoogleSignInCancelled if the user closes the
  * browser, and an Error with a readable message on any other failure.
  */
-export async function getSupabaseGoogleToken(): Promise<string> {
+export async function getSupabaseOAuthToken(provider: "google" | "github" = "google"): Promise<string> {
   const verifier = randomVerifier();
   const hashed = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier, {
     encoding: Crypto.CryptoEncoding.BASE64
@@ -43,13 +43,13 @@ export async function getSupabaseGoogleToken(): Promise<string> {
 
   const authorizeUrl =
     SUPABASE_URL +
-    "/auth/v1/authorize?provider=google" +
+    "/auth/v1/authorize?provider=" + provider +
     "&redirect_to=" + encodeURIComponent(REDIRECT_URI) +
     "&code_challenge=" + encodeURIComponent(challenge) +
     "&code_challenge_method=s256";
 
   const result = await WebBrowser.openAuthSessionAsync(authorizeUrl, REDIRECT_URI);
-  if (result.type !== "success") throw new GoogleSignInCancelled("Google sign-in was cancelled.");
+  if (result.type !== "success") throw new GoogleSignInCancelled("Sign-in was cancelled.");
 
   let code = "";
   const query = result.url.includes("?") ? result.url.slice(result.url.indexOf("?") + 1) : "";
@@ -58,7 +58,7 @@ export async function getSupabaseGoogleToken(): Promise<string> {
   code = params.get("code") ?? "";
   const errorDescription = params.get("error_description") ?? new URLSearchParams(fragment).get("error_description") ?? "";
   if (code.length === 0) {
-    throw new Error(errorDescription.length > 0 ? errorDescription : "Google did not complete the sign-in.");
+    throw new Error(errorDescription.length > 0 ? errorDescription : "Sign-in did not complete.");
   }
 
   const tokenResponse = await fetch(SUPABASE_URL + "/auth/v1/token?grant_type=pkce", {
@@ -85,3 +85,5 @@ export async function getSupabaseGoogleToken(): Promise<string> {
   if (accessToken.length === 0) throw new Error("Supabase did not return an access token.");
   return accessToken;
 }
+
+export const getSupabaseGoogleToken = () => getSupabaseOAuthToken("google");

@@ -290,7 +290,7 @@ export function HomeScreen({
           accessibilityLabel="blud profile and status"
           style={withPressed(styles.greetingMascot)}
         >
-          <MascotHeader size={56} />
+          <MascotHeader size={44} />
         </Pressable>
         <Text style={[typography.display, styles.title, { color: palette.onSurface }]}>
           How can I help?
@@ -592,7 +592,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     paddingVertical: 9,
     paddingHorizontal: 12,
-    minHeight: 42
+    minHeight: 40
   },
   starterLabel: { flex: 1 },
   section: { letterSpacing: 0.8, marginTop: spacing.lg, marginBottom: spacing.sm },

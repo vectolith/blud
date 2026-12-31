@@ -700,3 +700,19 @@ describe("browser tools", () => {
     await mgr.closeAll();
   });
 });
+
+describe("browser preview (in-chat card)", () => {
+  it("returns null without a session and real screenshot+url/title with one", async () => {
+    const mgr = manager(oneProvider);
+    assert.equal(await mgr.preview("operator"), null);
+    await mgr.open("operator", "https://example.com/");
+    const preview = await mgr.preview("operator");
+    assert.ok(preview);
+    assert.equal(preview.title, "Example");
+    assert.ok(preview.url.includes("example.com"));
+    assert.ok(preview.image.startsWith("data:image/png;base64,"));
+    assert.equal(await mgr.preview("someone-else"), null);
+    await mgr.closeAll();
+    assert.equal(await mgr.preview("operator"), null);
+  });
+});

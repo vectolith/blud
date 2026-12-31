@@ -20,6 +20,7 @@ import type { Attachment, UserQuotaUsage } from "@blud/core/model.js";
 import type { Config } from "@blud/core/config.js";
 import type { Entity, Store } from "@blud/core/store.js";
 import { ToolError, type ToolContext, type ToolRegistry } from "@blud/core/tools.js";
+import { browserManager } from "@blud/core/browser.js";
 import type { SkillRegistry } from "@blud/skills";
 import { parseCron, type Scheduler } from "@blud/core/scheduler.js";
 import type { ChannelAdapter, InboundMessage } from "@blud/transport";
@@ -3008,6 +3009,14 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           }
 
           /* ---- platform connections: GitHub and friends */
+
+          if (path === "/v1/browser/preview" && method === "GET") {
+            const account = accounts.authenticate(authToken(req));
+            if (!account) { json(res, 401, { error: "sign in first" }); return; }
+            const preview = await browserManager.preview(account.id).catch(() => null);
+            json(res, 200, preview ? { active: true, ...preview } : { active: false });
+            return;
+          }
 
           if (path === "/v1/connections" && method === "GET") {
             const account = accounts.authenticate(authToken(req));

@@ -25,7 +25,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "../components/Icon";
 import { MascotHeader } from "../components/Mascot";
 import { withPressed } from "../components/pressable";
-import { getSupabaseGoogleToken, GoogleSignInCancelled } from "../lib/google";
+import { getSupabaseOAuthToken, GoogleSignInCancelled } from "../lib/google";
 import { baseUrlProblem } from "../lib/client";
 import { formatError } from "../lib/errors";
 import { defaultBaseUrl, useRuntime } from "../lib/runtime";
@@ -64,7 +64,7 @@ export function AuthScreen() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   // Which action is in flight, so its own button shows the spinner.
-  const [busyKind, setBusyKind] = useState<"submit" | "google" | "verify" | "reset" | null>(null);
+  const [busyKind, setBusyKind] = useState<"submit" | "google" | "github" | "verify" | "reset" | null>(null);
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const passwordRef = useRef<React.ElementRef<typeof TextInput>>(null);
   // The server field is for self-hosters: folded away when a default
@@ -280,14 +280,14 @@ export function AuthScreen() {
     }
   }, [baseUrl, email, mode, password, resend, serverProblem, signIn]);
 
-  const google = useCallback(async () => {
+  const oauth = useCallback(async (provider: "google" | "github") => {
     const problem = serverProblem();
     if (problem) { setError(problem); return; }
     setError("");
     setBusy(true);
-    setBusyKind("google");
+    setBusyKind(provider);
     try {
-      const accessToken = await getSupabaseGoogleToken();
+      const accessToken = await getSupabaseOAuthToken(provider);
       const response = await expoFetch(baseUrl + "/v1/auth/google", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -296,7 +296,7 @@ export function AuthScreen() {
       });
       const body = (await response.json().catch(() => null)) as AuthResponseBody | null;
       if (!response.ok) {
-        setError(friendlyAuthError(body, response.status, "Google sign-in failed — please try again."));
+        setError(friendlyAuthError(body, response.status, (provider === "github" ? "GitHub" : "Google") + " sign-in failed — please try again."));
         return;
       }
       const token = typeof body?.token === "string" ? body.token : "";
@@ -664,7 +664,7 @@ export function AuthScreen() {
                 </Text>
               </Pressable>
               <Pressable
-                onPress={() => void google()}
+                onPress={() => void oauth("google")}
                 disabled={busy}
                 accessibilityRole="button"
                 accessibilityLabel="Continue with Google"
@@ -676,6 +676,20 @@ export function AuthScreen() {
                   <Icon name="google" />
                 )}
                 <Text style={[styles.actionLabel, { color: palette.onSurface }]}>Continue with Google</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void oauth("github")}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="Continue with GitHub"
+                style={withPressed([styles.secondaryButton, { backgroundColor: palette.surfaceInset, borderColor: palette.border }], busy)}
+              >
+                {busyKind === "github" ? (
+                  <ActivityIndicator color={palette.onSurfaceMuted} />
+                ) : (
+                  <Icon name="github" />
+                )}
+                <Text style={[styles.actionLabel, { color: palette.onSurface }]}>Continue with GitHub</Text>
               </Pressable>
               <Pressable
                 onPress={() => void submit()}

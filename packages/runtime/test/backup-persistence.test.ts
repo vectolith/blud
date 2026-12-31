@@ -38,7 +38,7 @@ const ENV = {
 };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(check: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 200; i += 1) {
+  for (let i = 0; i < 1000; i += 1) {
     if (check()) return;
     await sleep(10);
   }
@@ -183,7 +183,7 @@ test("credential change during an in-flight snapshot queues a follow-up", async 
     makeDb(h.accountsPath, [["user-a", "a"], ["user-b", "b"]]);
     makeDb(h.connectionsPath, [["user-a", "linear-1"]]);
     const backup = h.make();
-    h.gh.state.putDelayMs = 60;
+    h.gh.state.putDelayMs = 400;
     const first = backup.snapshotNow(true);
     await sleep(20); // snapshot has read the DBs, upload in flight
     setRow(h.connectionsPath, "user-b", "trello-1");

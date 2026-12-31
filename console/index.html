@@ -1490,6 +1490,61 @@ img,video,table,pre{max-width:100%}
     .approvalBadge{position:static;flex:none}
     @media(max-width:899px){.drawerMascot{display:none}}
     @media(min-width:900px){.drawerMascot{display:block}}
+
+    /* ===== Muse-density compact scale (2026-12-31, on-device screenshot) =====
+       One scale everywhere: greeting 28, home mascot 44, starters 40,
+       topics 32, composer 48, tab pill 52/40, header 52 row pill.
+       Keyboard: composer docks at visual-viewport bottom, tab pill
+       hidden, home scrolls behind — no dead gap. */
+    #topbar{min-height:52px;padding-top:2px;padding-bottom:2px}
+    #brandBtn{flex-direction:row;align-items:center;gap:7px;min-height:44px;background:var(--raised);border:1px solid var(--hairline);border-radius:999px;padding:3px 12px 3px 5px}
+    .brandAvatar,.brandAvatarClip{width:34px;height:34px}
+    .brandName{margin-top:0;background:none;border:0;box-shadow:none;padding:0;font-size:15px}
+    #homeMascot{width:44px;height:44px}
+    #empty{padding:8px 14px 4px}
+    #empty h2{font-size:28px;font-weight:650;margin:4px 0 2px;line-height:1.15}
+    #empty .lede{font-size:13px;line-height:1.4;margin:0 0 12px}
+    .starters{gap:6px;max-width:560px}
+    .starter{min-height:40px;padding:4px 12px 4px 5px;gap:7px;border-radius:999px}
+    .starter .icwrap{width:26px;height:26px}
+    .slabel{font-size:13.5px;font-weight:550}
+    #topicsWrap{margin-top:10px}
+    #topicsWrap .sectionLabel{margin:0 0 5px;font-size:10.5px}
+    .topics{gap:6px}
+    .topic{min-height:32px;padding:4px 11px;font-size:12.5px}
+    #composer{min-height:48px}
+    .tabBarPill{height:52px;max-height:52px}
+    .tabBtn{height:40px}
+    .tabBtn .ic{width:19px;height:19px}
+    .navRow{min-height:44px;font-size:14.5px}
+    .srow,.sopen{min-height:44px}
+    .setRow{min-height:48px}
+    #log{gap:14px;padding:14px 14px 8px}
+    @media(max-width:660px){#empty h2{font-size:26px}.b,.u{font-size:15px}}
+    /* keyboard open: shell already ends at visual-viewport bottom
+       (--app-height); kill home centering margins so composer docks
+       directly above keyboard and content scrolls behind it. */
+    html.kbOpen body.homeMode #view{overflow:hidden}
+    html.kbOpen body.homeMode #empty{flex:1 1 auto;min-height:0;overflow-y:auto;margin-top:0}
+    html.kbOpen body.homeMode #composerWrap{margin-bottom:0;padding-top:6px}
+    html.kbOpen #composerHint{display:none}
+    html.kbOpen #tabBar{display:none}
+    html.kbOpen #homeMascot{width:36px;height:36px}
+    html.kbOpen #empty .lede{display:none}
+
+    /* browser work card: real live preview while browser tools run */
+    .browserCard{display:flex;flex-direction:column;gap:8px;width:min(420px,100%);background:var(--raised);border:1px solid var(--hairline);border-radius:18px;padding:12px;margin:6px 0}
+    .browserCardHead{display:flex;align-items:center;gap:9px}
+    .browserCardHead .ic{width:19px;height:19px;color:var(--muted)}
+    .browserCardTitle{font-size:14.5px;font-weight:650}
+    .browserCardStatus{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .browserCardPreview{width:100%;aspect-ratio:16/10;object-fit:cover;object-position:top;border-radius:12px;border:1px solid var(--hairline);background:var(--inset)}
+    .browserCardOpen{min-height:40px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--on);font:inherit;font-size:13.5px;font-weight:600}
+    .browserOverlay{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.72);display:flex;flex-direction:column;padding:14px;gap:10px}
+    .browserOverlay img{flex:1;min-height:0;width:100%;object-fit:contain;background:#fff;border-radius:14px}
+    .browserOverlayBar{display:flex;gap:8px;align-items:center;color:#fff;font-size:13px}
+    .browserOverlayBar span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .browserOverlayBar button{min-height:40px;padding:0 16px;border-radius:999px;border:0;font:inherit;font-weight:600}
     </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -1566,6 +1621,7 @@ img,video,table,pre{max-width:100%}
     <button id="go" type="submit" class="btnPrimary" aria-label="Sign in"><span id="goLabel">Sign in</span></button>
     <div class="divider" aria-hidden="true"><span>or</span></div>
     <button id="google" type="button" class="btnOutline" aria-label="Continue with Google"><svg class="ic g" aria-hidden="true" focusable="false"><use href="#i-google"/></svg><span>Continue with Google</span></button>
+    <button id="githubSignIn" type="button" class="btnOutline" aria-label="Continue with GitHub"><svg class="ic g" aria-hidden="true" focusable="false"><use href="#i-github"/></svg><span>Continue with GitHub</span></button>
     <p class="authSwitch"><span id="modeHint">New to blud?</span> <button id="mode" type="button" class="textBtn strong" aria-label="Create an account">Create an account</button></p>
   </form>
   <p id="msg" role="status" aria-live="polite"></p>
@@ -2414,9 +2470,10 @@ function setMode(next) {
       for (const b of bytes) s += String.fromCharCode(b);
       return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     }
-    $("google").onclick = async () => {
-      if ($("google").disabled) return;
-      $("google").disabled = true;
+    async function startOAuth(provider) {
+      const btn = provider === "github" ? $("githubSignIn") : $("google");
+      if (btn.disabled) return;
+      btn.disabled = true;
       $("msg").textContent = "";
       try {
         const random = new Uint8Array(48);
@@ -2425,39 +2482,49 @@ function setMode(next) {
         const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
         const challenge = b64url(new Uint8Array(digest));
         sessionStorage.setItem(PKCE_STORE, verifier);
+        sessionStorage.setItem("blud.oauthProvider", provider);
         location.href =
-          SUPABASE_URL + "/auth/v1/authorize?provider=google" +
+          SUPABASE_URL + "/auth/v1/authorize?provider=" + provider +
           "&redirect_to=" + encodeURIComponent(location.origin + "/") +
           "&code_challenge=" + encodeURIComponent(challenge) +
           "&code_challenge_method=s256";
       } catch {
-        $("google").disabled = false;
-        $("msg").textContent = "Could not start Google sign-in.";
+        btn.disabled = false;
+        $("msg").textContent = "Could not start sign-in.";
       }
-    };
-    async function finishGoogle(code, errorDescription) {
+    }
+    $("google").onclick = () => startOAuth("google");
+    $("githubSignIn").onclick = () => startOAuth("github");
+    async function finishGoogle(code, errorDescription, hashAccessToken) {
+      const providerName = sessionStorage.getItem("blud.oauthProvider") === "github" ? "GitHub" : "Google";
+      sessionStorage.removeItem("blud.oauthProvider");
       const verifier = sessionStorage.getItem(PKCE_STORE) || "";
       sessionStorage.removeItem(PKCE_STORE);
-      if (!code) {
+      if (!code && !hashAccessToken) {
         setMode("login"); show("signin");
-        $("msg").textContent = friendlyError(errorDescription, "Google did not complete the sign-in.");
+        $("msg").textContent = friendlyError(errorDescription, providerName + " did not complete the sign-in.");
         return;
       }
-      if (!verifier) {
+      if (!hashAccessToken && !verifier) {
         setMode("login"); show("signin");
-        $("msg").textContent = "Sign-in expired — try Google again.";
+        $("msg").textContent = "Sign-in expired — try " + providerName + " again.";
         return;
       }
       try {
-        const tr = await fetchWithTimeout(SUPABASE_URL + "/auth/v1/token?grant_type=pkce", {
-          method: "POST",
-          headers: { "content-type": "application/json", apikey: SUPABASE_KEY },
-          body: JSON.stringify({ auth_code: code, code_verifier: verifier })
-        });
-        const tb = await tr.json().catch(() => ({}));
-        if (!tr.ok) throw new Error(tb.error_description || tb.msg || "Google sign-in failed");
-        const accessToken = tb.access_token || "";
-        if (!accessToken) throw new Error("Google sign-in failed");
+        // Implicit-flow hash session (access_token in fragment) is
+        // consumed directly; PKCE code is exchanged first.
+        let accessToken = hashAccessToken || "";
+        if (!accessToken) {
+          const tr = await fetchWithTimeout(SUPABASE_URL + "/auth/v1/token?grant_type=pkce", {
+            method: "POST",
+            headers: { "content-type": "application/json", apikey: SUPABASE_KEY },
+            body: JSON.stringify({ auth_code: code, code_verifier: verifier })
+          });
+          const tb = await tr.json().catch(() => ({}));
+          if (!tr.ok) throw new Error(tb.error_description || tb.msg || providerName + " sign-in failed");
+          accessToken = tb.access_token || "";
+        }
+        if (!accessToken) throw new Error(providerName + " sign-in failed");
         const pendingDeleteAt = Number(sessionStorage.getItem("blud.pendingDelete") || 0);
         sessionStorage.removeItem("blud.pendingDelete");
         if (pendingDeleteAt && Date.now() - pendingDeleteAt < 10 * 60000) {
@@ -2480,13 +2547,13 @@ function setMode(next) {
           body: JSON.stringify({ accessToken })
         });
         const body = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(friendlyError(body.error, "Google sign-in failed", r.status));
+        if (!r.ok) throw new Error(friendlyError(body.error, providerName + " sign-in failed", r.status));
         token = body.token;
         persistToken();
         enterApp(body.account && body.account.email);
       } catch (caught) {
         setMode("login"); show("signin");
-        $("msg").textContent = friendlyError(caught, "Google sign-in failed");
+        $("msg").textContent = friendlyError(caught, providerName + " sign-in failed");
       }
     }
 
@@ -3585,7 +3652,74 @@ function workingEl() {
     tick();
   }, 1000);
   wrap.append(mascot);
+  if (liveTools.some((t) => t.name && t.name.startsWith("browser_"))) {
+    const holder = document.createElement("div");
+    holder.append(browserCardEl());
+    wrap.after(holder);
+    // renderTurns appends wrap; holder follows via microtask placement
+    queueMicrotask(() => { if (wrap.parentNode && holder.parentNode !== wrap.parentNode) wrap.after(holder); });
+  }
   return wrap;
+}
+
+/* Browser work card: shown while browser tools run, with the REAL
+   page screenshot from /v1/browser/preview (refreshed while busy).
+   No session yet = no preview image, never a fake one. */
+let browserPreview = null;
+let browserPreviewTimer = null;
+async function refreshBrowserPreview() {
+  try {
+    const r = await api("/v1/browser/preview");
+    if (r && r.ok) { const d = await r.json(); if (d && d.active) browserPreview = d; }
+  } catch {}
+  for (const img of document.querySelectorAll(".browserCardPreview")) {
+    if (browserPreview && browserPreview.image) { img.src = browserPreview.image; img.hidden = false; }
+  }
+  for (const el of document.querySelectorAll(".browserCardStatus")) {
+    if (browserPreview) el.textContent = (browserPreview.title || browserPreview.url || "Browsing") + "";
+  }
+}
+function browserCardEl() {
+  const card = document.createElement("div");
+  card.className = "browserCard"; card.setAttribute("role", "status");
+  card.setAttribute("aria-label", "Browser work in progress");
+  const head = document.createElement("div"); head.className = "browserCardHead";
+  head.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg>';
+  const titles = document.createElement("div");
+  const t = document.createElement("div"); t.className = "browserCardTitle"; t.textContent = "Browser";
+  const s = document.createElement("div"); s.className = "browserCardStatus";
+  s.textContent = browserPreview ? (browserPreview.title || browserPreview.url) : "Working in the browser\u2026";
+  titles.append(t, s); head.append(titles);
+  const img = document.createElement("img");
+  img.className = "browserCardPreview"; img.alt = "Live browser page preview";
+  if (browserPreview && browserPreview.image) img.src = browserPreview.image; else img.hidden = true;
+  const open = document.createElement("button");
+  open.type = "button"; open.className = "browserCardOpen"; open.textContent = "Open browser";
+  open.onclick = () => openBrowserOverlay();
+  card.append(head, img, open);
+  refreshBrowserPreview();
+  if (browserPreviewTimer) clearInterval(browserPreviewTimer);
+  browserPreviewTimer = setInterval(() => {
+    if (!document.body.contains(card)) { clearInterval(browserPreviewTimer); browserPreviewTimer = null; return; }
+    refreshBrowserPreview();
+  }, 2500);
+  return card;
+}
+function openBrowserOverlay() {
+  const ov = document.createElement("div"); ov.className = "browserOverlay";
+  ov.setAttribute("role", "dialog"); ov.setAttribute("aria-label", "Browser page");
+  const bar = document.createElement("div"); bar.className = "browserOverlayBar";
+  const label = document.createElement("span");
+  label.textContent = browserPreview ? (browserPreview.url || "") : "Browser";
+  const refresh = document.createElement("button"); refresh.textContent = "Refresh";
+  const close = document.createElement("button"); close.textContent = "Close";
+  const img = document.createElement("img"); img.alt = "Browser page, full view";
+  if (browserPreview && browserPreview.image) img.src = browserPreview.image;
+  refresh.onclick = async () => { await refreshBrowserPreview(); if (browserPreview) { img.src = browserPreview.image; label.textContent = browserPreview.url || ""; } };
+  close.onclick = () => ov.remove();
+  ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+  bar.append(label, refresh, close); ov.append(bar, img);
+  document.body.append(ov);
 }
 let stickBottom = true;
 
@@ -4834,6 +4968,14 @@ $("settingsBack").onclick = () => { if (settingsPage) showSettingsPage(null); el
     async function check() {
       armBootWake();
       const params = new URLSearchParams(location.search);
+      const hashParams = new URLSearchParams(location.hash.replace(/^#/, ""));
+      if (hashParams.has("access_token") || hashParams.has("error_description")) {
+        const hashToken = hashParams.get("access_token") || "";
+        const description = (hashParams.get("error_description") || "").slice(0, 300);
+        history.replaceState(null, "", location.pathname);
+        await finishGoogle("", description, hashToken);
+        return;
+      }
       if (params.has("code") || params.has("error_description") || params.has("error")) {
         const code = params.get("code") || "";
         const description = (params.get("error_description") || params.get("error") || "").slice(0, 300);

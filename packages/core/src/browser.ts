@@ -2217,6 +2217,20 @@ export class BrowserManager {
     });
   }
 
+  /** Live preview for the in-chat browser card: real screenshot +
+   * url/title of the EXISTING session; never creates one. */
+  async preview(scope: string): Promise<{ url: string; title: string; image: string } | null> {
+    const session = this.sessions.get(scope);
+    if (!session || session.closed) return null;
+    return this.withScopeLock(scope, async () => {
+      const live = this.sessions.get(scope);
+      if (!live || live.closed) return null;
+      const snap = await live.snapshot();
+      const shot = await live.screenshot();
+      return { url: snap.url, title: snap.title, image: "data:image/png;base64," + shot.data.toString("base64") };
+    });
+  }
+
   async evaluate(scope: string, expression: string, config?: unknown): Promise<unknown> {
     return this.withScopeLock(scope, async () => {
       if (config !== undefined) this.configure(config);

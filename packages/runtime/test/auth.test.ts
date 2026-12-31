@@ -311,3 +311,50 @@ test("app sign-in: register mails a code, verify issues a session, login, /me, r
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("browser preview: sign-in required, inactive without a session", async () => {
+  const root = await mkdtemp(join(tmpdir(), "blud-preview-"));
+  const store = new FileStore(join(root, "store"));
+  await store.init();
+  const config = {
+    ...loadConfig({ BLUD_API_KEY: "k", BLUD_DATA_DIR: root, BLUD_WORKSPACE_DIR: join(root, "workspace") }),
+    dataDir: root,
+    workspaceDir: join(root, "workspace")
+  };
+  const tools = new ToolRegistry();
+  const skills = new SkillRegistry([]);
+  const agent = new Agent({ config, store, tools, provider: new EchoModel(), skills });
+  const sent: { email: string; code: string }[] = [];
+  const server = createRuntimeServer({
+    config, store, agent, tools, skills,
+    channels: new ChannelRegistry(store),
+    adapters: new Map(),
+    scheduler: new Scheduler(),
+    consoleDir: join(root, "console"),
+    log: () => undefined,
+    sendVerificationCode: async (email, code) => { sent.push({ email, code }); }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+  try {
+    assert.equal((await fetch(base + "/v1/browser/preview")).status, 401);
+    await fetch(base + "/v1/auth/register", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "preview@example.com", password: "correct horse battery" })
+    });
+    const verify = await fetch(base + "/v1/auth/verify", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "preview@example.com", code: sent[0]?.code })
+    });
+    const session = (await verify.json()) as { token?: string };
+    assert.ok(session.token);
+    const preview = await fetch(base + "/v1/browser/preview", {
+      headers: { authorization: "Bearer " + session.token }
+    });
+    assert.equal(preview.status, 200);
+    assert.deepEqual(await preview.json(), { active: false });
+  } finally {
+    server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
