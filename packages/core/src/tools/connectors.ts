@@ -1630,6 +1630,23 @@ function parseJsonObject(text: string): Record<string, unknown> {
  * signals auth failure differently). Detail never carries the URL —
  * Telegram's path contains the bot token.
  */
+
+function unreachableOrBlocked(id: ConnectorId, name: string, error: unknown): ConnectorProblem {
+  const raw = error instanceof Error ? error.message : String(error);
+  if (/non-public address|embedded credentials|only http and https/i.test(raw)) {
+    return new ConnectorProblem(
+      "connector_endpoint_blocked",
+      "That endpoint resolves to a private or reserved address, so it cannot be connected.",
+      { retryable: false, detail: name + " request refused: " + raw }
+    );
+  }
+  return new ConnectorProblem(
+    id + "_unreachable",
+    name + " could not be reached just now — try again in a moment.",
+    { retryable: true, detail: name + " request failed: " + raw }
+  );
+}
+
 async function providerRequest(
   id: ConnectorId,
   fetchFn: ConnectorFetch,
@@ -1645,8 +1662,8 @@ async function providerRequest(
 ): Promise<ProviderReply> {
   const name = connectorDefinition(id)?.name ?? id;
   let result: FetchResult;
-  try {
-    result = await fetchFn(url, {
+  const attempt = () =>
+    fetchFn(url, {
       timeoutMs: 20_000,
       maxBytes: options.maxBytes ?? 1024 * 1024,
       method: options.method ?? "GET",
@@ -1663,20 +1680,23 @@ async function providerRequest(
         : {}),
       ...(options.signal ? { signal: options.signal } : {})
     });
-  } catch (error) {
-    const raw = error instanceof Error ? error.message : String(error);
-    if (/non-public address|embedded credentials|only http and https/i.test(raw)) {
-      throw new ConnectorProblem(
-        "connector_endpoint_blocked",
-        "That endpoint resolves to a private or reserved address, so it cannot be connected.",
-        { retryable: false, detail: name + " request refused: " + raw }
-      );
+  try {
+    result = await attempt();
+  } catch (firstError) {
+    // Idempotent GETs get one retry: a single dropped connection to a
+    // provider (HF whoami intermittently) must not fail Test/tools.
+    const rawFirst = firstError instanceof Error ? firstError.message : String(firstError);
+    if (
+      (options.method ?? "GET") !== "GET" ||
+      /non-public address|embedded credentials|only http and https/i.test(rawFirst)
+    ) {
+      throw unreachableOrBlocked(id, name, firstError);
     }
-    throw new ConnectorProblem(
-      id + "_unreachable",
-      name + " could not be reached just now — try again in a moment.",
-      { retryable: true, detail: name + " request failed: " + raw }
-    );
+    try {
+      result = await attempt();
+    } catch (error) {
+      throw unreachableOrBlocked(id, name, error);
+    }
   }
   let data: unknown = null;
   try {

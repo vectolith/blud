@@ -645,6 +645,28 @@ test("refresh: standard grant, rotated tokens returned", async () => {
   assert.equal(tokens.refreshToken, "rt2");
 });
 
+test("refresh: huggingface uses Basic auth + client_id body, no secret in body", async () => {
+  const { fetchFn, calls } = mockFetch({
+    status: 200,
+    text: json({ access_token: "hf_at2", refresh_token: "hf_rt2", expires_in: 28800 })
+  });
+  const tokens = await refreshOAuthToken("huggingface", {
+    refreshToken: "hf_rt1",
+    clientId: "cid",
+    clientSecret: "sec",
+    fetchFn
+  });
+  assert.equal(calls[0]?.url, "https://huggingface.co/oauth/token");
+  assert.equal(
+    calls[0]?.headers.authorization,
+    "Basic " + Buffer.from("cid:sec").toString("base64")
+  );
+  const body = new URLSearchParams(calls[0]?.body);
+  assert.equal(body.get("client_id"), "cid");
+  assert.equal(body.get("client_secret"), null);
+  assert.equal(tokens.accessToken, "hf_at2");
+});
+
 test("revoke: no endpoint, body auth, basic auth, refusal, network", async () => {
   const unused = mockFetch({ status: 200, text: "{}" });
   assert.equal(

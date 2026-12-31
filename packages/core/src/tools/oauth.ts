@@ -284,6 +284,10 @@ export const OAUTH_PROVIDERS: Partial<Record<ConnectorId, OAuthProvider>> = {
     scopes:
       "openid profile email read-memberships read-repos gated-repos write-repos manage-repos write-collections write-discussions webhooks",
     pkce: true,
+    // HF confidential apps authenticate token requests with Basic
+    // (docs: Authorization: Basic client_id:client_secret); secret in
+    // body alone is rejected on refresh once the access token ages out.
+    tokenAuth: "basic",
     appUrl: "https://huggingface.co/settings/applications/new",
     clientIdEnv: "HUGGINGFACE_OAUTH_CLIENT_ID",
     clientSecretEnv: "HUGGINGFACE_OAUTH_CLIENT_SECRET"
@@ -828,6 +832,8 @@ async function tokenRequest(
       Buffer.from(
         encodeURIComponent(opts.clientId) + ":" + encodeURIComponent(opts.clientSecret)
       ).toString("base64");
+    // HF's token endpoint also expects client_id in the form body.
+    if (id === "huggingface") body.client_id = opts.clientId;
   } else {
     body.client_id = opts.clientId;
     body.client_secret = opts.clientSecret;
