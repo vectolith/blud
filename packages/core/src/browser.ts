@@ -2222,13 +2222,22 @@ export class BrowserManager {
   async preview(scope: string): Promise<{ url: string; title: string; image: string } | null> {
     const session = this.sessions.get(scope);
     if (!session || session.closed) return null;
-    return this.withScopeLock(scope, async () => {
-      const live = this.sessions.get(scope);
-      if (!live || live.closed) return null;
-      const snap = await live.snapshot();
-      const shot = await live.screenshot();
+    // Deliberately NOT under the scope lock: the lock is held for the
+    // whole navigation/click, so a locked preview queued behind the
+    // very operation it exists to show — the card stayed blank until
+    // the tool finished, then blocked the next browser op while it
+    // snapshotted. Snapshot+screenshot are read-only CDP calls; a
+    // mid-navigation failure just yields no preview this poll (the
+    // endpoint maps it to active:false and the card keeps its last
+    // frame), never a disturbed page.
+    try {
+      const snap = await session.snapshot();
+      const shot = await session.screenshot();
+      if (session.closed) return null;
       return { url: snap.url, title: snap.title, image: "data:image/png;base64," + shot.data.toString("base64") };
-    });
+    } catch {
+      return null;
+    }
   }
 
   async evaluate(scope: string, expression: string, config?: unknown): Promise<unknown> {

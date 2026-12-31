@@ -450,6 +450,38 @@ export function classifyToolCall(
 }
 
 /**
+ * Explicit browse intent: "browse example.com", "open https://x in
+ * the browser", "visit example.com". Returns the URL to open, else
+ * null. These requests must invoke the browser lane deterministically
+ * (see run()): left to model choice, small free models answer from
+ * memory or web_read instead, so no browser session ever starts and
+ * the in-chat Browser card never appears. A bare domain is required
+ * for the loose verbs (open/go to) so "open the file" never matches;
+ * the browse/browser verbs may take any domain-like target.
+ */
+export function explicitBrowseUrl(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 2000) return null;
+  const urlMatch = /https?:\/\/[^\s<>"')\]]+/i.exec(trimmed);
+  const domainMatch =
+    /(?:^|[\s"'(])((?:[a-z0-9-]+\.)+[a-z]{2,})(?::\d+)?(?:\/[^\s<>"')\]]*)?/i.exec(trimmed);
+  const target = urlMatch?.[0] ?? (domainMatch ? "https://" + domainMatch[0].trim().replace(/^["'(]/, "") : null);
+  if (!target) return null;
+  const strong =
+    /\b(browse|browsing|visit|navigate to|open in (the )?browser|use (the )?browser|in your browser|with the browser)\b/i;
+  const loose = /\b(open|go to|load|check out)\b/i;
+  if (strong.test(trimmed)) return target.replace(/[.,;]+$/, "");
+  // Loose verbs only count with an explicit URL or a domain as the
+  // direct object ("open example.com"), never "open the report".
+  if (loose.test(trimmed) && (urlMatch || domainMatch)) {
+    const verbAt = trimmed.search(loose);
+    const targetAt = urlMatch ? urlMatch.index : (domainMatch?.index ?? -1);
+    if (targetAt > verbAt && targetAt - verbAt < 40) return target.replace(/[.,;]+$/, "");
+  }
+  return null;
+}
+
+/**
  * Tools offered in every skill-scoped session, whatever the active
  * skills declare: durable memory, per-session scratch, and the skill
  * code paths themselves. Everything else must be declared in an
@@ -2400,11 +2432,122 @@ export class Agent {
               Math.max(configuredSteps * 3, RESEARCH_MIN_STEPS)
             )
           : configuredSteps;
+      // Explicit browse requests invoke the browser lane BEFORE the
+      // model loop, deterministically. Model choice alone proved
+      // unreliable live (text-only replies, web_read instead of the
+      // browser, generic errors on retry): the tool_call event is
+      // what renders the in-chat Browser card, so it must fire.
+      // The result lands in history like any tool step; the model
+      // then synthesizes from the real snapshot. A lane failure is
+      // answered honestly here instead of depending on a model step
+      // that can itself fail into a generic error.
+      let browserFallback: string | undefined;
+      const browseUrl = explicitBrowseUrl(text);
+      if (browseUrl && !options.resumeFromLastUserMessage) {
+        throwIfAborted();
+        const call: ToolCall = {
+          id: newId("call"),
+          name: "browser_open",
+          arguments: JSON.stringify({ url: browseUrl })
+        };
+        const assistant: ChatMessage = {
+          role: "assistant",
+          content: "",
+          toolCalls: [call],
+          id: newId("msg"),
+          createdAt: nowIso()
+        };
+        session.messages.push(assistant);
+        await this.persist(session);
+        send({ type: "message", sessionId, message: assistant });
+        send({ type: "tool_call", sessionId, id: call.id, name: call.name, arguments: call.arguments });
+        const outcome = eligible.some((spec) => spec.name === "browser_open")
+          ? await this.invokeTool(call, ctx, options)
+          : {
+              ok: false,
+              text: "browser_open is not available: no browser lane is configured on this deployment"
+            };
+        if (!offered.has("browser_open") && eligible.some((spec) => spec.name === "browser_open")) {
+          ctx.activateTools?.(["browser_open", "browser_snapshot", "browser_click", "browser_type", "browser_screenshot", "browser_close"]);
+        }
+        turnOutcomes.push({
+          name: call.name,
+          ok: outcome.ok,
+          snippet: stepSnippet(outcome.text),
+          urls: []
+        });
+        send({
+          type: "tool_result",
+          sessionId,
+          id: call.id,
+          name: call.name,
+          ok: outcome.ok,
+          result: outcome.text,
+          ...(outcome.error ? { error: outcome.error } : {})
+        });
+        session.messages.push({
+          role: "tool",
+          content: outcome.text,
+          toolCallId: call.id,
+          name: call.name,
+          id: newId("msg"),
+          createdAt: nowIso()
+        });
+        await this.persist(session);
+        if (outcome.ok) {
+          // A model repeat of the same open is served from cache
+          // instead of navigating the live session again.
+          seenCalls.set(call.name + "|" + canonicalArgs(call.arguments), {
+            text: outcome.text,
+            repeats: 0
+          });
+        }
+        if (!outcome.ok) {
+          if (outcome.error) pendingToolError = outcome.error;
+          const reason = outcome.text
+            .replace(/^tool failed:\s*/i, "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 300);
+          return await finish(
+            "I couldn't open " + browseUrl + " in the browser: " + reason +
+              " Try again in a moment, or ask me to read the page as text instead.",
+            1
+          );
+        }
+        // If the synthesis model step then fails, answer from the
+        // real snapshot instead of a generic error card.
+        try {
+          const parsed = JSON.parse(outcome.text) as Record<string, unknown>;
+          const snap = (parsed.snapshot ?? parsed) as Record<string, unknown>;
+          const title = typeof snap.title === "string" ? snap.title : "";
+          const url = typeof snap.url === "string" ? snap.url : browseUrl;
+          const pageText = typeof snap.text === "string" ? snap.text.replace(/\s+/g, " ").trim().slice(0, 600) : "";
+          browserFallback =
+            "Opened " + url + " in the browser" + (title ? " — “" + title + "”" : "") + "." +
+            (pageText ? "\n\n" + pageText : "");
+        } catch {
+          browserFallback = "Opened " + browseUrl + " in the browser.";
+        }
+      }
+
       let steps = 0;
       for (; steps < maxSteps; steps += 1) {
         throwIfAborted();
         const stepSpecs = toolsDisabled ? [] : specs;
-        const completion = await completeStep(stepSpecs);
+        let completion: Completion;
+        try {
+          completion = await completeStep(stepSpecs);
+        } catch (error) {
+          if (browserFallback && !signal.aborted) {
+            this.deps.log?.(
+              "synthesis after browser_open failed, answering from snapshot: " +
+                (error instanceof Error ? error.message : String(error))
+            );
+            return await finish(browserFallback, steps + 1);
+          }
+          throw error;
+        }
         throwIfAborted();
         // The model got its step after any tool failure and chose
         // what to do next: that failure is handled now, so it must

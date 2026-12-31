@@ -2265,14 +2265,44 @@ function removeCachedSession(id) {
   if (list) writeCachedSessions(list.filter((entry) => entry.id !== id));
 }
 function turnsOfSession(session) {
-  return ((session && session.messages) || [])
-    .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.length > 0)
-    .map((m) => ({
-      role: m.role,
-      text: m.content,
-      ts: m.createdAt || m.ts || m.timestamp ? Date.parse(m.createdAt || m.ts || m.timestamp) || undefined : undefined,
-      attachments: Array.isArray(m.attachments) ? m.attachments : undefined
-    }));
+  // Reconstruct the Browser result card from history: an assistant
+  // tool-call step naming browser_* plus its tool result attaches to
+  // the next visible assistant reply, so the card survives reload.
+  const out = [];
+  let pendingBrowser = null;
+  for (const m of (session && session.messages) || []) {
+    if (m.role === "assistant" && Array.isArray(m.toolCalls) &&
+        m.toolCalls.some((c) => c && typeof c.name === "string" && c.name.startsWith("browser_"))) {
+      pendingBrowser = { ok: undefined, url: "", title: "" };
+      const open = m.toolCalls.find((c) => c.name === "browser_open");
+      if (open) {
+        try { pendingBrowser.url = JSON.parse(open.arguments || "{}").url || ""; } catch {}
+      }
+    } else if (m.role === "tool" && pendingBrowser &&
+        typeof m.name === "string" && m.name.startsWith("browser_")) {
+      try {
+        const parsed = JSON.parse(m.content || "{}");
+        const snap = parsed.snapshot || parsed;
+        if (snap.url) pendingBrowser.url = snap.url;
+        if (snap.title) pendingBrowser.title = snap.title;
+        pendingBrowser.ok = true;
+      } catch { pendingBrowser.ok = false; }
+    }
+    if ((m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.length > 0) {
+      const turn = {
+        role: m.role,
+        text: m.content,
+        ts: m.createdAt || m.ts || m.timestamp ? Date.parse(m.createdAt || m.ts || m.timestamp) || undefined : undefined,
+        attachments: Array.isArray(m.attachments) ? m.attachments : undefined
+      };
+      if (m.role === "assistant" && pendingBrowser) {
+        turn.browser = { ...pendingBrowser, done: true };
+        pendingBrowser = null;
+      }
+      out.push(turn);
+    }
+  }
+  return out;
 }
 let mode = "login";
 let pendingEmail = "";
@@ -3299,7 +3329,8 @@ function renderTurns(streamText) {
     const sig = [t.role, t.text, t.ts || "", t.queued ? 1 : 0, t.note || "",
       t.action || "", t.errorAction || "", t.retryable ? 1 : 0,
       (t.attachments || []).length, idx === lastAssistantIdx ? 1 : 0,
-      busy ? 1 : 0, sessionId || "", (t.followUps || []).join("|")].join("\u0001");
+      busy ? 1 : 0, sessionId || "", (t.followUps || []).join("|"),
+      t.browser ? (t.browser.ok + "|" + (t.browser.url || "") + "|" + (t.browser.title || "")) : ""].join("\u0001");
     const cachedNode = turnNodeCache.get(t);
     if (cachedNode && cachedNode.sig === sig) { log.appendChild(cachedNode.node); return; }
     const remember = (node) => { turnNodeCache.set(t, { sig, node }); log.appendChild(node); };
@@ -3340,6 +3371,7 @@ function renderTurns(streamText) {
     const row = document.createElement("div"); row.className = "bRow m";
     const main = document.createElement("div"); main.className = "bMain";
     const d = document.createElement("div"); d.className = "m b"; renderRich(d, t.text); main.appendChild(d);
+    if (t.browser) main.appendChild(browserCardEl(t.browser));
     const arts = detectArtifacts(t.text);
     if (arts.length) {
       const btns = el("div", "artifactBtns");
@@ -3384,7 +3416,16 @@ function renderTurns(streamText) {
     const main = document.createElement("div"); main.className = "bMain";
     if (streamText.length === 0) {
       main.appendChild(workingEl());
-    } else {
+    }
+    // The Browser card renders for the whole turn once a browser_*
+    // tool fires — including after text starts streaming. It used to
+    // live inside workingEl(), which only renders with zero streamed
+    // text, so any preamble hid the card entirely.
+    if (liveTools.some((t) => t.name && t.name.startsWith("browser_"))) {
+      const bt = [...liveTools].reverse().find((t) => t.name && t.name.startsWith("browser_"));
+      main.appendChild(browserCardEl({ ok: bt.ok, done: bt.ok !== undefined }));
+    }
+    if (streamText.length !== 0) {
       const body = document.createElement("div"); body.id = "streamText"; body.className = "m b";
       if (streamText) renderRich(body, streamText);
       const c = document.createElement("span"); c.className = "cursor"; c.setAttribute("aria-hidden", "true");
@@ -3652,13 +3693,6 @@ function workingEl() {
     tick();
   }, 1000);
   wrap.append(mascot);
-  if (liveTools.some((t) => t.name && t.name.startsWith("browser_"))) {
-    const holder = document.createElement("div");
-    holder.append(browserCardEl());
-    wrap.after(holder);
-    // renderTurns appends wrap; holder follows via microtask placement
-    queueMicrotask(() => { if (wrap.parentNode && holder.parentNode !== wrap.parentNode) wrap.after(holder); });
-  }
   return wrap;
 }
 
@@ -3679,24 +3713,29 @@ async function refreshBrowserPreview() {
     if (browserPreview) el.textContent = (browserPreview.title || browserPreview.url || "Browsing") + "";
   }
 }
-function browserCardEl() {
+function browserCardEl(state) {
   const card = document.createElement("div");
   card.className = "browserCard"; card.setAttribute("role", "status");
-  card.setAttribute("aria-label", "Browser work in progress");
+  card.setAttribute("aria-label", state && state.done ? "Browser result" : "Browser work in progress");
   const head = document.createElement("div"); head.className = "browserCardHead";
   head.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg>';
   const titles = document.createElement("div");
   const t = document.createElement("div"); t.className = "browserCardTitle"; t.textContent = "Browser";
   const s = document.createElement("div"); s.className = "browserCardStatus";
-  s.textContent = browserPreview ? (browserPreview.title || browserPreview.url) : "Working in the browser\u2026";
+  s.textContent = state && state.ok === false
+    ? "Couldn't open the page" + (state.url ? " — " + state.url : "")
+    : (state && (state.title || state.url)) ||
+      (browserPreview ? (browserPreview.title || browserPreview.url) : "Working in the browser\u2026");
   titles.append(t, s); head.append(titles);
   const img = document.createElement("img");
   img.className = "browserCardPreview"; img.alt = "Live browser page preview";
-  if (browserPreview && browserPreview.image) img.src = browserPreview.image; else img.hidden = true;
+  const cardImage = (state && state.image) || (browserPreview && browserPreview.image);
+  if (cardImage) img.src = cardImage; else img.hidden = true;
   const open = document.createElement("button");
   open.type = "button"; open.className = "browserCardOpen"; open.textContent = "Open browser";
   open.onclick = () => openBrowserOverlay();
   card.append(head, img, open);
+  if (state && state.done && state.image) return card;
   refreshBrowserPreview();
   if (browserPreviewTimer) clearInterval(browserPreviewTimer);
   browserPreviewTimer = setInterval(() => {
@@ -3940,7 +3979,7 @@ async function streamChat(url, payload, ctl, epoch, idempotencyKey) {
   const sentToken = token;
   const live = () => epoch === chatEpoch && acct === accountEpoch;
   let out = "";
-  const result = { out: "", errored: "", errorInfo: null, stopped: false, offline: false, status: 0, truncated: false };
+  const result = { out: "", errored: "", errorInfo: null, stopped: false, offline: false, status: 0, truncated: false, browser: null };
   let sawDone = false;
   let idleTimer = null;
   const armIdle = () => {
@@ -3984,10 +4023,27 @@ async function streamChat(url, payload, ctl, epoch, idempotencyKey) {
         if (eventName === "done" || ev.type === "done" || ev.type === "complete" || ev.type === "turn_end") sawDone = true;
         if (ev.sessionId && !sessionId && live()) { sessionId = ev.sessionId; setActiveSession(sessionId); }
         if (ev.type === "tool_call") {
-          // Tracked only for the generic working verb; never rendered.
+          // Tracked for the working verb and the Browser card; tool
+          // names themselves are never rendered as text.
+          if (typeof ev.name === "string" && ev.name.startsWith("browser_")) {
+            result.browser = result.browser || { ok: undefined, url: "", title: "" };
+            if (ev.name === "browser_open") {
+              try { result.browser.url = JSON.parse(ev.arguments || "{}").url || result.browser.url; } catch {}
+            }
+          }
           if (live()) { liveTools.push({ id: ev.id, name: ev.name }); renderTurns(out); }
         }
         else if (ev.type === "tool_result") {
+          if (typeof ev.name === "string" && ev.name.startsWith("browser_") && result.browser) {
+            result.browser.ok = ev.ok !== false;
+            try {
+              const parsed = JSON.parse(ev.result || "{}");
+              const snap = parsed.snapshot || parsed;
+              if (snap.url) result.browser.url = snap.url;
+              if (snap.title) result.browser.title = snap.title;
+            } catch {}
+            refreshBrowserPreview();
+          }
           if (live()) {
             const chip = liveTools.find((t) => t.id === ev.id) || liveTools[liveTools.length - 1];
             if (chip) chip.ok = ev.ok !== false;
@@ -4174,9 +4230,26 @@ function finishTurn(res, userTurn, opts, epoch) {
       // The reply already explains the error: keep one presentation
       // and attach only the action (e.g. Reconnect GitHub), if any.
       errorAction: info.action ? info.action : undefined,
-      followUps: res.out && !res.stopped && !errored && !info.action ? followUpsFor(res.out, userTurn && userTurn.text) : undefined
+      followUps: res.out && !res.stopped && !errored && !info.action ? followUpsFor(res.out, userTurn && userTurn.text) : undefined,
+      // Browser result card persists with the reply (live preview
+      // frame attached when one was captured).
+      browser: res.browser ? { ...res.browser, done: true,
+        image: browserPreview && browserPreview.image ? browserPreview.image : undefined,
+        url: res.browser.url || (browserPreview && browserPreview.url) || "",
+        title: res.browser.title || (browserPreview && browserPreview.title) || "" } : undefined
     };
     turns.push(turn);
+    if (turn.browser && !turn.browser.image) {
+      refreshBrowserPreview().then(() => {
+        if (browserPreview && browserPreview.image && turns.includes(turn)) {
+          turn.browser.image = browserPreview.image;
+          if (!turn.browser.url) turn.browser.url = browserPreview.url || "";
+          if (!turn.browser.title) turn.browser.title = browserPreview.title || "";
+          turnNodeCache.delete(turn);
+          renderTurns();
+        }
+      }).catch(() => {});
+    }
   }
   liveTools = [];
   $("streamStatus").textContent = errored && !res.out ? errored
