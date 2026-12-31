@@ -2625,9 +2625,18 @@ export class Agent {
         try {
           const parsed = JSON.parse(outcome.text) as { items?: Record<string, unknown>[] };
           const items = Array.isArray(parsed.items) ? parsed.items : [];
+          // github_list_repos maps GitHub's full_name/html_url to
+          // fullName/url; reading the raw API names here rendered
+          // 20 empty bullets live (2026-12-31).
           reposFallback = items.length
             ? "Your GitHub repositories (most recently updated first):\n" +
-              items.map((r) => "- " + String(r.full_name ?? r.name ?? "") + (r.private ? " (private)" : "")).join("\n")
+              items
+                .map((r) => {
+                  const name = String(r.fullName ?? r.full_name ?? r.name ?? "").trim();
+                  const url = typeof r.url === "string" ? r.url : typeof r.html_url === "string" ? r.html_url : "";
+                  return "- " + (name || url || "repository") + (r.private ? " (private)" : "") + (name && url ? " — " + url : "");
+                })
+                .join("\n")
             : "No GitHub repositories found for the connected account.";
         } catch {
           reposFallback = "Here are your GitHub repositories:\n" + outcome.text.slice(0, 2000);

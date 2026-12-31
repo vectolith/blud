@@ -24,7 +24,7 @@ test("explicitGitHubReposRequest matches repo-list asks only", () => {
   assert.equal(explicitGitHubReposRequest("hello"), false);
 });
 
-async function reposAgent(dir: string) {
+async function reposAgent(dir: string, failSynthesis = false) {
   const store = new FileStore(join(dir, "store"));
   await store.init();
   const tools = new ToolRegistry();
@@ -37,7 +37,7 @@ async function reposAgent(dir: string) {
     parameters: { type: "object", properties: {}, required: [] },
     async run() {
       calls.push("github_list_repos");
-      return { items: [{ full_name: "vectolith/blud", private: false }], truncated: false };
+      return { items: [{ fullName: "vectolith/blud", private: false, description: null, defaultBranch: "main", url: "https://github.com/vectolith/blud", updatedAt: "2026-12-31T00:00:00Z" }, { fullName: "vectolith/pluco", private: true, url: "https://github.com/vectolith/pluco" }], truncated: false };
     }
   });
   const config = loadConfig({ BLUD_DATA_DIR: dir, BLUD_WORKSPACE_DIR: join(dir, "ws") });
@@ -45,7 +45,7 @@ async function reposAgent(dir: string) {
     config,
     store,
     tools,
-    provider: new ScriptedModel([{ content: "You have vectolith/blud.", toolCalls: [] }]),
+    provider: failSynthesis ? { name: "failing", complete: async () => { throw new Error("provider down"); } } : new ScriptedModel([{ content: "You have vectolith/blud.", toolCalls: [] }]),
     skills: new SkillRegistry([])
   });
   return { agent, calls };
@@ -82,6 +82,24 @@ test("list my repos without GitHub connected answers honestly, not generic", asy
     assert.match(text, /GitHub is not connected for this account/);
     assert.match(text, /github_not_connected/);
     assert.doesNotMatch(text, /Something went wrong/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("synthesis failure fallback renders real fullName/url shape, no empty bullets", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "blud-repos-"));
+  try {
+    const { agent } = await reposAgent(dir, true);
+    const session = await agent.createSession("api", undefined, [], "acct-3");
+    const events = await agent.run(session.id, "List my repos", () => undefined, {
+      connectionToken: async () => "token",
+      connectedProviders: () => ["github"]
+    });
+    const text = JSON.stringify(events);
+    assert.match(text, /- vectolith\/blud — https:\/\/github\.com\/vectolith\/blud/);
+    assert.match(text, /- vectolith\/pluco \(private\)/);
+    assert.doesNotMatch(text, /"[^"]*\\n-\\n/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
