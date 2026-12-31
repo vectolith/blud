@@ -955,6 +955,57 @@ button:disabled{cursor:default}
 input:focus,textarea:focus{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 22%,transparent)}
 .drawerSearch:focus-within,.searchInputRow:focus-within{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 28%,transparent)}
 #composer.dragOver{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 25%,transparent)}
+
+/* landing (logged-out, Muse-density) */
+.land{width:100%;max-width:880px;margin:0 auto;padding:10px 16px 40px;text-align:left}
+.landNav{position:sticky;top:10px;z-index:5;display:flex;align-items:center;gap:8px;background:var(--raised);border:1px solid var(--hairline);border-radius:999px;padding:6px 8px 6px 12px;box-shadow:var(--shadow)}
+.landBrand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:16px;color:var(--on);text-decoration:none;margin-right:auto}
+.landBrand img{width:30px;height:30px;object-fit:contain}
+.landNav a.nl{color:var(--muted);text-decoration:none;font-size:13.5px;font-weight:550;padding:8px 10px;border-radius:999px}
+.landNav a.nl:hover{background:var(--hover);color:var(--on)}
+.landCta{background:var(--accent);color:var(--accentContrast)!important;text-decoration:none;font-weight:650;font-size:13.5px;padding:9px 16px;border-radius:999px;white-space:nowrap}
+.landHero{text-align:center;padding:38px 0 8px}
+.landHero img.heroMascot{width:76px;height:76px;object-fit:contain}
+.landHero h1,.landHero h2{font-size:34px;line-height:1.12;letter-spacing:-.03em;margin:10px auto 8px;max-width:560px}
+.landHero p{color:var(--muted);font-size:15px;line-height:1.5;max-width:520px;margin:0 auto}
+.landComposer{display:flex;align-items:center;gap:10px;width:100%;max-width:620px;margin:22px auto 0;background:var(--raised);border:1px solid var(--border);border-radius:999px;padding:7px 7px 7px 18px;box-shadow:var(--shadow);color:var(--muted);font-size:15px;text-align:left;cursor:pointer;text-decoration:none}
+.landComposer .grow{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.landComposer .send{width:38px;height:38px;flex:none;border-radius:999px;background:var(--accent);color:var(--accentContrast);display:inline-flex;align-items:center;justify-content:center;font-weight:700}
+.landChips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:14px auto 0;max-width:640px}
+.landChip{background:var(--raised);border:1px solid var(--border);color:var(--on);border-radius:999px;padding:8px 14px;font-size:13px;font-weight:550;cursor:pointer;text-decoration:none}
+.landChip:hover{border-color:var(--accent)}
+.landGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:30px 0 0}
+.landCard{background:var(--raised);border:1px solid var(--hairline);border-radius:20px;padding:18px}
+.landCard h3{margin:0 0 6px;font-size:15.5px;letter-spacing:-.01em}
+.landCard p{margin:0;color:var(--muted);font-size:13.5px;line-height:1.55}
+.landSec{margin:34px 0 0}
+.landSec>h2{font-size:21px;letter-spacing:-.02em;margin:0 0 12px;text-align:center}
+.landSteps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.landStep{background:var(--raised);border:1px solid var(--hairline);border-radius:20px;padding:16px}
+.landStep b.num{display:inline-flex;width:26px;height:26px;border-radius:999px;background:var(--accent);color:var(--accentContrast);align-items:center;justify-content:center;font-size:13px;margin-bottom:8px}
+.landStep h3{margin:0 0 4px;font-size:14.5px}.landStep p{margin:0;color:var(--muted);font-size:13px;line-height:1.5}
+.bubU{align-self:flex-end;background:var(--accent);color:var(--accentContrast);border-radius:16px 16px 4px 16px;padding:8px 12px;font-size:13px;max-width:85%}
+.bubB{align-self:flex-start;background:var(--inset);color:var(--on);border-radius:16px 16px 16px 4px;padding:8px 12px;font-size:13px;max-width:90%}
+.landBubbles{display:flex;flex-direction:column;gap:7px;margin-top:12px}
+.browserMock{margin-top:12px;border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--surface)}
+.browserMock .bar{display:flex;align-items:center;gap:7px;padding:8px 11px;border-bottom:1px solid var(--hairline);font-size:12px;color:var(--muted)}
+.browserMock .dot{width:8px;height:8px;border-radius:999px;background:var(--border);flex:none}
+.browserMock .url{background:var(--inset);border-radius:999px;padding:3px 10px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.browserMock .page{padding:12px;display:flex;flex-direction:column;gap:7px}
+.browserMock .line{height:8px;border-radius:99px;background:var(--inset)}
+.connPills{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.connPills span{font-size:12px;font-weight:600;background:var(--inset);border:1px solid var(--hairline);border-radius:999px;padding:5px 10px}
+.landFaq details{background:var(--raised);border:1px solid var(--hairline);border-radius:16px;padding:13px 16px;margin-bottom:8px}
+.landFaq summary{font-weight:600;font-size:14px;cursor:pointer}
+.landFaq p{color:var(--muted);font-size:13.5px;line-height:1.55;margin:8px 0 2px}
+.landFoot{margin:36px 0 0;padding-top:16px;border-top:1px solid var(--hairline);display:flex;flex-wrap:wrap;gap:8px 16px;justify-content:center;font-size:13px;color:var(--muted)}
+.landFoot a{color:var(--muted)}
+.landNote{text-align:center;color:var(--muted);font-size:12.5px;margin-top:12px}
+@media(max-width:640px){.landGrid,.landSteps{grid-template-columns:minmax(0,1fr)}.landHero h1,.landHero h2{font-size:28px}.landNav a.nl.hideS{display:none}.land{padding:8px 12px 32px}.landHero{padding-top:26px}}
+
+#signin.landMode{display:block;overflow-y:auto;max-width:none;justify-content:flex-start;padding:0}
+#signin.landMode form{max-width:400px;margin:18px auto 0}
+#signin.landMode .legal,#signin.landMode #msg{max-width:400px;margin-left:auto;margin-right:auto}
 /* auth + home refinement */
 #signin h1,#verify h1,#reset h1{font-size:26px}
 #signin form,#verify form,#reset form{padding:18px;border-radius:22px}
@@ -1639,17 +1690,17 @@ img,video,table,pre{max-width:100%}
 
 <noscript><main style="max-width:560px;margin:40px auto;padding:0 20px;font-family:system-ui,sans-serif;line-height:1.55"><h1>blud — your personal AI assistant</h1><p>Chat, research the web, browse real pages, set reminders, create documents and images, write code, and connect accounts like GitHub, Gmail, Calendar, Drive, Notion and Slack. Free to use with fair-use shared limits; no ads or trackers.</p><p>blud needs JavaScript to run. Enable it, then reload — or read <a href="/about">about blud</a>, the <a href="/terms">Terms</a> and <a href="/privacy">Privacy policy</a>.</p></main></noscript>
 <div id="boot" role="status" aria-label="Loading blud"><span class="bootDots" aria-hidden="true"><i></i><i></i><i></i></span><p id="bootMsg" hidden>Waking blud up — the free server can take a moment to start…</p></div>
-<section id="signin" hidden>
-  <img class="authMascot" src="/mascot.png" data-mascot alt="" width="84" height="84">
-  <h1>blud</h1>
+<section id="signin" class="landMode" hidden>
+<div class="land">
+<nav class="landNav"><a class="landBrand" href="/"><img src="/mascot.png" alt="">blud</a><a class="nl" href="/about">About</a><a class="nl hideS" href="/terms">Terms</a><a class="nl hideS" href="/privacy">Privacy</a><a class="landCta" href="#sf">Start free</a></nav>
+<header class="landHero"><img class="authMascot heroMascot" src="/mascot.png" data-mascot alt="blud mascot" width="76" height="76">
+<h1>Meet blud, your personal AI assistant</h1>
+<p>Chat, browse the live web, connect your apps, and get things done — free, with approvals before blud acts for you.</p>
+<button type="button" class="landComposer" data-land-start><span class="grow">Ask blud anything…</span><span class="send" aria-hidden="true"><svg class="ic" aria-hidden="true" focusable="false" style="width:17px;height:17px"><use href="#i-send"/></svg></span></button><div class="landChips"><button type="button" class="landChip" data-land-start>Browse a page for me</button><button type="button" class="landChip" data-land-start>List my repos</button><button type="button" class="landChip" data-land-start>Remind me tomorrow</button><button type="button" class="landChip" data-land-start>What’s in my inbox?</button></div>
+<p class="landNote">Free to use · No card · No ads or trackers</p></header>
+
+  <h2 style="text-align:center;font-size:19px;margin:26px 0 4px">Sign in or create your free account</h2>
   <p id="authLede">Your personal AI assistant — one that does things, not just answers. Free to use; create an account in seconds.</p>
-  <ul class="authFeatures">
-    <li>Chat, research the web, and browse real pages for you</li>
-    <li>Reminders, memory, documents, images and code</li>
-    <li>Connect GitHub, Gmail, Calendar, Drive, Notion, Slack and more — one-tap sign-in, disconnect any time</li>
-    <li>No ads, no trackers. Export or delete your data any time</li>
-  </ul>
-  <p class="authLimits">Free means shared limits: fair-use daily quotas, and the server may take a moment to wake after a quiet spell. blud can make mistakes — check important info.</p>
   <form id="sf">
     <label class="fieldLabel" for="email">Email</label>
     <input id="email" type="email" placeholder="you@example.com" autocomplete="email" autocapitalize="none" spellcheck="false" required>
@@ -1664,6 +1715,28 @@ img,video,table,pre{max-width:100%}
   </form>
   <p id="msg" role="status" aria-live="polite"></p>
   <p class="legal">By creating an account you agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy policy</a>. · <a href="/about">About blud</a></p>
+<section class="landGrid" aria-label="What blud can do">
+<article class="landCard"><h3>Chat that remembers</h3><p>Streamed replies, web research with sources, memory, notes, goals and reminders — blud keeps context between chats.</p>
+<div class="landBubbles"><span class="bubU">Remind me about the launch tomorrow</span><span class="bubB">Done — I’ll nudge you tomorrow morning.</span></div></article>
+<article class="landCard"><h3>Live browser, in chat</h3><p>Ask blud to open a real page and watch it work in a live browser card. It pauses for sign-in, codes and payment — never your logged-in sessions.</p>
+<div class="browserMock" aria-hidden="true"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="url">example.com</span></div><div class="page"><span class="line" style="width:55%"></span><span class="line" style="width:92%"></span><span class="line" style="width:78%"></span></div></div></article>
+<article class="landCard"><h3>13 connectors, connect once</h3><p>One-tap OAuth sign-in, persistent connections, disconnect any time. No keys to paste.</p>
+<div class="connPills"><span>GitHub</span><span>Gmail</span><span>Calendar</span><span>Drive</span><span>YouTube</span><span>Notion</span><span>Slack</span><span>Hugging Face</span><span>Linear</span><span>Trello</span><span>Airtable</span><span>Asana</span><span>Calendly</span></div></article>
+<article class="landCard"><h3>You approve the big stuff</h3><p>Destructive or money-moving actions wait for your approval first. Create documents, spreadsheets, charts, images and code in your own workspace.</p>
+<div class="landBubbles"><span class="bubB">Ready to send that message — approve?</span><span class="bubU">Approved</span></div></article>
+<article class="landCard"><h3>Free, honestly</h3><p>Shared free-tier capacity with fair-use daily quotas, equal for everyone. The server may take a moment to wake after a quiet spell. Nothing promises unlimited use, and blud can make mistakes — check important info.</p></article>
+<article class="landCard"><h3>Your data stays yours</h3><p>No ads, no analytics, no trackers. Chats, memory and files are isolated to your account. Export everything or delete your account any time from Settings.</p></article>
+</section><section class="landSec"><h2>How it works</h2><div class="landSteps">
+<div class="landStep"><b class="num">1</b><h3>Start free</h3><p>Create an account with email, Google or GitHub. No card, nothing to install.</p></div>
+<div class="landStep"><b class="num">2</b><h3>Just ask</h3><p>Chat naturally. blud searches, browses, writes, codes and remembers.</p></div>
+<div class="landStep"><b class="num">3</b><h3>Connect &amp; approve</h3><p>Link your apps once; blud asks before anything destructive or money-moving.</p></div>
+</div></section><section class="landSec landFaq"><h2>Questions</h2>
+<details><summary>Is blud really free?</summary><p>Yes — free with fair-use daily quotas shared equally. No card and no paid tier today. When capacity is busy, replies may be slower.</p></details>
+<details><summary>What can blud connect to?</summary><p>GitHub, Gmail, Google Calendar, Drive, YouTube, Notion, Slack, Hugging Face, Linear, Trello, Airtable, Asana and Calendly, by one-tap OAuth. Disconnect any time.</p></details>
+<details><summary>Does blud act without asking?</summary><p>Reading and drafting, yes. Destructive or money-moving actions need your approval first, and browsing pauses for sign-in, codes and payment.</p></details>
+<details><summary>Can I install it like an app?</summary><p>Yes — open blud in your browser and choose “Add to Home Screen” (or Install). It opens like a normal app, with offline access to your chats.</p></details>
+<details><summary>How do I report a problem?</summary><p>Open an issue on the <a href="https://github.com/vectolith/blud/issues" target="_blank" rel="noopener">blud GitHub repository</a>. Don’t include passwords, secrets or private chats.</p></details>
+</section><footer class="landFoot"><span>blud — your personal AI assistant</span><a href="/">Open blud</a><a href="/about">About</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="https://github.com/vectolith/blud" target="_blank" rel="noopener">GitHub</a></footer></div>
 </section>
 <section id="verify" hidden>
   <h1>Check your email</h1>
@@ -8902,4 +8975,7 @@ setInterval(() => { if (!$("main").hidden && navigator.onLine && !document.hidde
     syncDrawerA11y();
 
     check();
-</script></body></html>
+</script><script>
+document.querySelectorAll("[data-land-start]").forEach(function(b){b.addEventListener("click",function(){var f=document.getElementById("sf");if(f)f.scrollIntoView({behavior:"smooth",block:"center"});var e=document.getElementById("email");if(e)setTimeout(function(){e.focus({preventScroll:true})},450);});});
+</script>
+</body></html>

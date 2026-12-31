@@ -6,30 +6,88 @@
 <link rel="canonical" href="https://blud.up.railway.app/about">
 <meta property="og:title" content="About blud — your personal AI assistant"><meta property="og:description" content="A free personal AI assistant that does things, not just answers."><meta property="og:type" content="website"><meta property="og:url" content="https://blud.up.railway.app/about">
 <meta property="og:image" content="https://raw.githubusercontent.com/vectolith/blud/main/assets/branding/social-preview.png"><meta name="twitter:card" content="summary_large_image">
-<style>:root{--surface:#050F18;--raised:#151F29;--on:#fff;--muted:#949A9F;--border:#3B3E3F;--accent:#2599F8;color-scheme:dark}@media(prefers-color-scheme:light){:root{--surface:#F1F4F7;--raised:#FBFCFD;--on:#0B141C;--muted:#59636D;--border:#CBD3DB;--accent:#0B6FD0;color-scheme:light}}*{box-sizing:border-box}body{margin:0;background:var(--surface);color:var(--on);font-family:-apple-system,system-ui,sans-serif;font-size:15px;line-height:1.55}main{max-width:640px;margin:0 auto;padding:24px 18px 48px}h1{font-size:28px;margin:0 0 6px}h2{font-size:17px;margin:26px 0 6px}.sub{color:var(--muted);margin-top:0}a{color:var(--accent)}.cta{display:inline-block;background:var(--accent);color:#fff;text-decoration:none;font-weight:600;border-radius:999px;padding:10px 20px;margin:10px 0}img.mascot{display:block;margin:8px auto}</style></head><body><main>
-<p class="sub"><a href="/">← Back to blud</a></p>
-<img class="mascot" src="/mascot.png" alt="blud, the mascot" width="84" height="84">
-<h1>Meet blud</h1>
-<p class="sub">Your personal AI assistant — one that does things, not just answers.</p>
-<p>Ask blud a question and it replies as it writes. Ask it to search the web, browse a real page, remember something, set a reminder, write a document, create an image, or work in your connected accounts, and it gets to work. There is nothing to set up: no API key, no model to pick. Open it, sign in, chat.</p>
-<a class="cta" href="/">Start chatting — free</a> <button class="cta" id="shareBlud" type="button" style="border:0;cursor:pointer;font:inherit">Share blud</button><p class="sub" id="shareMsg" role="status" aria-live="polite"></p>
-<h2>What blud can do</h2>
-<ul>
-<li><strong>Chat and research</strong> — streamed replies, web search and page reading, deep research with sources, weather, news, places, translation.</li>
-<li><strong>Browse</strong> — a real browser for pages that need interaction, shown live in your chat. It never uses your own logged-in sessions and pauses for sign-in, codes and payment.</li>
-<li><strong>Remember and plan</strong> — memory, notes, todos, goals, reminders and recurring schedules, delivered by email and push.</li>
-<li><strong>Create</strong> — documents, spreadsheets, charts, images and code, in its own per-account workspace.</li>
-<li><strong>Connect</strong> — GitHub, Gmail, Google Calendar, Drive, YouTube, Notion, Slack, Hugging Face, Linear, Trello, Airtable, Asana, Calendly and more, by one-tap OAuth sign-in. No keys to paste; disconnect any time. Destructive or money-moving actions ask for your approval first.</li>
-</ul>
-<h2>Free, honestly</h2>
-<p>blud is free to use and runs on shared free-tier capacity. That means fair-use daily quotas shared equally between everyone, and the server may take a moment to wake after a quiet spell. Nothing promises unlimited use — when capacity is busy, replies may be slower. blud can make mistakes, so check important info.</p>
-<h2>Privacy</h2>
-<p>No ads, no analytics, no trackers. Your chats, memory and files are isolated to your account; sharing chats to help improve blud is opt-in and off by default. Export your data or delete your account any time from Settings. Read the <a href="/privacy">privacy policy</a> and <a href="/terms">terms</a>.</p>
-<h2>Install it</h2>
-<p>blud is an installable web app: open it in your browser and choose “Add to Home Screen” (or Install) and it opens like a normal app, with offline access to your chats.</p>
-<h2>Contact</h2>
-<p>Questions, bugs, or something that looks wrong: open an issue on the <a href="https://github.com/vectolith/blud/issues" target="_blank" rel="noopener">blud GitHub repository</a>. Don't include passwords or other secrets in an issue. To report content blud produced, use the same place and describe what happened — don't paste private chats.</p>
-<p class="sub"><a href="/">Open blud</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy policy</a></p>
+<style>:root{--surface:#050F18;--raised:#151F29;--inset:#111A21;--on:#fff;--muted:#949A9F;--border:#3B3E3F;--hairline:rgba(255,255,255,.08);--hover:rgba(255,255,255,.06);--accent:#5EB8FF;--accentContrast:#04263F;--shadow:0 10px 32px rgba(0,0,0,.32);color-scheme:dark}
+@media(prefers-color-scheme:light){:root{--surface:#F1F4F7;--raised:#FBFCFD;--inset:#E9EDF1;--on:#0B141C;--muted:#59636D;--border:#CBD3DB;--hairline:rgba(0,0,0,.07);--hover:rgba(0,0,0,.05);--accent:#0B5FA5;--accentContrast:#fff;--shadow:0 10px 32px rgba(11,20,28,.10);color-scheme:light}}
+*{box-sizing:border-box}body{margin:0;background:var(--surface);color:var(--on);font-family:-apple-system,system-ui,sans-serif;font-size:15px;line-height:1.5}a{color:var(--accent)}
+
+/* landing (logged-out, Muse-density) */
+.land{width:100%;max-width:880px;margin:0 auto;padding:10px 16px 40px;text-align:left}
+.landNav{position:sticky;top:10px;z-index:5;display:flex;align-items:center;gap:8px;background:var(--raised);border:1px solid var(--hairline);border-radius:999px;padding:6px 8px 6px 12px;box-shadow:var(--shadow)}
+.landBrand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:16px;color:var(--on);text-decoration:none;margin-right:auto}
+.landBrand img{width:30px;height:30px;object-fit:contain}
+.landNav a.nl{color:var(--muted);text-decoration:none;font-size:13.5px;font-weight:550;padding:8px 10px;border-radius:999px}
+.landNav a.nl:hover{background:var(--hover);color:var(--on)}
+.landCta{background:var(--accent);color:var(--accentContrast)!important;text-decoration:none;font-weight:650;font-size:13.5px;padding:9px 16px;border-radius:999px;white-space:nowrap}
+.landHero{text-align:center;padding:38px 0 8px}
+.landHero img.heroMascot{width:76px;height:76px;object-fit:contain}
+.landHero h1,.landHero h2{font-size:34px;line-height:1.12;letter-spacing:-.03em;margin:10px auto 8px;max-width:560px}
+.landHero p{color:var(--muted);font-size:15px;line-height:1.5;max-width:520px;margin:0 auto}
+.landComposer{display:flex;align-items:center;gap:10px;width:100%;max-width:620px;margin:22px auto 0;background:var(--raised);border:1px solid var(--border);border-radius:999px;padding:7px 7px 7px 18px;box-shadow:var(--shadow);color:var(--muted);font-size:15px;text-align:left;cursor:pointer;text-decoration:none}
+.landComposer .grow{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.landComposer .send{width:38px;height:38px;flex:none;border-radius:999px;background:var(--accent);color:var(--accentContrast);display:inline-flex;align-items:center;justify-content:center;font-weight:700}
+.landChips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:14px auto 0;max-width:640px}
+.landChip{background:var(--raised);border:1px solid var(--border);color:var(--on);border-radius:999px;padding:8px 14px;font-size:13px;font-weight:550;cursor:pointer;text-decoration:none}
+.landChip:hover{border-color:var(--accent)}
+.landGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:30px 0 0}
+.landCard{background:var(--raised);border:1px solid var(--hairline);border-radius:20px;padding:18px}
+.landCard h3{margin:0 0 6px;font-size:15.5px;letter-spacing:-.01em}
+.landCard p{margin:0;color:var(--muted);font-size:13.5px;line-height:1.55}
+.landSec{margin:34px 0 0}
+.landSec>h2{font-size:21px;letter-spacing:-.02em;margin:0 0 12px;text-align:center}
+.landSteps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.landStep{background:var(--raised);border:1px solid var(--hairline);border-radius:20px;padding:16px}
+.landStep b.num{display:inline-flex;width:26px;height:26px;border-radius:999px;background:var(--accent);color:var(--accentContrast);align-items:center;justify-content:center;font-size:13px;margin-bottom:8px}
+.landStep h3{margin:0 0 4px;font-size:14.5px}.landStep p{margin:0;color:var(--muted);font-size:13px;line-height:1.5}
+.bubU{align-self:flex-end;background:var(--accent);color:var(--accentContrast);border-radius:16px 16px 4px 16px;padding:8px 12px;font-size:13px;max-width:85%}
+.bubB{align-self:flex-start;background:var(--inset);color:var(--on);border-radius:16px 16px 16px 4px;padding:8px 12px;font-size:13px;max-width:90%}
+.landBubbles{display:flex;flex-direction:column;gap:7px;margin-top:12px}
+.browserMock{margin-top:12px;border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--surface)}
+.browserMock .bar{display:flex;align-items:center;gap:7px;padding:8px 11px;border-bottom:1px solid var(--hairline);font-size:12px;color:var(--muted)}
+.browserMock .dot{width:8px;height:8px;border-radius:999px;background:var(--border);flex:none}
+.browserMock .url{background:var(--inset);border-radius:999px;padding:3px 10px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.browserMock .page{padding:12px;display:flex;flex-direction:column;gap:7px}
+.browserMock .line{height:8px;border-radius:99px;background:var(--inset)}
+.connPills{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.connPills span{font-size:12px;font-weight:600;background:var(--inset);border:1px solid var(--hairline);border-radius:999px;padding:5px 10px}
+.landFaq details{background:var(--raised);border:1px solid var(--hairline);border-radius:16px;padding:13px 16px;margin-bottom:8px}
+.landFaq summary{font-weight:600;font-size:14px;cursor:pointer}
+.landFaq p{color:var(--muted);font-size:13.5px;line-height:1.55;margin:8px 0 2px}
+.landFoot{margin:36px 0 0;padding-top:16px;border-top:1px solid var(--hairline);display:flex;flex-wrap:wrap;gap:8px 16px;justify-content:center;font-size:13px;color:var(--muted)}
+.landFoot a{color:var(--muted)}
+.landNote{text-align:center;color:var(--muted);font-size:12.5px;margin-top:12px}
+@media(max-width:640px){.landGrid,.landSteps{grid-template-columns:minmax(0,1fr)}.landHero h1,.landHero h2{font-size:28px}.landNav a.nl.hideS{display:none}.land{padding:8px 12px 32px}.landHero{padding-top:26px}}
+</style></head><body><main class="land">
+<nav class="landNav"><a class="landBrand" href="/"><img src="/mascot.png" alt="">blud</a><a class="nl" href="/about">About</a><a class="nl hideS" href="/terms">Terms</a><a class="nl hideS" href="/privacy">Privacy</a><a class="landCta" href="/">Start free</a></nav>
+<header class="landHero"><img class="heroMascot" src="/mascot.png" alt="blud mascot" width="76" height="76">
+<h1>Meet blud, your personal AI assistant</h1>
+<p>Chat, browse the live web, connect your apps, and get things done — free, with approvals before blud acts for you.</p>
+<a class="landComposer" href="/"><span class="grow">Ask blud anything…</span><span class="send" aria-hidden="true">↑</span></a><div class="landChips"><a class="landChip" href="/">Browse a page for me</a><a class="landChip" href="/">List my repos</a><a class="landChip" href="/">Remind me tomorrow</a><a class="landChip" href="/">What’s in my inbox?</a></div>
+<p class="landNote">Free to use · No card · No ads or trackers</p></header>
+<section class="landGrid" aria-label="What blud can do">
+<article class="landCard"><h3>Chat that remembers</h3><p>Streamed replies, web research with sources, memory, notes, goals and reminders — blud keeps context between chats.</p>
+<div class="landBubbles"><span class="bubU">Remind me about the launch tomorrow</span><span class="bubB">Done — I’ll nudge you tomorrow morning.</span></div></article>
+<article class="landCard"><h3>Live browser, in chat</h3><p>Ask blud to open a real page and watch it work in a live browser card. It pauses for sign-in, codes and payment — never your logged-in sessions.</p>
+<div class="browserMock" aria-hidden="true"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="url">example.com</span></div><div class="page"><span class="line" style="width:55%"></span><span class="line" style="width:92%"></span><span class="line" style="width:78%"></span></div></div></article>
+<article class="landCard"><h3>13 connectors, connect once</h3><p>One-tap OAuth sign-in, persistent connections, disconnect any time. No keys to paste.</p>
+<div class="connPills"><span>GitHub</span><span>Gmail</span><span>Calendar</span><span>Drive</span><span>YouTube</span><span>Notion</span><span>Slack</span><span>Hugging Face</span><span>Linear</span><span>Trello</span><span>Airtable</span><span>Asana</span><span>Calendly</span></div></article>
+<article class="landCard"><h3>You approve the big stuff</h3><p>Destructive or money-moving actions wait for your approval first. Create documents, spreadsheets, charts, images and code in your own workspace.</p>
+<div class="landBubbles"><span class="bubB">Ready to send that message — approve?</span><span class="bubU">Approved</span></div></article>
+<article class="landCard"><h3>Free, honestly</h3><p>Shared free-tier capacity with fair-use daily quotas, equal for everyone. The server may take a moment to wake after a quiet spell. Nothing promises unlimited use, and blud can make mistakes — check important info.</p></article>
+<article class="landCard"><h3>Your data stays yours</h3><p>No ads, no analytics, no trackers. Chats, memory and files are isolated to your account. Export everything or delete your account any time from Settings.</p></article>
+</section><section class="landSec"><h2>How it works</h2><div class="landSteps">
+<div class="landStep"><b class="num">1</b><h3>Start free</h3><p>Create an account with email, Google or GitHub. No card, nothing to install.</p></div>
+<div class="landStep"><b class="num">2</b><h3>Just ask</h3><p>Chat naturally. blud searches, browses, writes, codes and remembers.</p></div>
+<div class="landStep"><b class="num">3</b><h3>Connect &amp; approve</h3><p>Link your apps once; blud asks before anything destructive or money-moving.</p></div>
+</div></section>
+<section class="landSec" style="text-align:center"><h2>Share blud</h2><p style="color:var(--muted);font-size:13.5px">Know someone who’d use a free assistant that does things?</p>
+<button class="landCta" id="shareBlud" type="button" style="border:0;cursor:pointer;font:inherit">Share blud</button><p class="landNote" id="shareMsg" role="status" aria-live="polite"></p></section>
+<section class="landSec landFaq"><h2>Questions</h2>
+<details><summary>Is blud really free?</summary><p>Yes — free with fair-use daily quotas shared equally. No card and no paid tier today. When capacity is busy, replies may be slower.</p></details>
+<details><summary>What can blud connect to?</summary><p>GitHub, Gmail, Google Calendar, Drive, YouTube, Notion, Slack, Hugging Face, Linear, Trello, Airtable, Asana and Calendly, by one-tap OAuth. Disconnect any time.</p></details>
+<details><summary>Does blud act without asking?</summary><p>Reading and drafting, yes. Destructive or money-moving actions need your approval first, and browsing pauses for sign-in, codes and payment.</p></details>
+<details><summary>Can I install it like an app?</summary><p>Yes — open blud in your browser and choose “Add to Home Screen” (or Install). It opens like a normal app, with offline access to your chats.</p></details>
+<details><summary>How do I report a problem?</summary><p>Open an issue on the <a href="https://github.com/vectolith/blud/issues" target="_blank" rel="noopener">blud GitHub repository</a>. Don’t include passwords, secrets or private chats.</p></details>
+</section><footer class="landFoot"><span>blud — your personal AI assistant</span><a href="/">Open blud</a><a href="/about">About</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="https://github.com/vectolith/blud" target="_blank" rel="noopener">GitHub</a></footer>
 </main><script>
 document.getElementById("shareBlud").addEventListener("click", async () => {
   const data = { title: "blud — your personal AI assistant", text: "blud is a free personal AI assistant that does things, not just answers.", url: "https://blud.up.railway.app/" };
