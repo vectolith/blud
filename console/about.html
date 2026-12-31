@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>About blud — your personal AI assistant</title>
+<meta name="description" content="blud is a free personal AI assistant that does things: chat, web research, browsing, reminders, memory, documents, images, code and one-tap connectors.">
+<meta name="theme-color" content="#262624"><link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="canonical" href="https://blud.up.railway.app/about">
+<meta property="og:title" content="About blud — your personal AI assistant"><meta property="og:description" content="A free personal AI assistant that does things, not just answers."><meta property="og:type" content="website"><meta property="og:url" content="https://blud.up.railway.app/about">
+<meta property="og:image" content="https://raw.githubusercontent.com/vectolith/blud/main/assets/branding/social-preview.png"><meta name="twitter:card" content="summary_large_image">
+<style>:root{--surface:#050F18;--raised:#151F29;--on:#fff;--muted:#949A9F;--border:#3B3E3F;--accent:#2599F8;color-scheme:dark}@media(prefers-color-scheme:light){:root{--surface:#F1F4F7;--raised:#FBFCFD;--on:#0B141C;--muted:#59636D;--border:#CBD3DB;--accent:#0B6FD0;color-scheme:light}}*{box-sizing:border-box}body{margin:0;background:var(--surface);color:var(--on);font-family:-apple-system,system-ui,sans-serif;font-size:15px;line-height:1.55}main{max-width:640px;margin:0 auto;padding:24px 18px 48px}h1{font-size:28px;margin:0 0 6px}h2{font-size:17px;margin:26px 0 6px}.sub{color:var(--muted);margin-top:0}a{color:var(--accent)}.cta{display:inline-block;background:var(--accent);color:#fff;text-decoration:none;font-weight:600;border-radius:999px;padding:10px 20px;margin:10px 0}img.mascot{display:block;margin:8px auto}</style></head><body><main>
+<p class="sub"><a href="/">← Back to blud</a></p>
+<img class="mascot" src="/mascot.png" alt="blud, the mascot" width="84" height="84">
+<h1>Meet blud</h1>
+<p class="sub">Your personal AI assistant — one that does things, not just answers.</p>
+<p>Ask blud a question and it replies as it writes. Ask it to search the web, browse a real page, remember something, set a reminder, write a document, create an image, or work in your connected accounts, and it gets to work. There is nothing to set up: no API key, no model to pick. Open it, sign in, chat.</p>
+<a class="cta" href="/">Start chatting — free</a> <button class="cta" id="shareBlud" type="button" style="border:0;cursor:pointer;font:inherit">Share blud</button><p class="sub" id="shareMsg" role="status" aria-live="polite"></p>
+<h2>What blud can do</h2>
+<ul>
+<li><strong>Chat and research</strong> — streamed replies, web search and page reading, deep research with sources, weather, news, places, translation.</li>
+<li><strong>Browse</strong> — a real browser for pages that need interaction, shown live in your chat. It never uses your own logged-in sessions and pauses for sign-in, codes and payment.</li>
+<li><strong>Remember and plan</strong> — memory, notes, todos, goals, reminders and recurring schedules, delivered by email and push.</li>
+<li><strong>Create</strong> — documents, spreadsheets, charts, images and code, in its own per-account workspace.</li>
+<li><strong>Connect</strong> — GitHub, Gmail, Google Calendar, Drive, YouTube, Notion, Slack, Hugging Face, Linear, Trello, Airtable, Asana, Calendly and more, by one-tap OAuth sign-in. No keys to paste; disconnect any time. Destructive or money-moving actions ask for your approval first.</li>
+</ul>
+<h2>Free, honestly</h2>
+<p>blud is free to use and runs on shared free-tier capacity. That means fair-use daily quotas shared equally between everyone, and the server may take a moment to wake after a quiet spell. Nothing promises unlimited use — when capacity is busy, replies may be slower. blud can make mistakes, so check important info.</p>
+<h2>Privacy</h2>
+<p>No ads, no analytics, no trackers. Your chats, memory and files are isolated to your account; sharing chats to help improve blud is opt-in and off by default. Export your data or delete your account any time from Settings. Read the <a href="/privacy">privacy policy</a> and <a href="/terms">terms</a>.</p>
+<h2>Install it</h2>
+<p>blud is an installable web app: open it in your browser and choose “Add to Home Screen” (or Install) and it opens like a normal app, with offline access to your chats.</p>
+<h2>Contact</h2>
+<p>Questions, bugs, or something that looks wrong: open an issue on the <a href="https://github.com/vectolith/blud/issues" target="_blank" rel="noopener">blud GitHub repository</a>. Don't include passwords or other secrets in an issue. To report content blud produced, use the same place and describe what happened — don't paste private chats.</p>
+<p class="sub"><a href="/">Open blud</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy policy</a></p>
+</main><script>
+document.getElementById("shareBlud").addEventListener("click", async () => {
+  const data = { title: "blud — your personal AI assistant", text: "blud is a free personal AI assistant that does things, not just answers.", url: "https://blud.up.railway.app/" };
+  const msg = document.getElementById("shareMsg");
+  try { if (navigator.share) { await navigator.share(data); } else { await navigator.clipboard.writeText(data.url); msg.textContent = "Link copied: " + data.url; } }
+  catch (e) { if (!e || e.name !== "AbortError") msg.textContent = data.url; }
+});
+</script></body></html>

@@ -16,15 +16,20 @@
 <meta property="og:description" content="Chat, search the web, set reminders and more. Free to use; create an account in seconds.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://blud.up.railway.app/">
-<meta property="og:image" content="https://blud.up.railway.app/icon-512.png">
+<link rel="canonical" href="https://blud.up.railway.app/">
+<meta property="og:site_name" content="blud">
+<meta property="og:locale" content="en_US">
+<meta property="og:image" content="https://raw.githubusercontent.com/vectolith/blud/main/assets/branding/social-preview.png">
 <meta property="og:image:type" content="image/png">
-<meta property="og:image:width" content="512">
-<meta property="og:image:height" content="512">
-<meta property="og:image:alt" content="blud app icon">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="blud, your personal AI assistant">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="blud — your personal AI assistant">
 <meta name="twitter:description" content="Chat, search the web, set reminders and more. Free to use; create an account in seconds.">
-<meta name="twitter:image" content="https://blud.up.railway.app/icon-512.png">
+<meta name="twitter:image" content="https://raw.githubusercontent.com/vectolith/blud/main/assets/branding/social-preview.png">
+<meta name="twitter:image:alt" content="blud, your personal AI assistant">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"blud","url":"https://blud.up.railway.app/","applicationCategory":"ProductivityApplication","operatingSystem":"Web","description":"blud — your personal AI assistant. Chat, search the web, browse, set reminders, connect your accounts and get things done. Free to use.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 <script>
 (function () {
   var mode = "system"; try { mode = localStorage.getItem("blud.theme") || "system"; } catch (e) {}
@@ -953,6 +958,10 @@ input:focus,textarea:focus{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 
 /* auth + home refinement */
 #signin h1,#verify h1,#reset h1{font-size:26px}
 #signin form,#verify form,#reset form{padding:18px;border-radius:22px}
+.authFeatures{margin:0 auto 10px;padding:0;list-style:none;max-width:340px;text-align:left;font-size:13.5px;line-height:1.45;color:var(--muted)}
+.authFeatures li{padding:3px 0 3px 18px;position:relative}
+.authFeatures li::before{content:"";position:absolute;left:2px;top:9px;width:7px;height:4px;border-left:2px solid var(--accent);border-bottom:2px solid var(--accent);transform:rotate(-45deg)}
+.authLimits{max-width:340px;margin:0 auto 14px;font-size:12.5px;line-height:1.45;color:var(--muted)}
 .fieldLabel{color:var(--muted);font-weight:550}
 input[type=email],input[type=password],input[type=text]{border-radius:14px}
 .starter,.topic{transition:background .18s ease,border-color .18s ease,transform .18s ease}
@@ -1628,11 +1637,19 @@ img,video,table,pre{max-width:100%}
 <symbol id="i-code" viewBox="0 0 24 24"><path d="M8.4 6.4Q5.2 9.2 3.8 12q1.4 2.8 4.6 5.6"/><path d="M15.6 6.4q3.2 2.8 4.6 5.6-1.4 2.8-4.6 5.6"/><path fill="currentColor" stroke="none" d="M10.65 12a1.35 1.35 0 1 0 2.7 0a1.35 1.35 0 1 0 -2.7 0"/></symbol>
 </defs></svg>
 
+<noscript><main style="max-width:560px;margin:40px auto;padding:0 20px;font-family:system-ui,sans-serif;line-height:1.55"><h1>blud — your personal AI assistant</h1><p>Chat, research the web, browse real pages, set reminders, create documents and images, write code, and connect accounts like GitHub, Gmail, Calendar, Drive, Notion and Slack. Free to use with fair-use shared limits; no ads or trackers.</p><p>blud needs JavaScript to run. Enable it, then reload — or read <a href="/about">about blud</a>, the <a href="/terms">Terms</a> and <a href="/privacy">Privacy policy</a>.</p></main></noscript>
 <div id="boot" role="status" aria-label="Loading blud"><span class="bootDots" aria-hidden="true"><i></i><i></i><i></i></span><p id="bootMsg" hidden>Waking blud up — the free server can take a moment to start…</p></div>
 <section id="signin" hidden>
   <img class="authMascot" src="/mascot.png" data-mascot alt="" width="84" height="84">
   <h1>blud</h1>
-  <p id="authLede">Your personal AI assistant — chat, search, reminders and more. Free to use; create an account in seconds.</p>
+  <p id="authLede">Your personal AI assistant — one that does things, not just answers. Free to use; create an account in seconds.</p>
+  <ul class="authFeatures">
+    <li>Chat, research the web, and browse real pages for you</li>
+    <li>Reminders, memory, documents, images and code</li>
+    <li>Connect GitHub, Gmail, Calendar, Drive, Notion, Slack and more — one-tap sign-in, disconnect any time</li>
+    <li>No ads, no trackers. Export or delete your data any time</li>
+  </ul>
+  <p class="authLimits">Free means shared limits: fair-use daily quotas, and the server may take a moment to wake after a quiet spell. blud can make mistakes — check important info.</p>
   <form id="sf">
     <label class="fieldLabel" for="email">Email</label>
     <input id="email" type="email" placeholder="you@example.com" autocomplete="email" autocapitalize="none" spellcheck="false" required>
@@ -1646,7 +1663,7 @@ img,video,table,pre{max-width:100%}
     <p class="authSwitch"><span id="modeHint">New to blud?</span> <button id="mode" type="button" class="textBtn strong" aria-label="Create an account">Create an account</button></p>
   </form>
   <p id="msg" role="status" aria-live="polite"></p>
-  <p class="legal"><a href="/privacy.html">Privacy policy</a> · <a href="/terms.html">Terms</a></p>
+  <p class="legal">By creating an account you agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy policy</a>. · <a href="/about">About blud</a></p>
 </section>
 <section id="verify" hidden>
   <h1>Check your email</h1>

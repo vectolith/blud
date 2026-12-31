@@ -14,6 +14,8 @@
   <a href="https://github.com/vectolith/blud/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/vectolith/blud?style=for-the-badge&logo=github&color=262624"></a>
 </p>
 
+![blud](assets/branding/social-preview.png)
+
 ## What is blud
 
 blud is a personal AI assistant you talk to like a friend — and one
@@ -32,8 +34,10 @@ Current release: **1.1.0** (2026-12-27) — see
 
 - **On the web:** <https://blud.up.railway.app> — open it, sign
   in, chat. Add it to your Home Screen and it opens like a normal
-  app (it's an installable PWA). It runs on a free tier, so it can
-  be slow to wake after idle and heavy use may hit shared limits.
+  app (it's an installable PWA). It runs on free shared capacity
+  with fair-use daily quotas shared equally between everyone, so
+  it can be slow to wake after idle and heavy use may be asked to
+  wait. About blud: <https://blud.up.railway.app/about>.
 - **On your phone:** the phone app in
   [apps/blud-mobile](./apps/blud-mobile) is built from source — it
   is not in an app store yet. On Android, the free EAS `preview`
@@ -46,10 +50,10 @@ Current release: **1.1.0** (2026-12-27) — see
 ## Sign-in
 
 Sign in with email and password (registering sends a verification
-code to your email; a code may occasionally land in spam) or with
-Google. GitHub is an optional connection you add afterwards from
-Settings, so blud can work with your repos, issues and pull
-requests; disconnecting removes it.
+code to your email; a code may occasionally land in spam), with
+Google, or with GitHub. Connecting services afterwards (GitHub,
+Gmail, Calendar, Drive, Notion, Slack and more) is optional,
+one-tap OAuth, and disconnecting removes blud's access.
 
 ## What blud can do
 
@@ -91,7 +95,7 @@ under your account. Sharing chats to help improve blud is opt-in
 and off by default, and you can export or delete your data from
 Settings. There are no ads, analytics or trackers. The full policy
 is in [PRIVACY.md](./PRIVACY.md); the web app also serves a plain
-[terms page](https://blud.up.railway.app/terms.html).
+[terms page](https://blud.up.railway.app/terms).
 
 ## Repository layout
 

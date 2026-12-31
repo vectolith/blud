@@ -13,7 +13,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const html = readFileSync(join(root, "console", "index.html"), "utf8").replace(/\r\n/g, "\n");
 
 let checked = 0;
-for (const match of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)) {
+for (const match of html.matchAll(/<script(?![^>]*\bsrc=)(?![^>]*type="application\/ld\+json")[^>]*>([\s\S]*?)<\/script>/g)) {
   checked += 1;
   try {
     new Script(match[1], { filename: `console/index.html#script-${checked}` });
@@ -576,9 +576,16 @@ for (const [pattern, label] of [
   [/property="og:url" content="https:\/\/blud\.up\.railway\.app\/"/, "og:url canonical"],
   [/name="twitter:title" content="blud — your personal AI assistant"/, "twitter:title"],
   [/name="twitter:description" content="Chat, search the web, set reminders and more\. Free to use; create an account in seconds\."/, "twitter:description"],
-  [/Your personal AI assistant — chat, search, reminders and more\. Free to use; create an account in seconds\./, "sign-in lede says what blud is + free"],
+  [/Your personal AI assistant — one that does things, not just answers\. Free to use; create an account in seconds\./, "sign-in lede says what blud is + free"],
+  [/class="authFeatures"/, "landing feature list for logged-out visitors"],
+  [/Free means shared limits: fair-use daily quotas/, "landing honest free limits"],
+  [/By creating an account you agree to the/, "assent text at account creation"],
+  [/<link rel="canonical" href="https:\/\/blud\.up\.railway\.app\/">/, "canonical link"],
+  [/application\/ld\+json/, "JSON-LD structured data"],
+  [/<noscript>/, "noscript landing for crawlers/no-JS"],
+  [/href="\/about">About blud<\/a>/, "sign-in links about page"],
   [/Free to use; a 6-digit code will confirm your email\./, "register lede keeps free + code note"],
-  [/href="\/privacy\.html">Privacy policy<\/a> · <a href="\/terms\.html">Terms<\/a>/, "sign-in legal line links privacy + terms"],
+  [/href="\/terms">Terms<\/a> and <a href="\/privacy">Privacy policy<\/a>/, "sign-in legal line links privacy + terms"],
   [/id="bootMsg" hidden>Waking blud up — the free server can take a moment to start…/, "boot waking message"],
   [/function armBootWake\(\)/, "boot wake timer armed at bootstrap"],
   [/bootWakeTimer = setTimeout\(showBootWake, 2500\)/, "waking copy after a short grace period"],
@@ -599,7 +606,7 @@ for (const [pattern, label] of [
     [/disconnect a service at any time/, "terms: disconnect anytime"],
     [/may sleep when nobody is using it/, "terms: free server may sleep"],
     [/no warranty of any kind/, "terms: no warranty"],
-    [/href="\/privacy\.html"/, "terms links privacy (export/deletion)"],
+    [/href="\/privacy"/, "terms links privacy (export/deletion)"],
     [/github\.com\/vectolith\/blud\/issues/, "terms contact via GitHub repo"],
     [/prefers-color-scheme: light/, "terms matches privacy dark/light style"],
   ]) {
@@ -686,6 +693,20 @@ for (const [pattern, label] of [
   ]) {
     if (!pattern.test(privacy)) { console.error(`console privacy invariant missing: ${label}`); process.exit(1); }
   }
+}
+
+{
+  const about = readFileSync(join(root, "console", "about.html"), "utf8");
+  const robots = readFileSync(join(root, "console", "robots.txt"), "utf8");
+  const sitemap = readFileSync(join(root, "console", "sitemap.xml"), "utf8");
+  const notFound = readFileSync(join(root, "console", "404.html"), "utf8");
+  for (const [ok, label] of [
+    [about.includes("Meet blud") && about.includes('href="/"'), "about page pitches + CTA"],
+    [about.includes("fair-use daily quotas"), "about honest limits"],
+    [robots.includes("Sitemap: https://blud.up.railway.app/sitemap.xml"), "robots sitemap line"],
+    [sitemap.includes("/about") && sitemap.includes("/terms") && sitemap.includes("/privacy"), "sitemap public pages"],
+    [notFound.includes("noindex") && notFound.includes('href="/"'), "branded 404 with way back"],
+  ]) { if (!ok) { console.error(`console public-page invariant missing: ${label}`); process.exit(1); } }
 }
 
 // Icon system invariants: blud's original blob-geometry set. Every sprite
@@ -778,6 +799,7 @@ if (!serverTs.includes(`connect-src 'self' ${supabase[1]}`)) {
   process.exit(1);
 }
 for (const match of html.matchAll(/<(?:script|link|img|iframe|audio|video|source)\b[^>]*\b(?:src|href)="([^"]*)"/g)) {
+  if (/rel="canonical"/.test(match[0])) continue; // metadata, not a loaded subresource
   const url = match[1];
   if (url.startsWith("/") || url.startsWith("#") || url.startsWith("data:") || url.startsWith("blob:")) continue;
   console.error(`console loads a subresource the CSP would block: ${url}`);

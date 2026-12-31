@@ -5,7 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>blud privacy</title>
 <meta name="description" content="What the blud app keeps, where anything goes, and how connectors, exports and account deletion work.">
-<meta name="theme-color" content="#0b0b0c">
+<meta name="theme-color" content="#262624">
+<link rel="canonical" href="https://blud.up.railway.app/privacy">
+<meta property="og:title" content="blud privacy">
+<meta property="og:description" content="What blud keeps, where anything goes, and how connectors, exports and account deletion work.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://blud.up.railway.app/privacy">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <style>
 :root { --surface: #050F18; --raised: #151F29; --on: #FFFFFF; --muted: #949A9F; --border: #3B3E3F; --accent: #2599F8; color-scheme: dark; }
@@ -27,10 +32,10 @@ code { background: var(--raised); border: 1px solid var(--border); border-radius
 <main>
 <p class="sub"><a href="/">← Back to blud</a></p>
 <h1>blud privacy</h1>
-<p class="sub">What the blud app keeps, and where anything goes.</p>
-<p>Blud has two clients — the <strong>phone app</strong> (<code>apps/blud-mobile</code>) and the <strong>web console</strong> — and a <strong>runtime</strong>: the server the operator runs. They handle your conversations differently, so this page is split by client. Nothing here is aspirational; each claim matches the code in this repository.</p>
+<p class="sub">What the blud app keeps, and where anything goes. Last updated 31 December 2026.</p>
+<p>blud has a <strong>phone app</strong> and a <strong>web app</strong>, backed by the blud server. They handle your conversations differently, so this page is split by client.</p>
 <h2>Phone app</h2>
-<p><strong>Replies run on your phone.</strong> The app downloads a model (Qwen3-1.7B Q6_K, about 1.4 GB) from Hugging Face — only after you tap download and agree to the size — pinned to an immutable Hugging Face revision, and generates replies on the device. Hugging Face sees that download request (your IP address and the file requested), the way any file download works. The model can be deleted in Settings.</p>
+<p><strong>Replies run on your phone.</strong> The app downloads an on-device model (about 1.4 GB) from Hugging Face — only after you tap download and agree to the size — pinned to an immutable Hugging Face revision, and generates replies on the device. Hugging Face sees that download request (your IP address and the file requested), the way any file download works. The model can be deleted in Settings.</p>
 <p><strong>Transcripts stay on your phone.</strong> Conversations in the app are stored in the app&#x27;s private storage, keyed to your account. They are never sent to the server: the server is used for your account, and a server session is registered in the background only to associate the conversation with your account (an empty session record — no message content). A conversation that only exists on the server (for example a web chat) is downloaded to the phone once when you open it and kept locally from then on.</p>
 <p><strong>Sign-out deletes local data.</strong> Signing out revokes your session token on the server (best effort, if you&#x27;re online) and deletes the token, the cached session list, and your on-device transcripts and conversation index from the phone. The next account on the device inherits nothing. If your session simply expires, the token is dropped but the account-keyed transcripts stay for when you sign back in.</p>
 <p><strong>What the app stores:</strong> the session token and account email in the iOS Keychain / Android Keystore; transcripts, the conversation index, a cached server session list, appearance and server-URL settings in app storage (unencrypted); the downloaded model in the app&#x27;s documents directory.</p>
@@ -54,8 +59,9 @@ code { background: var(--raised); border: 1px solid var(--border); border-radius
 <p>Server transcripts, memories, jobs, workspace files, connections, and shared turns are kept until you delete them or delete your account; there is no automatic expiry. Deleting your account (password or Google confirmation required) removes the account, all session tokens, server chats, memories, jobs, the GitHub connection and every other connector connection, your workspace directory, and your attributable shared turns, and the client clears its local copy. Phone transcripts are deleted by signing out, deleting the conversation, or deleting the account from the app.</p>
 <h2>What the runtime operator controls</h2>
 <p>If you are not the operator, their server holds the accounts, web conversations, and whatever model provider they configured; ask them about backups and logs. Self-hosters can point the phone app at their own runtime in Settings → Server.</p>
-<h2>App Store privacy URL</h2>
-<p>The runtime serves this policy at <code>/privacy.html</code> (from <code>console/privacy.html</code>, the same words as this file). Point App Store Connect&#x27;s privacy URL and Google Play&#x27;s privacy policy link at <code>https://&lt;your-runtime&gt;/privacy.html</code> before submitting the app.</p>
+<h2>Contact</h2>
+<p>Privacy questions, or something that looks wrong: open an issue on the <a href="https://github.com/vectolith/blud/issues" target="_blank" rel="noopener">blud GitHub repository</a>. Don't include passwords or other secrets in an issue.</p>
+<p class="sub"><a href="/about">About blud</a> · <a href="/terms">Terms</a> · <a href="/">Open blud</a></p>
 </main>
 </body>
 </html>

@@ -443,7 +443,10 @@ const MIME: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".ico": "image/x-icon",
-  ".json": "application/json"
+  ".json": "application/json",
+  ".txt": "text/plain; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".webp": "image/webp"
 };
 
 function json(
@@ -1182,7 +1185,42 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     // spraying (many emails, one IP) and distributed guessing (one
     // email, many IPs). Generous caps, failures only.
     loginIpPer15Minutes: envLimit(config.env, "BLUD_RATE_LOGIN_IP_PER_15_MINUTES", 60),
-    loginEmailPer15Minutes: envLimit(config.env, "BLUD_RATE_LOGIN_EMAIL_PER_15_MINUTES", 30)
+    loginEmailPer15Minutes: envLimit(config.env, "BLUD_RATE_LOGIN_EMAIL_PER_15_MINUTES", 30),
+    // Sybil brakes: a global daily signup ceiling (rotating IPs cannot
+    // mint unlimited quota slices) and bounds on expensive account ops.
+    registerGlobalPerDay: envLimit(config.env, "BLUD_RATE_REGISTER_GLOBAL_PER_DAY", 200),
+    exportPerHour: envLimit(config.env, "BLUD_RATE_EXPORT_PER_HOUR", 5),
+    reportPerDay: envLimit(config.env, "BLUD_RATE_REPORT_PER_DAY", 20)
+  };
+  const DISPOSABLE_EMAIL_DOMAINS = new Set([
+    "mailinator.com", "guerrillamail.com", "10minutemail.com", "tempmail.com",
+    "throwawaymail.com", "yopmail.com", "sharklasers.com", "getnada.com",
+    "maildrop.cc", "dispostable.com", "fakeinbox.com", "trashmail.com"
+  ]);
+  // Tool calls/results never reach account clients raw: name + status
+  // only (Browser card keeps its page url/title). Arguments and result
+  // payloads can carry paths and connector data beyond the reply.
+  const sanitizeEvent = (event: AgentEvent): AgentEvent => {
+    if (event.type === "tool_call") {
+      let args = "{}";
+      if (event.name === "browser_open") {
+        try { const u = JSON.parse(event.arguments || "{}").url; if (typeof u === "string") args = JSON.stringify({ url: u }); } catch { /* keep empty */ }
+      }
+      return { ...event, arguments: args };
+    }
+    if (event.type === "tool_result") {
+      let result = "";
+      if (event.name.startsWith("browser_")) {
+        try {
+          const parsed = JSON.parse(event.result || "{}");
+          const snap = parsed.snapshot || parsed;
+          result = JSON.stringify({ url: snap.url ?? "", title: snap.title ?? "" });
+        } catch { /* keep empty */ }
+      }
+      const { error, ...rest } = event as typeof event & { error?: unknown };
+      return { ...rest, result } as AgentEvent;
+    }
+    return event;
   };
   const turnGate =
     deps.turnGate ??
@@ -2054,7 +2092,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     cache: string;
     modified: string;
   }
-  const COMPRESSIBLE = new Set([".html", ".css", ".js", ".json", ".svg"]);
+  const COMPRESSIBLE = new Set([".html", ".css", ".js", ".json", ".svg", ".txt", ".xml"]);
   const staticFiles = new Map<string, StaticFile>();
   try {
     const root = resolve(consoleDir);
@@ -2126,7 +2164,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   ].join("; ");
 
   const serveStatic = (req: IncomingMessage, res: ServerResponse, pathname: string): boolean => {
-    let key = pathname === "/" ? "/index.html" : pathname;
+    const CLEAN: Record<string,string> = { "/about": "/about.html", "/terms": "/terms.html", "/privacy": "/privacy.html" };
+    let key = pathname === "/" ? "/index.html" : (CLEAN[pathname] ?? pathname);
     try {
       key = decodeURIComponent(key);
     } catch {
@@ -2331,6 +2370,16 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         (path === "/api/slack/events" || path === "/slack/events");
 
       if (!path.startsWith("/v1/") && !slackAlias) {
+        // Humans following a stale/typo link get a branded page with a
+        // way back in; API-ish callers keep the JSON error.
+        if ((method === "GET" || method === "HEAD") && String(req.headers.accept ?? "").includes("text/html")) {
+          const notFound = staticFiles.get("/404.html");
+          if (notFound) {
+            res.writeHead(404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", "x-content-type-options": "nosniff" });
+            res.end(method === "HEAD" ? undefined : notFound.body);
+            return;
+          }
+        }
         json(res, 404, { error: "not found" });
         return;
       }
@@ -2360,6 +2409,21 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             );
             if (!registerLimit.allowed) {
               tooMany(res, registerLimit.retryAfterMs, "too many accounts created from here, try again later");
+              return;
+            }
+            // Disposable mailboxes + a global daily ceiling: answer the
+            // same generic 202 (no enumeration oracle), create nothing.
+            const emailDomain = email.split("@")[1] ?? "";
+            if (
+              DISPOSABLE_EMAIL_DOMAINS.has(emailDomain) ||
+              !limiter.hit("register-global", limits.registerGlobalPerDay, 24 * 60 * 60 * 1000).allowed
+            ) {
+              deps.log("register refused by sybil brake (disposable domain or global cap)");
+              await limiter.flush();
+              json(res, 202, {
+                ok: true,
+                message: "If that email can be registered, a verification code is on its way."
+              });
               return;
             }
             // Enumeration-safe: the answer is the same 202 whatever the
@@ -2826,6 +2890,11 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               json(res, 401, { error: "sign in first" });
               return;
             }
+            const exportLimit = limiter.hit("export|" + account.id, limits.exportPerHour, 60 * 60 * 1000);
+            if (!exportLimit.allowed) {
+              tooMany(res, exportLimit.retryAfterMs, "export is limited to a few times an hour, try again later");
+              return;
+            }
             const details = accounts.details(account.id);
             const owned = (rows: { accountId?: string }[]) => rows.filter((row) => row.accountId === account.id);
             // Sequential load+filter: Promise.all held EVERY
@@ -2873,6 +2942,29 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               activity: ownActivity,
               note: "Server-side data only. Phone-app transcripts live on the phone and are exported by the app itself; workspace files and connection tokens are not included."
             });
+            return;
+          }
+
+          // Content/abuse report: any signed-in user can flag output or
+          // behaviour; stored for operator review, rate-limited, capped.
+          if (path === "/v1/report" && method === "POST") {
+            const account = accounts.authenticate(authToken(req));
+            if (!account) { json(res, 401, { error: "sign in first" }); return; }
+            const reportLimit = limiter.hit("report|" + account.id, limits.reportPerDay, 24 * 60 * 60 * 1000);
+            if (!reportLimit.allowed) { tooMany(res, reportLimit.retryAfterMs, "too many reports today, try again later"); return; }
+            let body: { reason?: unknown; detail?: unknown; sessionId?: unknown };
+            try { body = await readJson(req) as typeof body; } catch { json(res, 400, { error: "invalid JSON body" }); return; }
+            const reason = typeof body.reason === "string" ? body.reason.slice(0, 120) : "";
+            const detail = typeof body.detail === "string" ? body.detail.slice(0, 4000) : "";
+            if (!reason && !detail) { json(res, 400, { error: "describe what you are reporting" }); return; }
+            const id = "report-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+            await store.put("reports", {
+              id, accountId: account.id, reason, detail,
+              sessionId: typeof body.sessionId === "string" ? body.sessionId.slice(0, 120) : null,
+              createdAt: nowIso(), status: "open"
+            });
+            deps.log("content report filed: " + id);
+            json(res, 202, { ok: true, id });
             return;
           }
 
@@ -2989,6 +3081,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
                 (row) => row.accountId === account.id
               );
               for (const row of rows) await store.remove(table, row.id);
+            }
+            for (const frame of await store.list<BrowserFrameRecord>(BROWSER_FRAMES_TABLE).catch(() => [])) {
+              if ((frame as { accountId?: string }).accountId === account.id) await store.remove(BROWSER_FRAMES_TABLE, frame.id).catch(() => undefined);
             }
             await store.remove(SETTINGS_TABLE, account.id);
             await store.remove(HEARTBEAT_TABLE, account.id);
@@ -5601,7 +5696,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             shareTurn(req, body.text, lastReply ? lastReply.message.content : "");
             if (events.some((event) => event.type === "error") && !events.some((event) => event.type === "tool_call")) await idemForget(); else if (events.some((event) => event.type === "error")) await idemDone(200, { events }, events);
             else await idemDone(200, { events }, events);
-            json(res, 200, { events });
+            json(res, 200, { events: who.kind === "account" ? events.map(sanitizeEvent) : events });
           } catch (error) {
             await idemForget();
             throw error;
@@ -5617,7 +5712,8 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         let reply = "";
         let finalReply = false;
         const collected: AgentEvent[] = [];
-        const send = (event: AgentEvent) => {
+        const send = (rawEvent: AgentEvent) => {
+          const event = who.kind === "account" ? sanitizeEvent(rawEvent) : rawEvent;
           // Cumulative deltas: keep only the latest of a run (the
           // live stream below still forwards every one). This array
           // is what the idempotency record persists.
