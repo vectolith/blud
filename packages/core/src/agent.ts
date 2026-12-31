@@ -484,6 +484,19 @@ export function explicitBrowseUrl(text: string): string | null {
 }
 
 /**
+ * Explicit "list my repos" intent. Same live lesson as browse:
+ * left to model choice this failed generically — "repos" (plural)
+ * missed the word-boundary "repo" keyword, so the GitHub tools
+ * were not even offered, and a small free model could not recover.
+ * Invoke github_list_repos deterministically before the model loop.
+ */
+export function explicitGitHubReposRequest(text: string): boolean {
+  const t = text.trim();
+  if (!t || t.length > 500) return false;
+  return /\b(list|show|display|get|fetch|what are|which)\b[^.?!]{0,40}\b(my|the|all)?\s*(github\s+)?(repos|repositories)\b/i.test(t);
+}
+
+/**
  * Tools offered in every skill-scoped session, whatever the active
  * skills declare: durable memory, per-session scratch, and the skill
  * code paths themselves. Everything else must be declared in an
@@ -2181,7 +2194,7 @@ export class Agent {
         return phrases.some((phrase) => {
           if (!phrase) return false;
           const needle = phrase.toLocaleLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-          return new RegExp("(?:^|[^\\p{L}\\p{N}])" + needle + "(?:$|[^\\p{L}\\p{N}])", "u").test(messageText);
+          return new RegExp("(?:^|[^\\p{L}\\p{N}])" + needle + "(?:e?s)?(?:$|[^\\p{L}\\p{N}])", "u").test(messageText);
         });
       };
       // Research mode always offers the evidence-gathering tools, even
@@ -2536,6 +2549,91 @@ export class Agent {
         }
       }
 
+      // Explicit repo-list requests invoke GitHub deterministically
+      // (see explicitGitHubReposRequest). Failure answers honestly
+      // with the classified copy (not-connected / reconnect / rate
+      // limit); success falls back to a plain list if the synthesis
+      // model step then fails, instead of a generic error card.
+      let reposFallback: string | undefined;
+      if (!browseUrl && explicitGitHubReposRequest(text) && !options.resumeFromLastUserMessage) {
+        throwIfAborted();
+        const call: ToolCall = {
+          id: newId("call"),
+          name: "github_list_repos",
+          arguments: JSON.stringify({ limit: 20 })
+        };
+        const assistant: ChatMessage = {
+          role: "assistant",
+          content: "",
+          toolCalls: [call],
+          id: newId("msg"),
+          createdAt: nowIso()
+        };
+        session.messages.push(assistant);
+        await this.persist(session);
+        send({ type: "message", sessionId, message: assistant });
+        send({ type: "tool_call", sessionId, id: call.id, name: call.name, arguments: call.arguments });
+        const outcome = eligible.some((spec) => spec.name === "github_list_repos")
+          ? await this.invokeTool(call, ctx, options)
+          : {
+              ok: false,
+              text: "tool failed: GitHub is not connected for this account. Connect it in Settings first.",
+              error: {
+                code: "github_not_connected",
+                message: "GitHub is not connected for this account. Connect it in Settings first.",
+                action: "connect_github",
+                retryable: false
+              } as ToolErrorInfo
+            };
+        turnOutcomes.push({ name: call.name, ok: outcome.ok, snippet: stepSnippet(outcome.text), urls: [] });
+        send({
+          type: "tool_result",
+          sessionId,
+          id: call.id,
+          name: call.name,
+          ok: outcome.ok,
+          result: outcome.text,
+          ...(outcome.error ? { error: outcome.error } : {})
+        });
+        session.messages.push({
+          role: "tool",
+          content: outcome.text,
+          toolCallId: call.id,
+          name: call.name,
+          id: newId("msg"),
+          createdAt: nowIso()
+        });
+        await this.persist(session);
+        if (!outcome.ok) {
+          const info = outcome.error ?? {
+            code: "github_request_failed",
+            message: "I couldn't list your GitHub repositories — try again in a moment.",
+            retryable: true
+          };
+          pendingToolError = info;
+          send({
+            type: "error",
+            sessionId,
+            message: info.message,
+            code: info.code,
+            ...(info.action ? { action: info.action } : {}),
+            retryable: info.retryable
+          });
+          return events;
+        }
+        seenCalls.set(call.name + "|" + canonicalArgs(call.arguments), { text: outcome.text, repeats: 0 });
+        try {
+          const parsed = JSON.parse(outcome.text) as { items?: Record<string, unknown>[] };
+          const items = Array.isArray(parsed.items) ? parsed.items : [];
+          reposFallback = items.length
+            ? "Your GitHub repositories (most recently updated first):\n" +
+              items.map((r) => "- " + String(r.full_name ?? r.name ?? "") + (r.private ? " (private)" : "")).join("\n")
+            : "No GitHub repositories found for the connected account.";
+        } catch {
+          reposFallback = "Here are your GitHub repositories:\n" + outcome.text.slice(0, 2000);
+        }
+      }
+
       let steps = 0;
       for (; steps < maxSteps; steps += 1) {
         throwIfAborted();
@@ -2544,12 +2642,12 @@ export class Agent {
         try {
           completion = await completeStep(stepSpecs);
         } catch (error) {
-          if (browserFallback && !signal.aborted) {
+          if ((browserFallback || reposFallback) && !signal.aborted) {
             this.deps.log?.(
               "synthesis after browser_open failed, answering from snapshot: " +
                 (error instanceof Error ? error.message : String(error))
             );
-            return await finish(browserFallback, steps + 1);
+            return await finish(browserFallback ?? reposFallback ?? "", steps + 1);
           }
           throw error;
         }

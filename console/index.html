@@ -4159,7 +4159,10 @@ async function streamChat(url, payload, ctl, epoch, idempotencyKey) {
           if (live()) noteArtifactsReady(1, ev.path || (ev.artifact && ev.artifact.path) || "");
         }
         else if (ev.type === "error") {
-          result.errored = friendlyError(ev.message || ev.error, "Something went wrong — please try again.");
+          // Server-classified errors (code present) are already
+          // user-safe honest copy — never scrub them to generic.
+          result.errored = ev.code && ev.message ? String(ev.message)
+            : friendlyError(ev.message || ev.error, "Something went wrong — please try again.");
           result.errorInfo = errorInfoFrom(ev, result.status, result.errored);
           result.errored = errorCopy(result.errorInfo, result.errored);
         }
@@ -4292,7 +4295,8 @@ function scrubError(text) { return friendlyError(text, "Something went wrong —
 function finishTurn(res, userTurn, opts, epoch) {
   abortCtl = null;
   if (epoch !== undefined && epoch !== chatEpoch) { setBusy(false); loadSessions(true); return; }
-  let errored = res.errored === "unauthorized" ? "" : scrubError(res.errored);
+  let errored = res.errored === "unauthorized" ? ""
+    : (res.errorInfo && res.errorInfo.code ? res.errored : scrubError(res.errored));
   if (res.offline && !res.out) {
     // Never reached the server: queue for retry when back online.
     userTurn.queued = true;

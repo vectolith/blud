@@ -10,6 +10,7 @@ import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { PathGuardError, resolveWithinReal } from "@blud/computer/fs.js";
 import { isBlockedAddress } from "@blud/computer/http.js";
 import {
+  classifyTurnError,
   friendlyModelError,
   type Agent,
   type AgentEvent,
@@ -515,8 +516,18 @@ function sse(res: ServerResponse, event: string, data: unknown): void {
  * that stacks a generic error card on the answer (duplication bug);
  * they send `done` instead and log the throw.
  */
-function sseTurnError(res: ServerResponse, message: string): void {
-  sse(res, "error", { error: message, message, code: "turn_failed", retryable: true });
+function sseTurnError(res: ServerResponse, error: unknown): void {
+  // Honest classified copy (quota / rate limit / reconnect / setup),
+  // never a blanket generic line when the cause is known. Raw detail
+  // stays in the operator log at the call site.
+  const info = classifyTurnError(error);
+  sse(res, "error", {
+    error: info.message,
+    message: info.message,
+    code: info.code,
+    ...(info.action ? { action: info.action } : {}),
+    retryable: info.retryable
+  });
 }
 
 /** True for a final assistant reply (not a tool-call step preamble). */
@@ -4233,7 +4244,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             deps.log("rerun stream failed: " + (error instanceof Error ? error.message : String(error)));
             // Final reply already streamed: no error card on top of it.
             if (finalReply) sse(res, "done", { ms: Date.now() - startedAt });
-            else sseTurnError(res, "Something went wrong while redoing that reply — try again.");
+            else sseTurnError(res, error);
           } finally {
             clearInterval(heartbeat);
             await restoreOriginal();
@@ -5769,7 +5780,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           deps.log("message stream failed: " + (error instanceof Error ? error.message : String(error)));
           // Final reply already streamed: no error card on top of it.
           if (finalReply) sse(res, "done", { ms: Date.now() - startedAt });
-          else sseTurnError(res, "Something went wrong while sending that — try again.");
+          else sseTurnError(res, error);
         } finally {
           clearInterval(heartbeat);
           turn.release();
@@ -5921,7 +5932,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             deps.log("chat stream failed: " + (error instanceof Error ? error.message : String(error)));
             // Final reply already streamed: no error card on top of it.
             if (finalReply) sse(res, "done", { ms: Date.now() - startedAt });
-            else sseTurnError(res, "Something went wrong while sending that — try again.");
+            else sseTurnError(res, error);
           } finally {
             clearInterval(heartbeat);
             turn.release();
