@@ -207,6 +207,17 @@ export interface Completion {
   finishReason?: string;
 }
 
+/**
+ * Provider-reported token count, sanitized: a broken/hostile endpoint
+ * returning a string, NaN, or a negative count must not poison the
+ * quota ledgers (NaN would make every cap comparison false forever).
+ */
+function tokenCount(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.floor(value)
+    : 0;
+}
+
 export interface ModelRequest {
   messages: ChatMessage[];
   tools: ToolSpec[];
@@ -1214,9 +1225,9 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
     }));
     const usage = data.usage
       ? {
-          inputTokens: data.usage.prompt_tokens ?? 0,
-          outputTokens: data.usage.completion_tokens ?? 0,
-          cachedTokens: data.usage.prompt_tokens_details?.cached_tokens
+          inputTokens: tokenCount(data.usage.prompt_tokens),
+          outputTokens: tokenCount(data.usage.completion_tokens),
+          cachedTokens: tokenCount(data.usage.prompt_tokens_details?.cached_tokens) || undefined
         }
       : undefined;
     return normalizeCompletion({
@@ -1376,9 +1387,9 @@ export class OpenAICompatibleModel implements StreamingModelProvider {
       if (chunk.model) model = chunk.model;
       if (chunk.usage) {
         usage = {
-          inputTokens: chunk.usage.prompt_tokens ?? 0,
-          outputTokens: chunk.usage.completion_tokens ?? 0,
-          cachedTokens: chunk.usage.prompt_tokens_details?.cached_tokens
+          inputTokens: tokenCount(chunk.usage.prompt_tokens),
+          outputTokens: tokenCount(chunk.usage.completion_tokens),
+          cachedTokens: tokenCount(chunk.usage.prompt_tokens_details?.cached_tokens) || undefined
         };
       }
       const choice = chunk.choices?.[0];
@@ -1615,6 +1626,7 @@ function retryAfterMsOf(error: unknown, now: number): number {
 /** One per-account quota ledger entry (rolling 24h window). */
 export interface UserQuotaLedgerEntry {
   at: number;
+  /** Input + output tokens for the served request (estimated until settled). */
   tokens: number;
 }
 
@@ -1632,6 +1644,7 @@ export interface UserQuotaLedgerEntry {
  */
 export interface UserQuotaOptions {
   dailyRequests?: number;
+  /** Per-account daily budget over input + output tokens combined. */
   dailyTokens?: number;
   floorRequests?: number;
   /** Ledger restored from durable storage at boot. */
@@ -2044,14 +2057,31 @@ export class ModelChain implements StreamingModelProvider {
         try {
           const completion = await invoke(state.entry.provider, entryRequest, emitted);
           state.consecutiveFailures = 0;
-          // Reconcile the ledger with provider-reported input tokens:
-          // estimates undercount some content, and refunding an
-          // overestimate returns real quota to the next request.
-          if (completion.usage && !completion.usage.estimated && completion.usage.inputTokens > 0) {
-            ledgerItem.tokens = completion.usage.inputTokens;
-            userItem.tokens = completion.usage.inputTokens;
-            if (accountId !== undefined) this.persistUserLedger();
+          // Reconcile the lane ledger with provider-reported input
+          // tokens: lane caps are input budgets, estimates undercount
+          // some content, and refunding an overestimate returns real
+          // quota to the next request.
+          const reportedInput = tokenCount(completion.usage?.inputTokens);
+          if (completion.usage && !completion.usage.estimated && reportedInput > 0) {
+            ledgerItem.tokens = reportedInput;
           }
+          // The per-user daily meter counts input + output: output is
+          // real spend against the equal slice (a long reply must not
+          // be free just because the prompt was short). When the
+          // provider reports no usable output count, estimate it from
+          // the reply/tool calls actually served, as the agent meter
+          // does; input falls back to the pre-flight estimate.
+          const reportedOutput = tokenCount(completion.usage?.outputTokens);
+          const outputTokens =
+            reportedOutput > 0
+              ? reportedOutput
+              : estimateTokens(completion.content) +
+                completion.toolCalls.reduce(
+                  (sum, call) => sum + estimateTokens(call.name + call.arguments),
+                  0
+                );
+          userItem.tokens = (reportedInput > 0 ? reportedInput : estimatedTokens) + outputTokens;
+          if (accountId !== undefined) this.persistUserLedger();
           return completion;
         } catch (error) {
           lastError = error;

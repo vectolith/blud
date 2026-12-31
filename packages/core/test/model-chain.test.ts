@@ -596,11 +596,58 @@ test("ledger reconciles with provider usage and refunds deterministic rejects", 
     }
   );
   await chain.complete(asUser("a"));
-  assert.equal(chain.userUsage("a").tokensUsed, 999); // reconciled, not estimate
-  assert.equal(snapshots.at(-1)?.a?.[0]?.tokens, 999); // persisted snapshot matches
+  // Input + output (999 + 5), reconciled from provider usage, not estimate.
+  assert.equal(chain.userUsage("a").tokensUsed, 1004);
+  assert.equal(snapshots.at(-1)?.a?.[0]?.tokens, 1004); // persisted snapshot matches
   // Next request is rejected 400 (refunded) then fallback serves: net +1.
   await chain.complete(asUser("a"));
   assert.equal(chain.userUsage("a").requestsUsed, 2);
+});
+
+test("per-user daily meter counts output tokens, lane ledger stays input-only", async () => {
+  const lane = fake("lane", [
+    { content: "ok", toolCalls: [], usage: { inputTokens: 900, outputTokens: 200 } }
+  ]);
+  const chain = new ModelChain(
+    [{ label: "lane", provider: lane, tokensPerMinute: 7000, requestsPerDay: 100 }],
+    {
+      now: () => 5_500_000,
+      sleep: async () => undefined,
+      userQuota: { dailyRequests: 600, dailyTokens: 1000 }
+    }
+  );
+  await chain.complete(asUser("a"));
+  const usage = chain.userUsage("a");
+  assert.equal(usage.tokensUsed, 1100, "900 input + 200 output against the slice");
+  assert.equal(usage.tokensRemaining, 0);
+  assert.equal(usage.overQuota, true, "output alone pushed the account over its token slice");
+  // Lane caps are input budgets: its ledger reconciles to input only.
+  assert.equal(chain.status()[0]?.usedLastDay, 900);
+});
+
+test("per-user meter estimates output when provider reports no usage", async () => {
+  const lane = fake("lane", [{ content: "y".repeat(400), toolCalls: [] }]);
+  const chain = new ModelChain(
+    [{ label: "lane", provider: lane, tokensPerMinute: 7000, requestsPerDay: 100 }],
+    { now: () => 5_600_000, sleep: async () => undefined, userQuota: {} }
+  );
+  await chain.complete(asUser("a")); // 40-char request: ~15 estimated input tokens
+  // ~15 input estimate + ~100 output estimate (400 chars / 4): the
+  // reply is charged even though the provider reported nothing.
+  assert.equal(chain.userUsage("a").tokensUsed, 115);
+});
+
+test("invalid provider usage cannot poison the per-user ledger", async () => {
+  const lane = fake("lane", [
+    { content: "ok", toolCalls: [], usage: { inputTokens: Number.NaN, outputTokens: -50 } }
+  ]);
+  const chain = new ModelChain(
+    [{ label: "lane", provider: lane, tokensPerMinute: 7000, requestsPerDay: 100 }],
+    { now: () => 5_700_000, sleep: async () => undefined, userQuota: {} }
+  );
+  await chain.complete(asUser("a"));
+  const used = chain.userUsage("a").tokensUsed;
+  assert.ok(Number.isFinite(used) && used > 0, "falls back to estimates, never NaN/negative");
 });
 
 test("initial ledger restores slices; stale entries prune after 24h", async () => {
