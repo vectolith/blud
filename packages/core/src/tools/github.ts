@@ -8,6 +8,7 @@
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
 import { ToolError, numberArg, stringArg, type ToolContext, type ToolRegistry } from "../tools.js";
+import { parseOAuthCredential } from "./oauth.js";
 
 const API = "https://api.github.com";
 
@@ -209,7 +210,7 @@ async function ghRaw(
   path: string,
   body?: unknown,
   accept?: string,
-  ctx?: Pick<ToolContext, "signal" | "connectionStale">
+  ctx?: Pick<ToolContext, "signal" | "connectionStale" | "connectionVerified">
 ): Promise<GitHubResponse> {
   if (!token) {
     throw new ToolError("GitHub is not connected for this account. Connect it in Settings first.", {
@@ -294,6 +295,13 @@ async function ghRaw(
       detail
     });
   }
+  // A live success proves the stored credential works: clear any
+  // stale mark so Settings stops prompting a needless reconnect.
+  try {
+    await ctx?.connectionVerified?.("github");
+  } catch {
+    /* status healing only; the result below is the point */
+  }
   return { status: response.status, text, headers: response.headers };
 }
 
@@ -318,7 +326,7 @@ async function gh(
   method: string,
   path: string,
   body?: unknown,
-  ctx?: Pick<ToolContext, "signal" | "connectionStale">
+  ctx?: Pick<ToolContext, "signal" | "connectionStale" | "connectionVerified">
 ): Promise<unknown> {
   const result = await ghRaw(token, method, path, body, undefined, ctx);
   if (result.text.trim().length === 0) return { status: result.status };
@@ -368,7 +376,14 @@ export function registerGitHubTools(registry: ToolRegistry): void {
   ): Promise<string | undefined> => {
     if (!ctx.connectionToken) return undefined;
     try {
-      return await ctx.connectionToken("github");
+      const stored = await ctx.connectionToken("github");
+      // Web/device OAuth with expiring tokens stores the v3 envelope
+      // (encodeOAuthCredential), exactly like every other connector;
+      // the generic connector tools decode it, and GitHub must too —
+      // sending the envelope itself as the Bearer token 401s a
+      // perfectly healthy connection ("expired, reconnect").
+      // Classic non-expiring grants store the bare token: pass through.
+      return stored ? (parseOAuthCredential(stored)?.accessToken ?? stored) : stored;
     } catch (error) {
       // A stored token that cannot even be read back (corrupt row,
       // rotated encryption key) is a stale connection, not a raw

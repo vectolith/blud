@@ -257,6 +257,10 @@ export interface CronJobDeps {
   connectionStaleForAccount?: (
     accountId: string
   ) => (provider: string) => Promise<void> | void;
+  /** Clear a job owner's stale mark after a live provider success. */
+  connectionVerifiedForAccount?: (
+    accountId: string
+  ) => (provider: string) => Promise<void> | void;
   /** Owner-account check (exec-gate privilege) for a job's account. */
   isOwnerAccount?: (accountId: string) => boolean;
   /**
@@ -325,6 +329,10 @@ export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void
       job.accountId && deps.connectionStaleForAccount
         ? deps.connectionStaleForAccount(job.accountId)
         : undefined;
+    const connectionVerified =
+      job.accountId && deps.connectionVerifiedForAccount
+        ? deps.connectionVerifiedForAccount(job.accountId)
+        : undefined;
     let resultText = "";
     let finalReply = false;
     let turnError: string | undefined;
@@ -345,6 +353,7 @@ export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void
           ...(connectionToken ? { connectionToken } : {}),
           ...(connectedProviders ? { connectedProviders } : {}),
           ...(connectionStale ? { connectionStale } : {}),
+          ...(connectionVerified ? { connectionVerified } : {}),
           // Owner account's cron turns keep its unjailed-exec
           // privilege; data scope stays the job account's own.
           ...(job.accountId && deps.isOwnerAccount?.(job.accountId)
@@ -1076,6 +1085,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     connectionStaleForAccount: (accountId) => (provider) => {
       if (connections.markStale(accountId, provider)) credentialChanged("stale:" + provider);
     },
+    connectionVerifiedForAccount: (accountId) => (provider) => {
+      connections.clearStale(accountId, provider);
+    },
     isOwnerAccount: (accountId) => accounts.details(accountId, config.env)?.isOwner ?? false,
     // Jobs created through this API deliver like main.ts-scheduled ones:
     // web push to the owner's subscriptions plus email when SMTP is
@@ -1511,6 +1523,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
     connectionToken?: (provider: string) => Promise<string | undefined>;
     connectedProviders?: () => string[];
     connectionStale?: (provider: string) => void;
+    connectionVerified?: (provider: string) => void;
     owner?: boolean;
   } => {
     const account = accounts.authenticate(authToken(req));
@@ -1520,6 +1533,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       connectedProviders: () => connections.connectedProviderIds(account.id),
       connectionStale: (provider: string) => {
         if (connections.markStale(account.id, provider)) credentialChanged("stale:" + provider);
+      },
+      connectionVerified: (provider: string) => {
+        connections.clearStale(account.id, provider);
       },
       ...(accounts.isOwner(account, config.env) ? { owner: true } : {})
     };

@@ -123,6 +123,8 @@ export interface AgentRunOptions {
   connectedProviders?: () => Promise<Iterable<string>> | Iterable<string>;
   /** Mark the session account's stored connection stale (see ToolContext.connectionStale). */
   connectionStale?: (provider: string) => Promise<void> | void;
+  /** Clear a stale mark after a live success (see ToolContext.connectionVerified). */
+  connectionVerified?: (provider: string) => Promise<void> | void;
   /**
    * Session-owning account is the owner account (exec-gate privilege
    * only; see ToolContext.owner). The caller must have verified the
@@ -2124,7 +2126,10 @@ export class Agent {
         ...(options.owner && session.accountId ? { owner: true } : {}),
         signal,
         ...(options.connectionToken ? { connectionToken: options.connectionToken } : {}),
-        ...(options.connectionStale ? { connectionStale: options.connectionStale } : {})
+        ...(options.connectionStale ? { connectionStale: options.connectionStale } : {}),
+        ...(options.connectionVerified
+          ? { connectionVerified: options.connectionVerified }
+          : {})
       };
 
       const excluded = new Set(options.excludeTools ?? []);

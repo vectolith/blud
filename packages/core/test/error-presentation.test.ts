@@ -444,3 +444,62 @@ test("daily quota / all-lanes-exhausted classify as quota_reached, non-retryable
   assert.equal(minute?.code, "rate_limited");
   assert.equal(minute?.retryable, true);
 });
+
+test("github tools unwrap the OAuth envelope and heal stale on success", async () => {
+  const tools = new ToolRegistry();
+  registerGitHubTools(tools);
+  const envelope = JSON.stringify({
+    v: 3,
+    oauth: { accessToken: "gho_live", refreshToken: "ghr_live", expiresAt: Date.now() + 3600_000 },
+    fields: {}
+  });
+  const seenAuth: (string | null)[] = [];
+  const verified: string[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (url: unknown, init?: { headers?: Record<string, string> }) => {
+    seenAuth.push(init?.headers?.authorization ?? null);
+    assert.match(String(url), /\/user\/repos/);
+    return new Response(
+      JSON.stringify([
+        {
+          full_name: "vectolith/blud",
+          private: false,
+          description: null,
+          default_branch: "main",
+          html_url: "https://github.com/vectolith/blud",
+          updated_at: "2026-12-31T00:00:00Z"
+        }
+      ]),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  }) as typeof fetch;
+  try {
+    const result = (await tools.call(
+      "github_list_repos",
+      {},
+      baseCtx({
+        connectionToken: async () => envelope,
+        connectionVerified: (provider) => {
+          verified.push(provider);
+        }
+      })
+    )) as { items: { full_name?: string; name?: string }[] };
+    assert.equal(seenAuth[0], "Bearer gho_live", "envelope itself must never be the Bearer token");
+    assert.deepEqual(verified, ["github"]);
+    assert.ok(JSON.stringify(result).includes("vectolith/blud"));
+    // A failing heal hook must not mask a successful call.
+    const again = await tools.call(
+      "github_list_repos",
+      {},
+      baseCtx({
+        connectionToken: async () => envelope,
+        connectionVerified: () => {
+          throw new Error("heal failed");
+        }
+      })
+    );
+    assert.ok(JSON.stringify(again).includes("vectolith/blud"));
+  } finally {
+    globalThis.fetch = original;
+  }
+});

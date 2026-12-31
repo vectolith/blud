@@ -3694,10 +3694,17 @@ export function registerConnectorTools(
   ): Promise<T> => {
     const credential = await credentialOf(id, ctx);
     try {
-      return await call(credential, {
+      const result = await call(credential, {
         fetchFn,
         ...(ctx.signal ? { signal: ctx.signal } : {})
       });
+      // Live success proves the credential: clear any stale mark.
+      try {
+        await ctx.connectionVerified?.(id);
+      } catch {
+        /* status healing only */
+      }
+      return result;
     } catch (error) {
       if (error instanceof ConnectorProblem) {
         if (error.authFailure) {

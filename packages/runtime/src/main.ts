@@ -522,6 +522,9 @@ async function main(): Promise<void> {
     connectionStaleForAccount: (accountId) => (provider) => {
       connections.markStale(accountId, provider);
     },
+    connectionVerifiedForAccount: (accountId) => (provider) => {
+      connections.clearStale(accountId, provider);
+    },
     isOwnerAccount: (accountId) =>
       jobOwnerAccounts.details(accountId, config.env)?.isOwner ?? false,
     // Proactive delivery: cron/reminder results go to the job owner by
@@ -665,6 +668,11 @@ async function main(): Promise<void> {
           connections.markStale(ctx.accountId as string, provider);
         }
       : undefined;
+    const connectionVerified = ctx.accountId
+      ? (provider: string) => {
+          connections.clearStale(ctx.accountId as string, provider);
+        }
+      : undefined;
     try {
       // countedRun is agent.run with metrics interception, as for
       // cron/socket turns. ctx.signal carries the parent turn's
@@ -699,7 +707,8 @@ async function main(): Promise<void> {
           ...(ctx.accountId
             ? { connectedProviders: () => connections.connectedProviderIds(ctx.accountId as string) }
             : {}),
-          ...(connectionStale ? { connectionStale } : {})
+          ...(connectionStale ? { connectionStale } : {}),
+          ...(connectionVerified ? { connectionVerified } : {})
         }
       );
     } catch (runError) {

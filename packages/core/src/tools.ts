@@ -36,6 +36,13 @@ export interface ToolContext {
    * reconnect prompt instead of claiming a healthy connection.
    */
   connectionStale?(provider: string): Promise<void> | void;
+  /**
+   * Clear the turn account's stale mark for `provider` after a live
+   * provider call just succeeded with its stored credential — a
+   * connection falsely marked stale (or since healed) must stop
+   * prompting a reconnect once it demonstrably works. Best-effort.
+   */
+  connectionVerified?(provider: string): Promise<void> | void;
   /** Lazy tool groups: activate named tools for the rest of this turn. */
   activateTools?(names: string[]): string[];
 }
