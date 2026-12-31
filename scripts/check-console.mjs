@@ -475,7 +475,7 @@ for (const [pattern, label] of [
   const rows = [...settingsRegion.matchAll(/data-settings-page="([a-z-]+)"/g)].map((m) => m[1]);
   const expectedRows = ["account", "devices", "credentials", "connectors", "permissions",
     "channels", "notifications", "appearance", "browser", "voice", "reminders",
-    "data", "report", "help", "legal", "logout"];
+    "data", "report", "help", "legal", "owner", "logout"];
   if (JSON.stringify(rows) !== JSON.stringify(expectedRows)) {
     console.error(`console settings invariant broken: home rows are ${rows.join(",")}`);
     process.exit(1);

@@ -22,11 +22,11 @@ export interface AuthSession {
 
 export type LoginResult =
   | { ok: true; session: AuthSession }
-  | { ok: false; reason: "invalid" | "unverified" | "reset-required" };
+  | { ok: false; reason: "invalid" | "unverified" | "reset-required" | "suspended" };
 
 export type VerifyResult =
   | { ok: true; session: AuthSession }
-  | { ok: false; reason: "invalid" | "unknown" };
+  | { ok: false; reason: "invalid" | "unknown" | "suspended" };
 
 export type StartVerificationResult =
   | { ok: true; code: string }
@@ -44,6 +44,8 @@ export interface AccountDetails extends Account {
       (pre-fix pre-registered-password accounts; see PRE_FIX_CUTOFF). */
   mustResetPassword: boolean;
   googleLinked: boolean;
+  /** Operator-suspended: cannot sign in or use any session. */
+  suspended: boolean;
   sharing: boolean;
   /** True when sharing is on from the old default-on era and the user has not seen the notice. */
   sharingNoticeRequired: boolean;
@@ -55,6 +57,19 @@ export interface AccountSessionInfo {
   createdAt: string;
   expiresAt: string;
   current: boolean;
+}
+
+/** One account as the owner/moderation list sees it (no secrets). */
+export interface AccountSummary {
+  id: string;
+  email: string;
+  createdAt: string;
+  emailVerified: boolean;
+  isOwner: boolean;
+  googleLinked: boolean;
+  hasPassword: boolean;
+  suspended: boolean;
+  suspendedAt: string | null;
 }
 
 interface AccountRow {
@@ -233,7 +248,7 @@ export class Accounts {
         "sharing INTEGER NOT NULL DEFAULT 0, sharing_notice_seen INTEGER NOT NULL DEFAULT 1, google_sub TEXT, " +
         "reset_code_hash TEXT, reset_expires_at TEXT, reset_sent_at TEXT, " +
         "verify_attempts INTEGER NOT NULL DEFAULT 0, reset_attempts INTEGER NOT NULL DEFAULT 0, " +
-        "must_reset_password INTEGER NOT NULL DEFAULT 0);" +
+        "must_reset_password INTEGER NOT NULL DEFAULT 0, suspended_at TEXT);" +
         "CREATE TABLE IF NOT EXISTS sessions (" +
         "token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL, " +
         "created_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT)"
@@ -259,6 +274,7 @@ export class Accounts {
     if (!columns.has("verify_attempts")) added.push("verify_attempts INTEGER NOT NULL DEFAULT 0");
     if (!columns.has("reset_attempts")) added.push("reset_attempts INTEGER NOT NULL DEFAULT 0");
     if (!columns.has("must_reset_password")) added.push("must_reset_password INTEGER NOT NULL DEFAULT 0");
+    if (!columns.has("suspended_at")) added.push("suspended_at TEXT");
     for (const definition of added) {
         this.db.exec("ALTER TABLE accounts ADD COLUMN " + definition);
       }
@@ -431,10 +447,15 @@ export class Accounts {
   verifyCode(email: string, code: string): VerifyResult {
     const row = this.db
       .prepare(
-        "SELECT id, email, password_hash, email_verified, verify_code_hash, verify_expires_at, verify_attempts FROM accounts WHERE email = ?"
+        "SELECT id, email, password_hash, email_verified, verify_code_hash, verify_expires_at, verify_attempts, suspended_at FROM accounts WHERE email = ?"
       )
       .get(email) as unknown as (VerifyRow & { verify_attempts: number }) | undefined;
     if (!row) return { ok: false, reason: "unknown" };
+    // Suspended before verification: no session, code not consumed
+    // by guessing checks below (owner can unsuspend and they retry).
+    if ((row as { suspended_at?: string | null }).suspended_at) {
+      return { ok: false, reason: "suspended" };
+    }
     if (row.email_verified || !row.verify_code_hash || !row.verify_expires_at) {
       return { ok: false, reason: "invalid" };
     }
@@ -515,9 +536,10 @@ export class Accounts {
     const boundSub = sub && sub.length > 0 ? sub : null;
     if (boundSub) {
       const bySub = this.db
-        .prepare("SELECT id, email, email_verified FROM accounts WHERE google_sub = ?")
+        .prepare("SELECT id, email, email_verified, suspended_at FROM accounts WHERE google_sub = ?")
         .get(boundSub) as unknown as (Account & { email_verified: number }) | undefined;
       if (bySub) {
+        if ((bySub as { suspended_at?: string | null }).suspended_at) return null;
         if (!bySub.email_verified) {
           // Same pre-registration guard as the email-match path: a
           // bound-but-unverified row must not bless its password.
@@ -533,11 +555,12 @@ export class Accounts {
       }
     }
     const row = this.db
-      .prepare("SELECT id, email, email_verified, google_sub FROM accounts WHERE email = ?")
+      .prepare("SELECT id, email, email_verified, google_sub, suspended_at FROM accounts WHERE email = ?")
       .get(normalised) as unknown as
-      | { id: string; email: string; email_verified: number; google_sub: string | null }
+      | { id: string; email: string; email_verified: number; google_sub: string | null; suspended_at: string | null }
       | undefined;
     if (row) {
+      if (row.suspended_at) return null;
       if (row.google_sub && boundSub && row.google_sub !== boundSub) return null;
       if (!row.email_verified) {
         this.db
@@ -566,7 +589,7 @@ export class Accounts {
 
   async login(email: string, password: string): Promise<LoginResult> {
     const row = this.db
-      .prepare("SELECT id, email, password_hash, email_verified, must_reset_password FROM accounts WHERE email = ?")
+      .prepare("SELECT id, email, password_hash, email_verified, must_reset_password, suspended_at FROM accounts WHERE email = ?")
       .get(email) as unknown as (AccountRow & { must_reset_password: number }) | undefined;
     // Always pay the scrypt cost — against a dummy hash for unknown
     // emails and Google-only accounts — so timing cannot enumerate
@@ -574,6 +597,10 @@ export class Accounts {
     const stored = row && row.password_hash.includes(":") ? row.password_hash : DUMMY_PASSWORD_HASH;
     const passwordOk = (await verifyPassword(password, stored)) && Boolean(row?.password_hash.includes(":"));
     if (!row || !passwordOk) return { ok: false, reason: "invalid" };
+    // Only with the correct password, so not an enumeration oracle.
+    if ((row as { suspended_at?: string | null }).suspended_at) {
+      return { ok: false, reason: "suspended" };
+    }
     if (!row.email_verified) return { ok: false, reason: "unverified" };
     // Only reached with the correct password, so this is not an
     // enumeration oracle. No session: the password may be one an
@@ -588,7 +615,7 @@ export class Accounts {
     const row = this.db
       .prepare(
         "SELECT s.account_id AS account_id, s.expires_at AS expires_at, s.revoked_at AS revoked_at, a.email AS email " +
-          "FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ? AND a.email_verified = 1"
+          "FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ? AND a.email_verified = 1 AND a.suspended_at IS NULL"
       )
       .get(sha256(token)) as unknown as SessionRow | undefined;
     if (!row || row.revoked_at !== null) return null;
@@ -705,10 +732,10 @@ export class Accounts {
   ): AccountDetails | null {
     const row = this.db
       .prepare(
-        "SELECT id, email, password_hash, google_sub, sharing, sharing_notice_seen, must_reset_password FROM accounts WHERE id = ?"
+        "SELECT id, email, password_hash, google_sub, sharing, sharing_notice_seen, must_reset_password, suspended_at FROM accounts WHERE id = ?"
       )
       .get(accountId) as
-      | { id: string; email: string; password_hash: string; google_sub: string | null; sharing: number; sharing_notice_seen: number; must_reset_password: number }
+      | { id: string; email: string; password_hash: string; google_sub: string | null; sharing: number; sharing_notice_seen: number; must_reset_password: number; suspended_at: string | null }
       | undefined;
     if (!row) return null;
     return {
@@ -718,6 +745,7 @@ export class Accounts {
       hasPassword: row.password_hash.includes(":"),
       mustResetPassword: row.must_reset_password === 1,
       googleLinked: row.google_sub !== null,
+      suspended: row.suspended_at !== null,
       sharing: row.sharing === 1,
       sharingNoticeRequired: row.sharing === 1 && row.sharing_notice_seen === 0
     };
@@ -863,6 +891,106 @@ export class Accounts {
         .prepare("UPDATE sessions SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL")
         .run(new Date().toISOString(), accountId);
     }
+  }
+
+  /** Whether an account is operator-suspended. */
+  isSuspended(accountId: string): boolean {
+    const row = this.db
+      .prepare("SELECT suspended_at FROM accounts WHERE id = ?")
+      .get(accountId) as { suspended_at: string | null } | undefined;
+    return Boolean(row?.suspended_at);
+  }
+
+  /**
+   * Whether the identity Google confirmed belongs to a suspended
+   * account (matched by bound sub or by email), so the HTTP layer
+   * can answer "suspended" instead of signInWithGoogle's generic
+   * null. Call only after Google has verified the identity.
+   */
+  isSuspendedIdentity(email: string, sub?: string): boolean {
+    const row = this.db
+      .prepare(
+        "SELECT suspended_at FROM accounts WHERE email = ? COLLATE NOCASE" +
+          (sub ? " OR google_sub = ?" : "") + " LIMIT 1"
+      )
+      .get(...(sub ? [email.trim().toLowerCase(), sub] : [email.trim().toLowerCase()])) as
+      | { suspended_at: string | null }
+      | undefined;
+    return Boolean(row?.suspended_at);
+  }
+
+  /** Accounts for the owner moderation list, newest first. No secrets. */
+  listForOwner(
+    env: Record<string, string | undefined> = process.env,
+    limit = 200,
+    offset = 0
+  ): AccountSummary[] {
+    const cappedLimit = Math.min(500, Math.max(1, Math.trunc(limit) || 200));
+    const cappedOffset = Math.max(0, Math.trunc(offset) || 0);
+    const rows = this.db
+      .prepare(
+        "SELECT id, email, created_at, email_verified, password_hash, google_sub, suspended_at " +
+          "FROM accounts ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?"
+      )
+      .all(cappedLimit, cappedOffset) as unknown as {
+        id: string; email: string; created_at: string; email_verified: number;
+        password_hash: string; google_sub: string | null; suspended_at: string | null;
+      }[];
+    return rows.map((row) => ({
+      id: row.id,
+      email: row.email,
+      createdAt: row.created_at,
+      emailVerified: row.email_verified === 1,
+      isOwner: this.isOwner({ id: row.id, email: row.email }, env),
+      googleLinked: row.google_sub !== null,
+      hasPassword: row.password_hash.includes(":"),
+      suspended: row.suspended_at !== null,
+      suspendedAt: row.suspended_at
+    }));
+  }
+
+  /**
+   * Suspend or unsuspend an account. Suspending revokes every live
+   * session in the same transaction; authenticate/login/verify/
+   * Google all refuse a suspended account, so no new session can be
+   * minted until unsuspended. Returns the updated summary, or null
+   * when the account does not exist.
+   */
+  setSuspended(
+    accountId: string,
+    suspended: boolean,
+    env: Record<string, string | undefined> = process.env
+  ): AccountSummary | null {
+    const changed = this.tx(() => {
+      const result = this.db
+        .prepare("UPDATE accounts SET suspended_at = ? WHERE id = ?")
+        .run(suspended ? new Date().toISOString() : null, accountId);
+      if (Number(result.changes) === 0) return false;
+      if (suspended) this.revokeAllSessions(accountId);
+      return true;
+    });
+    if (!changed) return null;
+    const row = this.db
+      .prepare(
+        "SELECT id, email, created_at, email_verified, password_hash, google_sub, suspended_at " +
+          "FROM accounts WHERE id = ?"
+      )
+      .get(accountId) as unknown as {
+        id: string; email: string; created_at: string; email_verified: number;
+        password_hash: string; google_sub: string | null; suspended_at: string | null;
+      } | undefined;
+    if (!row) return null;
+    return {
+      id: row.id,
+      email: row.email,
+      createdAt: row.created_at,
+      emailVerified: row.email_verified === 1,
+      isOwner: this.isOwner({ id: row.id, email: row.email }, env),
+      googleLinked: row.google_sub !== null,
+      hasPassword: row.password_hash.includes(":"),
+      suspended: row.suspended_at !== null,
+      suspendedAt: row.suspended_at
+    };
   }
 
   /** Total registered accounts, for operator metrics. */

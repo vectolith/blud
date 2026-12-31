@@ -10,7 +10,6 @@ import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { PathGuardError, resolveWithinReal } from "@blud/computer/fs.js";
 import { isBlockedAddress } from "@blud/computer/http.js";
 import {
-  classifyTurnError,
   friendlyModelError,
   type Agent,
   type AgentEvent,
@@ -126,6 +125,8 @@ export interface JobRecord {
   runsToday?: number;
   /** Reminder retry attempts. */
   attempts?: number;
+  /** Disabled by an owner suspension; re-enabled on unsuspend. */
+  suspendedDisabled?: boolean;
 }
 
 /** Estimated fires/day upper bound for a cron expression. */
@@ -240,6 +241,8 @@ export interface ServerDeps {
   imageProxyFetch?: (url: string) => Promise<ProxiedImage>;
   /** Connector provider fetch seam, injectable for tests. Defaults to the SSRF-guarded fetch. */
   connectorFetch?: ConnectorFetch;
+  /** Cloudflare Turnstile siteverify fetch seam, injectable for tests. */
+  turnstileFetch?: (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<{ ok: boolean; json(): Promise<unknown> }>;
 }
 
 export interface CronJobDeps {
@@ -264,6 +267,8 @@ export interface CronJobDeps {
   ) => (provider: string) => Promise<void> | void;
   /** Owner-account check (exec-gate privilege) for a job's account. */
   isOwnerAccount?: (accountId: string) => boolean;
+  /** Suspended-account check: a suspended account's jobs never run. */
+  isSuspendedAccount?: (accountId: string) => boolean;
   /**
    * Deliver a finished job's result to its owner (e.g. by email).
    * Optional; failures are logged by runCronJob and never fail the job.
@@ -288,6 +293,7 @@ export interface CronJobDeps {
 export async function runCronJob(deps: CronJobDeps, jobId: string): Promise<void> {
   const job = await deps.store.get<JobRecord>(JOBS, jobId);
   if (!job || !job.enabled) return;
+  if (job.accountId && deps.isSuspendedAccount?.(job.accountId)) return;
   const accountKey = job.accountId ?? "operator";
   const today = new Date().toISOString().slice(0, 10);
   const runsToday = job.runDay === today ? (job.runsToday ?? 0) : 0;
@@ -516,18 +522,8 @@ function sse(res: ServerResponse, event: string, data: unknown): void {
  * that stacks a generic error card on the answer (duplication bug);
  * they send `done` instead and log the throw.
  */
-function sseTurnError(res: ServerResponse, error: unknown): void {
-  // Honest classified copy (quota / rate limit / reconnect / setup),
-  // never a blanket generic line when the cause is known. Raw detail
-  // stays in the operator log at the call site.
-  const info = classifyTurnError(error);
-  sse(res, "error", {
-    error: info.message,
-    message: info.message,
-    code: info.code,
-    ...(info.action ? { action: info.action } : {}),
-    retryable: info.retryable
-  });
+function sseTurnError(res: ServerResponse, message: string): void {
+  sse(res, "error", { error: message, message, code: "turn_failed", retryable: true });
 }
 
 /** True for a final assistant reply (not a tool-call step preamble). */
@@ -1049,6 +1045,42 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   // Sign-in accounts live beside the runtime data; a session token is a valid
   // bearer for the /v1 API, so an app never needs the runtime's own API key.
   const accounts = new Accounts(join(config.dataDir, "accounts.db"));
+  // Cloudflare Turnstile on email sign-up, env-gated: BOTH keys set
+  // turns it on (console renders the widget, register verifies the
+  // token server-side); anything else is honestly off — no widget,
+  // no check, no fake pass. One key alone logs a warning so a
+  // half-configured deployment is visible, not silently unprotected
+  // by surprise.
+  const turnstileSiteKey = (config.env.BLUD_TURNSTILE_SITE_KEY ?? "").trim();
+  const turnstileSecret = (config.env.BLUD_TURNSTILE_SECRET ?? "").trim();
+  const turnstileEnabled = turnstileSiteKey.length > 0 && turnstileSecret.length > 0;
+  if (!turnstileEnabled && (turnstileSiteKey || turnstileSecret)) {
+    deps.log("warning: Turnstile is off — set BOTH BLUD_TURNSTILE_SITE_KEY and BLUD_TURNSTILE_SECRET to enable it");
+  }
+  const verifyTurnstile = async (token: string, remoteIp: string): Promise<boolean> => {
+    if (!turnstileEnabled) return true;
+    if (!token || token.length > 4096) return false;
+    try {
+      const form = new URLSearchParams({ secret: turnstileSecret, response: token });
+      if (isIP(remoteIp)) form.set("remoteip", remoteIp);
+      const doFetch = deps.turnstileFetch ?? ((url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => fetch(url, init));
+      const res = await doFetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: form.toString(),
+        signal: AbortSignal.timeout(5000)
+      });
+      if (!res.ok) return false;
+      const body = await res.json() as { success?: unknown; action?: unknown };
+      if (body.success !== true) return false;
+      // The console widget is rendered with action "register"; a
+      // token minted for another action on this site key is refused.
+      if (typeof body.action === "string" && body.action !== "" && body.action !== "register") return false;
+      return true;
+    } catch {
+      return false; // fail closed: unreachable verifier = no sign-up
+    }
+  };
   // Platform connections (GitHub, ...) per signed-in account: tokens are only
   // looked up here when a tool runs for a turn that account owns.
   const connections = deps.connections ?? new Connections(join(config.dataDir, "connections.db"));
@@ -1100,6 +1132,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
       connections.clearStale(accountId, provider);
     },
     isOwnerAccount: (accountId) => accounts.details(accountId, config.env)?.isOwner ?? false,
+    isSuspendedAccount: (accountId) => accounts.isSuspended(accountId),
     // Jobs created through this API deliver like main.ts-scheduled ones:
     // web push to the owner's subscriptions plus email when SMTP is
     // configured. Each channel is independent; one failing never
@@ -2173,15 +2206,19 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
   // console fetches directly (SUPABASE_URL in console/index.html —
   // keep the two in sync). frame-src blob:/data: covers sandboxed
   // srcdoc artifact frames and the same-origin app preview.
+  // Turnstile (only when enabled) loads its script/frame from
+  // challenges.cloudflare.com; the origin is added to exactly the
+  // directives the widget needs and nowhere else.
+  const turnstileOrigin = turnstileEnabled ? " https://challenges.cloudflare.com" : "";
   const CONSOLE_CSP = [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline'",
+    "script-src 'self' 'unsafe-inline'" + turnstileOrigin,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "media-src 'self' data: blob:",
     "font-src 'self' data:",
-    "connect-src 'self' https://ayckgdgzmpdxeyygirzc.supabase.co",
-    "frame-src 'self' blob: data:",
+    "connect-src 'self' https://ayckgdgzmpdxeyygirzc.supabase.co" + turnstileOrigin,
+    "frame-src 'self' blob: data:" + turnstileOrigin,
     "worker-src 'self' blob:",
     "manifest-src 'self'",
     "object-src 'none'",
@@ -2413,10 +2450,23 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
 
           /* ---- accounts: the app signs in here; no runtime API key needed */
 
+          // Public sign-up config: whether Turnstile is on and the
+          // (public) site key to render. The secret never leaves the
+          // server; when off, siteKey is null and no widget renders.
+          if (path === "/v1/auth/config" && method === "GET") {
+            json(res, 200, {
+              turnstile: {
+                enabled: turnstileEnabled,
+                siteKey: turnstileEnabled ? turnstileSiteKey : null
+              }
+            });
+            return;
+          }
+
           if (path === "/v1/auth/register" && method === "POST") {
-            let body: { email?: unknown; password?: unknown };
+            let body: { email?: unknown; password?: unknown; turnstileToken?: unknown };
             try {
-              body = await readJson(req) as { email?: unknown; password?: unknown };
+              body = await readJson(req) as { email?: unknown; password?: unknown; turnstileToken?: unknown };
             } catch {
               json(res, 400, { error: "invalid JSON body" });
               return;
@@ -2437,6 +2487,19 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             if (!registerLimit.allowed) {
               tooMany(res, registerLimit.retryAfterMs, "too many accounts created from here, try again later");
               return;
+            }
+            // Turnstile (when both env keys are set): the widget
+            // token is verified server-side before any account work.
+            // Failure reveals nothing about the email.
+            if (turnstileEnabled) {
+              const token = typeof body.turnstileToken === "string" ? body.turnstileToken : "";
+              if (!(await verifyTurnstile(token, clientIp(req)))) {
+                json(res, 400, {
+                  error: "complete the verification check and try again",
+                  code: "turnstile_failed"
+                });
+                return;
+              }
             }
             // Disposable mailboxes + a global daily ceiling: answer the
             // same generic 202 (no enumeration oracle), create nothing.
@@ -2523,6 +2586,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             }
             const result = accounts.verifyCode(email, code);
             if (!result.ok) {
+              if (result.reason === "suspended") {
+                json(res, 403, { error: "this account is suspended", code: "account_suspended" });
+                return;
+              }
               limiter.record(key, LOGIN_WINDOW_MS);
               json(res, 400, { error: "the code is wrong or has expired" });
               return;
@@ -2684,6 +2751,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             }
             const result = await accounts.login(email, password);
             if (!result.ok) {
+              if (result.reason === "suspended") {
+                json(res, 403, { error: "this account is suspended", code: "account_suspended" });
+                return;
+              }
               if (result.reason === "reset-required") {
                 // Correct password, but it predates the
                 // pre-registered-password fix and may not be the
@@ -2746,6 +2817,10 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             const identity = await verifySupabaseToken(accessToken, supabaseUrl, config.env.BLUD_SUPABASE_JWT_SECRET);
             if (!identity) {
               json(res, 401, { error: "could not verify the google sign-in" });
+              return;
+            }
+            if (accounts.isSuspendedIdentity(identity.email, identity.sub)) {
+              json(res, 403, { error: "this account is suspended", code: "account_suspended" });
               return;
             }
             const session = accounts.signInWithGoogle(identity.email, identity.sub);
@@ -2992,6 +3067,126 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             });
             deps.log("content report filed: " + id);
             json(res, 202, { ok: true, id });
+            return;
+          }
+
+          /* ---- owner moderation: accounts + reports ----
+           * Owner-only means the signed-in owner account
+           * (accounts.isOwner) — not the operator API key and not any
+           * other account. This is the one place the owner sees other
+           * accounts, and only moderation fields (no chats/files). */
+          if (path.startsWith("/v1/owner/")) {
+            const who = principal(req);
+            if (who.kind !== "account") {
+              json(res, 401, { error: "sign in first" });
+              return;
+            }
+            if (!who.owner) {
+              json(res, 403, { error: "only this blud's owner can do that" });
+              return;
+            }
+            if (path === "/v1/owner/accounts" && method === "GET") {
+              const limit = Number(url.searchParams.get("limit") ?? 200);
+              const offset = Number(url.searchParams.get("offset") ?? 0);
+              json(res, 200, {
+                accounts: accounts.listForOwner(config.env, limit, offset),
+                total: accounts.count()
+              });
+              return;
+            }
+            const suspendMatch = /^\/v1\/owner\/accounts\/([A-Za-z0-9_-]+)\/(suspend|unsuspend)$/.exec(path);
+            if (suspendMatch && method === "POST") {
+              const targetId = suspendMatch[1] as string;
+              const suspend = suspendMatch[2] === "suspend";
+              if (suspend && targetId === who.account.id) {
+                json(res, 400, { error: "you cannot suspend your own owner account" });
+                return;
+              }
+              const updated = accounts.setSuspended(targetId, suspend, config.env);
+              if (!updated) {
+                json(res, 404, { error: "account not found" });
+                return;
+              }
+              if (suspend) {
+                // Sessions are already revoked by setSuspended;
+                // also stop in-flight turns and scheduled jobs so a
+                // suspended account does no further work. Jobs are
+                // disabled (marked) rather than deleted, so
+                // unsuspend restores exactly what suspension stopped
+                // and a restart in between cannot re-arm them.
+                for (const controller of activeTurns.get(targetId) ?? []) {
+                  controller.abort(new Error("account suspended"));
+                }
+                for (const job of (await store.list<JobRecord>(JOBS)).filter((row) => row.accountId === targetId)) {
+                  scheduler.unschedule(job.id);
+                  if (job.enabled) {
+                    job.enabled = false;
+                    job.suspendedDisabled = true;
+                    await store.put(JOBS, job);
+                  }
+                }
+                workspaceApi.invalidateScope(targetId);
+                credentialChanged("account-suspended");
+              } else {
+                for (const job of (await store.list<JobRecord>(JOBS)).filter((row) => row.accountId === targetId && row.suspendedDisabled)) {
+                  job.enabled = true;
+                  delete job.suspendedDisabled;
+                  await store.put(JOBS, job);
+                  try {
+                    scheduler.schedule(job.id, job.expression, () => runCronJob(cronDeps, job.id), {
+                      skipCurrentMinute: true
+                    });
+                  } catch { /* invalid stored expression: stays enabled for boot to log/skip */ }
+                }
+                credentialChanged("account-unsuspended");
+              }
+              deps.log("owner " + (suspend ? "suspended" : "unsuspended") + " account " + targetId);
+              json(res, 200, { account: updated });
+              return;
+            }
+            if (path === "/v1/owner/reports" && method === "GET") {
+              const status = url.searchParams.get("status") ?? "";
+              type ReportRecord = {
+                id: string; accountId?: string; reason?: string; detail?: string;
+                sessionId?: string | null; createdAt?: string; status?: string;
+                actionedAt?: string; actionedBy?: string;
+              };
+              const rows = (await store.list<ReportRecord>("reports"))
+                .filter((row) => !status || (row.status ?? "open") === status)
+                .sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")))
+                .slice(0, 200)
+                .map((row) => ({
+                  ...row,
+                  reporterEmail: row.accountId
+                    ? accounts.details(row.accountId, config.env)?.email ?? null
+                    : null
+                }));
+              json(res, 200, { reports: rows });
+              return;
+            }
+            const reportMatch = /^\/v1\/owner\/reports\/([A-Za-z0-9_-]+)$/.exec(path);
+            if (reportMatch && method === "POST") {
+              let body: { status?: unknown };
+              try { body = await readJson(req) as { status?: unknown }; }
+              catch { json(res, 400, { error: "invalid JSON body" }); return; }
+              if (body.status !== "dismissed" && body.status !== "actioned" && body.status !== "open") {
+                json(res, 400, { error: "status must be dismissed, actioned or open" });
+                return;
+              }
+              const report = await store.get<{ id: string } & Record<string, unknown>>("reports", reportMatch[1] as string);
+              if (!report) {
+                json(res, 404, { error: "report not found" });
+                return;
+              }
+              report.status = body.status;
+              report.actionedAt = nowIso();
+              report.actionedBy = who.account.id;
+              await store.put("reports", report);
+              deps.log("owner set report " + String(report.id) + " to " + String(body.status));
+              json(res, 200, { report });
+              return;
+            }
+            json(res, 404, { error: "not found" });
             return;
           }
 
@@ -4244,7 +4439,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             deps.log("rerun stream failed: " + (error instanceof Error ? error.message : String(error)));
             // Final reply already streamed: no error card on top of it.
             if (finalReply) sse(res, "done", { ms: Date.now() - startedAt });
-            else sseTurnError(res, error);
+            else sseTurnError(res, "Something went wrong while redoing that reply — try again.");
           } finally {
             clearInterval(heartbeat);
             await restoreOriginal();
@@ -5780,7 +5975,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           deps.log("message stream failed: " + (error instanceof Error ? error.message : String(error)));
           // Final reply already streamed: no error card on top of it.
           if (finalReply) sse(res, "done", { ms: Date.now() - startedAt });
-          else sseTurnError(res, error);
+          else sseTurnError(res, "Something went wrong while sending that — try again.");
         } finally {
           clearInterval(heartbeat);
           turn.release();
@@ -5932,7 +6127,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             deps.log("chat stream failed: " + (error instanceof Error ? error.message : String(error)));
             // Final reply already streamed: no error card on top of it.
             if (finalReply) sse(res, "done", { ms: Date.now() - startedAt });
-            else sseTurnError(res, error);
+            else sseTurnError(res, "Something went wrong while sending that — try again.");
           } finally {
             clearInterval(heartbeat);
             turn.release();

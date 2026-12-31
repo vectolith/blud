@@ -1707,6 +1707,7 @@ img,video,table,pre{max-width:100%}
     <label class="fieldLabel" for="pw">Password</label>
     <div class="pwWrap"><input id="pw" type="password" placeholder="Password" autocomplete="current-password" required><button type="button" class="pwToggle" data-pw="pw" aria-label="Show password" title="Show password"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-eye"/></svg></button></div>
     <div class="authRow"><span></span><button id="forgot" type="button" class="textBtn">Forgot password?</button></div>
+    <div id="turnstileBox" hidden style="margin:10px 0"><div id="turnstileWidget"></div></div>
     <button id="go" type="submit" class="btnPrimary" aria-label="Sign in"><span id="goLabel">Sign in</span></button>
     <div class="divider" aria-hidden="true"><span>or</span></div>
     <button id="google" type="button" class="btnOutline" aria-label="Continue with Google"><svg class="ic g" aria-hidden="true" focusable="false"><use href="#i-google"/></svg><span>Continue with Google</span></button>
@@ -1878,6 +1879,9 @@ img,video,table,pre{max-width:100%}
             <button class="setRow" type="button" data-settings-page="help"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-book"/></svg></span><span class="setLabel">Help &amp; support</span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
             <button class="setRow" type="button" data-settings-page="legal"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-file"/></svg></span><span class="setLabel">Legal info</span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
             </div>
+            <div class="setGroup" id="ownerGroup" hidden>
+            <button class="setRow" type="button" data-settings-page="owner"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-shield"/></svg></span><span class="setLabel">Moderation<span class="setSub">Accounts &amp; reports (owner only)</span></span><span class="setChev"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chevron"/></svg></span></button>
+            </div>
             <div class="setGroup">
             <button id="signOutBtn" class="setRow setRowDanger" type="button" data-settings-page="logout" aria-label="Log out" title="Log out"><span class="setIcon"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-logout"/></svg></span><span class="setLabel">Log out</span></button>
             </div>
@@ -2047,6 +2051,14 @@ img,video,table,pre{max-width:100%}
             </div>
             <p class="setNote">blud is open source under the MIT License. The full license text ships with the source.</p>
             <a class="btnOutline small setLinkBtn" href="https://github.com/vectolith/blud/blob/main/LICENSE" target="_blank" rel="noopener">Read the MIT License</a>
+          </section>
+          <section class="setPage" data-settings-view="owner" hidden>
+            <p class="setNote">Owner only. Suspended accounts cannot sign in, their sessions are revoked and their scheduled jobs stop until unsuspended.</p>
+            <button id="ownerRefreshBtn" type="button" class="btnOutline small">Refresh</button>
+            <p class="sectionLabel">Accounts</p>
+            <div class="box" id="ownerAccounts"><div class="dim">Loading…</div></div>
+            <p class="sectionLabel">Reports</p>
+            <div class="box" id="ownerReports"><div class="dim">Loading…</div></div>
           </section>
           </div>
     </div>
@@ -2612,6 +2624,59 @@ $("vf").onsubmit = async (e) => {
   } catch { setVMsg("Network error — check your connection and try again.", false); }
   finally { $("vgo").disabled = false; }
 };
+/* Cloudflare Turnstile on sign-up, env-gated server-side: the
+   console asks /v1/auth/config; only when the server says enabled
+   (both env keys set) does it load Cloudflare's script and render
+   the widget, and only in register mode. Off = no widget at all. */
+let turnstileState = { enabled: false, siteKey: null, token: "", widgetId: null, loading: null };
+async function loadTurnstileConfig() {
+  try {
+    const r = await fetchWithTimeout("/v1/auth/config", {}, 10000);
+    if (!r.ok) return;
+    const cfg = (await r.json()).turnstile || {};
+    turnstileState.enabled = cfg.enabled === true && typeof cfg.siteKey === "string" && cfg.siteKey.length > 0;
+    turnstileState.siteKey = turnstileState.enabled ? cfg.siteKey : null;
+  } catch { /* server still enforces; submit surfaces turnstile_failed */ }
+  paintTurnstile();
+}
+function paintTurnstile() {
+  const box = $("turnstileBox");
+  if (!box) return;
+  const showWidget = turnstileState.enabled && mode === "register";
+  box.hidden = !showWidget;
+  if (!showWidget) return;
+  if (turnstileState.widgetId !== null) return;
+  if (turnstileState.loading) return;
+  turnstileState.loading = new Promise((resolve) => {
+    const render = () => {
+      try {
+        turnstileState.widgetId = window.turnstile.render("#turnstileWidget", {
+          sitekey: turnstileState.siteKey,
+          action: "register",
+          callback: (token) => { turnstileState.token = token || ""; },
+          "expired-callback": () => { turnstileState.token = ""; },
+          "error-callback": () => { turnstileState.token = ""; }
+        });
+      } catch { turnstileState.widgetId = null; }
+      turnstileState.loading = null;
+      resolve();
+    };
+    if (window.turnstile) { render(); return; }
+    const script = document.createElement("script");
+    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async = true;
+    script.onload = render;
+    script.onerror = () => { turnstileState.loading = null; resolve(); };
+    document.head.appendChild(script);
+  });
+}
+function resetTurnstile() {
+  turnstileState.token = "";
+  try {
+    if (window.turnstile && turnstileState.widgetId !== null) window.turnstile.reset(turnstileState.widgetId);
+  } catch {}
+}
+loadTurnstileConfig();
 function setMode(next) {
   mode = next;
   const login = mode === "login";
@@ -2625,6 +2690,7 @@ function setMode(next) {
   $("pw").placeholder = login ? "Password" : "Create a password (8+ characters)";
   $("mode").setAttribute("aria-label", login ? "Create an account" : "Sign in instead");
   $("msg").textContent = "";
+  paintTurnstile();
 }
     $("mode").onclick = () => setMode(mode === "login" ? "register" : "login");
 
@@ -2731,9 +2797,15 @@ function setMode(next) {
         $("pw").focus();
         return;
       }
+      if (mode === "register" && turnstileState.enabled && !turnstileState.token) {
+        $("msg").textContent = "Complete the verification check first, then try again.";
+        paintTurnstile();
+        return;
+      }
   $("go").disabled = true;
   try {
-    const r = await fetchWithTimeout("/v1/auth/" + mode, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: addr, password }) });
+    const r = await fetchWithTimeout("/v1/auth/" + mode, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(mode === "register" && turnstileState.enabled ? { email: addr, password, turnstileToken: turnstileState.token } : { email: addr, password }) });
+    if (mode === "register") resetTurnstile(); // tokens are single-use
     const body = await r.json().catch(() => ({}));
     // Register always answers 202 {ok, message} — the same whether the address is
     // new, already registered, or already verified — so go straight to the code
@@ -2754,6 +2826,8 @@ function setMode(next) {
       show("reset"); $("rgo").focus();
       return;
     }
+    if (body.code === "turnstile_failed") { $("msg").textContent = "Complete the verification check and try again."; loadTurnstileConfig(); return; }
+    if (body.code === "account_suspended") { $("msg").textContent = "This account is suspended."; return; }
     if (!r.ok) { $("msg").textContent = friendlyError(body.error, "Something went wrong — please try again.", r.status); return; }
     token = body.token;
     persistToken();
@@ -2889,6 +2963,7 @@ function setMode(next) {
       currentArtifact = null;
       const badge = $("artBadge"); if (badge) badge.hidden = true;
       accountDetails = null;
+      { const og = $("ownerGroup"); if (og) og.hidden = true; }
       drawerGh = { connected: false, login: null, stale: false };
       stopGhPoll();
       email = keepCache ? email : "";
@@ -4748,7 +4823,7 @@ $("settingsBack").onclick = () => { if (settingsPage) showSettingsPage(null); el
       credentials: "Secure credentials", permissions: "Permissions",
       channels: "Messaging channels", notifications: "Notifications",
       appearance: "Appearance", voice: "Voice & avatar", reminders: "Reminders",
-      data: "Data controls", report: "Report an issue",
+      data: "Data controls", report: "Report an issue", owner: "Moderation",
       help: "Help & support", legal: "Legal info"
     };
     function showSettingsPage(page) {
@@ -4762,6 +4837,7 @@ $("settingsBack").onclick = () => { if (settingsPage) showSettingsPage(null); el
       $("acctMsg").textContent = "";
       $("personalMsg").textContent = "";
       $("settingsScroll").scrollTop = 0;
+      if (settingsPage === "owner") loadOwnerModeration();
       if (settingsPage === "channels") loadSettingsChannels();
       if (settingsPage === "reminders") loadSettingsReminders();
       if (settingsPage) $("settingsPageBack").focus();
@@ -4850,6 +4926,95 @@ $("settingsBack").onclick = () => { if (settingsPage) showSettingsPage(null); el
       }
     }
 
+    /* Owner moderation: real /v1/owner/* calls; the row/section only
+       show for the owner account and the server re-checks isOwner. */
+    async function loadOwnerModeration() {
+      const epoch = accountEpoch;
+      const accountsBox = $("ownerAccounts");
+      const reportsBox = $("ownerReports");
+      accountsBox.replaceChildren(el("div", "dim", "Loading…"));
+      reportsBox.replaceChildren(el("div", "dim", "Loading…"));
+      const [accountsRes, reportsRes] = await Promise.all([
+        apiJson("/v1/owner/accounts"),
+        apiJson("/v1/owner/reports")
+      ]);
+      if (staleAccount(epoch)) return;
+      accountsBox.replaceChildren();
+      const accounts = accountsRes.ok && Array.isArray(accountsRes.body.accounts) ? accountsRes.body.accounts : null;
+      if (!accounts) {
+        accountsBox.appendChild(el("div", "dim", "Couldn't load accounts."));
+      } else if (!accounts.length) {
+        accountsBox.appendChild(el("div", "dim", "No accounts yet."));
+      } else {
+        for (const account of accounts) {
+          const row = el("div", "chanRow");
+          const main = el("span", "chanMain");
+          main.appendChild(el("span", "chanName", String(account.email || account.id || "Account")));
+          const bits = [
+            account.isOwner ? "owner" : "",
+            account.emailVerified ? "verified" : "unverified",
+            account.suspended ? "suspended" : "active",
+            account.createdAt ? "joined " + new Date(account.createdAt).toLocaleDateString() : ""
+          ].filter(Boolean);
+          main.appendChild(el("span", "chanSub", bits.join(" · ")));
+          row.appendChild(main);
+          if (!account.isOwner) {
+            const btn = el("button", "btnOutline small", account.suspended ? "Unsuspend" : "Suspend");
+            btn.type = "button";
+            btn.setAttribute("aria-label", (account.suspended ? "Unsuspend " : "Suspend ") + String(account.email || ""));
+            btn.onclick = async () => {
+              const verb = account.suspended ? "Unsuspend" : "Suspend";
+              if (!(await confirmDialog(verb + " " + String(account.email || "this account") + "?" + (account.suspended ? "" : " They will be signed out everywhere and cannot sign in until unsuspended."), verb, !account.suspended))) return;
+              btn.disabled = true;
+              const res = await apiJson("/v1/owner/accounts/" + encodeURIComponent(String(account.id)) + (account.suspended ? "/unsuspend" : "/suspend"), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+              if (staleAccount(epoch)) return;
+              if (res.ok) { toast("Account " + (account.suspended ? "unsuspended" : "suspended") + "."); loadOwnerModeration(); }
+              else { btn.disabled = false; toast("Couldn't update that account — check your connection."); }
+            };
+            row.appendChild(btn);
+          }
+          accountsBox.appendChild(row);
+        }
+      }
+      reportsBox.replaceChildren();
+      const reports = reportsRes.ok && Array.isArray(reportsRes.body.reports) ? reportsRes.body.reports : null;
+      if (!reports) {
+        reportsBox.appendChild(el("div", "dim", "Couldn't load reports."));
+      } else if (!reports.length) {
+        reportsBox.appendChild(el("div", "dim", "No reports."));
+      } else {
+        for (const report of reports) {
+          const row = el("div", "chanRow");
+          const main = el("span", "chanMain");
+          main.appendChild(el("span", "chanName", String(report.reason || "Report") + " · " + String(report.status || "open")));
+          const bits = [
+            report.reporterEmail ? "from " + String(report.reporterEmail) : "",
+            report.createdAt ? new Date(report.createdAt).toLocaleString() : "",
+            report.detail ? String(report.detail) : ""
+          ].filter(Boolean);
+          for (const bit of bits) main.appendChild(el("span", "chanSub", bit));
+          row.appendChild(main);
+          if ((report.status || "open") === "open") {
+            for (const [label, status] of [["Dismiss", "dismissed"], ["Actioned", "actioned"]]) {
+              const btn = el("button", "btnOutline small", label);
+              btn.type = "button";
+              btn.setAttribute("aria-label", label + " report " + String(report.id || ""));
+              btn.onclick = async () => {
+                btn.disabled = true;
+                const res = await apiJson("/v1/owner/reports/" + encodeURIComponent(String(report.id)), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ status }) });
+                if (staleAccount(epoch)) return;
+                if (res.ok) { toast("Report " + status + "."); loadOwnerModeration(); }
+                else { btn.disabled = false; toast("Couldn't update that report — check your connection."); }
+              };
+              row.appendChild(btn);
+            }
+          }
+          reportsBox.appendChild(row);
+        }
+      }
+    }
+    $("ownerRefreshBtn").onclick = () => loadOwnerModeration();
+
     async function loadSharing() {
       const epoch = accountEpoch;
       try {
@@ -4921,6 +5086,7 @@ $("settingsBack").onclick = () => { if (settingsPage) showSettingsPage(null); el
           accountDetails = (await r.json()).account || null;
           if (staleAccount(epoch)) return;
           const hasPw = !!(accountDetails && accountDetails.hasPassword);
+          { const og = $("ownerGroup"); if (og) og.hidden = !(accountDetails && accountDetails.isOwner); }
           $("changePwBox").hidden = !hasPw;
           $("deletePwBox").hidden = !hasPw;
           $("noPwNote").hidden = hasPw;
