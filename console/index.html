@@ -1838,18 +1838,6 @@ img,video,table,pre{max-width:100%}
     #homeMascot{width:56px;height:56px;animation:bludFloat 5s ease-in-out infinite}
     .starter{min-height:50px;border-radius:18px;box-shadow:var(--sheen),var(--card-shadow)}
     .starter .icwrap{width:32px;height:32px;border-radius:11px}
-    .starter:nth-child(1) .icwrap{background:color-mix(in srgb,#8B7CFF 22%,var(--inset));color:#B7A8FF}
-    .starter:nth-child(2) .icwrap{background:color-mix(in srgb,#38BDF8 22%,var(--inset));color:#7DD3FC}
-    .starter:nth-child(3) .icwrap{background:color-mix(in srgb,#FBBF24 22%,var(--inset));color:#FCD34D}
-    .starter:nth-child(4) .icwrap{background:color-mix(in srgb,#FB7185 22%,var(--inset));color:#FDA4AF}
-    .starter:nth-child(5) .icwrap{background:color-mix(in srgb,#34D399 22%,var(--inset));color:#6EE7B7}
-    .starter:nth-child(6) .icwrap{background:color-mix(in srgb,#F472B6 22%,var(--inset));color:#F9A8D4}
-    :root[data-theme="light"] .starter:nth-child(1) .icwrap{color:#6D28D9}
-    :root[data-theme="light"] .starter:nth-child(2) .icwrap{color:#0369A1}
-    :root[data-theme="light"] .starter:nth-child(3) .icwrap{color:#B45309}
-    :root[data-theme="light"] .starter:nth-child(4) .icwrap{color:#BE123C}
-    :root[data-theme="light"] .starter:nth-child(5) .icwrap{color:#047857}
-    :root[data-theme="light"] .starter:nth-child(6) .icwrap{color:#BE185D}
     @media(hover:hover){.starter:hover{transform:translateY(-2px);box-shadow:var(--sheen),var(--lift)}}
     .recentRow{border-radius:18px;box-shadow:var(--sheen),var(--card-shadow)}
     #composer{box-shadow:var(--sheen),var(--lift)}
@@ -1869,7 +1857,102 @@ img,video,table,pre{max-width:100%}
     .paletteAction{min-height:38px;padding:6px 14px;border-radius:999px;border:1px solid var(--hairline);background:var(--raised);color:var(--on);font-size:13px;font-weight:620;box-shadow:var(--card-shadow)}
     @media(hover:hover){.paletteAction:hover{border-color:color-mix(in srgb,var(--accent) 50%,var(--border));transform:translateY(-1px)}}
     @media(prefers-reduced-motion:reduce){#homeMascot{animation:none}.starter:hover,.landCard:hover{transform:none}}
-    </style></head>
+
+    /* ===== human (2027-01-01): restraint over decoration =====
+       Flat surfaces, hairlines, list rows, plain icons. No tinted
+       wells, glass, sheen, lift shadows or floating cards. Type and
+       spacing carry the hierarchy; accent is for action only. */
+    :root{--shadow:none;--card-shadow:none;--sheet-shadow:0 8px 30px rgba(0,0,0,.28);--sheen:none;--lift:none}
+    *{box-shadow:none!important}
+    .panelCard,.profileCard,.searchCard,#confirmCard,#settingsScroll,#ctxMenu,#slashMenu,.toast{box-shadow:var(--sheet-shadow)!important}
+    #topbar{background:var(--surface);backdrop-filter:none;-webkit-backdrop-filter:none}
+    #brandBtn{background:none!important;border:0!important;padding:3px 6px 3px 2px}
+    .brandName{font-size:16px;font-weight:650;letter-spacing:-.01em}
+    /* home: left-aligned, quiet */
+    #empty{align-items:flex-start;text-align:left;padding:20px 20px 8px}
+    #homeMascot{width:40px;height:40px;animation:none;margin:0}
+    #empty h2{font-size:25px;font-weight:620;letter-spacing:-.02em;line-height:1.2;margin:14px 0 6px;text-align:left}
+    #empty .lede{font-size:14px;line-height:1.55;margin:0 0 20px;max-width:460px;text-align:left}
+    .starters{display:block;max-width:560px;width:100%;border-top:1px solid var(--hairline)}
+    .starter{display:flex;width:100%;min-height:44px;padding:0 2px;gap:12px;border:0;border-bottom:1px solid var(--hairline);border-radius:0;background:none;align-items:center}
+    .starter:hover{background:none;transform:none}
+    .starter:hover .slabel{color:var(--on)}
+    .starter .icwrap{width:auto;height:auto;border-radius:0;background:none!important;color:var(--muted)}
+    .starter .icwrap .ic{width:17px;height:17px}
+    .slabel{font-size:14.5px;font-weight:500;color:var(--on)}
+    .sectionLabel{font-size:11px;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+    #topicsWrap{max-width:560px;margin:22px 0 0;text-align:left}
+    .topics{justify-content:flex-start}
+    .topic{background:none;border:1px solid var(--hairline);border-radius:999px;min-height:36px;font-weight:500}
+    #homeRecents{max-width:560px;margin:26px 0 0}
+    #homeRecents .sectionLabel{margin:0 0 4px}
+    .recentRow{min-height:48px;padding:0 2px;margin:0;border:0;border-bottom:1px solid var(--hairline);border-radius:0;background:none}
+    .recentRow:hover{transform:none;border-color:var(--hairline)}
+    .recentRow .ic{color:var(--muted);width:16px;height:16px}
+    .recentRow .rt{font-size:14.5px;font-weight:500}
+    /* chat */
+    .u{border-radius:18px;padding:9px 14px}
+    .working{background:none;border:0;padding:2px 0}
+    .browserCard,.errCard{border-radius:12px;background:none}
+    .followUp,.artifactBtn{border-radius:999px;background:none}
+    /* composer + tabs: flat, one hairline */
+    #composer{border-radius:24px;background:var(--raised);border:1px solid var(--border);backdrop-filter:none;-webkit-backdrop-filter:none}
+    #composer.multi{border-radius:20px}
+    #composer:focus-within{border-color:var(--muted)}
+    #composer #send{background:var(--on);color:var(--surface);animation:none;transform:none}
+    #composer #send:disabled{opacity:.35}
+    .tabBarPill{background:var(--raised);backdrop-filter:none;-webkit-backdrop-filter:none;border:1px solid var(--hairline);border-radius:999px}
+    .tabBtn{border-radius:999px}
+    .tabBtn[aria-current="page"]{background:var(--inset);color:var(--on)}
+    .tabBtn[aria-current="page"] .ic{color:var(--on)}
+    /* drawer / lists / settings / connectors */
+    .drawerSearchPill{background:var(--inset);border:0;border-radius:10px}
+    .navRow,.srow,.drow{border-radius:8px}
+    .navRow[aria-current="page"],.srow.active{background:var(--hover)}
+    .panelCard,.profileCard,.searchCard,#confirmCard,#settingsScroll{border-radius:16px}
+    .setGroup{background:none;border:0;border-top:1px solid var(--hairline);border-radius:0}
+    .setRow{border-bottom:1px solid var(--hairline)}
+    .setIcon{background:none;color:var(--muted);width:auto;height:auto}
+    .listRow,.artListRow,.approvalCard,.inlineForm,.connectorCard{background:none;border:0;border-bottom:1px solid var(--hairline);border-radius:0;padding:12px 2px}
+    .connLogo{background:none;border:0;border-radius:0}
+    #ctxMenu,#slashMenu{border-radius:12px;background:var(--raised)}
+    .ctxItem,.slashItem{border-radius:8px}
+    .seg{background:var(--inset);border-radius:10px}
+    .seg button{border-radius:8px}
+    .seg button[aria-pressed="true"],.seg button.active{background:var(--raised)}
+    .btnPrimary,.primary{border-radius:10px;background:var(--on);color:var(--surface)}
+    .btnOutline{border-radius:10px;background:none}
+    input[type=email],input[type=password],input[type=text],textarea,select{border-radius:10px;background:none}
+    input:focus,textarea:focus,select:focus{border-color:var(--muted)}
+    .toast{border-radius:10px}
+    .accentSwatch{width:36px;height:36px}
+    .paletteAction{border-radius:8px;background:none}
+    .paletteAction:hover{transform:none}
+    /* auth + landing: editorial, left-aligned */
+    #signin form,#verify form,#reset form{background:none;border:0;border-radius:0;padding:0}
+    .authMascot{filter:none}
+    .land{max-width:840px}
+    .landNav{background:none;backdrop-filter:none;-webkit-backdrop-filter:none;border:0;border-bottom:1px solid var(--hairline);border-radius:0;padding:10px 2px;position:static}
+    .landHero{text-align:left;padding:56px 0 8px}
+    .landHero img.heroMascot{width:48px;height:48px;filter:none}
+    .landHero h1,.landHero h2{font-size:38px;font-weight:650;line-height:1.12;margin:18px 0 12px;max-width:600px}
+    .landHero p{margin:0;max-width:520px}
+    .landComposer{margin:28px 0 0;border-radius:16px;background:none}
+    .landComposer .send{background:var(--on);color:var(--surface)}
+    .landChips{justify-content:flex-start;margin:12px 0 0}
+    .landChip{background:none;border-radius:999px}
+    .landNote{text-align:left}
+    .landGrid{gap:0;border-top:1px solid var(--hairline)}
+    .landCard,.landStep{background:none;border:0;border-bottom:1px solid var(--hairline);border-radius:0;padding:22px 18px 22px 0}
+    .landCard:hover,.landStep:hover{transform:none}
+    .landSec>h2{text-align:left;font-size:20px;font-weight:650}
+    .landStep b.num{background:none;color:var(--muted);width:auto;height:auto}
+    .landFaq details{background:none;border:0;border-bottom:1px solid var(--hairline);border-radius:0;padding:14px 0}
+    .landFoot{justify-content:flex-start}
+    .bubU{background:var(--inset);color:var(--on)}
+    @media(max-width:640px){.landHero{padding-top:36px}.landHero h1,.landHero h2{font-size:30px}#empty h2{font-size:24px}.starters{display:block}}
+    @media(min-width:900px){.landHero h1,.landHero h2{font-size:42px}}
+    .landHero h1,.landHero h2,.landHero p,#signin h1,#signin p{text-align:left!important}.landCta{background:var(--on);color:var(--surface)!important;border-radius:10px}.landSec[style]{text-align:left!important}.chatCta{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 20px;margin:26px 0 0;border:0;border-radius:10px;background:var(--on);color:var(--surface);font:inherit;font-size:15px;font-weight:600;text-decoration:none;cursor:pointer}.chatCta:hover{opacity:.88}</style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
 <symbol id="i-back" viewBox="0 0 24 24"><path d="M19.5 12H6.4"/><path d="M11.6 5.6Q7.4 8.4 5.4 12q2 3.6 6.2 6.4"/></symbol>
@@ -1941,7 +2024,7 @@ img,video,table,pre{max-width:100%}
 <header class="landHero"><img class="authMascot heroMascot" src="/mascot.png" data-mascot alt="blud mascot" width="76" height="76">
 <h1>Meet blud, your personal AI assistant</h1>
 <p>Chat, browse the live web, connect your apps, and get things done — free, with approvals before blud acts for you.</p>
-<button type="button" class="landComposer" data-land-start><span class="grow">Ask blud anything…</span><span class="send" aria-hidden="true"><svg class="ic" aria-hidden="true" focusable="false" style="width:17px;height:17px"><use href="#i-send"/></svg></span></button><div class="landChips"><button type="button" class="landChip" data-land-start>Browse a page for me</button><button type="button" class="landChip" data-land-start>List my repos</button><button type="button" class="landChip" data-land-start>Remind me tomorrow</button><button type="button" class="landChip" data-land-start>What’s in my inbox?</button></div>
+<button type="button" class="chatCta" data-land-start>Chat with blud</button><div class="landChips"><button type="button" class="landChip" data-land-start>Browse a page for me</button><button type="button" class="landChip" data-land-start>List my repos</button><button type="button" class="landChip" data-land-start>Remind me tomorrow</button><button type="button" class="landChip" data-land-start>What’s in my inbox?</button></div>
 <p class="landNote">Free to use · No card · No ads or trackers</p></header>
 
   <h2 style="text-align:center;font-size:19px;margin:26px 0 4px">Sign in or create your free account</h2>

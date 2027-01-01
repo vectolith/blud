@@ -56,7 +56,7 @@ const layoutChecks = [
   [/\.overlayWrap,#view-settings,#confirmWrap,#voiceWrap\{top:var\(--vv-top\);height:var\(--vv-height\)/, "overlays anchored to visual viewport"],
   // Compact empty state fits a phone viewport: 2-col starters.
   [/\.starters\{/, "compact starters"],
-  [/\.starters\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\);gap:7px\}/, "compact 2-column starters"],
+  [/\.starters\{display:block;max-width:560px/, "human list starters"],
   [/--tap: 44px/, "44px tap targets"],
   [/forced-colors:active/, "forced-colors support"],
   [/\[hidden\]\{display:none!important\}/, "[hidden] beats display:flex (empty/log void)"],
@@ -83,7 +83,7 @@ const layoutChecks = [
   [/Microphone is blocked/, "dictation permission error surfaced"],
   [/blud:open-url/, "notification click routes without reload"],
   // Compact pill UI + send morphs to stop in the same spot.
-  [/\.starter\{min-height:40px;[^}]*border-radius:999px\}/, "pill-shaped compact starters"],
+  [/\.starter\{display:flex;width:100%;min-height:44px/, "human starter rows"],
   [/id="send"[^>]*><svg class="ic sendIcon"/, "send button carries send icon"],
   [/class="ic stopIcon"[^>]* hidden>/, "send button carries stop icon (morph)"],
   [/sendBtn\.classList\.toggle\("isStop", next\)/, "send morphs to stop when busy"],
@@ -144,7 +144,7 @@ for (const [pattern, label] of [
 }
 for (const [pattern, label] of [
   [/isStop/, "send button morphs into stop while responding"],
-  [/\.starter\{border-radius:999px/, "starter boxes are pill-shaped"],
+  [/\.starter \.icwrap\{width:auto;height:auto;border-radius:0;background:none!important/, "plain starter icons, no wells"],
   // Mascot identity: header avatar + name pill, home, sign-in, drawer,
   // and the blinking working indicator.
   [/#topbar\{display:grid;grid-template-columns:1fr auto 1fr/, "topbar left/center/right grid"],
@@ -169,7 +169,7 @@ for (const [pattern, label] of [
   [/body\.isBusy #composerHint\{display:none\}/, "disclaimer hidden while busy"],
   [/\.tabBtn\{height:40px\}/, "tab pill 52px, 40px targets"],
   [/<img id="homeMascot" src="\/mascot\.png"/, "home greeting mascot"],
-  [/#homeMascot\{width:44px;height:44px/, "home mascot compact 44px"],
+  [/#homeMascot\{width:40px;height:40px/, "home mascot compact 40px"],
   [/<img class="authMascot heroMascot" src="\/mascot\.png"/, "sign-in mascot"],
   [/mascot\.className = "wMascot"/, "working indicator is the mascot"],
   [/BLINK_FRAMES = \[0, 1, 2, 3, 4, 5, 6, 7\]/, "working mascot blink frames"],
@@ -224,7 +224,7 @@ for (const [pattern, label] of [
 }
 for (const [pattern, label] of [
   [/radial-gradient/, "no aurora/radial decorative gradients"],
-  [/\.starter:nth-child\(\d\) \.icwrap\{background:linear-gradient/, "no rainbow starter icons"],
+  [/\.starter:nth-child\(\d\) \.icwrap\{/, "no tinted starter wells"],
   [/network error -|something went wrong"|Blud is (busy|working)/, "copy is sentence-case with lowercase blud"],
   [/color:var\(--bg\)/, "no undefined --bg variable"],
 ]) {
@@ -313,7 +313,7 @@ for (const [pattern, label] of [
   [/\.drawerTitle\{font-size:24px/, "drawer title compact 24px"],
   [/\.navRow\{[^}]*min-height:48px[^}]*font-size:15px/, "drawer nav rows compact"],
   [/\.tabBtn\{height:40px\}/, "tab bar buttons 40px tall"],
-  [/#empty h2\{font-size:28px;font-weight:650/, "home greeting compact 28px"],
+  [/#empty h2\{font-size:25px;font-weight:620/, "home greeting quiet 25px"],
   [/#signin h1,#verify h1,#reset h1\{font-size:26px\}/, "auth headings compact 26px"],
   [/\.btnPrimary,\.btnOutline\{[^}]*min-height:46px[^}]*font-size:14\.5px/, "primary actions compact"],
   [/html \{ -webkit-text-size-adjust: 100%; text-size-adjust: 100%; \}/, "iOS text inflation disabled"],
