@@ -3,7 +3,7 @@
  * (accounts/reports list, suspend/unsuspend, report actioning).
  */
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +24,12 @@ async function harness(
   const consoleDir = join(root, "console");
   await mkdir(consoleDir, { recursive: true });
   await writeFile(join(consoleDir, "index.html"), "<h1>blud</h1>");
+  // The real mobile widget page, so serving/CSP assertions test the
+  // shipped file rather than a fixture copy.
+  await writeFile(
+    join(consoleDir, "turnstile.html"),
+    await readFile(join(process.cwd(), "console", "turnstile.html"), "utf8")
+  );
   const store = new FileStore(join(root, "store"));
   await store.init();
   const config = {
@@ -113,6 +119,13 @@ test("turnstile off by default and with one key: config honest, register uncheck
       assert.equal(h.sent.length, 1);
       const home = await fetch(h.base + "/");
       assert.ok(!(home.headers.get("content-security-policy") ?? "").includes("challenges.cloudflare.com"));
+      // Mobile widget page: served, honest off state, no secret.
+      const widget = await fetch(h.base + "/turnstile.html");
+      assert.equal(widget.status, 200);
+      const widgetText = await widget.text();
+      assert.ok(widgetText.includes("blud-turnstile"));
+      assert.ok(widgetText.includes("/v1/auth/config"));
+      assert.ok(!widgetText.includes("secret-only"));
     } finally {
       await h.close();
     }
@@ -142,6 +155,10 @@ test("turnstile on: config exposes site key only, register requires a siteverify
 
     const home = await fetch(h.base + "/");
     assert.ok((home.headers.get("content-security-policy") ?? "").includes("https://challenges.cloudflare.com"));
+    const widget = await fetch(h.base + "/turnstile.html");
+    assert.equal(widget.status, 200);
+    assert.ok((widget.headers.get("content-security-policy") ?? "").includes("https://challenges.cloudflare.com"));
+    assert.ok(!(await widget.text()).includes("secret-xyz"), "widget page never carries the secret");
 
     const noToken = await h.post("/v1/auth/register", {
       email: "bot@example.com",

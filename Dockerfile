@@ -96,6 +96,9 @@ COPY --from=build /app/packages ./packages
 # embedded fallback in config.ts is a safety net, not the plan).
 COPY packages/runtime/instructions ./packages/runtime/instructions
 COPY console ./console
+# PNG assets pushed as base64 text (UTF-8 snapshot pushes carry no
+# binaries) are materialized here; see scripts/decode-console-assets.mjs.
+RUN node -e "const fs=require('node:fs');for(const n of fs.readdirSync('console')){if(!n.endsWith('.png.b64'))continue;const b=Buffer.from(fs.readFileSync('console/'+n,'utf8').replace(/\s+/g,''),'base64');if(b.length<1024||b.subarray(1,4).toString()!=='PNG'){console.error(n+' does not decode to a PNG');process.exit(1)}fs.writeFileSync('console/'+n.slice(0,-4),b)}"
 COPY skills ./skills
 # App code is root-owned and read-only for the runtime user: a
 # compromised agent process (or a jail escape) must not be able to

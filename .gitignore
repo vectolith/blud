@@ -49,3 +49,9 @@ __pycache__/
 .idea/
 .vscode/
 *.swp
+
+# Generated from console/*.png.b64 by scripts/decode-console-assets.mjs
+console/screenshot-narrow.png
+console/screenshot-wide.png
+console/icon-maskable-192.png
+console/icon-maskable-512.png

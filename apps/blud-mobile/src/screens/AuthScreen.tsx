@@ -21,6 +21,7 @@ import {
   View
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { WebView } from "react-native-webview";
 
 import { Icon } from "../components/Icon";
 import { MascotHeader } from "../components/Mascot";
@@ -74,6 +75,13 @@ export function AuthScreen() {
   const [serverUrl, setServerUrl] = useState(config.baseUrl);
   const [allowHttp, setAllowHttp] = useState(allowInsecureHttp);
   const [resendCooldown, setResendCooldown] = useState(0);
+  // Turnstile (register only): the server says whether it is on via
+  // /v1/auth/config. Off (env keys unset) = no widget at all, exactly
+  // like the web console. On = the hosted widget page on the blud
+  // origin runs in a WebView and posts its single-use token back.
+  const [turnstileEnabled, setTurnstileEnabled] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileNonce, setTurnstileNonce] = useState(0);
 
   useEffect(() => { setServerUrl(config.baseUrl); }, [config.baseUrl]);
   useEffect(() => { setAllowHttp(allowInsecureHttp); }, [allowInsecureHttp]);
@@ -84,6 +92,31 @@ export function AuthScreen() {
   }, [resendCooldown]);
 
   const baseUrl = config.baseUrl.trim().replace(/\/+$/, "");
+
+  useEffect(() => {
+    if (mode !== "register" || baseUrl.length === 0) return;
+    let live = true;
+    void (async () => {
+      try {
+        const response = await expoFetch(baseUrl + "/v1/auth/config", {
+          headers: { accept: "application/json" },
+          signal: AbortSignal.timeout(10000)
+        });
+        const body = (await response.json().catch(() => null)) as
+          | { turnstile?: { enabled?: unknown; siteKey?: unknown } }
+          | null;
+        if (!live) return;
+        const on = body?.turnstile?.enabled === true &&
+          typeof body?.turnstile?.siteKey === "string" && body.turnstile.siteKey.length > 0;
+        setTurnstileEnabled(on);
+        if (!on) setTurnstileToken("");
+      } catch {
+        // Server still enforces; submit surfaces turnstile_failed.
+        if (live) setTurnstileEnabled(false);
+      }
+    })();
+    return () => { live = false; };
+  }, [baseUrl, mode]);
 
   // Privacy/Terms live on the runtime; fall back to the baked-in
   // default, then the public server, so the links always open.
@@ -216,6 +249,10 @@ export function AuthScreen() {
       setError("Password must be at least 8 characters.");
       return;
     }
+    if (mode === "register" && turnstileEnabled && turnstileToken.length === 0) {
+      setError("Complete the verification check first, then try again.");
+      return;
+    }
     const problem = serverProblem();
     if (problem) { setError(problem); return; }
     setError("");
@@ -226,9 +263,18 @@ export function AuthScreen() {
       const response = await expoFetch(baseUrl + path, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: trimmedEmail, password }),
+        body: JSON.stringify(
+          mode === "register" && turnstileEnabled
+            ? { email: trimmedEmail, password, turnstileToken }
+            : { email: trimmedEmail, password }
+        ),
         signal: AbortSignal.timeout(15000)
       });
+      if (mode === "register") {
+        // Tokens are single-use: clear and remount for a fresh one.
+        setTurnstileToken("");
+        setTurnstileNonce((value) => value + 1);
+      }
       const body = (await response.json().catch(() => null)) as AuthResponseBody | null;
       // Register always answers 202 {ok, message} — the same whether the
       // address is new, already registered, or already verified — so the
@@ -249,6 +295,10 @@ export function AuthScreen() {
         setNotice("Confirm your email first. A new code is on its way to " + trimmedEmail + ".");
         setStage("verify");
         void resend(trimmedEmail);
+        return;
+      }
+      if (body?.code === "turnstile_failed") {
+        setError("Complete the verification check and try again.");
         return;
       }
       if (!response.ok) {
@@ -278,7 +328,7 @@ export function AuthScreen() {
       setBusy(false);
       setBusyKind(null);
     }
-  }, [baseUrl, email, mode, password, resend, serverProblem, signIn]);
+  }, [baseUrl, email, mode, password, resend, serverProblem, signIn, turnstileEnabled, turnstileToken]);
 
   const oauth = useCallback(async (provider: "google" | "github") => {
     const problem = serverProblem();
@@ -418,6 +468,7 @@ export function AuthScreen() {
 
   const toggleMode = useCallback(() => {
     setError("");
+    setTurnstileToken("");
     setMode((current) => (current === "login" ? "register" : "login"));
   }, []);
 
@@ -631,6 +682,35 @@ export function AuthScreen() {
               {...focusProps("Password")}
               accessibilityLabel="Password"
             />
+            {mode === "register" && turnstileEnabled ? (
+              <View style={styles.turnstile} accessibilityLabel="Verification check">
+                <WebView
+                  key={turnstileNonce}
+                  source={{ uri: baseUrl + "/turnstile.html" }}
+                  originWhitelist={[baseUrl + "*", "https://challenges.cloudflare.com*"]}
+                  javaScriptEnabled
+                  domStorageEnabled
+                  scrollEnabled={false}
+                  style={styles.turnstileWeb}
+                  onMessage={(event) => {
+                    try {
+                      const data = JSON.parse(event.nativeEvent.data) as {
+                        type?: unknown; status?: unknown; token?: unknown;
+                      };
+                      if (data.type !== "blud-turnstile") return;
+                      if (data.status === "token" && typeof data.token === "string") {
+                        setTurnstileToken(data.token);
+                      } else if (data.status === "expired" || data.status === "error") {
+                        setTurnstileToken("");
+                      } else if (data.status === "disabled") {
+                        setTurnstileEnabled(false);
+                        setTurnstileToken("");
+                      }
+                    } catch { /* not our message */ }
+                  }}
+                />
+              </View>
+            ) : null}
             {notice.length > 0 ? (
               <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.error, { color: palette.onSurfaceMuted }]}>{notice}</Text>
             ) : null}
@@ -823,6 +903,8 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
     minHeight: 48
   },
+  turnstile: { marginTop: spacing.md, height: 78, alignSelf: "stretch" },
+  turnstileWeb: { flex: 1, backgroundColor: "transparent" },
   forgot: {
     minHeight: 44,
     justifyContent: "center",

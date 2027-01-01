@@ -810,3 +810,45 @@ for (const match of html.matchAll(/<(?:script|link|img|iframe|audio|video|source
   process.exit(1);
 }
 console.log("console CSP compatibility ok");
+
+// Mobile Turnstile widget page + PWA manifest assets: the hosted
+// widget page must parse and stay config-driven (honestly off when
+// the server says so), and every manifest icon/screenshot must be a
+// real file on disk with the declared size class.
+{
+  const widget = readFileSync(join(root, "console", "turnstile.html"), "utf8");
+  for (const m of widget.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    try { new Script(m[1], { filename: "console/turnstile.html" }); }
+    catch (error) { console.error(`turnstile.html script does not parse: ${error.message}`); process.exit(1); }
+  }
+  for (const needle of ["/v1/auth/config", "blud-turnstile", "ReactNativeWebView"]) {
+    if (!widget.includes(needle)) { console.error(`turnstile.html missing ${needle}`); process.exit(1); }
+  }
+  const manifest = JSON.parse(readFileSync(join(root, "console", "manifest.json"), "utf8"));
+  const shots = manifest.screenshots ?? [];
+  const forms = new Set(shots.map((s) => s.form_factor));
+  if (!forms.has("narrow") || !forms.has("wide")) {
+    console.error("manifest screenshots must cover narrow and wide form factors"); process.exit(1);
+  }
+  for (const entry of [...(manifest.icons ?? []), ...shots]) {
+    const file = join(root, "console", entry.src.replace(/^\//, ""));
+    let head;
+    try { head = readFileSync(file); }
+    catch {
+      // Pushed as base64 text, decoded in the Docker build.
+      try { head = Buffer.from(readFileSync(file + ".b64", "utf8").replace(/\s+/g, ""), "base64"); }
+      catch { console.error(`manifest asset missing: ${entry.src}`); process.exit(1); }
+    }
+    if (head.length < 1024 || head.subarray(1, 4).toString() !== "PNG") {
+      console.error(`manifest asset is not a real PNG: ${entry.src}`); process.exit(1);
+    }
+    const [w, h] = entry.sizes.split("x").map(Number);
+    if (head.readUInt32BE(16) !== w || head.readUInt32BE(20) !== h) {
+      console.error(`manifest asset size mismatch: ${entry.src} declared ${entry.sizes}`); process.exit(1);
+    }
+  }
+  if (!(manifest.icons ?? []).some((i) => i.purpose === "maskable" && i.src.includes("maskable"))) {
+    console.error("manifest needs padded maskable icons"); process.exit(1);
+  }
+  console.log(`turnstile widget + manifest assets ok (${shots.length} screenshots)`);
+}

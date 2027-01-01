@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>blud verification</title>
+<style>
+  html,body{margin:0;padding:0;background:transparent;font-family:system-ui,-apple-system,sans-serif}
+  #widget{display:flex;justify-content:center;padding:4px}
+  #note{color:#8a8a86;font-size:13px;text-align:center;padding:10px}
+</style>
+</head>
+<body>
+<div id="widget"></div>
+<p id="note" hidden>Verification is off.</p>
+<script>
+/* Hosted Turnstile widget for the mobile app: loading this page from
+   the blud origin keeps the widget on the hostname registered with
+   Cloudflare (same as the web console). The token is posted back to
+   the React Native WebView; nothing is stored here. When the server
+   says Turnstile is off (env keys unset), no Cloudflare script loads
+   and the app is told honestly that it is disabled. */
+(function () {
+  function post(payload) {
+    var text = JSON.stringify(Object.assign({ type: "blud-turnstile" }, payload));
+    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+      window.ReactNativeWebView.postMessage(text);
+    } else if (window.parent && window.parent !== window) {
+      window.parent.postMessage(text, window.location.origin);
+    }
+  }
+  fetch("/v1/auth/config", { headers: { accept: "application/json" } })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (cfg) {
+      var t = (cfg && cfg.turnstile) || {};
+      if (t.enabled !== true || typeof t.siteKey !== "string" || !t.siteKey) {
+        document.getElementById("note").hidden = false;
+        post({ status: "disabled" });
+        return;
+      }
+      var script = document.createElement("script");
+      script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+      script.async = true;
+      script.onload = function () {
+        try {
+          window.turnstile.render("#widget", {
+            sitekey: t.siteKey,
+            action: "register",
+            callback: function (token) { post({ status: "token", token: token || "" }); },
+            "expired-callback": function () { post({ status: "expired" }); },
+            "error-callback": function () { post({ status: "error" }); }
+          });
+        } catch (e) { post({ status: "error" }); }
+      };
+      script.onerror = function () { post({ status: "error" }); };
+      document.head.appendChild(script);
+    })
+    .catch(function () { post({ status: "error" }); });
+})();
+</script>
+</body>
+</html>
