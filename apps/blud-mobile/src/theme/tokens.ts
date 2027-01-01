@@ -56,7 +56,7 @@ export const palettes: Record<ColorSchemeName, Palette> = {
     surfaceRaised: "#30302E", // user bubble / composer fill
     surfaceInset: "#1F1F1D", // wells, code blocks
     onSurface: "#FFFFFF",
-    onSurfaceMuted: "#B3AFA6",
+    onSurfaceMuted: "#C4C0B5",
     border: "#45443F",
     accent: "#5EB8FF", // send disc / links
     accentContrast: "#04263F", // dark glyph on the bright accent disc
@@ -75,7 +75,7 @@ export const palettes: Record<ColorSchemeName, Palette> = {
     surfaceRaised: "#FFFFFF", // cards sit a step above the page
     surfaceInset: "#F0EEE9", // input wells recess below it
     onSurface: "#1F1E1B",
-    onSurfaceMuted: "#67635B",
+    onSurfaceMuted: "#5E5A52",
     border: "#D8D3C8",
     accent: "#0B5FA5", // the dark accent darkened until it reads on white
     accentContrast: "#FFFFFF",

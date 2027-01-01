@@ -1778,6 +1778,46 @@ img,video,table,pre{max-width:100%}
     .landFaq details{border-radius:18px;padding:15px 18px;box-shadow:var(--card-shadow)}
     @media(max-width:640px){.landHero{padding-top:34px}.landHero h1,.landHero h2{font-size:32px}.landHero img.heroMascot{width:72px;height:72px}#empty h2{font-size:27px}.starters{grid-template-columns:repeat(2,minmax(0,1fr))}.starter{min-height:44px;padding:6px 10px 6px 6px}.slabel{font-size:12.5px}#log{padding:14px 12px 10px;gap:14px}}
     @media(min-width:900px){#drawer{box-shadow:none}.landHero h1,.landHero h2{font-size:48px}}
+
+    /* ===== further UI (2027-01-01): recents, labels, density, a11y ===== */
+    :root{--muted:#C4C0B5}
+    :root[data-theme="light"]{--muted:#5E5A52}
+    #view{background:var(--surface)}
+    #empty{animation:riseIn .45s var(--ease) both}
+    @keyframes riseIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+    .starter{transition:transform .18s var(--ease),border-color .18s,box-shadow .18s}
+    .starter:active{transform:scale(.98)}
+    #homeRecents{max-width:580px;margin:20px auto 0;text-align:left;width:100%}
+    #homeRecents .sectionLabel{margin:0 4px 8px}
+    .recentRow{display:flex;align-items:center;gap:10px;width:100%;min-height:50px;padding:8px 14px;margin-bottom:7px;border-radius:16px;background:var(--raised);border:1px solid var(--hairline);box-shadow:var(--card-shadow);color:var(--on);text-align:left}
+    .recentRow .rt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:580}
+    .recentRow .rm{flex:none;font-size:11.5px;color:var(--muted)}
+    .recentRow .ic{width:17px;height:17px;color:var(--accent);flex:none}
+    @media(hover:hover){.recentRow:hover{border-color:color-mix(in srgb,var(--accent) 45%,var(--border));transform:translateY(-1px)}}
+    .tabBtn{flex-direction:column;gap:1px;padding:3px 0}
+    .tabBtn .tabLabel{font-size:10px;line-height:1.15;font-weight:640;letter-spacing:.01em}
+    .tabBarPill{height:58px}
+    .tabBtn{height:46px}
+    .tabBtn[aria-current="page"] .tabLabel{color:var(--on)}
+    html[data-density="compact"] body{font-size:14px}
+    html[data-density="compact"] #log{gap:10px;padding-top:12px}
+    html[data-density="compact"] .b,html[data-density="compact"] .u{padding:8px 12px;border-radius:16px 16px 16px 6px}
+    html[data-density="compact"] .u{border-radius:16px 16px 6px 16px}
+    html[data-density="compact"] .starter{min-height:40px}
+    html[data-density="compact"] .navRow,html[data-density="compact"] .srow,html[data-density="compact"] .drow{min-height:40px}
+    html[data-density="compact"] .setRow{min-height:46px}
+    html[data-text="large"] body{font-size:16.5px}
+    html[data-text="large"] .b,html[data-text="large"] .u{line-height:1.7}
+    html[data-text="large"] .slabel{font-size:14.5px}
+    .skel{position:relative;overflow:hidden;min-height:46px;margin-bottom:6px}
+    .skel{animation:skelPulse 1.4s ease-in-out infinite}
+    @keyframes skelPulse{0%,100%{opacity:.55}50%{opacity:1}}
+    @media(prefers-reduced-motion:reduce){.skel{animation:none}#empty{animation:none}}
+    @media(prefers-contrast:more){:root{--muted:#E8E4DA;--border:#8A877E}:root[data-theme="light"]{--muted:#3E3B35;--border:#7A766C}}
+    @media(prefers-reduced-transparency:reduce){#topbar,.tabBarPill,.landNav{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--raised)}}
+    .msgActions:focus-within{opacity:1}
+    #composer #send:not(:disabled){transform:scale(1.04)}
+    #scrollBottom{box-shadow:var(--shadow)}
     </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -1973,6 +2013,7 @@ img,video,table,pre{max-width:100%}
             <h2 id="greeting">How can I help you?</h2>
             <p class="lede">I can search the web, check weather &amp; news, set reminders, write and code, connect GitHub, and remember what matters.</p>
             <div class="starters" id="starters"></div>
+            <div id="homeRecents" hidden></div>
             <div id="topicsWrap" hidden>
               <p class="sectionLabel">Try a topic</p>
               <div class="topics" id="topics"></div>
@@ -1998,10 +2039,10 @@ img,video,table,pre{max-width:100%}
       <p id="composerHint">blud can make mistakes — check important info.</p>
       </div>
       <nav id="tabBar" aria-label="Main tabs"><div class="tabBarPill">
-      <button class="tabBtn" type="button" data-tab="chat" aria-current="page" aria-label="Main chat" title="Main chat"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chat"/></svg></button>
-      <button class="tabBtn" type="button" data-tab="library" aria-label="Library" title="Library"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-layers"/></svg></button>
-      <button class="tabBtn" type="button" data-tab="goals" aria-label="Goals" title="Goals"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-target"/></svg></button>
-      <button class="tabBtn" type="button" data-tab="memory" aria-label="Memory" title="Memory"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-book"/></svg></button>
+      <button class="tabBtn" type="button" data-tab="chat" aria-current="page" aria-label="Main chat" title="Main chat"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chat"/></svg><span class="tabLabel">Chat</span></button>
+      <button class="tabBtn" type="button" data-tab="library" aria-label="Library" title="Library"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-layers"/></svg><span class="tabLabel">Library</span></button>
+      <button class="tabBtn" type="button" data-tab="goals" aria-label="Goals" title="Goals"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-target"/></svg><span class="tabLabel">Goals</span></button>
+      <button class="tabBtn" type="button" data-tab="memory" aria-label="Memory" title="Memory"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-book"/></svg><span class="tabLabel">Memory</span></button>
       </div></nav>
       </div>
     </div>
@@ -2131,6 +2172,17 @@ img,video,table,pre{max-width:100%}
           <button type="button" data-mode="light" aria-label="Light theme" title="Light theme" aria-pressed="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-sun"/></svg><span>Light</span></button>
           <button type="button" data-mode="dark" aria-label="Dark theme" title="Dark theme" aria-pressed="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-moon"/></svg><span>Dark</span></button>
         </div>
+            <p class="setNote" style="margin-top:18px">Density and text size apply instantly on this device.</p>
+            <label class="fieldLabel">Density</label>
+            <div class="seg compact" id="densitySeg" role="group" aria-label="Density">
+              <button type="button" data-density="comfortable" aria-pressed="true">Comfortable</button>
+              <button type="button" data-density="compact" aria-pressed="false">Compact</button>
+            </div>
+            <label class="fieldLabel">Text size</label>
+            <div class="seg compact" id="textSeg" role="group" aria-label="Text size">
+              <button type="button" data-text="default" aria-pressed="true">Default</button>
+              <button type="button" data-text="large" aria-pressed="false">Large</button>
+            </div>
           </section>
           <section class="setPage" data-settings-view="voice" hidden>
             <div class="box">
@@ -9102,6 +9154,46 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault(); first.focus();
   }
 });
+
+
+/* further UI: density/text prefs + home recents (real sessions) */
+function applyDisplayPrefs(){
+  let d="comfortable",t="default";
+  try{d=localStorage.getItem("blud.density")||d;t=localStorage.getItem("blud.text")||t;}catch(e){}
+  document.documentElement.dataset.density=d;
+  document.documentElement.dataset.text=t;
+  for(const b of document.querySelectorAll("#densitySeg button"))b.setAttribute("aria-pressed",String(b.dataset.density===d));
+  for(const b of document.querySelectorAll("#textSeg button"))b.setAttribute("aria-pressed",String(b.dataset.text===t));
+}
+document.addEventListener("click",(e)=>{
+  const db=e.target.closest("#densitySeg button"),tb=e.target.closest("#textSeg button");
+  try{
+    if(db)localStorage.setItem("blud.density",db.dataset.density);
+    if(tb)localStorage.setItem("blud.text",tb.dataset.text);
+  }catch(err){}
+  if(db||tb)applyDisplayPrefs();
+});
+applyDisplayPrefs();
+function renderHomeRecents(){
+  const box=$("homeRecents"); if(!box)return;
+  const list=(sessions||[]).filter((x)=>!x.archived&&(x.title||x.preview)).slice(0,3);
+  box.replaceChildren();
+  if(!list.length){box.hidden=true;return;}
+  box.hidden=false;
+  const h=el("p","sectionLabel","Continue"); box.appendChild(h);
+  for(const sess of list){
+    const row=document.createElement("button");row.type="button";row.className="recentRow";
+    row.innerHTML='<svg class="ic" aria-hidden="true" focusable="false"><use href="#i-chat"/></svg>';
+    const rt=el("span","rt",sess.title||sess.preview);
+    const rm=el("span","rm",relativeTime(sess.updatedAt)||"");
+    row.append(rt,rm);
+    row.setAttribute("aria-label","Continue chat: "+rt.textContent);
+    row.onclick=()=>openSession(sess.id);
+    box.appendChild(row);
+  }
+}
+const _renderSessionsBase=renderSessions;
+renderSessions=function(){_renderSessionsBase();renderHomeRecents();};
 
 /* ---------- voice mode ---------- */
 let voiceActive = false, voiceRec = null, voiceSpeaking = false, voiceReturnFocus = null;

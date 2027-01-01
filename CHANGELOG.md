@@ -8,6 +8,9 @@ and the mobile app.
 ## Unreleased
 
 ### Added
+- Further UI: home Continue recents, labeled tab bar, density and
+  text-size appearance settings, higher-contrast muted text,
+  reduced-transparency/contrast support, skeleton pulse.
 - Chat tags (organise/filter/search), thumbs up/down reply feedback,
   conversation import (blud/ChatGPT/Claude export JSON), PWA install
   prompt, RTL-aware message bubbles.
