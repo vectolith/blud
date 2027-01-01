@@ -580,7 +580,7 @@ for (const [pattern, label] of [
   [/class="landGrid"/, "landing feature cards for logged-out visitors"],
   [/class="landNav"/, "landing nav pill"],
   [/data-land-start/, "landing composer/chips go to sign-in"],
-  [/13 connectors, connect once/, "landing connectors card"],
+  [/16 connectors, connect once/, "landing connectors card"],
   [/@media\(max-width:640px\)\{\.landGrid,\.landSteps\{grid-template-columns:minmax\(0,1fr\)\}/, "landing single column on phone, no overflow"],
   [/fair-use daily quotas, equal for everyone/, "landing honest free limits"],
   [/By creating an account you agree to the/, "assent text at account creation"],
