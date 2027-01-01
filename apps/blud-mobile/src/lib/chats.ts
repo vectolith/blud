@@ -22,6 +22,8 @@ import { loadLocalIndex } from "./localSessions";
 export interface ChatEntry extends HomeSession {
   kind: SessionKind;
   archived: boolean;
+  tags: string[];
+  pinned: boolean;
 }
 
 export interface ChatList {
@@ -44,7 +46,9 @@ function decorate(
       ...chat,
       title: local?.title ?? remote?.title ?? chat.title,
       kind,
-      archived: kind === "main" ? false : (remote?.archived ?? local?.archived ?? false)
+      archived: kind === "main" ? false : (remote?.archived ?? local?.archived ?? false),
+      tags: remote?.tags ?? [],
+      pinned: remote?.pinned ?? false
     };
   });
   // One pinned main chat: if stale metadata marks several, the newest
@@ -82,7 +86,9 @@ export async function loadChats(
       : (await (client as BludClient).listSessions()).map((session) => ({
           ...session,
           kind: "side" as const,
-          archived: false
+          archived: false,
+          tags: [],
+          pinned: false
         }));
     if (email) {
       void writeCachedSessions(
@@ -102,7 +108,9 @@ export async function loadChats(
     const server: ServerSession[] = (cached ?? []).map((session) => ({
       ...session,
       kind: "side" as const,
-      archived: false
+      archived: false,
+      tags: [],
+      pinned: false
     }));
     return {
       chats: decorate(mergeHomeSessions(server, local), server, meta),

@@ -70,7 +70,7 @@ function turnsOf(session: Session): Turn[] {
   return session.messages
     .filter((message) => message.role === "user" || message.role === "assistant")
     .map((message, index) => ({
-      id: message.role + "-" + index,
+      id: (message as { id?: string }).id ?? message.role + "-" + index,
       role: message.role === "user" ? "user" : "assistant",
       text: message.content
     }));
@@ -327,7 +327,7 @@ const MarkdownText = memo(function MarkdownText({
 });
 
 /** One turn. Memoized so streaming tokens never re-render settled turns. */
-const TurnRow = memo(function TurnRow({ item, palette }: { item: Turn; palette: Palette }) {
+const TurnRow = memo(function TurnRow({ item, palette, rating, onFeedback }: { item: Turn; palette: Palette; rating?: number; onFeedback?: (item: Turn, rating: 1 | -1 | 0) => void }) {
   if (item.role === "user") {
     return (
       <View style={[styles.bubble, styles.userBubble, { backgroundColor: palette.bubbleUser }]}>
@@ -338,8 +338,23 @@ const TurnRow = memo(function TurnRow({ item, palette }: { item: Turn; palette: 
     );
   }
   return (
-    <View style={[styles.bubble, styles.assistantBubble, { backgroundColor: palette.bubbleAssistant }]}>
-      <MarkdownText text={item.text} palette={palette} />
+    <View>
+      <View style={[styles.bubble, styles.assistantBubble, { backgroundColor: palette.bubbleAssistant }]}>
+        <MarkdownText text={item.text} palette={palette} />
+      </View>
+      {onFeedback ? (
+        <View style={{ flexDirection: "row", gap: 4, marginLeft: 6, marginTop: 2 }}>
+          {([1, -1] as const).map((value) => (
+            <Pressable key={value} hitSlop={8} accessibilityRole="button"
+              accessibilityLabel={value === 1 ? "Good reply" : "Bad reply"}
+              accessibilityState={{ selected: rating === value }}
+              onPress={() => onFeedback(item, rating === value ? 0 : value)}
+              style={withPressed({ padding: 4, opacity: rating === value ? 1 : 0.45 })}>
+              <Text style={{ fontSize: 14 }}>{value === 1 ? "👍" : "👎"}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 });
@@ -389,6 +404,7 @@ export function ConversationScreen({
   const insets = useSafeAreaInsets();
   const { client, session } = useRuntime();
   const api = useRuntimeApi();
+  const [feedback, setFeedback] = useState<Record<string, number>>({});
   const email = session?.email ?? "";
 
   const [id] = useState<string>(
@@ -456,6 +472,8 @@ export function ConversationScreen({
       try {
         const remote = await client.getSession(sessionId);
         const migrated = turnsOf(remote);
+        const fb = (remote as { feedback?: Record<string, number> }).feedback;
+        if (fb) setFeedback(fb);
         if (migrated.length > 0) {
           await saveLocalTurns(email, sessionId, migrated);
           await setLocalServerId(email, sessionId, sessionId);
@@ -924,8 +942,16 @@ export function ConversationScreen({
   useEffect(() => () => onWorkingChange(null), [onWorkingChange]);
 
   const renderTurn = useCallback(
-    ({ item }: { item: Turn }) => <TurnRow item={item} palette={palette} />,
-    [palette]
+    ({ item }: { item: Turn }) => (
+      <TurnRow item={item} palette={palette} rating={feedback[item.id]}
+        onFeedback={api && serverIdRef.current ? (turn, rating) => {
+          setFeedback((cur) => ({ ...cur, [turn.id]: rating }));
+          void api.sendFeedback(serverIdRef.current as string, turn.id, rating).catch(() => {
+            setFeedback((cur) => ({ ...cur, [turn.id]: 0 }));
+          });
+        } : undefined} />
+    ),
+    [api, feedback, palette]
   );
 
   const needsDownload =

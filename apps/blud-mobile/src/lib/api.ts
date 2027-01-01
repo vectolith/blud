@@ -45,6 +45,8 @@ export interface ServerSession {
   updatedAt: string;
   messages: number;
   archived: boolean;
+  tags: string[];
+  pinned: boolean;
 }
 
 export interface QueueEntry {
@@ -357,7 +359,9 @@ function normalizeSession(record: Record_): ServerSession | null {
     preview: str(record, "preview", "firstMessage"),
     updatedAt: str(record, "updatedAt", "createdAt") ?? new Date(0).toISOString(),
     messages: num(record, "messages", "messageCount") ?? 0,
-    archived: record.archived === true || record.status === "archived"
+    archived: record.archived === true || record.status === "archived",
+    tags: Array.isArray(record.tags) ? record.tags.filter((t): t is string => typeof t === "string") : [],
+    pinned: record.pinned === true
   };
 }
 
@@ -726,6 +730,43 @@ export class RuntimeApi {
     await this.request("/v1/sessions/" + encodeURIComponent(id), {
       method: "PATCH",
       body: JSON.stringify({ archived })
+    });
+  }
+
+  async setSessionTags(id: string, tags: string[]): Promise<string[]> {
+    const body = await this.request<unknown>("/v1/sessions/" + encodeURIComponent(id), {
+      method: "PATCH",
+      body: JSON.stringify({ tags })
+    });
+    const record = asRecord(body);
+    return Array.isArray(record.tags)
+      ? record.tags.filter((t): t is string => typeof t === "string")
+      : tags;
+  }
+
+  async setSessionPinned(id: string, pinned: boolean): Promise<void> {
+    await this.request("/v1/sessions/" + encodeURIComponent(id), {
+      method: "PATCH",
+      body: JSON.stringify({ pinned })
+    });
+  }
+
+  async sendFeedback(sessionId: string, messageKey: string, rating: 1 | -1 | 0): Promise<void> {
+    await this.request("/v1/sessions/" + encodeURIComponent(sessionId) + "/feedback", {
+      method: "POST",
+      body: JSON.stringify({ messageKey, rating })
+    });
+  }
+
+  async importConversations(conversations: unknown): Promise<{ id: string; title: string; messages: number }[]> {
+    const body = await this.request<unknown>("/v1/sessions/import", {
+      method: "POST",
+      body: JSON.stringify({ conversations })
+    });
+    return listFrom(body, "imported").flatMap((record) => {
+      const id = str(record, "id");
+      if (!id) return [];
+      return [{ id, title: str(record, "title") ?? "Imported chat", messages: num(record, "messages") ?? 0 }];
     });
   }
 

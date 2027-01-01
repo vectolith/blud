@@ -11,6 +11,8 @@ and the mobile app.
 - Chat tags (organise/filter/search), thumbs up/down reply feedback,
   conversation import (blud/ChatGPT/Claude export JSON), PWA install
   prompt, RTL-aware message bubbles.
+- Mobile parity: chat tags/pin in drawer (searchable), reply
+  feedback with stable message keys, import chats in Settings.
 - Free no-key tools: stock_quote, crypto_price, dictionary,
   country_info, book_search, recipe_search, unit_convert,
   health_calc, finance_calc, people_delete, note_delete.

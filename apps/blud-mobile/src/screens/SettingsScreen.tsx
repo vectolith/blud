@@ -174,6 +174,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [deletePassword, setDeletePassword] = useState("");
+  const [importText, setImportText] = useState("");
   const [busy, setBusy] = useState(false);
   const [modelPhase, setModelPhase] = useState<LocalPhase>({ phase: "idle" });
   const [partialBytes, setPartialBytes] = useState<number | null>(null);
@@ -1502,6 +1503,28 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
               {note(
                 "Memories blud saves while you chat on the web can be edited or deleted in the Memory tab."
               )}
+            </View>
+            {eyebrow("IMPORT CHATS")}
+            <View style={[styles.panelCard, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}>
+              <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
+                Paste a blud, ChatGPT or Claude export JSON. Imported chats are tagged #imported.
+              </Text>
+              <TextInput value={importText} onChangeText={setImportText} multiline
+                placeholder="Paste export JSON" placeholderTextColor={palette.onSurfaceMuted}
+                accessibilityLabel="Import chats JSON"
+                style={[typography.body, { color: palette.onSurface, minHeight: 72, borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 10 }]} />
+              <Pressable disabled={busy || !api || !importText.trim()} accessibilityRole="button"
+                accessibilityLabel="Import chats"
+                onPress={() => void run(async () => {
+                  let parsed: unknown;
+                  try { parsed = JSON.parse(importText); } catch { throw new Error("That is not valid JSON."); }
+                  const imported = await (api as NonNullable<typeof api>).importConversations(parsed);
+                  setImportText("");
+                  return "Imported " + imported.length + " chat(s). Find them in the drawer under #imported.";
+                })}
+                style={withPressed(styles.textAction, busy || !api || !importText.trim())}>
+                <Text style={[typography.body, { color: palette.accent }]}>Import chats</Text>
+              </Pressable>
             </View>
             {eyebrow("DELETE ACCOUNT")}
             <View style={[styles.panelCard, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }]}>

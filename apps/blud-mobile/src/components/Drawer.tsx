@@ -148,7 +148,9 @@ export function Drawer({
                 messages: main.messages,
                 source: "server",
                 kind: "main",
-                archived: false
+                archived: false,
+                tags: main.tags,
+                pinned: main.pinned
               });
             }
           }
@@ -295,6 +297,22 @@ export function Drawer({
             setRenameDraft(entry.title);
           }
         },
+        {
+          text: entry.pinned ? "Unpin" : "Pin",
+          onPress: () => {
+            if (entry.serverId && api) void api.setSessionPinned(entry.serverId, !entry.pinned).then(reloadChats).catch((e) => setChatError("Couldn't pin: " + formatError(describeError(e))));
+          }
+        },
+        {
+          text: "Edit tags",
+          onPress: () => {
+            if (!entry.serverId || !api) { setChatError("Tags need a server chat."); return; }
+            Alert.prompt("Tags", "Comma separated, up to 8", (value) => {
+              const tags = (value ?? "").split(",").map((t) => t.trim().toLowerCase()).filter(Boolean).slice(0, 8);
+              void api.setSessionTags(entry.serverId as string, tags).then(reloadChats).catch((e) => setChatError("Couldn't save tags: " + formatError(describeError(e))));
+            }, "plain-text", entry.tags.join(", "));
+          }
+        },
         entry.archived
           ? { text: "Unarchive", onPress: () => void archiveChat(entry, false) }
           : { text: "Archive", onPress: () => void archiveChat(entry, true) },
@@ -302,7 +320,7 @@ export function Drawer({
         { text: "Cancel", style: "cancel" }
       ]);
     },
-    [archiveChat, removeChat]
+    [api, archiveChat, reloadChats, removeChat]
   );
 
   const mainChat = useMemo(
@@ -319,7 +337,7 @@ export function Drawer({
     const needle = query.trim().toLowerCase();
     const side = chats.filter((chat) => chat.kind === "side" && !chat.archived);
     const visible = needle
-      ? side.filter((chat) => chat.title.toLowerCase().includes(needle))
+      ? side.filter((chat) => chat.title.toLowerCase().includes(needle) || chat.tags.some((t) => t.toLowerCase().includes(needle)))
       : side;
     return groupChatsByDate(visible.slice(0, 80));
   }, [chats, query]);
@@ -622,7 +640,7 @@ export function Drawer({
                           { color: palette.onSurface, fontWeight: selected ? "700" : "500" }
                         ]}
                       >
-                        {chat.title}
+                        {(chat.pinned ? "📌 " : "") + chat.title + (chat.tags.length ? "  · " + chat.tags.map((t) => "#" + t).join(" ") : "")}
                       </Text>
                       <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
                         {relativeTime(chat.updatedAt)}
@@ -666,7 +684,7 @@ export function Drawer({
                         numberOfLines={1}
                         style={[typography.row, styles.chatTitle, { color: palette.onSurfaceMuted }]}
                       >
-                        {chat.title}
+                        {(chat.pinned ? "📌 " : "") + chat.title + (chat.tags.length ? "  · " + chat.tags.map((t) => "#" + t).join(" ") : "")}
                       </Text>
                       <Text style={[typography.caption, { color: palette.onSurfaceMuted }]}>
                         {relativeTime(chat.updatedAt)}
