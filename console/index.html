@@ -1952,7 +1952,7 @@ img,video,table,pre{max-width:100%}
     .bubU{background:var(--inset);color:var(--on)}
     @media(max-width:640px){.landHero{padding-top:36px}.landHero h1,.landHero h2{font-size:30px}#empty h2{font-size:24px}.starters{display:block}}
     @media(min-width:900px){.landHero h1,.landHero h2{font-size:42px}}
-    .landHero h1,.landHero h2,.landHero p,#signin h1,#signin p{text-align:left!important}.landCta{background:var(--on);color:var(--surface)!important;border-radius:10px}.landSec[style]{text-align:left!important}.chatCta{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 20px;margin:26px 0 0;border:0;border-radius:10px;background:var(--on);color:var(--surface);font:inherit;font-size:15px;font-weight:600;text-decoration:none;cursor:pointer}.chatCta:hover{opacity:.88}</style></head>
+    .landHero h1,.landHero h2,.landHero p,#signin h1,#signin p{text-align:left!important}.landCta{background:var(--on);color:var(--surface)!important;border-radius:10px;border:0;font:inherit;cursor:pointer}.landSec[style]{text-align:left!important}.chatCta{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 20px;margin:26px 0 0;border:0;border-radius:10px;background:var(--on);color:var(--surface);font:inherit;font-size:15px;font-weight:600;text-decoration:none;cursor:pointer}.chatCta:hover{opacity:.88}</style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
 <symbol id="i-back" viewBox="0 0 24 24"><path d="M19.5 12H6.4"/><path d="M11.6 5.6Q7.4 8.4 5.4 12q2 3.6 6.2 6.4"/></symbol>
@@ -2020,13 +2020,14 @@ img,video,table,pre{max-width:100%}
 <div id="boot" role="status" aria-label="Loading blud"><span class="bootDots" aria-hidden="true"><i></i><i></i><i></i></span><p id="bootMsg" hidden>Waking blud up — the free server can take a moment to start…</p></div>
 <section id="signin" class="landMode" hidden>
 <div class="land">
-<nav class="landNav"><a class="landBrand" href="/"><img src="/mascot.png" alt="">blud</a><a class="nl" href="/about">About</a><a class="nl hideS" href="/terms">Terms</a><a class="nl hideS" href="/privacy">Privacy</a><a class="landCta" href="#sf">Start free</a></nav>
+<nav class="landNav"><a class="landBrand" href="/"><img src="/mascot.png" alt="">blud</a><a class="nl" href="/about">About</a><a class="nl hideS" href="/terms">Terms</a><a class="nl hideS" href="/privacy">Privacy</a><button type="button" class="landCta" data-land-start>Start now</button></nav>
 <header class="landHero"><img class="authMascot heroMascot" src="/mascot.png" data-mascot alt="blud mascot" width="76" height="76">
 <h1>Meet blud, your personal AI assistant</h1>
 <p>Chat, browse the live web, connect your apps, and get things done — free, with approvals before blud acts for you.</p>
 <button type="button" class="chatCta" data-land-start>Chat with blud</button><div class="landChips"><button type="button" class="landChip" data-land-start>Browse a page for me</button><button type="button" class="landChip" data-land-start>List my repos</button><button type="button" class="landChip" data-land-start>Remind me tomorrow</button><button type="button" class="landChip" data-land-start>What’s in my inbox?</button></div>
 <p class="landNote">Free to use · No card · No ads or trackers</p></header>
 
+  <div id="authPanel" hidden>
   <h2 style="text-align:center;font-size:19px;margin:26px 0 4px">Sign in or create your free account</h2>
   <p id="authLede">Your personal AI assistant — one that does things, not just answers. Free to use; create an account in seconds.</p>
   <form id="sf">
@@ -2044,6 +2045,7 @@ img,video,table,pre{max-width:100%}
   </form>
   <p id="msg" role="status" aria-live="polite"></p>
   <p class="legal">By creating an account you agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy policy</a>. · <a href="/about">About blud</a></p>
+  </div>
 <section class="landGrid" aria-label="What blud can do">
 <article class="landCard"><h3>Chat that remembers</h3><p>Streamed replies, web research with sources, memory, notes, goals and reminders — blud keeps context between chats.</p>
 <div class="landBubbles"><span class="bubU">Remind me about the launch tomorrow</span><span class="bubB">Done — I’ll nudge you tomorrow morning.</span></div></article>
@@ -2873,6 +2875,7 @@ function show(screen) {
   $("verify").hidden = screen !== "verify";
   $("reset").hidden = screen !== "reset";
   $("main").hidden = screen !== "main";
+  if (screen === "signin" && $("msg") && $("msg").textContent && window.revealAuth) window.revealAuth(false);
 }
 function setView(next) {
   settingsOpen = next === "settings";
@@ -2941,7 +2944,7 @@ $("rcode").addEventListener("input", () => {
   $("rcode").value = $("rcode").value.replace(/\D/g, "").slice(0, 6);
   if ($("rcode").value.length === 6) $("rpw").focus();
 });
-$("back").onclick = () => { setMode("register"); show("signin"); $("email").focus(); };
+$("back").onclick = () => { setMode("register"); show("signin"); if (window.revealAuth) window.revealAuth(false); $("email").focus(); };
 $("vf").onsubmit = async (e) => {
   e.preventDefault();
   const code = $("code").value.trim();
@@ -3202,7 +3205,7 @@ function setMode(next) {
       show("reset");
       $("remail").focus();
     };
-    $("rback").onclick = () => { setMode("login"); show("signin"); $("email").focus(); };
+    $("rback").onclick = () => { setMode("login"); show("signin"); if (window.revealAuth) window.revealAuth(false); $("email").focus(); };
     $("rf").onsubmit = async (e) => {
       e.preventDefault();
       const addr = $("remail").value.trim().toLowerCase();
@@ -9629,6 +9632,8 @@ setInterval(() => { if (!$("main").hidden && navigator.onLine && !document.hidde
 
     check();
 </script><script>
-document.querySelectorAll("[data-land-start]").forEach(function(b){b.addEventListener("click",function(){var f=document.getElementById("sf");if(f)f.scrollIntoView({behavior:"smooth",block:"center"});var e=document.getElementById("email");if(e)setTimeout(function(){e.focus({preventScroll:true})},450);});});
+window.revealAuth=function(scroll){var a=document.getElementById("authPanel");if(!a)return;a.hidden=false;if(scroll!==false)a.scrollIntoView({behavior:"smooth",block:"center"});var e=document.getElementById("email");if(e)setTimeout(function(){e.focus({preventScroll:true})},450);};
+document.querySelectorAll("[data-land-start]").forEach(function(b){b.addEventListener("click",function(){window.revealAuth(true);});});
+if(location.hash==="#auth")window.revealAuth(false);
 </script>
 </body></html>
