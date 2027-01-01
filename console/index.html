@@ -104,6 +104,16 @@ html, body { height: 100%; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { margin: 0; background: var(--surface); color: var(--on); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif; font-size: var(--fs); line-height: 1.45; overflow-x: hidden; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+::selection{background:color-mix(in srgb,var(--accent) 28%,transparent)}
+button{-webkit-tap-highlight-color:transparent}
+button:active{transform:scale(.98)}
+@media(prefers-reduced-motion:reduce){button:active{transform:none}}
+.bRow,.uWrap{animation:rise .18s var(--ease,ease-out)}
+.srow{transition:background .15s}
+.srow:hover{background:var(--raised)}
+#drawerList .dim{text-align:center;padding:18px 12px;line-height:1.5}
+#log{scrollbar-width:thin;scrollbar-color:var(--border) transparent}
+img{user-select:none}
 button { font: inherit; cursor: pointer; color: inherit; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
 
@@ -1366,6 +1376,8 @@ body.isBusy .profileAvatar img{animation:profileBob 1.15s ease-in-out infinite}
 .ideaSource{color:var(--muted);font-size:12px;font-weight:650;letter-spacing:.03em;text-transform:uppercase;margin-top:7px}
 #artEditText{width:100%;min-height:320px;border:1px solid var(--border);border-radius:16px;background:var(--raised);color:var(--on);font:inherit;font-size:15px;line-height:1.55;padding:13px 15px;resize:vertical}
 .ctxItem:disabled{opacity:.55;cursor:default}
+.msgActions .iconbtn.on{color:var(--accent)}
+.tagChip{color:var(--accent);font-weight:600}
 .kindBadge{flex:none;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--accent);border:1px solid var(--border);border-radius:999px;padding:2px 8px}
 @media(forced-colors:active){.queueChip,.queueStatus,.approvalCard,.inlineForm{border:1px solid ButtonText}}
 
@@ -1657,6 +1669,8 @@ img,video,table,pre{max-width:100%}
 <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 3.2h0a2.8 2.8 0 0 1 2.8 2.8v5.8a2.8 2.8 0 0 1 -2.8 2.8h0a2.8 2.8 0 0 1 -2.8 -2.8v-5.8a2.8 2.8 0 0 1 2.8 -2.8z"/><path d="M5.6 11.2a6.4 6.4 0 0 0 12.8 0"/><path d="M12 17.6v3.2"/><path fill="currentColor" stroke="none" d="M10.65 8.9a1.35 1.35 0 1 0 2.7 0a1.35 1.35 0 1 0 -2.7 0"/></symbol>
 <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M4 9.6v4.8h3.2l4.6 3.9V5.7L7.2 9.6z"/><path d="M15.2 9.4a3.9 3.9 0 0 1 0 5.2"/><path d="M17.8 6.9a7.6 7.6 0 0 1 0 10.2"/></symbol>
 <symbol id="i-copy" viewBox="0 0 24 24"><path d="M12.2 9.2h5.2a3 3 0 0 1 3 3v5.2a3 3 0 0 1 -3 3h-5.2a3 3 0 0 1 -3 -3v-5.2a3 3 0 0 1 3 -3z"/><path d="M5.6 14.8H5a1.8 1.8 0 0 1-1.8-1.8V5a1.8 1.8 0 0 1 1.8-1.8h8A1.8 1.8 0 0 1 14.8 5v.6"/></symbol>
+<symbol id="i-thumb-up" viewBox="0 0 24 24"><path d="M7 11v9H4v-9h3zm0 0l4.2-7.2c1.6 0 2.8 1.2 2.8 2.8L13.4 10H19a2 2 0 0 1 2 2.4l-1.2 5.6A2 2 0 0 1 17.8 20H7"/></symbol>
+<symbol id="i-thumb-down" viewBox="0 0 24 24"><path d="M17 13V4h3v9h-3zm0 0l-4.2 7.2c-1.6 0-2.8-1.2-2.8-2.8l.6-3.4H5a2 2 0 0 1-2-2.4l1.2-5.6A2 2 0 0 1 6.2 4H17"/></symbol>
 <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.8 12c2.2-4 5.4-6.2 9.2-6.2S19 8 21.2 12c-2.2 4-5.4 6.2-9.2 6.2S5 16 2.8 12z"/><path fill="currentColor" stroke="none" d="M9.5 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0"/></symbol>
 <symbol id="i-eyeOff" viewBox="0 0 24 24"><path d="M2.8 12c2.2-4 5.4-6.2 9.2-6.2S19 8 21.2 12c-2.2 4-5.4 6.2-9.2 6.2S5 16 2.8 12z"/><path fill="currentColor" stroke="none" d="M9.5 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0"/><path d="M4.2 4.2l15.6 15.6"/></symbol>
 <symbol id="i-search" viewBox="0 0 24 24"><path d="M4.2 10.8a6.6 6.6 0 1 0 13.2 0a6.6 6.6 0 1 0 -13.2 0"/><path d="M15.7 15.7Q18.2 18.2 20.3 20.3"/></symbol>
@@ -1799,7 +1813,7 @@ img,video,table,pre{max-width:100%}
         </div>
         <button class="navRow" type="button" data-tab="ideas"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-sparkle"/></svg><span class="dName">Ideas</span></button>
         <button class="navRow" type="button" data-tab="settings"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-settings"/></svg><span class="dName">Settings</span></button>
-        <div class="drawerLabelRow"><p class="sectionLabel" id="drawerListLabel">Chats</p><span class="drawerLabelActions"><button id="newSideChatBtn" class="miniBtn" type="button"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg>New side chat</button><button id="archivedToggle" class="miniBtn" type="button">Archived</button></span></div>
+        <div class="drawerLabelRow"><p class="sectionLabel" id="drawerListLabel">Chats</p><span class="drawerLabelActions"><button id="newSideChatBtn" class="miniBtn" type="button"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg>New side chat</button><button id="archivedToggle" class="miniBtn" type="button">Archived</button><button id="importBtn" class="miniBtn" type="button">Import</button><button id="installBtn" class="miniBtn" type="button" hidden>Install app</button><input id="importFile" type="file" accept="application/json,.json" hidden></span></div>
         <div id="drawerList"></div>
         <div class="drawerLabelRow"><p class="sectionLabel">Projects</p><button id="newProjectBtn" class="miniBtn" type="button"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg>New</button></div>
         <div id="dProjects"></div>
@@ -2438,6 +2452,8 @@ function turnsOfSession(session) {
       const turn = {
         role: m.role,
         text: m.content,
+        msgKey: m.id || "t" + out.length,
+        feedback: (session.feedback || {})[m.id || "t" + out.length] || 0,
         ts: m.createdAt || m.ts || m.timestamp ? Date.parse(m.createdAt || m.ts || m.timestamp) || undefined : undefined,
         attachments: Array.isArray(m.attachments) ? m.attachments : undefined
       };
@@ -3301,7 +3317,8 @@ function sessionRow(s) {
   m.textContent = [
     (s.messages || 0) + (s.messages === 1 ? " message" : " messages"),
     relativeTime(s.updatedAt),
-    proj ? proj.name : ""
+    proj ? proj.name : "",
+    (s.tags || []).map((tag) => "#" + tag).join(" ")
   ].filter(Boolean).join(" · ");
   open.append(t, m);
   if (s.id === sessionId) open.setAttribute("aria-current", "true");
@@ -3537,7 +3554,7 @@ function renderTurns(streamText) {
   turns.forEach((t, idx) => {
     const sig = [t.role, t.text, t.ts || "", t.queued ? 1 : 0, t.note || "",
       t.action || "", t.errorAction || "", t.retryable ? 1 : 0,
-      (t.attachments || []).length, idx === lastAssistantIdx ? 1 : 0,
+      (t.attachments || []).length, idx === lastAssistantIdx ? 1 : 0, t.feedback || 0,
       busy ? 1 : 0, sessionId || "", (t.followUps || []).join("|"),
       t.browser ? (t.browser.ok + "|" + (t.browser.url || "") + "|" + (t.browser.title || "")) : ""].join("\u0001");
     const cachedNode = turnNodeCache.get(t);
@@ -3545,7 +3562,7 @@ function renderTurns(streamText) {
     const remember = (node) => { turnNodeCache.set(t, { sig, node }); log.appendChild(node); };
     if (t.role === "user") {
       const wrap = document.createElement("div"); wrap.className = "uWrap m";
-      const d = document.createElement("div"); d.className = "m u";
+      const d = document.createElement("div"); d.className = "m u"; d.setAttribute("dir", "auto");
       if (t.attachments && t.attachments.length) d.appendChild(attachmentEls(t.attachments));
       if (t.text) d.appendChild(document.createTextNode(t.text));
       const acts = document.createElement("div"); acts.className = "msgActions";
@@ -3579,7 +3596,7 @@ function renderTurns(streamText) {
     }
     const row = document.createElement("div"); row.className = "bRow m";
     const main = document.createElement("div"); main.className = "bMain";
-    const d = document.createElement("div"); d.className = "m b"; renderRich(d, t.text); main.appendChild(d);
+    const d = document.createElement("div"); d.className = "m b"; d.setAttribute("dir", "auto"); renderRich(d, t.text); main.appendChild(d);
     if (t.browser) main.appendChild(browserCardEl(t.browser));
     const arts = detectArtifacts(t.text);
     if (arts.length) {
@@ -3595,6 +3612,13 @@ function renderTurns(streamText) {
     }
     const acts = document.createElement("div"); acts.className = "msgActions";
     acts.appendChild(actionBtn("copy", "Copy message", (b) => copyText(t.text, b)));
+    if (sessionId && !busy) {
+      for (const [icon, label, rating] of [["thumb-up", "Good reply", 1], ["thumb-down", "Bad reply", -1]]) {
+        const b = actionBtn(icon, label, () => rateTurn(t, idx, rating));
+        if (t.feedback === rating) { b.classList.add("on"); b.setAttribute("aria-pressed", "true"); }
+        acts.appendChild(b);
+      }
+    }
     if ("speechSynthesis" in window) acts.appendChild(speakButton(t.text));
     if (idx === lastAssistantIdx && sessionId && !busy) {
       acts.appendChild(actionBtn("refresh", "Regenerate reply", () => regenerate()));
@@ -4521,6 +4545,34 @@ function finishTurn(res, userTurn, opts, epoch) {
   if (!res.offline && navigator.onLine && sendQueue.length) syncOnline();
 }
 
+async function rateTurn(t, idx, rating) {
+  const next = t.feedback === rating ? 0 : rating;
+  const res = await apiJson("/v1/sessions/" + encodeURIComponent(sessionId) + "/feedback",
+    jsonOpts("POST", { messageKey: t.msgKey || "t" + idx, rating: next }));
+  if (res.ok) { t.feedback = next; renderTurns(); toast(next ? "Thanks — noted" : "Feedback cleared"); }
+  else toast("Couldn't save feedback");
+}
+let installPromptEvent = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault(); installPromptEvent = e;
+  const b = $("installBtn"); if (b) b.hidden = false;
+});
+window.addEventListener("appinstalled", () => {
+  installPromptEvent = null;
+  const b = $("installBtn"); if (b) b.hidden = true;
+  toast("blud installed");
+});
+async function importChats(file) {
+  try {
+    const parsed = JSON.parse(await file.text());
+    const conversations = Array.isArray(parsed) ? parsed : [parsed];
+    const res = await apiJson("/v1/sessions/import", jsonOpts("POST", { conversations }));
+    if (!res.ok) { toast((res.body && res.body.error) || "Import failed"); return; }
+    const n = (res.body.imported || []).length;
+    toast("Imported " + n + (n === 1 ? " chat" : " chats"));
+    loadSessions(true);
+  } catch { toast("That file isn't a chat export JSON"); }
+}
 async function regenerate() {
   if (busy || !sessionId) return;
   const lastAssistant = [...turns].reverse().find((t) => t.role === "assistant");
@@ -7810,6 +7862,7 @@ function sessionMenu(s, anchor, row) {
          { icon: "archive", label: s.archived ? "Unarchive" : "Archive", fn: async () => {
            if (await patchSession(s, { archived: !s.archived })) loadSessions(true);
          } }]),
+    { icon: "sparkle", label: "Tags…", fn: () => editTags(s) },
     { icon: "download", label: "Export as Markdown", fn: () => exportSession(s, "md") },
     { icon: "download", label: "Export as JSON", fn: () => exportSession(s, "json") }
   ];
@@ -7846,6 +7899,23 @@ function sessionMenu(s, anchor, row) {
   } });
   showCtxMenu(anchor, items);
 }
+function editTags(s) {
+  openPanel("Chat tags", (body) => {
+    body.appendChild(el("p", "dim", "Comma-separated, up to 8. Search matches tags too."));
+    const input = document.createElement("input");
+    input.className = "renameInput"; input.maxLength = 200;
+    input.value = (s.tags || []).join(", ");
+    input.setAttribute("aria-label", "Tags");
+    input.placeholder = "work, ideas, travel";
+    const save = el("button", "btnPrimary small", "Save tags"); save.type = "button";
+    save.onclick = async () => {
+      const tags = input.value.split(",").map((t) => t.trim()).filter(Boolean);
+      if (await patchSession(s, { tags })) { closePanel(); toast("Tags saved"); }
+    };
+    body.append(input, save);
+    input.focus();
+  });
+}
 function renameSession(s, row) {
   const input = document.createElement("input");
   input.className = "renameInput";
@@ -7879,6 +7949,19 @@ async function exportSession(s, format) {
     toast("Export downloaded");
   } catch { toast("Export failed"); }
 }
+$("importBtn").onclick = () => $("importFile").click();
+$("importFile").addEventListener("change", (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (file) importChats(file);
+});
+$("installBtn").onclick = async () => {
+  if (!installPromptEvent) return;
+  installPromptEvent.prompt();
+  await installPromptEvent.userChoice.catch(() => null);
+  installPromptEvent = null;
+  $("installBtn").hidden = true;
+};
 $("archivedToggle").onclick = () => {
   archivedView = !archivedView;
   $("archivedToggle").textContent = archivedView ? "← Chats" : "Archived";

@@ -85,7 +85,112 @@ export interface SessionMetaRecord {
   projectId?: string;
   /** "main" = the scope's one persistent main chat; absent = side chat. */
   kind?: "main" | "side";
+  /** User tags for organising/filtering chats (normalised, max 8). */
+  tags?: string[];
   updatedAt: string;
+}
+
+export const FEEDBACK_TABLE = "message_feedback";
+
+/** One thumbs up/down on an assistant reply; id = sessionId:messageKey. */
+export interface FeedbackRecord {
+  id: string;
+  accountId?: string;
+  sessionId: string;
+  messageKey: string;
+  rating: 1 | -1;
+  updatedAt: string;
+}
+
+/** Normalise user tags: lowercase, trimmed, deduped, max 8 x 24 chars. Null = invalid input. */
+export function normalizeTags(input: unknown): string[] | null {
+  if (!Array.isArray(input)) return null;
+  const out: string[] = [];
+  for (const raw of input) {
+    if (typeof raw !== "string") return null;
+    const tag = raw.trim().toLocaleLowerCase().replace(/\s+/g, "-").slice(0, 24);
+    if (tag && !out.includes(tag)) out.push(tag);
+    if (out.length > 8) return null;
+  }
+  return out;
+}
+
+export interface ImportedMessage { role: "user" | "assistant"; content: string; createdAt?: string }
+export interface ImportedConversation { title: string; messages: ImportedMessage[] }
+
+const IMPORT_MAX_CONVERSATIONS = 50;
+const IMPORT_MAX_MESSAGES = 500;
+const IMPORT_MAX_CHARS = 200_000;
+
+function importText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) {
+    return value.map((part) =>
+      typeof part === "string" ? part
+      : part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string"
+        ? (part as { text: string }).text : ""
+    ).filter(Boolean).join("\n");
+  }
+  return "";
+}
+
+/**
+ * Parse a conversation export from blud (own JSON export), ChatGPT
+ * (conversations.json mapping tree) or Claude (chat_messages) into
+ * plain title+messages. Unknown shapes yield no conversations;
+ * everything is capped so one import cannot fill the free disk.
+ */
+export function parseImportedConversations(input: unknown): ImportedConversation[] {
+  const list = Array.isArray(input) ? input : input && typeof input === "object" ? [input] : [];
+  const out: ImportedConversation[] = [];
+  for (const raw of list.slice(0, IMPORT_MAX_CONVERSATIONS)) {
+    if (!raw || typeof raw !== "object") continue;
+    const conv = raw as Record<string, unknown>;
+    const title = (typeof conv.title === "string" ? conv.title
+      : typeof conv.name === "string" ? conv.name : "").trim().slice(0, 200);
+    const messages: ImportedMessage[] = [];
+    let chars = 0;
+    const push = (role: unknown, content: string, at?: unknown) => {
+      const r = role === "human" ? "user" : role;
+      if ((r !== "user" && r !== "assistant") || !content.trim()) return;
+      if (messages.length >= IMPORT_MAX_MESSAGES || chars >= IMPORT_MAX_CHARS) return;
+      const text = content.slice(0, IMPORT_MAX_CHARS - chars);
+      chars += text.length;
+      const createdAt = typeof at === "number" && at > 0 ? new Date(at * 1000).toISOString()
+        : typeof at === "string" && !Number.isNaN(Date.parse(at)) ? new Date(at).toISOString() : undefined;
+      messages.push({ role: r, content: text, ...(createdAt ? { createdAt } : {}) });
+    };
+    if (Array.isArray(conv.messages)) {
+      for (const m of conv.messages) {
+        if (!m || typeof m !== "object") continue;
+        const msg = m as Record<string, unknown>;
+        push(msg.role, importText(msg.content ?? msg.text), msg.createdAt ?? msg.create_time);
+      }
+    } else if (Array.isArray(conv.chat_messages)) {
+      for (const m of conv.chat_messages) {
+        if (!m || typeof m !== "object") continue;
+        const msg = m as Record<string, unknown>;
+        push(msg.sender, importText(msg.text ?? msg.content), msg.created_at);
+      }
+    } else if (conv.mapping && typeof conv.mapping === "object") {
+      const nodes = Object.values(conv.mapping as Record<string, unknown>)
+        .filter((n): n is Record<string, unknown> => !!n && typeof n === "object")
+        .sort((a, b) => {
+          const at = (a.message as { create_time?: number } | undefined)?.create_time ?? 0;
+          const bt = (b.message as { create_time?: number } | undefined)?.create_time ?? 0;
+          return at - bt;
+        });
+      for (const node of nodes) {
+        const msg = node.message as Record<string, unknown> | undefined;
+        if (!msg) continue;
+        const author = msg.author as { role?: unknown } | undefined;
+        const content = msg.content as { parts?: unknown } | undefined;
+        push(author?.role, importText(content?.parts), msg.create_time);
+      }
+    }
+    if (messages.length) out.push({ title: title || "Imported chat", messages });
+  }
+  return out;
 }
 
 export const UPLOAD_LIMITS = {

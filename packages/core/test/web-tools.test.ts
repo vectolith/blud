@@ -57,11 +57,13 @@ const DDG_HTML = `<html><body>
 </div>
 </body></html>`;
 
-test("registers all ten tools with groups and keywords for lazy loading", () => {
+test("registers all tools with groups and keywords for lazy loading", () => {
   const { tools } = setup(fakeFetch([]));
   assert.deepEqual(tools.names(), [
-    "calculate", "calendar_read", "currency_convert", "datetime", "news",
-    "places_search", "translate", "weather", "web_read", "web_search"
+    "book_search", "calculate", "calendar_read", "country_info", "crypto_price",
+    "currency_convert", "datetime", "dictionary", "finance_calc", "health_calc",
+    "news", "places_search", "recipe_search", "stock_quote", "translate",
+    "unit_convert", "weather", "web_read", "web_search"
   ]);
   const groups: Record<string, string> = {
     web_search: "web", web_read: "web", weather: "weather", places_search: "places",
@@ -410,4 +412,43 @@ test("calendar_read fetches an .ics URL and honours TZID + all-day dates", async
   assert.equal(out.events[0]?.start, "2026-12-20T14:00:00.000Z"); // 09:00 EST
   assert.equal(out.events[1]?.start, "2026-12-25T00:00:00.000Z");
   assert.equal(out.events[1]?.allDay, true);
+});
+
+test("stock_quote, crypto_price, dictionary, country, book and recipe parse free APIs", async () => {
+  const { tools, ctx } = setup(fakeFetch([
+    ["stooq.com", "Symbol,Date,Time,Open,High,Low,Close,Volume\nAAPL.US,2027-01-01,22:00,250,255,248,253.5,1000"],
+    ["coingecko.com", JSON.stringify({ bitcoin: { usd: 97000, usd_24h_change: 2.5, usd_market_cap: 1900000000000 } })],
+    ["dictionaryapi.dev", JSON.stringify([{ phonetic: "/səˈrɛn/", meanings: [{ partOfSpeech: "adjective", definitions: [{ definition: "Calm.", example: "A serene lake." }] }] }])],
+    ["restcountries.com", JSON.stringify([{ name: { common: "Nigeria" }, cca2: "NG", flag: "NG", capital: ["Abuja"], population: 220000000, region: "Africa", languages: { eng: "English" }, currencies: { NGN: {} }, timezones: ["UTC+01:00"] }])],
+    ["openlibrary.org", JSON.stringify({ docs: [{ title: "Things Fall Apart", author_name: ["Chinua Achebe"], first_publish_year: 1958, isbn: ["9780385474542"], ratings_average: 4.1, edition_count: 100 }] })],
+    ["themealdb.com", JSON.stringify({ meals: [{ strMeal: "Jollof Rice", strCategory: "Side", strArea: "Nigerian", strInstructions: "Cook rice.", strIngredient1: "Rice", strMeasure1: "2 cups" }] })]
+  ]));
+  const run = (name: string, args: Record<string, unknown>) =>
+    tools.get(name)?.run(args, ctx) as Promise<Record<string, unknown>>;
+  assert.equal((await run("stock_quote", { symbol: "AAPL" })).close, 253.5);
+  assert.equal((await run("crypto_price", { coin: "BTC" })).usd, 97000);
+  assert.equal(((await run("dictionary", { word: "serene" })).meanings as unknown[]).length, 1);
+  assert.equal((await run("country_info", { country: "Nigeria" })).name, "Nigeria");
+  assert.equal(((await run("book_search", { query: "Things Fall Apart" })).books as unknown[]).length, 1);
+  const recipe = await run("recipe_search", { query: "jollof" });
+  assert.deepEqual((recipe.meals as { ingredients: string[] }[])[0]?.ingredients, ["2 cups Rice"]);
+});
+
+test("unit_convert, health_calc and finance_calc maths", async () => {
+  const { tools, ctx } = setup(fakeFetch([]));
+  const run = (name: string, args: Record<string, unknown>) =>
+    tools.get(name)?.run(args, ctx) as Promise<Record<string, unknown>>;
+  assert.equal((await run("unit_convert", { value: 100, from: "km", to: "mi" })).result, 62.137119);
+  assert.equal((await run("unit_convert", { value: 32, from: "f", to: "c" })).result, 0);
+  await assert.rejects(run("unit_convert", { value: 1, from: "km", to: "kg" }));
+  const health = await run("health_calc", { weightKg: 70, heightCm: 175, age: 30, sex: "male", activity: "moderate" });
+  assert.equal(health.bmi, 22.9);
+  assert.equal(health.category, "healthy");
+  assert.ok((health.tdeeKcal as number) > (health.bmrKcal as number));
+  const loan = await run("finance_calc", { kind: "loan", principal: 10000, annualRatePercent: 0, years: 1 });
+  assert.equal(loan.monthlyPayment, 833.33);
+  const compound = await run("finance_calc", { kind: "compound", principal: 1000, annualRatePercent: 12, years: 1, monthlyContribution: 100 });
+  assert.ok((compound.futureValue as number) > (compound.contributed as number));
+  const savings = await run("finance_calc", { kind: "savings", target: 1200, annualRatePercent: 0, years: 1 });
+  assert.equal(savings.monthlySaving, 100);
 });

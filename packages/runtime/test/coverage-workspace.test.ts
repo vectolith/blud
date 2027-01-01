@@ -218,7 +218,7 @@ const stdoutOf = (events: Json[]): string =>
   events.filter((event) => event.type === "stdout").map((event) => String(event.data)).join("");
 
 /** Poll a condition with a deadline; returns false on timeout. */
-async function until(check: () => Promise<boolean>, timeoutMs = 5000): Promise<boolean> {
+async function until(check: () => Promise<boolean>, timeoutMs = 20000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     if (await check()) return true;

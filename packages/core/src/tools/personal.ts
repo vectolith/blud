@@ -1128,4 +1128,49 @@ export function registerPersonalTools(registry: ToolRegistry): void {
       return noteView(found, true);
     }
   });
+
+  registry.register({
+    name: "people_delete",
+    description: "Delete a saved person/contact by exact name. Destructive: approval-gated.",
+    group: "people",
+    keywords: peopleKeywords,
+    parameters: {
+      type: "object",
+      properties: { name: { type: "string", description: "Exact saved name." } },
+      required: ["name"]
+    },
+    async run(args, ctx) {
+      const name = requiredText(args, "name", MAX_NAME);
+      const people = await scoped<PersonRecord>(ctx, PEOPLE);
+      const found = people.find((person) => normalizeName(person.name) === normalizeName(name));
+      if (!found) throw new ToolError("person not found: " + name);
+      await ctx.store.remove(PEOPLE, found.id);
+      return { deleted: true, name: found.name };
+    }
+  });
+
+  registry.register({
+    name: "note_delete",
+    description: "Delete a note by id or exact title. Destructive: approval-gated.",
+    group: "notes",
+    keywords: noteKeywords,
+    parameters: {
+      type: "object",
+      properties: { id: { type: "string" }, title: { type: "string" } },
+      required: []
+    },
+    async run(args, ctx) {
+      const id = textArg(args, "id", MAX_TITLE);
+      const title = textArg(args, "title", 300);
+      if (id && title) throw new ToolError("pass either id or title, not both");
+      if (!id && !title) throw new ToolError("pass id or title to delete");
+      const notes = await scoped<NoteRecord>(ctx, NOTES);
+      const found = id
+        ? notes.find((note) => note.id === id)
+        : notes.find((note) => normalizeName(note.title) === normalizeName(title as string));
+      if (!found) throw new ToolError("note not found: " + (id ?? title));
+      await ctx.store.remove(NOTES, found.id);
+      return { deleted: true, title: found.title };
+    }
+  });
 }

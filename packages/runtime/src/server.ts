@@ -70,6 +70,7 @@ import {
 } from "./push.js";
 import {
   EXTRACTED_TEXT_CAP,
+  FEEDBACK_TABLE,
   HEARTBEAT_TABLE,
   PROJECTS_TABLE,
   SESSION_META_TABLE,
@@ -78,10 +79,13 @@ import {
   UPLOAD_LIMITS,
   classifyUpload,
   extractPdfText,
+  normalizeTags,
+  parseImportedConversations,
   sanitizeUploadName,
   scanArtifacts,
   sessionExportMarkdown,
   verifyUploadBytes,
+  type FeedbackRecord,
   type ProjectRecord,
   type SessionMetaRecord,
   type SettingsRecord,
@@ -3939,6 +3943,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         const query = (url.searchParams.get("q") ?? "").trim().slice(0, 200).toLocaleLowerCase();
         const offset = Math.max(0, Math.trunc(Number(url.searchParams.get("offset"))) || 0);
         const archivedParam = url.searchParams.get("archived");
+        const tagParam = (url.searchParams.get("tag") ?? "").trim().toLocaleLowerCase().slice(0, 24);
         const limit = Math.min(
           200,
           Math.max(1, Math.trunc(Number(url.searchParams.get("limit"))) || 50)
@@ -3961,9 +3966,12 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             return !archived;
           })
           .filter((session) => {
+            if (tagParam && !(meta.get(session.id)?.tags ?? []).includes(tagParam)) return false;
             if (!query) return true;
-            const title = meta.get(session.id)?.title ?? "";
-            return title.toLocaleLowerCase().includes(query) || session.searchMatch === true;
+            const row = meta.get(session.id);
+            const title = row?.title ?? "";
+            return title.toLocaleLowerCase().includes(query) || session.searchMatch === true ||
+              (row?.tags ?? []).some((tag) => tag.includes(query));
           })
           // Pinned first; summary order (updatedAt desc) otherwise.
           .sort(
@@ -3980,6 +3988,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
               pinned: row?.pinned ?? false,
               archived: row?.archived ?? false,
               projectId: row?.projectId ?? null,
+              tags: row?.tags ?? [],
               kind: row?.kind ?? session.kind ?? "side",
               createdAt: session.createdAt,
               updatedAt: session.updatedAt,
@@ -4127,6 +4136,12 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             pinned: row?.pinned ?? false,
             archived: row?.archived ?? false,
             projectId: row?.projectId ?? null,
+            tags: row?.tags ?? [],
+            feedback: Object.fromEntries(
+              (await scopedList<FeedbackRecord>(who, FEEDBACK_TABLE))
+                .filter((f) => f.sessionId === session.id)
+                .map((f) => [f.messageKey, f.rating])
+            ),
             kind: sessionKindOf(session, row)
           }
         });
@@ -4155,6 +4170,9 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         }
         // Stored idempotency responses duplicate this session's reply
         // bodies; they go with the session.
+        for (const f of await store.list<FeedbackRecord>(FEEDBACK_TABLE).catch(() => [])) {
+          if (f.sessionId === sessionId) await store.remove(FEEDBACK_TABLE, f.id).catch(() => undefined);
+        }
         idempotencyPurgeSessions(new Set([sessionId]));
         await idempotencyWriter.flush();
         json(res, 200, { removed: true, sessionId });
@@ -4170,7 +4188,7 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
           json(res, 404, { error: "unknown session" });
           return;
         }
-        let body: { title?: unknown; pinned?: unknown; archived?: unknown; projectId?: unknown };
+        let body: { title?: unknown; pinned?: unknown; archived?: unknown; projectId?: unknown; tags?: unknown };
         try {
           body = await readJson(req) as typeof body;
         } catch {
@@ -4224,6 +4242,15 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             return;
           }
         }
+        if (body.tags !== undefined) {
+          const tags = normalizeTags(body.tags);
+          if (!tags) {
+            json(res, 400, { error: "tags must be an array of up to 8 short strings" });
+            return;
+          }
+          if (tags.length) row.tags = tags;
+          else delete row.tags;
+        }
         row.updatedAt = nowIso();
         await store.put(SESSION_META_TABLE, row);
         json(res, 200, {
@@ -4233,10 +4260,87 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
             pinned: row.pinned ?? false,
             archived: row.archived ?? false,
             projectId: row.projectId ?? null,
+            tags: row.tags ?? [],
             kind: sessionKindOf(session, row),
             updatedAt: session.updatedAt
           }
         });
+        return;
+      }
+
+      const sessionFeedbackMatch = /^\/v1\/sessions\/([A-Za-z0-9_-]+)\/feedback$/.exec(path);
+      if (sessionFeedbackMatch && method === "POST") {
+        const sessionId = sessionFeedbackMatch[1] as string;
+        const session = await agent.getSession(sessionId);
+        if (!session || !sessionVisible(who, session)) {
+          json(res, 404, { error: "unknown session" });
+          return;
+        }
+        let body: { messageKey?: unknown; rating?: unknown };
+        try {
+          body = await readJson(req) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        const messageKey = typeof body.messageKey === "string" ? body.messageKey.slice(0, 128) : "";
+        if (!messageKey || (body.rating !== 1 && body.rating !== -1 && body.rating !== 0)) {
+          json(res, 400, { error: "messageKey and rating (1, -1 or 0) are required" });
+          return;
+        }
+        const id = sessionId + ":" + messageKey;
+        if (body.rating === 0) {
+          await store.remove(FEEDBACK_TABLE, id).catch(() => undefined);
+        } else {
+          await store.put(FEEDBACK_TABLE, {
+            id, ...ownerField(who), sessionId, messageKey,
+            rating: body.rating, updatedAt: nowIso()
+          } satisfies FeedbackRecord);
+        }
+        json(res, 200, { ok: true, messageKey, rating: body.rating });
+        return;
+      }
+
+      if (path === "/v1/sessions/import" && method === "POST") {
+        let body: { conversations?: unknown };
+        try {
+          body = await readJson(req, 8 * 1024 * 1024) as typeof body;
+        } catch {
+          json(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+        const conversations = parseImportedConversations(body.conversations);
+        if (!conversations.length) {
+          json(res, 400, { error: "no importable conversations found (blud, ChatGPT or Claude export JSON)" });
+          return;
+        }
+        const ownCount = (
+          await agent.listSessionSummaries(
+            who.kind === "account" ? { accountId: who.account.id } : {}
+          )
+        ).length;
+        if (ownCount + conversations.length > envLimit(config.env, "BLUD_MAX_SESSIONS_PER_ACCOUNT", 500)) {
+          json(res, 413, { error: "session limit reached — delete some chats first" });
+          return;
+        }
+        const imported: { id: string; title: string; messages: number }[] = [];
+        for (const conv of conversations) {
+          const session = await agent.createSession("import", undefined, [], scopeOf(who), {
+            kind: "side", title: conv.title
+          });
+          session.messages = conv.messages.map((m) => ({
+            id: newId("msg"), role: m.role, content: m.content,
+            createdAt: m.createdAt ?? nowIso()
+          }));
+          session.updatedAt = nowIso();
+          await store.put("sessions", session);
+          await store.put(SESSION_META_TABLE, {
+            id: session.id, ...ownerField(who), kind: "side",
+            title: conv.title, tags: ["imported"], updatedAt: nowIso()
+          } satisfies SessionMetaRecord);
+          imported.push({ id: session.id, title: conv.title, messages: conv.messages.length });
+        }
+        json(res, 201, { imported });
         return;
       }
 

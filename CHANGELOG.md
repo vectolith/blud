@@ -7,11 +7,15 @@ and the mobile app.
 
 ## Unreleased
 
+### Added
+- Chat tags (organise/filter/search), thumbs up/down reply feedback,
+  conversation import (blud/ChatGPT/Claude export JSON), PWA install
+  prompt, RTL-aware message bubbles.
+- Free no-key tools: stock_quote, crypto_price, dictionary,
+  country_info, book_search, recipe_search, unit_convert,
+  health_calc, finance_calc, people_delete, note_delete.
+
 ### Changed
-- Performance pass: /v1/metrics, /v1/account/usage and session
-  creation use store-level counts and session totals instead of
-  projecting every session summary; /v1/metrics no longer loads all
-  memories or jobs to count them.
 - Bandwidth diet (Render free 5 GB/month exhausted by snapshots):
   snapshot interval 5 -> 30 minutes (shutdown final snapshot
   unchanged), brotli instead of gzip in snapshot format v3 (v1/v2

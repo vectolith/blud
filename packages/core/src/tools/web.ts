@@ -1112,4 +1112,329 @@ export function registerWebTools(registry: ToolRegistry, fetchFn: FetchFn = fetc
       return { source, events, ...(notes.length ? { notes } : {}) };
     }
   });
+
+  /* ---- finance / reference / everyday tools (free, no key) ---- */
+
+  registry.register({
+    name: "stock_quote",
+    description: "Latest stock/ETF/index quote via Stooq (free, delayed). Symbol like AAPL, MSFT, SPY; non-US suffixes allowed (e.g. 7203.JP).",
+    group: "web",
+    keywords: ["stock", "share price", "ticker", "nasdaq", "nyse", "etf", "index", "market"],
+    parameters: { type: "object", properties: {
+      symbol: { type: "string", description: "Ticker symbol, e.g. AAPL." }
+    }, required: ["symbol"] },
+    async run(args, ctx) {
+      const raw = stringArg(args, "symbol").trim().toUpperCase();
+      if (!/^[A-Z0-9.^=-]{1,16}$/.test(raw)) throw new ToolError("stock_quote: invalid symbol");
+      const symbol = raw.includes(".") || raw.startsWith("^") ? raw.toLowerCase() : raw.toLowerCase() + ".us";
+      const result = await getOk(fetchFn, ctx,
+        "https://stooq.com/q/l/?s=" + encodeURIComponent(symbol) + "&f=sd2t2ohlcv&h&e=csv",
+        "stock_quote (Stooq)", { accept: "text/csv" });
+      const lines = result.text.trim().split(/\r?\n/);
+      const cells = (lines[1] ?? "").split(",");
+      const close = Number(cells[6]);
+      if (lines.length < 2 || !Number.isFinite(close)) {
+        throw new ToolError("stock_quote: no quote for " + raw + " (unknown symbol?)");
+      }
+      return {
+        symbol: raw, date: cells[1], time: cells[2],
+        open: Number(cells[3]), high: Number(cells[4]), low: Number(cells[5]),
+        close, volume: Number(cells[7]) || null,
+        note: "Delayed quote via Stooq; not financial advice."
+      };
+    }
+  });
+
+  registry.register({
+    name: "crypto_price",
+    description: "Crypto price in USD with 24h change via CoinGecko (free). Accepts BTC, ETH, SOL and other common tickers or a CoinGecko id.",
+    group: "web",
+    keywords: ["crypto", "bitcoin", "ethereum", "btc", "eth", "coin price", "token price"],
+    parameters: { type: "object", properties: {
+      coin: { type: "string", description: "Ticker (BTC) or CoinGecko id (bitcoin)." }
+    }, required: ["coin"] },
+    async run(args, ctx) {
+      const raw = stringArg(args, "coin").trim();
+      const id = CRYPTO_IDS[raw.toUpperCase()] ?? raw.toLowerCase();
+      if (!/^[a-z0-9-]{2,40}$/.test(id)) throw new ToolError("crypto_price: invalid coin");
+      const data = asRecord(await getJson(fetchFn, ctx,
+        "https://api.coingecko.com/api/v3/simple/price?ids=" + id +
+        "&vs_currencies=usd&include_24hr_change=true&include_market_cap=true",
+        "crypto_price (CoinGecko)"));
+      const row = asRecord(data[id]);
+      const price = num(row.usd);
+      if (price === undefined) throw new ToolError("crypto_price: no price for " + raw);
+      return {
+        coin: id, usd: price,
+        change24hPercent: num(row.usd_24h_change) ?? null,
+        marketCapUsd: num(row.usd_market_cap) ?? null
+      };
+    }
+  });
+
+  registry.register({
+    name: "dictionary",
+    description: "English dictionary definition, phonetics and example via dictionaryapi.dev (free).",
+    group: "web",
+    keywords: ["dictionary", "define", "definition", "meaning of", "pronounce"],
+    parameters: { type: "object", properties: {
+      word: { type: "string", description: "Word to define." }
+    }, required: ["word"] },
+    async run(args, ctx) {
+      const word = stringArg(args, "word").trim().toLowerCase();
+      if (!/^[a-z][a-z' -]{0,40}$/.test(word)) throw new ToolError("dictionary: invalid word");
+      const data = await getJson(fetchFn, ctx,
+        "https://api.dictionaryapi.dev/api/v2/entries/en/" + encodeURIComponent(word),
+        "dictionary");
+      const entry = asRecord(asArray(data)[0]);
+      const meanings = asArray(entry.meanings).slice(0, 4).map((m) => {
+        const meaning = asRecord(m);
+        const def = asRecord(asArray(meaning.definitions)[0]);
+        return {
+          partOfSpeech: str(meaning.partOfSpeech) ?? "",
+          definition: str(def.definition) ?? "",
+          example: str(def.example) ?? null
+        };
+      }).filter((m) => m.definition);
+      if (!meanings.length) throw new ToolError("dictionary: no definition for " + word);
+      return { word, phonetic: str(entry.phonetic) ?? null, meanings };
+    }
+  });
+
+  registry.register({
+    name: "country_info",
+    description: "Country facts (capital, population, languages, currencies, region, timezones) via REST Countries (free).",
+    group: "web",
+    keywords: ["country", "capital of", "population of", "currency of", "languages spoken"],
+    parameters: { type: "object", properties: {
+      country: { type: "string", description: "Country name or code, e.g. Nigeria or NG." }
+    }, required: ["country"] },
+    async run(args, ctx) {
+      const name = stringArg(args, "country").trim();
+      if (!name || name.length > 60) throw new ToolError("country_info: invalid country");
+      const path = /^[a-z]{2,3}$/i.test(name)
+        ? "alpha/" + encodeURIComponent(name)
+        : "name/" + encodeURIComponent(name);
+      const data = await getJson(fetchFn, ctx,
+        "https://restcountries.com/v3.1/" + path +
+        "?fields=name,capital,population,region,subregion,languages,currencies,timezones,cca2,flag",
+        "country_info (REST Countries)");
+      const row = asRecord(asArray(data)[0]);
+      if (!row.name) throw new ToolError("country_info: unknown country " + name);
+      return {
+        name: str(asRecord(row.name).common) ?? name,
+        code: str(row.cca2) ?? null, flag: str(row.flag) ?? null,
+        capital: asArray(row.capital), population: num(row.population) ?? null,
+        region: str(row.region) ?? null, subregion: str(row.subregion) ?? null,
+        languages: Object.values(asRecord(row.languages)),
+        currencies: Object.keys(asRecord(row.currencies)),
+        timezones: asArray(row.timezones)
+      };
+    }
+  });
+
+  registry.register({
+    name: "book_search",
+    description: "Search books (title, author, year, ISBN, ratings) via Open Library (free).",
+    group: "web",
+    keywords: ["book", "isbn", "author", "novel", "open library"],
+    parameters: { type: "object", properties: {
+      query: { type: "string", description: "Title, author or ISBN." },
+      limit: { type: "number", description: "Max results (default 5, max 10)." }
+    }, required: ["query"] },
+    async run(args, ctx) {
+      const query = stringArg(args, "query").trim();
+      if (!query || query.length > 200) throw new ToolError("book_search: invalid query");
+      const limit = clampLimit(args, 5, 10);
+      const data = asRecord(await getJson(fetchFn, ctx,
+        "https://openlibrary.org/search.json?q=" + encodeURIComponent(query) +
+        "&limit=" + limit + "&fields=title,author_name,first_publish_year,isbn,ratings_average,edition_count",
+        "book_search (Open Library)"));
+      const books = asArray(data.docs).map((d) => {
+        const doc = asRecord(d);
+        return {
+          title: str(doc.title) ?? "", authors: asArray(doc.author_name),
+          firstPublished: num(doc.first_publish_year) ?? null,
+          isbn: asArray(doc.isbn)[0] ?? null,
+          rating: num(doc.ratings_average) ?? null,
+          editions: num(doc.edition_count) ?? null
+        };
+      }).filter((b) => b.title);
+      if (!books.length) throw new ToolError("book_search: no books for " + JSON.stringify(query));
+      return { query, books };
+    }
+  });
+
+  registry.register({
+    name: "unit_convert",
+    description: "Convert units locally: length (mm cm m km in ft yd mi), mass (g kg t oz lb), temperature (c f k), data (b kb mb gb tb), speed (kmh mph ms knots), volume (ml l gal cup).",
+    group: "web",
+    keywords: ["convert", "units", "kilometers to miles", "celsius", "fahrenheit", "pounds", "gigabytes"],
+    parameters: { type: "object", properties: {
+      value: { type: "number", description: "Amount to convert." },
+      from: { type: "string", description: "Source unit, e.g. km." },
+      to: { type: "string", description: "Target unit, e.g. mi." }
+    }, required: ["value", "from", "to"] },
+    async run(args) {
+      const value = numberArg(args, "value", Number.NaN);
+      const from = stringArg(args, "from").trim().toLowerCase();
+      const to = stringArg(args, "to").trim().toLowerCase();
+      if (!Number.isFinite(value)) throw new ToolError("unit_convert: value must be a number");
+      const tables: Record<string, number>[] = [
+        { mm: 0.001, cm: 0.01, m: 1, km: 1000, in: 0.0254, ft: 0.3048, yd: 0.9144, mi: 1609.344 },
+        { g: 0.001, kg: 1, t: 1000, oz: 0.0283495, lb: 0.453592 },
+        { b: 1, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12 },
+        { kmh: 1, mph: 1.609344, ms: 3.6, knots: 1.852 },
+        { ml: 0.001, l: 1, gal: 3.78541, cup: 0.236588 }
+      ];
+      const temp = (v: number, unit: string, dir: "in" | "out") => {
+        if (dir === "in") return unit === "c" ? v : unit === "f" ? (v - 32) * 5 / 9 : v - 273.15;
+        return unit === "c" ? v : unit === "f" ? v * 9 / 5 + 32 : v + 273.15;
+      };
+      if (["c", "f", "k"].includes(from) && ["c", "f", "k"].includes(to)) {
+        return { value, from, to, result: Math.round(temp(temp(value, from, "in"), to, "out") * 1e6) / 1e6 };
+      }
+      for (const table of tables) {
+        if (from in table && to in table) {
+          const result = value * (table[from] as number) / (table[to] as number);
+          return { value, from, to, result: Math.round(result * 1e6) / 1e6 };
+        }
+      }
+      throw new ToolError("unit_convert: unsupported or mismatched units " + from + " -> " + to);
+    }
+  });
+
+  registry.register({
+    name: "health_calc",
+    description: "BMI, BMR (Mifflin-St Jeor) and daily calorie needs (TDEE) from weight/height/age/sex/activity. General information, not medical advice.",
+    group: "web",
+    keywords: ["bmi", "bmr", "tdee", "calories per day", "body mass", "weight loss calories"],
+    parameters: { type: "object", properties: {
+      weightKg: { type: "number", description: "Weight in kilograms." },
+      heightCm: { type: "number", description: "Height in centimetres." },
+      age: { type: "number", description: "Age in years (for BMR/TDEE)." },
+      sex: { type: "string", description: "male or female (for BMR/TDEE)." },
+      activity: { type: "string", description: "sedentary, light, moderate, active or athlete." }
+    }, required: ["weightKg", "heightCm"] },
+    async run(args) {
+      const weightKg = numberArg(args, "weightKg", Number.NaN);
+      const heightCm = numberArg(args, "heightCm", Number.NaN);
+      if (!(weightKg > 0 && weightKg < 1000) || !(heightCm > 30 && heightCm < 300)) {
+        throw new ToolError("health_calc: weightKg/heightCm out of range");
+      }
+      const bmi = weightKg / ((heightCm / 100) ** 2);
+      const category = bmi < 18.5 ? "underweight" : bmi < 25 ? "healthy" : bmi < 30 ? "overweight" : "obese";
+      const out: Record<string, unknown> = {
+        bmi: Math.round(bmi * 10) / 10, category,
+        note: "General information only, not medical advice."
+      };
+      const age = numberArg(args, "age", Number.NaN);
+      const sex = typeof args.sex === "string" ? args.sex.toLowerCase() : "";
+      if (Number.isFinite(age) && age > 0 && age < 130 && (sex === "male" || sex === "female")) {
+        const bmr = 10 * weightKg + 6.25 * heightCm - 5 * age + (sex === "male" ? 5 : -161);
+        const factors: Record<string, number> = {
+          sedentary: 1.2, light: 1.375, moderate: 1.55, active: 1.725, athlete: 1.9
+        };
+        const activity = typeof args.activity === "string" ? args.activity.toLowerCase() : "sedentary";
+        const factor = factors[activity] ?? 1.2;
+        out.bmrKcal = Math.round(bmr);
+        out.tdeeKcal = Math.round(bmr * factor);
+        out.activity = activity in factors ? activity : "sedentary";
+      }
+      return out;
+    }
+  });
+
+  registry.register({
+    name: "finance_calc",
+    description: "Loan payment, compound growth or savings goal maths. kind: loan (principal, annualRatePercent, years), compound (principal, annualRatePercent, years, monthlyContribution), savings (target, annualRatePercent, years).",
+    group: "web",
+    keywords: ["loan", "mortgage", "interest", "compound", "savings", "investment growth", "monthly payment"],
+    parameters: { type: "object", properties: {
+      kind: { type: "string", description: "loan, compound or savings." },
+      principal: { type: "number", description: "Starting amount / loan amount." },
+      target: { type: "number", description: "Savings target amount." },
+      annualRatePercent: { type: "number", description: "Annual interest rate in percent." },
+      years: { type: "number", description: "Term in years." },
+      monthlyContribution: { type: "number", description: "Monthly addition (compound)." }
+    }, required: ["kind", "annualRatePercent", "years"] },
+    async run(args) {
+      const kind = stringArg(args, "kind").trim().toLowerCase();
+      const rate = numberArg(args, "annualRatePercent", Number.NaN) / 100;
+      const years = numberArg(args, "years", Number.NaN);
+      if (!Number.isFinite(rate) || rate < -0.5 || rate > 5 || !(years > 0 && years <= 100)) {
+        throw new ToolError("finance_calc: rate/years out of range");
+      }
+      const months = Math.round(years * 12);
+      const monthlyRate = rate / 12;
+      const round2 = (n: number) => Math.round(n * 100) / 100;
+      if (kind === "loan") {
+        const principal = numberArg(args, "principal", Number.NaN);
+        if (!(principal > 0)) throw new ToolError("finance_calc: principal must be positive");
+        const payment = monthlyRate === 0 ? principal / months
+          : principal * monthlyRate / (1 - (1 + monthlyRate) ** -months);
+        return { kind, principal, monthlyPayment: round2(payment),
+          totalPaid: round2(payment * months), totalInterest: round2(payment * months - principal) };
+      }
+      if (kind === "compound") {
+        const principal = numberArg(args, "principal", 0);
+        const monthly = numberArg(args, "monthlyContribution", 0);
+        if (principal < 0 || monthly < 0 || (principal === 0 && monthly === 0)) {
+          throw new ToolError("finance_calc: give principal and/or monthlyContribution");
+        }
+        const growth = (1 + monthlyRate) ** months;
+        const future = principal * growth +
+          (monthlyRate === 0 ? monthly * months : monthly * ((growth - 1) / monthlyRate));
+        const contributed = principal + monthly * months;
+        return { kind, contributed: round2(contributed), futureValue: round2(future),
+          growth: round2(future - contributed) };
+      }
+      if (kind === "savings") {
+        const target = numberArg(args, "target", Number.NaN);
+        if (!(target > 0)) throw new ToolError("finance_calc: target must be positive");
+        const growth = (1 + monthlyRate) ** months;
+        const monthly = monthlyRate === 0 ? target / months
+          : target * monthlyRate / (growth - 1);
+        return { kind, target, monthlySaving: round2(monthly), totalSaved: round2(monthly * months) };
+      }
+      throw new ToolError("finance_calc: kind must be loan, compound or savings");
+    }
+  });
+
+  registry.register({
+    name: "recipe_search",
+    description: "Find recipes with ingredients and instructions via TheMealDB (free).",
+    group: "web",
+    keywords: ["recipe", "cook", "meal", "ingredients", "dinner idea"],
+    parameters: { type: "object", properties: {
+      query: { type: "string", description: "Dish or ingredient, e.g. jollof or chicken." },
+      limit: { type: "number", description: "Max recipes (default 3, max 5)." }
+    }, required: ["query"] },
+    async run(args, ctx) {
+      const query = stringArg(args, "query").trim();
+      if (!query || query.length > 80) throw new ToolError("recipe_search: invalid query");
+      const limit = clampLimit(args, 3, 5);
+      const data = asRecord(await getJson(fetchFn, ctx,
+        "https://www.themealdb.com/api/json/v1/1/search.php?s=" + encodeURIComponent(query),
+        "recipe_search (TheMealDB)"));
+      const meals = asArray(data.meals).slice(0, limit).map((m) => {
+        const meal = asRecord(m);
+        const ingredients: string[] = [];
+        for (let i = 1; i <= 20; i++) {
+          const ing = str(meal["strIngredient" + i]);
+          if (!ing) continue;
+          const measure = str(meal["strMeasure" + i]);
+          ingredients.push((measure ? measure + " " : "") + ing);
+        }
+        return {
+          name: str(meal.strMeal) ?? "", category: str(meal.strCategory) ?? null,
+          area: str(meal.strArea) ?? null, ingredients,
+          instructions: (str(meal.strInstructions) ?? "").slice(0, 4000),
+          source: str(meal.strSource) ?? null
+        };
+      }).filter((m) => m.name);
+      if (!meals.length) throw new ToolError("recipe_search: no recipes for " + JSON.stringify(query));
+      return { query, meals };
+    }
+  });
 }

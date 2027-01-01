@@ -311,7 +311,16 @@ const READ_ONLY_TOOLS = new Set([
   "git_diff",
   "git_log",
   "diagnostics",
-  "browser_snapshot"
+  "browser_snapshot",
+  "stock_quote",
+  "crypto_price",
+  "dictionary",
+  "country_info",
+  "book_search",
+  "unit_convert",
+  "health_calc",
+  "finance_calc",
+  "recipe_search"
 ]);
 
 /**

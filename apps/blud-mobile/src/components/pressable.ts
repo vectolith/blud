@@ -12,7 +12,7 @@ export function withPressed(
 ): (state: { pressed: boolean }) => StyleProp<ViewStyle> {
   return ({ pressed }) => [
     style,
-    pressed && !disabled ? { opacity: 0.65 } : null,
+    pressed && !disabled ? { opacity: 0.75, transform: [{ scale: 0.97 }] } : null,
     disabled ? { opacity: 0.45 } : null
   ];
 }

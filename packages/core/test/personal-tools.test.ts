@@ -66,8 +66,8 @@ describe("personal tools", () => {
       assert.deepEqual(f.registry.names(), [
         "goal_add", "goal_list", "goal_update",
         "memory_forget", "memory_list",
-        "note_list", "note_read", "note_save",
-        "people_list", "people_save", "people_search",
+        "note_delete", "note_list", "note_read", "note_save",
+        "people_delete", "people_list", "people_save", "people_search",
         "session_search",
         "todo_add", "todo_list", "todo_update",
         "tracking_add", "tracking_list", "tracking_update"
