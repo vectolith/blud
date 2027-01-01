@@ -93,10 +93,10 @@ export const palettes: Record<ColorSchemeName, Palette> = {
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
 
-export const radii = { sm: 12, md: 20, lg: 28, pill: 999 } as const;
+export const radii = { sm: 14, md: 20, lg: 28, xl: 32, pill: 999 } as const;
 
 export const typography = {
-  display: { fontSize: 24, lineHeight: 30, fontWeight: "600" },
+  display: { fontSize: 28, lineHeight: 34, fontWeight: "700" },
   title: { fontSize: 17, lineHeight: 23, fontWeight: "600" },
   body: { fontSize: 15, lineHeight: 22, fontWeight: "400" },
   /** Compact controls: starter pills, topic pills, button labels. */
@@ -105,7 +105,7 @@ export const typography = {
   /** Drawer wordmark / sheet name. */
   wordmark: { fontSize: 26, lineHeight: 31, fontWeight: "700" },
   /** Screen titles on the tab screens. */
-  headline: { fontSize: 20, lineHeight: 25, fontWeight: "700" },
+  headline: { fontSize: 22, lineHeight: 27, fontWeight: "700" },
   /** Dense list rows: drawer chats, library, goals, memory. */
   row: { fontSize: 15, lineHeight: 20, fontWeight: "500" },
   /** Section eyebrows (TABS / MORE / CHATS). */
@@ -120,8 +120,8 @@ export const typography = {
 export const shadows = {
   floating: {
     shadowColor: "#000000",
-    shadowOpacity: 0.16,
-    shadowRadius: 18,
+    shadowOpacity: 0.18,
+    shadowRadius: 22,
     shadowOffset: { width: 0, height: 6 },
     elevation: 8
   },

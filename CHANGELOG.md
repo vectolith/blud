@@ -18,6 +18,9 @@ and the mobile app.
   health_calc, finance_calc, people_delete, note_delete.
 
 ### Changed
+- Major UI redesign web + mobile: one warm-neutral design system,
+  compact Muse density, soft layered cards, refined landing/auth/
+  home/chat/drawer/settings/connectors, bottom dock kept.
 - Bandwidth diet (Render free 5 GB/month exhausted by snapshots):
   snapshot interval 5 -> 30 minutes (shutdown final snapshot
   unchanged), brotli instead of gzip in snapshot format v3 (v1/v2
