@@ -329,7 +329,7 @@ for (const [pattern, label] of [
   [/const BRAND_LOGOS = \{/, "connector brand logos embedded inline"],
   [/function connectorLogoEl\(entry\)/, "connector rows render brand logo"],
   [/row\.append\(connectorLogoEl\(entry\), main, pill\)/, "catalog row uses brand logo not generic icon"],
-  [/const BRAND_MONOGRAMS = \{"plaid": "P", "openai_compatible": "AI"\}/, "honest monogram fallbacks only"],
+  [/const BRAND_MONOGRAMS = \{\"openai_compatible\": \"AI\"\}/, "honest monogram fallbacks only"],
   // Live status under the header name while working.
   [/id="brandStatus" hidden/, "header live status line"],
   [/function syncLiveStatus\(\)/, "live status sync"],
