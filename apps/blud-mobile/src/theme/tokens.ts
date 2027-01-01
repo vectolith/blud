@@ -67,7 +67,7 @@ export const palettes: Record<ColorSchemeName, Palette> = {
     onBubbleUser: "#FFFFFF",
     bubbleInset: "#262624",
     scrim: "rgba(0,0,0,0.55)",
-    selectedPill: "#3A3A37",
+    selectedPill: "#2C3E4D", // accent wash, matches web premium tab pill
     live: "#5FD68B"
   },
   light: {

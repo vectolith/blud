@@ -1818,6 +1818,57 @@ img,video,table,pre{max-width:100%}
     .msgActions:focus-within{opacity:1}
     #composer #send:not(:disabled){transform:scale(1.04)}
     #scrollBottom{box-shadow:var(--shadow)}
+
+    /* ===== premium v3 (2027-01-01): depth, accent themes, palette =====
+       Richer surfaces: layered shadows, inset sheen, tinted starter
+       icon wells (solid tints, no gradients), accent themes, springy
+       motion, refined type rhythm on every screen. */
+    :root{--accent2:#8B7CFF;--sheen:inset 0 1px 0 rgba(255,255,255,.07);--lift:0 2px 6px rgba(0,0,0,.18),0 16px 40px rgba(0,0,0,.22)}
+    :root[data-theme="light"]{--sheen:inset 0 1px 0 rgba(255,255,255,.9);--lift:0 2px 6px rgba(31,30,27,.05),0 16px 40px rgba(31,30,27,.09)}
+    html[data-accent="violet"]{--accent:#A78BFA;--accentContrast:#1D1033}
+    html[data-accent="violet"][data-theme="light"]{--accent:#6D28D9;--accentContrast:#fff}
+    html[data-accent="teal"]{--accent:#2DD4BF;--accentContrast:#04211C}
+    html[data-accent="teal"][data-theme="light"]{--accent:#0F766E;--accentContrast:#fff}
+    html[data-accent="amber"]{--accent:#FBBF24;--accentContrast:#2A1A00}
+    html[data-accent="amber"][data-theme="light"]{--accent:#B45309;--accentContrast:#fff}
+    html[data-accent="rose"]{--accent:#FB7185;--accentContrast:#2B0A12}
+    html[data-accent="rose"][data-theme="light"]{--accent:#BE123C;--accentContrast:#fff}
+    body{letter-spacing:-.006em}
+    #empty h2{font-size:32px;letter-spacing:-.035em}
+    #homeMascot{width:56px;height:56px;animation:bludFloat 5s ease-in-out infinite}
+    .starter{min-height:50px;border-radius:18px;box-shadow:var(--sheen),var(--card-shadow)}
+    .starter .icwrap{width:32px;height:32px;border-radius:11px}
+    .starter:nth-child(1) .icwrap{background:color-mix(in srgb,#8B7CFF 22%,var(--inset));color:#B7A8FF}
+    .starter:nth-child(2) .icwrap{background:color-mix(in srgb,#38BDF8 22%,var(--inset));color:#7DD3FC}
+    .starter:nth-child(3) .icwrap{background:color-mix(in srgb,#FBBF24 22%,var(--inset));color:#FCD34D}
+    .starter:nth-child(4) .icwrap{background:color-mix(in srgb,#FB7185 22%,var(--inset));color:#FDA4AF}
+    .starter:nth-child(5) .icwrap{background:color-mix(in srgb,#34D399 22%,var(--inset));color:#6EE7B7}
+    .starter:nth-child(6) .icwrap{background:color-mix(in srgb,#F472B6 22%,var(--inset));color:#F9A8D4}
+    :root[data-theme="light"] .starter:nth-child(1) .icwrap{color:#6D28D9}
+    :root[data-theme="light"] .starter:nth-child(2) .icwrap{color:#0369A1}
+    :root[data-theme="light"] .starter:nth-child(3) .icwrap{color:#B45309}
+    :root[data-theme="light"] .starter:nth-child(4) .icwrap{color:#BE123C}
+    :root[data-theme="light"] .starter:nth-child(5) .icwrap{color:#047857}
+    :root[data-theme="light"] .starter:nth-child(6) .icwrap{color:#BE185D}
+    @media(hover:hover){.starter:hover{transform:translateY(-2px);box-shadow:var(--sheen),var(--lift)}}
+    .recentRow{border-radius:18px;box-shadow:var(--sheen),var(--card-shadow)}
+    #composer{box-shadow:var(--sheen),var(--lift)}
+    #composer:focus-within{box-shadow:var(--sheen),0 0 0 4px color-mix(in srgb,var(--accent) 18%,transparent),var(--lift)}
+    .tabBarPill{box-shadow:var(--sheen),var(--lift)}
+    .tabBtn[aria-current="page"]{background:color-mix(in srgb,var(--accent) 16%,var(--inset));color:var(--on)}
+    .tabBtn[aria-current="page"] .ic{color:var(--accent)}
+    .b{box-shadow:var(--sheen)}
+    .u{box-shadow:var(--sheen),var(--card-shadow)}
+    .landHero h1{letter-spacing:-.04em}
+    .landCard,.landStep{box-shadow:var(--sheen),var(--card-shadow);transition:transform .2s var(--ease),box-shadow .2s}
+    @media(hover:hover){.landCard:hover,.landStep:hover{transform:translateY(-2px);box-shadow:var(--sheen),var(--lift)}}
+    .accentRow{display:flex;gap:10px;padding:6px 2px}
+    .accentSwatch{width:44px;height:44px;border-radius:999px;border:2px solid transparent;box-shadow:var(--sheen),var(--card-shadow);position:relative}
+    .accentSwatch[aria-pressed="true"]{border-color:var(--on);transform:scale(1.08)}
+    .paletteActions{display:flex;flex-wrap:wrap;gap:7px;padding:10px 12px 4px}
+    .paletteAction{min-height:38px;padding:6px 14px;border-radius:999px;border:1px solid var(--hairline);background:var(--raised);color:var(--on);font-size:13px;font-weight:620;box-shadow:var(--card-shadow)}
+    @media(hover:hover){.paletteAction:hover{border-color:color-mix(in srgb,var(--accent) 50%,var(--border));transform:translateY(-1px)}}
+    @media(prefers-reduced-motion:reduce){#homeMascot{animation:none}.starter:hover,.landCard:hover{transform:none}}
     </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -2182,6 +2233,14 @@ img,video,table,pre{max-width:100%}
             <div class="seg compact" id="textSeg" role="group" aria-label="Text size">
               <button type="button" data-text="default" aria-pressed="true">Default</button>
               <button type="button" data-text="large" aria-pressed="false">Large</button>
+            </div>
+            <label class="fieldLabel">Accent</label>
+            <div class="accentRow" id="accentRow" role="group" aria-label="Accent color">
+              <button type="button" class="accentSwatch" data-accent="blue" aria-label="Blue accent" aria-pressed="true" style="background:#5EB8FF"></button>
+              <button type="button" class="accentSwatch" data-accent="violet" aria-label="Violet accent" aria-pressed="false" style="background:#A78BFA"></button>
+              <button type="button" class="accentSwatch" data-accent="teal" aria-label="Teal accent" aria-pressed="false" style="background:#2DD4BF"></button>
+              <button type="button" class="accentSwatch" data-accent="amber" aria-label="Amber accent" aria-pressed="false" style="background:#FBBF24"></button>
+              <button type="button" class="accentSwatch" data-accent="rose" aria-label="Rose accent" aria-pressed="false" style="background:#FB7185"></button>
             </div>
           </section>
           <section class="setPage" data-settings-view="voice" hidden>
@@ -9194,6 +9253,36 @@ function renderHomeRecents(){
 }
 const _renderSessionsBase=renderSessions;
 renderSessions=function(){_renderSessionsBase();renderHomeRecents();};
+
+
+/* premium v3: accent themes + command-palette actions in search */
+function applyAccent(){
+  let a="blue"; try{a=localStorage.getItem("blud.accent")||a;}catch(e){}
+  if(a==="blue")document.documentElement.removeAttribute("data-accent");
+  else document.documentElement.dataset.accent=a;
+  for(const b of document.querySelectorAll("#accentRow button"))b.setAttribute("aria-pressed",String(b.dataset.accent===a));
+}
+document.addEventListener("click",(e)=>{
+  const b=e.target.closest("#accentRow button"); if(!b)return;
+  try{localStorage.setItem("blud.accent",b.dataset.accent);}catch(err){}
+  applyAccent();
+});
+applyAccent();
+(function(){
+  const wrap=$("searchWrap"); if(!wrap)return;
+  const bar=document.createElement("div"); bar.className="paletteActions"; bar.id="paletteActions";
+  const acts=[["New chat",()=>{closeSearch();newChat();closeDrawer();}],
+    ["Library",()=>{closeSearch();document.querySelector('.tabBtn[data-tab="library"]')?.click();}],
+    ["Goals",()=>{closeSearch();document.querySelector('.tabBtn[data-tab="goals"]')?.click();}],
+    ["Memory",()=>{closeSearch();document.querySelector('.tabBtn[data-tab="memory"]')?.click();}],
+    ["Settings",()=>{closeSearch();document.querySelector('.navRow[data-tab="settings"]')?.click();}]];
+  for(const [label,fn] of acts){
+    const b=document.createElement("button");b.type="button";b.className="paletteAction";b.textContent=label;b.onclick=fn;bar.appendChild(b);
+  }
+  const card=wrap.querySelector(".searchCard")||wrap.firstElementChild;
+  const results=$("searchResults");
+  if(card&&results)card.insertBefore(bar,results); else wrap.appendChild(bar);
+})();
 
 /* ---------- voice mode ---------- */
 let voiceActive = false, voiceRec = null, voiceSpeaking = false, voiceReturnFocus = null;
