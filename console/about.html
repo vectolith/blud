@@ -115,6 +115,29 @@
 .landFoot a{color:#F5F3EE;text-decoration:none;font-weight:600}
 @media(max-width:900px){.stageFloat{display:none}}
 @media(max-width:640px){.land{padding:10px 16px 40px}.landHero{padding-top:40px}.landHero h1{font-size:42px}.landHero>p{font-size:16.5px}.stage{margin-top:38px}.stageBody{padding:16px 14px}.landCard,.landCard:nth-child(even){padding:26px 0;border-left:0}.landSec>h2{font-size:27px}}
+
+/* next-level v5 — split hero, living demo, dark connector band */
+.land{max-width:1180px}
+.stageBody .bubU,.landBubbles .bubU{color:#fff!important}
+.scenTabs{display:flex;gap:6px;justify-content:center;margin:16px 0 0;flex-wrap:wrap}
+.scenTabs button{font:inherit;font-size:12.5px;font-weight:600;padding:6px 13px;border-radius:999px;border:1px solid var(--hairline);background:transparent;color:var(--muted);cursor:pointer;transition:all .2s}
+.scenTabs button[aria-selected="true"]{background:var(--on);color:var(--surface);border-color:var(--on)}
+.stageBody{transition:opacity .25s ease,transform .25s ease}
+.stageBody.swap{opacity:0;transform:translateY(6px)}
+.landCard:has(.connGrid){background:#171512;color:#EDE9E0;border-radius:24px;padding:30px;margin:14px 0;border-bottom:0}
+.landCard:has(.connGrid) p{color:#B3AFA6}
+.landCard:has(.connGrid) .connTile{border-color:transparent}
+@media(min-width:1024px){
+ .landHero{display:grid;grid-template-columns:1.05fr .95fr;column-gap:56px;align-items:center;padding-top:72px}
+ .landHero .eyebrow{grid-column:1}.landHero h1{grid-column:1;font-size:72px!important}
+ .landHero>p,.landHero .heroCtas,.landHero .landNote,.landHero .landChips{grid-column:1}
+ .landHero .stage{grid-column:2;grid-row:1/7;margin:0;transform:rotate(1.2deg)}
+ .stageFloat.f1{left:-52px}.stageFloat.f2{right:-40px}.stageFloat.f3{left:-44px}
+}
+@media(prefers-reduced-motion:reduce){.stageBody{transition:none}.landHero .stage{transform:none}}
+/* app polish */
+#composer:focus-within{box-shadow:0 0 0 2px var(--on)}
+.msg .bubU{color:#fff!important}
 </style></head><body><main class="land">
 <nav class="landNav"><a class="landBrand" href="/"><img src="/mascot.png" alt="">blud</a><a class="nl" href="/about">About</a><a class="nl hideS" href="/terms">Terms</a><a class="nl hideS" href="/privacy">Privacy</a><a class="landCta" href="/#auth">Start now</a></nav>
 <header class="landHero"><div class="eyebrow"><img class="authMascot heroMascot" src="/mascot.png" data-mascot alt="blud mascot" width="76" height="76">Meet blud</div>

@@ -2011,6 +2011,29 @@ img,video,table,pre{max-width:100%}
 .landFoot a{color:#F5F3EE;text-decoration:none;font-weight:600}
 @media(max-width:900px){.stageFloat{display:none}}
 @media(max-width:640px){.land{padding:10px 16px 40px}.landHero{padding-top:40px}.landHero h1{font-size:42px}.landHero>p{font-size:16.5px}.stage{margin-top:38px}.stageBody{padding:16px 14px}.landCard,.landCard:nth-child(even){padding:26px 0;border-left:0}.landSec>h2{font-size:27px}}
+
+/* next-level v5 — split hero, living demo, dark connector band */
+.land{max-width:1180px}
+.stageBody .bubU,.landBubbles .bubU{color:#fff!important}
+.scenTabs{display:flex;gap:6px;justify-content:center;margin:16px 0 0;flex-wrap:wrap}
+.scenTabs button{font:inherit;font-size:12.5px;font-weight:600;padding:6px 13px;border-radius:999px;border:1px solid var(--hairline);background:transparent;color:var(--muted);cursor:pointer;transition:all .2s}
+.scenTabs button[aria-selected="true"]{background:var(--on);color:var(--surface);border-color:var(--on)}
+.stageBody{transition:opacity .25s ease,transform .25s ease}
+.stageBody.swap{opacity:0;transform:translateY(6px)}
+.landCard:has(.connGrid){background:#171512;color:#EDE9E0;border-radius:24px;padding:30px;margin:14px 0;border-bottom:0}
+.landCard:has(.connGrid) p{color:#B3AFA6}
+.landCard:has(.connGrid) .connTile{border-color:transparent}
+@media(min-width:1024px){
+ .landHero{display:grid;grid-template-columns:1.05fr .95fr;column-gap:56px;align-items:center;padding-top:72px}
+ .landHero .eyebrow{grid-column:1}.landHero h1{grid-column:1;font-size:72px!important}
+ .landHero>p,.landHero .heroCtas,.landHero .landNote,.landHero .landChips{grid-column:1}
+ .landHero .stage{grid-column:2;grid-row:1/7;margin:0;transform:rotate(1.2deg)}
+ .stageFloat.f1{left:-52px}.stageFloat.f2{right:-40px}.stageFloat.f3{left:-44px}
+}
+@media(prefers-reduced-motion:reduce){.stageBody{transition:none}.landHero .stage{transform:none}}
+/* app polish */
+#composer:focus-within{box-shadow:0 0 0 2px var(--on)}
+.msg .bubU{color:#fff!important}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -2086,13 +2109,14 @@ img,video,table,pre{max-width:100%}
 <div class="heroCtas"><button type="button" class="chatCta" data-land-start>Chat with blud</button><a class="heroAlt" href="/about">See what it can do</a></div>
 <p class="landNote">Free to use · No card · No ads or trackers</p>
 <div class="landChips"><button type="button" class="landChip" data-land-start>Browse a page for me</button><button type="button" class="landChip" data-land-start>List my repos</button><button type="button" class="landChip" data-land-start>Remind me tomorrow</button><button type="button" class="landChip" data-land-start>What’s in my inbox?</button></div>
-<div class="stage" aria-hidden="true"><div class="stageCard">
+<div class="stage"><div class="stageCard">
 <div class="stageHead"><img src="/mascot.png" alt=""><span><b>blud</b><i>online</i></span><span class="stageDots">•••</span></div>
 <div class="stageBody"><p class="bubU">What's in my inbox, and what's on today?</p>
 <p class="bubB">Three things need you. Maya moved the launch review to 2pm — I updated your calendar and drafted a reply.</p>
 <div class="stageBrowser"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="url">calendar.google.com</span></div><div class="stagePage"><b>Launch review</b><span>Today · 2:00 – 3:00 PM</span><span class="stageTag">Moved by Maya</span></div></div>
 <p class="bubB">Want me to send the draft?</p></div>
 <div class="stageComposer"><span>Ask blud anything…</span><b>↑</b></div></div>
+<div class="scenTabs" role="tablist" aria-label="Example chats"><button type="button" role="tab" aria-selected="true" data-scen="0">Inbox</button><button type="button" role="tab" aria-selected="false" data-scen="1">Repos</button><button type="button" role="tab" aria-selected="false" data-scen="2">Browse</button><button type="button" role="tab" aria-selected="false" data-scen="3">Remind</button></div>
 <div class="stageFloat f1"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="#4285F4" d="M2 20.5v-13l5 3.8v9.2z"/><path fill="#34A853" d="M22 20.5v-13l-5 3.8v9.2z"/><path fill="#FBBC04" d="M17 4.6v6.7l5-3.8V5.4c0-1.5-1.7-2.4-3-1.5z"/><path fill="#EA4335" d="M7 11.3V4.6L5 3.9C3.7 3 2 3.9 2 5.4v2.1l5 3.8zm0-6.7 5 3.8 5-3.8v6.7l-5 3.8-5-3.8z"/></svg><span><b>Gmail</b><i>connected</i></span></div>
 <div class="stageFloat f2"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg><span><b>GitHub</b><i>connected</i></span></div>
 <div class="stageFloat f3"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="#36C5F0" d="M9.2 2.2a2.3 2.3 0 0 1 2.3 2.3v4.6H9.2a2.3 2.3 0 1 1 0-4.6h2.3V4.5A2.3 2.3 0 0 0 9.2 2.2z"/><path fill="#2EB67D" d="M21.8 9.2a2.3 2.3 0 0 1-2.3 2.3h-4.6V9.2a2.3 2.3 0 1 1 4.6 0v2.3h.1a2.3 2.3 0 0 0 2.2-2.3z"/><path fill="#E01E5A" d="M14.8 21.8a2.3 2.3 0 0 1-2.3-2.3v-4.6h2.3a2.3 2.3 0 1 1 0 4.6h-2.3v.1a2.3 2.3 0 0 0 2.3 2.2z"/><path fill="#ECB22E" d="M2.2 14.8a2.3 2.3 0 0 1 2.3-2.3h4.6v2.3a2.3 2.3 0 1 1-4.6 0v-2.3h-.1a2.3 2.3 0 0 0-2.2 2.3z"/></svg><span><b>Slack</b><i>connected</i></span></div></div></header>
@@ -9705,5 +9729,23 @@ setInterval(() => { if (!$("main").hidden && navigator.onLine && !document.hidde
 window.revealAuth=function(scroll){var a=document.getElementById("authPanel");if(!a)return;a.hidden=false;if(scroll!==false)a.scrollIntoView({behavior:"smooth",block:"center"});var e=document.getElementById("email");if(e)setTimeout(function(){e.focus({preventScroll:true})},450);};
 document.querySelectorAll("[data-land-start]").forEach(function(b){b.addEventListener("click",function(){window.revealAuth(true);});});
 if(location.hash==="#auth")window.revealAuth(false);
+</script>
+
+<script>
+(function(){var body=document.querySelector('.stageBody');if(!body)return;
+var S=[
+["What's in my inbox, and what's on today?","Three things need you. Maya moved the launch review to 2pm — I updated your calendar and drafted a reply.","calendar.google.com","Launch review","Today · 2:00 – 3:00 PM","Moved by Maya","Want me to send the draft?"],
+["List my repos","You have 24 repositories. blud was updated 2 hours ago — CI is green.","github.com/vectolith","vectolith/blud","Updated 2h ago · CI passing","16 connectors","Want the full list?"],
+["Browse a page for me","Opened it in the live browser. The launch is Friday — I saved the key dates to your notes.","producthunt.com","blud on Product Hunt","Live now","Saved to notes","Want me to draft a post?"],
+["Remind me tomorrow","Done — tomorrow 9:00 AM. I'll nudge you here and by notification.","blud · reminders","Tomorrow · 9:00 AM","Launch follow-up","Set","Anything else?"]];
+var tabs=[].slice.call(document.querySelectorAll('[data-scen]')),cur=0,timer;
+function show(i){cur=i;tabs.forEach(function(t,j){t.setAttribute('aria-selected',j===i?'true':'false')});
+body.classList.add('swap');setTimeout(function(){var d=S[i];
+body.innerHTML='<p class="bubU"></p><p class="bubB"></p><div class="stageBrowser"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="url"></span></div><div class="stagePage"><b></b><span></span><span class="stageTag"></span></div></div><p class="bubB"></p>';
+var n=body.querySelectorAll('.bubU,.bubB,.url,.stagePage b,.stagePage span');n[0].textContent=d[0];n[1].textContent=d[1];n[2].textContent=d[2];n[3].textContent=d[3];n[4].textContent=d[4];n[5].textContent=d[5];n[6].textContent=d[6];
+body.classList.remove('swap')},240)}
+function auto(){if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;clearInterval(timer);timer=setInterval(function(){show((cur+1)%4)},5200)}
+tabs.forEach(function(t){t.addEventListener('click',function(){show(+t.dataset.scen);auto()})});
+auto();})();
 </script>
 </body></html>
