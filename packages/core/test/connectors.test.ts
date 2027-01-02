@@ -674,7 +674,7 @@ test("agent: connector tools offered only when connected; manifest names the rea
       skills: new SkillRegistry([])
     });
     const session2 = await agent2.createSession("web", undefined, [], "acct-b");
-    await agent2.run(session2.id, "search my notion pages", () => undefined, {
+    await agent2.run(session2.id, "search my notion pages and post to slack", () => undefined, {
       connectionToken: async () => undefined
     });
     assert.ok(!(model2.offered[0] ?? []).includes("notion_search"));
@@ -733,7 +733,7 @@ test("agent reality: browser tools withheld when no browser lane is configured",
         skills: new SkillRegistry([])
       });
       const session = await agent.createSession("web");
-      await agent.run(session.id, "open this website in the browser", () => undefined);
+      await agent.run(session.id, "what can your browser do?", () => undefined);
       return model.offered[0] ?? [];
     };
     assert.ok(!(await run({})).includes("browser_open"), "no lane configured, no browser claim");

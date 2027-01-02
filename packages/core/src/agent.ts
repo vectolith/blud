@@ -22,6 +22,7 @@ import {
   type Usage
 } from "./model.js";
 import { relevantMemories } from "./tools/memory.js";
+import { directToolRoute, expandRestArg, lastContextUrl } from "./direct-router.js";
 import {
   CONNECTOR_CATALOG,
   CONNECTOR_TOOL_PROVIDERS
@@ -504,6 +505,50 @@ export function explicitGitHubReposRequest(text: string): boolean {
   if (!t || t.length > 500) return false;
   return /\b(list|show|display|get|fetch|what are|which)\b[^.?!]{0,40}\b(my|the|all)?\s*(github\s+)?(repos|repositories)\b/i.test(t);
 }
+
+
+/** Deterministic reply from a direct tool result if synthesis fails. */
+export function formatDirectFallback(name: string, text: string, label: string): string {
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    if (name.startsWith("browser_")) {
+      const snap = (parsed.snapshot ?? parsed) as Record<string, unknown>;
+      const title = typeof snap.title === "string" ? snap.title : "";
+      const url = typeof snap.url === "string" ? snap.url : "";
+      const pageText = typeof snap.text === "string" ? snap.text.replace(/\s+/g, " ").trim().slice(0, 1200) : "";
+      return "Opened " + (url || "the page") + " in the browser" + (title ? " — “" + title + "”" : "") + "." + (pageText ? "\n\n" + pageText : "");
+    }
+    if (name === "github_list_repos") {
+      const items = Array.isArray(parsed.items) ? parsed.items as Record<string, unknown>[] : [];
+      return items.length
+        ? "Your GitHub repositories (most recently updated first):\n" + items.map((r) => {
+            const n = String(r.fullName ?? r.full_name ?? r.name ?? "").trim();
+            const u = typeof r.url === "string" ? r.url : typeof r.html_url === "string" ? r.html_url : "";
+            return "- " + (n || u || "repository") + (r.private ? " (private)" : "") + (n && u ? " — " + u : "");
+          }).join("\n")
+        : "No GitHub repositories found for the connected account.";
+    }
+    const items = (parsed.items ?? parsed.results ?? parsed.data) as unknown;
+    if (Array.isArray(items)) {
+      if (!items.length) return "Done — " + label + ": nothing found.";
+      return items.slice(0, 20).map((it) => {
+        if (it && typeof it === "object") {
+          const o = it as Record<string, unknown>;
+          const head = [o.title, o.name, o.fullName, o.subject, o.summary].find((v) => typeof v === "string");
+          const url = [o.url, o.html_url, o.link].find((v) => typeof v === "string");
+          return "- " + String(head ?? JSON.stringify(o).slice(0, 160)) + (url ? " — " + String(url) : "");
+        }
+        return "- " + String(it);
+      }).join("\n");
+    }
+    const summary = [parsed.summary, parsed.text, parsed.result, parsed.answer].find((v) => typeof v === "string");
+    if (summary) return String(summary).slice(0, 2000);
+    return "Done — " + label + ":\n" + JSON.stringify(parsed, null, 2).slice(0, 2000);
+  } catch {
+    return text.slice(0, 2000);
+  }
+}
+export { directToolRoute } from "./direct-router.js";
 
 /**
  * Tools offered in every skill-scoped session, whatever the active
@@ -2459,199 +2504,84 @@ export class Agent {
               Math.max(configuredSteps * 3, RESEARCH_MIN_STEPS)
             )
           : configuredSteps;
-      // Explicit browse requests invoke the browser lane BEFORE the
-      // model loop, deterministically. Model choice alone proved
-      // unreliable live (text-only replies, web_read instead of the
-      // browser, generic errors on retry): the tool_call event is
-      // what renders the in-chat Browser card, so it must fire.
-      // The result lands in history like any tool step; the model
-      // then synthesizes from the real snapshot. A lane failure is
-      // answered honestly here instead of depending on a model step
-      // that can itself fail into a generic error.
-      let browserFallback: string | undefined;
-      const browseUrl = explicitBrowseUrl(text);
-      if (browseUrl && !options.resumeFromLastUserMessage) {
-        throwIfAborted();
-        const call: ToolCall = {
-          id: newId("call"),
-          name: "browser_open",
-          arguments: JSON.stringify({ url: browseUrl })
-        };
-        const assistant: ChatMessage = {
-          role: "assistant",
-          content: "",
-          toolCalls: [call],
-          id: newId("msg"),
-          createdAt: nowIso()
-        };
-        session.messages.push(assistant);
-        await this.persist(session);
-        send({ type: "message", sessionId, message: assistant });
-        send({ type: "tool_call", sessionId, id: call.id, name: call.name, arguments: call.arguments });
-        const outcome = eligible.some((spec) => spec.name === "browser_open")
-          ? await this.invokeTool(call, ctx, options)
-          : {
-              ok: false,
-              text: "browser_open is not available: no browser lane is configured on this deployment"
-            };
-        if (!offered.has("browser_open") && eligible.some((spec) => spec.name === "browser_open")) {
-          ctx.activateTools?.(["browser_open", "browser_snapshot", "browser_click", "browser_type", "browser_screenshot", "browser_close"]);
-        }
-        turnOutcomes.push({
-          name: call.name,
-          ok: outcome.ok,
-          snippet: stepSnippet(outcome.text),
-          urls: []
-        });
-        send({
-          type: "tool_result",
-          sessionId,
-          id: call.id,
-          name: call.name,
-          ok: outcome.ok,
-          result: outcome.text,
-          ...(outcome.error ? { error: outcome.error } : {})
-        });
-        session.messages.push({
-          role: "tool",
-          content: outcome.text,
-          toolCallId: call.id,
-          name: call.name,
-          id: newId("msg"),
-          createdAt: nowIso()
-        });
-        await this.persist(session);
-        if (outcome.ok) {
-          // A model repeat of the same open is served from cache
-          // instead of navigating the live session again.
-          seenCalls.set(call.name + "|" + canonicalArgs(call.arguments), {
-            text: outcome.text,
-            repeats: 0
-          });
-        }
-        if (!outcome.ok) {
-          if (outcome.error) pendingToolError = outcome.error;
-          const reason = outcome.text
-            .replace(/^tool failed:\s*/i, "")
-            .replace(/\s+/g, " ")
-            .trim()
-            .slice(0, 300);
-          return await finish(
-            "I couldn't open " + browseUrl + " in the browser: " + reason +
-              " Try again in a moment, or ask me to read the page as text instead.",
-            1
-          );
-        }
-        // If the synthesis model step then fails, answer from the
-        // real snapshot instead of a generic error card.
-        try {
-          const parsed = JSON.parse(outcome.text) as Record<string, unknown>;
-          const snap = (parsed.snapshot ?? parsed) as Record<string, unknown>;
-          const title = typeof snap.title === "string" ? snap.title : "";
-          const url = typeof snap.url === "string" ? snap.url : browseUrl;
-          const pageText = typeof snap.text === "string" ? snap.text.replace(/\s+/g, " ").trim().slice(0, 600) : "";
-          browserFallback =
-            "Opened " + url + " in the browser" + (title ? " — “" + title + "”" : "") + "." +
-            (pageText ? "\n\n" + pageText : "");
-        } catch {
-          browserFallback = "Opened " + browseUrl + " in the browser.";
+      // Direct deterministic routing for ALL tools (browser,
+      // connectors, web/data, personal, computer): explicit tool
+      // intent runs BEFORE the model loop, no model tool-call
+      // dependency. Ganiyu 2027-01-02: "Explore the site fully"
+      // died generic because the model never chose the browser.
+      // Results land in history; model only synthesizes, with a
+      // deterministic fallback if synthesis fails. Approval gating
+      // inside invokeTool is unchanged.
+      let directFallback: string | undefined;
+      const directRoute = options.resumeFromLastUserMessage
+        ? null
+        : directToolRoute(
+            text,
+            new Set(this.deps.tools.names()),
+            lastContextUrl(session.messages.slice(0, -1))
+          ) ?? (explicitBrowseUrl(text)
+            ? { calls: [{ name: "browser_open", args: { url: explicitBrowseUrl(text) as string } }], label: "open that page in the browser" }
+            : explicitGitHubReposRequest(text)
+              ? { calls: [{ name: "github_list_repos", args: { limit: 20 } }], label: "list your GitHub repositories" }
+              : null);
+      if (directRoute) {
+        const queue = [...directRoute.calls];
+        let triedContextOpen = false;
+        while (queue.length) {
+          throwIfAborted();
+          const routed = queue.shift() as { name: string; args: Record<string, unknown> };
+          const spec = eligible.find((s) => s.name === routed.name);
+          const args = expandRestArg(routed.args, spec?.parameters ?? this.deps.tools.get(routed.name)?.parameters);
+          const call: ToolCall = { id: newId("call"), name: routed.name, arguments: JSON.stringify(args) };
+          const assistant: ChatMessage = { role: "assistant", content: "", toolCalls: [call], id: newId("msg"), createdAt: nowIso() };
+          session.messages.push(assistant);
+          await this.persist(session);
+          send({ type: "message", sessionId, message: assistant });
+          send({ type: "tool_call", sessionId, id: call.id, name: call.name, arguments: call.arguments });
+          if (spec && !offered.has(call.name)) ctx.activateTools?.([call.name]);
+          const outcome = spec
+            ? await this.invokeTool(call, ctx, options)
+            : {
+                ok: false,
+                text: call.name === "browser_open" || call.name.startsWith("browser_")
+                  ? "browser_open is not available: no browser lane is configured on this deployment"
+                  : call.name.startsWith("github_")
+                    ? "tool failed: GitHub is not connected for this account. Connect it in Settings first."
+                    : "tool failed: " + directRoute.label + " is not available for this account. Connect it in Settings → Connectors first.",
+                ...(call.name.startsWith("github_")
+                  ? { error: { code: "github_not_connected", message: "GitHub is not connected for this account. Connect it in Settings first.", action: "connect_github", retryable: false } as ToolErrorInfo }
+                  : {})
+              };
+          turnOutcomes.push({ name: call.name, ok: outcome.ok, snippet: stepSnippet(outcome.text), urls: [] });
+          send({ type: "tool_result", sessionId, id: call.id, name: call.name, ok: outcome.ok, result: outcome.text, ...(outcome.error ? { error: outcome.error } : {}) });
+          session.messages.push({ role: "tool", content: outcome.text, toolCallId: call.id, name: call.name, id: newId("msg"), createdAt: nowIso() });
+          await this.persist(session);
+          if (!outcome.ok) {
+            // "Explore the site" with no live session yet: open the
+            // page in context directly, then snapshot it.
+            const contextUrl = lastContextUrl(session.messages.slice(0, -2));
+            if (call.name === "browser_snapshot" && contextUrl && !triedContextOpen) {
+              triedContextOpen = true;
+              queue.unshift({ name: "browser_snapshot", args: {} });
+              queue.unshift({ name: "browser_open", args: { url: contextUrl } });
+              continue;
+            }
+            if (outcome.error) pendingToolError = outcome.error;
+            if (call.name.startsWith("github_") && outcome.error) {
+              send({ type: "error", sessionId, message: outcome.error.message, code: outcome.error.code, ...(outcome.error.action ? { action: outcome.error.action } : {}), retryable: outcome.error.retryable });
+              return events;
+            }
+            const reason = (outcome.error?.message ?? outcome.text)
+              .replace(/^tool failed:\s*/i, "").replace(/\s+/g, " ").trim().slice(0, 300);
+            return await finish(
+              "I couldn't " + directRoute.label + ": " + reason + " Try again in a moment.",
+              1
+            );
+          }
+          seenCalls.set(call.name + "|" + canonicalArgs(call.arguments), { text: outcome.text, repeats: 0 });
+          directFallback = formatDirectFallback(call.name, outcome.text, directRoute.label);
         }
       }
-
-      // Explicit repo-list requests invoke GitHub deterministically
-      // (see explicitGitHubReposRequest). Failure answers honestly
-      // with the classified copy (not-connected / reconnect / rate
-      // limit); success falls back to a plain list if the synthesis
-      // model step then fails, instead of a generic error card.
-      let reposFallback: string | undefined;
-      if (!browseUrl && explicitGitHubReposRequest(text) && !options.resumeFromLastUserMessage) {
-        throwIfAborted();
-        const call: ToolCall = {
-          id: newId("call"),
-          name: "github_list_repos",
-          arguments: JSON.stringify({ limit: 20 })
-        };
-        const assistant: ChatMessage = {
-          role: "assistant",
-          content: "",
-          toolCalls: [call],
-          id: newId("msg"),
-          createdAt: nowIso()
-        };
-        session.messages.push(assistant);
-        await this.persist(session);
-        send({ type: "message", sessionId, message: assistant });
-        send({ type: "tool_call", sessionId, id: call.id, name: call.name, arguments: call.arguments });
-        const outcome = eligible.some((spec) => spec.name === "github_list_repos")
-          ? await this.invokeTool(call, ctx, options)
-          : {
-              ok: false,
-              text: "tool failed: GitHub is not connected for this account. Connect it in Settings first.",
-              error: {
-                code: "github_not_connected",
-                message: "GitHub is not connected for this account. Connect it in Settings first.",
-                action: "connect_github",
-                retryable: false
-              } as ToolErrorInfo
-            };
-        turnOutcomes.push({ name: call.name, ok: outcome.ok, snippet: stepSnippet(outcome.text), urls: [] });
-        send({
-          type: "tool_result",
-          sessionId,
-          id: call.id,
-          name: call.name,
-          ok: outcome.ok,
-          result: outcome.text,
-          ...(outcome.error ? { error: outcome.error } : {})
-        });
-        session.messages.push({
-          role: "tool",
-          content: outcome.text,
-          toolCallId: call.id,
-          name: call.name,
-          id: newId("msg"),
-          createdAt: nowIso()
-        });
-        await this.persist(session);
-        if (!outcome.ok) {
-          const info = outcome.error ?? {
-            code: "github_request_failed",
-            message: "I couldn't list your GitHub repositories — try again in a moment.",
-            retryable: true
-          };
-          pendingToolError = info;
-          send({
-            type: "error",
-            sessionId,
-            message: info.message,
-            code: info.code,
-            ...(info.action ? { action: info.action } : {}),
-            retryable: info.retryable
-          });
-          return events;
-        }
-        seenCalls.set(call.name + "|" + canonicalArgs(call.arguments), { text: outcome.text, repeats: 0 });
-        try {
-          const parsed = JSON.parse(outcome.text) as { items?: Record<string, unknown>[] };
-          const items = Array.isArray(parsed.items) ? parsed.items : [];
-          // github_list_repos maps GitHub's full_name/html_url to
-          // fullName/url; reading the raw API names here rendered
-          // 20 empty bullets live (2026-12-31).
-          reposFallback = items.length
-            ? "Your GitHub repositories (most recently updated first):\n" +
-              items
-                .map((r) => {
-                  const name = String(r.fullName ?? r.full_name ?? r.name ?? "").trim();
-                  const url = typeof r.url === "string" ? r.url : typeof r.html_url === "string" ? r.html_url : "";
-                  return "- " + (name || url || "repository") + (r.private ? " (private)" : "") + (name && url ? " — " + url : "");
-                })
-                .join("\n")
-            : "No GitHub repositories found for the connected account.";
-        } catch {
-          reposFallback = "Here are your GitHub repositories:\n" + outcome.text.slice(0, 2000);
-        }
-      }
-
       let steps = 0;
       for (; steps < maxSteps; steps += 1) {
         throwIfAborted();
@@ -2660,12 +2590,12 @@ export class Agent {
         try {
           completion = await completeStep(stepSpecs);
         } catch (error) {
-          if ((browserFallback || reposFallback) && !signal.aborted) {
+          if (directFallback && !signal.aborted) {
             this.deps.log?.(
-              "synthesis after browser_open failed, answering from snapshot: " +
+              "synthesis after direct tool failed, answering from result: " +
                 (error instanceof Error ? error.message : String(error))
             );
-            return await finish(browserFallback ?? reposFallback ?? "", steps + 1);
+            return await finish(directFallback ?? "", steps + 1);
           }
           throw error;
         }
@@ -2679,9 +2609,10 @@ export class Agent {
         pendingToolError = undefined;
 
         if (completion.toolCalls.length === 0) {
-          const content = completion.content.trim().length > 0
+          const generic = /couldn'?t be processed|something went wrong|try rephrasing/i.test(completion.content);
+          const content = completion.content.trim().length > 0 && !(generic && directFallback)
             ? completion.content
-            : (handledToolError?.message ??
+            : (directFallback ?? handledToolError?.message ??
               "The model returned an empty reply — please try again.");
           return await finish(content, steps + 1, completion.finishReason);
         }
