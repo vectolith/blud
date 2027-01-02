@@ -51,6 +51,11 @@ export {
   type LocalTurn,
   type ServerSessionSummary
 } from "./local-sessions.js";
+export {
+  LOCAL_TOOL_SYSTEM, SERVER_TOOL_ALLOWLIST, parseLocalToolCall, shouldCallServerTool,
+  stripToolCall, toolResultTurnText, toolUnavailableTurnText,
+  type LocalToolCall, type ServerToolName
+} from "./local-tools.js";
 
 export type MessageId = string;
 
@@ -380,8 +385,8 @@ export class BludClient {
     }
   }
 
-  private async json<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const response = await this.response(path, init);
+  private async json<T>(path: string, init: RequestInit = {}, options: { signal?: AbortSignal } = {}): Promise<T> {
+    const response = await this.response(path, init, options);
     return (await response.json()) as T;
   }
 
@@ -432,6 +437,24 @@ export class BludClient {
       .find((event) => event.type === "message" && typeof event.message?.id === "string")?.message?.id;
     // The current runtime API exposes the stored session id, but no per-message id.
     return result.messageId ?? result.message?.id ?? eventMessageId ?? sessionId;
+  }
+
+  /**
+   * One allowlisted server tool for the on-device model. Same auth
+   * (Bearer session token) and idempotency shape as a web turn
+   * (POST /v1/sessions/:id/messages {text} + idempotency-key);
+   * body is {name, arguments}. Server enforces the allowlist.
+   */
+  async callTool(
+    name: string, args: Record<string, unknown>,
+    options: SendOptions & { signal?: AbortSignal } = {}
+  ): Promise<unknown> {
+    const result = await this.json<{ name: string; result: unknown }>("/v1/tools/call", {
+      method: "POST",
+      headers: { "idempotency-key": options.idempotencyKey ?? crypto.randomUUID() },
+      body: JSON.stringify({ name, arguments: args })
+    }, options.signal ? { signal: options.signal } : {});
+    return result.result;
   }
 
   async listSessions(): Promise<SessionSummary[]> {

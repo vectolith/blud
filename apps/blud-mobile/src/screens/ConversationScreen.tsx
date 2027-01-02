@@ -638,7 +638,10 @@ export function ConversationScreen({
             // must survive.
             partialRef.current = textSoFar;
             setStreamText(textSoFar);
-          }
+          },
+          // Weather fork: Bearer-authed SDK tool call when signed in;
+          // offline/disconnect falls back to a local finish inside.
+          client ? { callServerTool: (name, args) => client.callTool(name, args) } : {}
         );
         partialRef.current = buffer;
         if (buffer.trim().length > 0) {
@@ -691,7 +694,7 @@ export function ConversationScreen({
         }
       }
     },
-    [applyTurns, email, id]
+    [applyTurns, client, email, id]
   );
 
   // The download finished with a message waiting: answer it now.

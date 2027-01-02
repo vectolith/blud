@@ -20,7 +20,10 @@
  *
  * Copyright (c) 2026 vectolith - MIT (see LICENSE at the repository root).
  */
-import { fitTurnsToContext, type LocalTurn } from "@blud/sdk";
+import {
+  fitTurnsToContext, LOCAL_TOOL_SYSTEM, parseLocalToolCall, shouldCallServerTool,
+  stripToolCall, toolResultTurnText, toolUnavailableTurnText, type LocalTurn
+} from "@blud/sdk";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Directory, DownloadTask, File, Paths, type DownloadPauseState } from "expo-file-system";
 import { initLlama, type LlamaContext, type TokenData } from "llama.rn";
@@ -69,7 +72,7 @@ export type LocalPhase =
 
 export type { LocalTurn };
 
-const SYSTEM_PROMPT = "You are Blud, a friendly, helpful AI assistant. Answer clearly and concisely.";
+const SYSTEM_PROMPT = "You are Blud, a friendly, helpful AI assistant. Answer clearly and concisely. " + LOCAL_TOOL_SYSTEM;
 const CONSENT_KEY = "blud.model.consent";
 const DOWNLOAD_STATE_KEY = "blud.model.download.v1";
 const CHECKPOINT_BYTES = 256 * 1024 * 1024;
@@ -530,9 +533,17 @@ export async function deleteLocalModel(): Promise<void> {
   setPhase({ phase: "idle" });
 }
 
+export interface LocalToolOptions {
+  /** Server tool caller (SDK callTool, Bearer-authed); absent = fully local. */
+  callServerTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>;
+  /** Connectivity probe; absent = assume online, failure still falls back. */
+  isOnline?: () => boolean | Promise<boolean>;
+}
+
 export function streamLocalReply(
   turns: LocalTurn[],
-  onUpdate: (textSoFar: string) => void
+  onUpdate: (textSoFar: string) => void,
+  toolOptions: LocalToolOptions = {}
 ): Promise<string> {
   const generation = ++generationSeq;
   activeGeneration = generation;
@@ -540,31 +551,64 @@ export function streamLocalReply(
     const context = await ensureLocalContext();
     if (cancelledGenerations.has(generation)) throw abortError();
     cancelRequested = false;
-    const fitted = fitTurnsToContext(SYSTEM_PROMPT, turns, {
-      contextSize: activeContextSize,
-      nPredict: N_PREDICT
-    });
-    let text = "";
-    const result = await context.completion(
-      {
-        messages: fitted.messages,
-        n_predict: N_PREDICT,
-        temperature: 0.7,
-        top_p: 0.9
-      },
-      (data: TokenData) => {
-        if (cancelledGenerations.has(generation)) return;
-        text += data.token ?? "";
-        onUpdate(text);
+
+    const complete = async (input: LocalTurn[], stream: boolean): Promise<string> => {
+      const fitted = fitTurnsToContext(SYSTEM_PROMPT, input, {
+        contextSize: activeContextSize, nPredict: N_PREDICT
+      });
+      let text = "";
+      const result = await context.completion(
+        { messages: fitted.messages, n_predict: N_PREDICT, temperature: 0.7, top_p: 0.9 },
+        (data: TokenData) => {
+          if (cancelledGenerations.has(generation)) return;
+          text += data.token ?? "";
+          // Never stream tool markup: hold output that could be a call.
+          if (stream && !text.trimStart().startsWith("<tool_call") && !text.trimStart().startsWith("{")) {
+            onUpdate(stripToolCall(text));
+          }
+        }
+      );
+      const finalText = (result as { text?: string }).text;
+      if (typeof finalText === "string" && finalText.length >= text.length) text = finalText;
+      if (cancelledGenerations.has(generation) || cancelRequested) {
+        const partial = stripToolCall(text);
+        if (partial.length > 0) onUpdate(partial);
+        throw abortError();
       }
-    );
-    const finalText = (result as { text?: string }).text;
-    if (typeof finalText === "string" && finalText.length >= text.length) text = finalText;
-    if (cancelledGenerations.has(generation) || cancelRequested) {
-      if (text.length > 0) onUpdate(text);
-      throw abortError();
+      return text;
+    };
+
+    const first = await complete(turns, true);
+    const call = parseLocalToolCall(first);
+    if (!call) return stripToolCall(first) || first;
+
+    // The fork: online + allowlisted + caller -> server via SDK;
+    // otherwise (offline, not allowlisted, no auth) answer locally.
+    let online = false;
+    try { online = toolOptions.isOnline ? await toolOptions.isOnline() : true; } catch { online = false; }
+    let note: string;
+    if (shouldCallServerTool(call, online, Boolean(toolOptions.callServerTool))) {
+      try {
+        const result = await toolOptions.callServerTool!(call.name, call.arguments);
+        if (cancelledGenerations.has(generation)) throw abortError();
+        note = toolResultTurnText(call.name, result);
+      } catch (caught) {
+        if (caught instanceof Error && caught.name === "AbortError") throw caught;
+        // Mid-turn disconnect / auth expiry: local model finishes.
+        note = toolUnavailableTurnText(call.name);
+      }
+    } else {
+      note = toolUnavailableTurnText(call.name);
     }
-    return text;
+    // Append tool result to transcript, local model finishes reply.
+    const withResult: LocalTurn[] = [
+      ...turns,
+      { id: "tool-" + generation, role: "user", text: note }
+    ];
+    const finished = await complete(withResult, true);
+    const clean = stripToolCall(finished);
+    if (clean) onUpdate(clean);
+    return clean || finished;
   })();
   activeGenerationPromise = run;
   return run.finally(() => {

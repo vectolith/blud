@@ -3890,6 +3890,42 @@ export function createRuntimeServer(deps: ServerDeps): RuntimeServer {
         return;
       }
 
+      // On-device model tool fork: ONE cheap allowlisted tool first
+      // (weather, free). Auth is the principal gate above (Bearer
+      // session token on mobile); anything not allowlisted is 403,
+      // never a general tool-exec surface. Mid-turn disconnect
+      // aborts the tool via req close.
+      if (path === "/v1/tools/call" && method === "POST") {
+        const limit = limiter.hit(
+          "tool-call|" + (who.kind === "account" ? who.account.id : "operator"), 60, 60 * 60 * 1000);
+        if (!limit.allowed) { tooMany(res, limit.retryAfterMs, "too many tool calls, try again later"); return; }
+        let body: { name?: unknown; arguments?: unknown };
+        try { body = await readJson(req) as typeof body; }
+        catch { json(res, 400, { error: "invalid JSON body" }); return; }
+        const name = typeof body.name === "string" ? body.name : "";
+        if (name !== "weather") { json(res, 403, { error: "tool not allowlisted for on-device calls" }); return; }
+        const args = body.arguments && typeof body.arguments === "object" && !Array.isArray(body.arguments)
+          ? body.arguments as Record<string, unknown> : {};
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(new Error("tool timed out")), 15000);
+        req.on("close", () => ctl.abort(new Error("client disconnected")));
+        try {
+          const result = await tools.call(name, args, {
+            workspaceDir: agent.workspaceDirFor(scopeOf(who)),
+            store, config, channel: "api",
+            ...(who.kind === "account" ? { accountId: who.account.id } : {}),
+            signal: ctl.signal
+          });
+          if (!res.writableEnded) json(res, 200, { name, result });
+        } catch (error) {
+          if (!res.writableEnded) {
+            json(res, error instanceof ToolError ? 400 : 502,
+              { error: error instanceof Error ? error.message : "tool failed" });
+          }
+        } finally { clearTimeout(timer); }
+        return;
+      }
+
       // Operator-only process metrics: counts only, no content. Turn
       // and tool counters are the shared process counters, so cron and
       // Slack-socket turns count too when main.ts wires them (request
