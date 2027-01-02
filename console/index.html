@@ -2075,6 +2075,12 @@ img,video,table,pre{max-width:100%}
 /* app polish */
 #composer:focus-within{box-shadow:0 0 0 2px var(--on)}
 .msg .bubU{color:#fff!important}
+
+/* mascot repair: never broken, visible on dark */
+img[data-mascot],.landBrand img,.stageHead img,.avatarChoice img,.wMascot{object-fit:contain}
+:root:not([data-theme="light"]) img[data-mascot],:root:not([data-theme="light"]) .landBrand img,:root:not([data-theme="light"]) .stageHead img,:root:not([data-theme="light"]) .wMascot{filter:drop-shadow(0 0 1px rgba(255,255,255,.85)) drop-shadow(0 2px 8px rgba(0,0,0,.45))}
+.profileAvatar,.profileAvatarClip{width:72px;height:72px}
+.profileAvatarClip img{width:72px;height:72px}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -2143,15 +2149,15 @@ img,video,table,pre{max-width:100%}
 <div id="boot" role="status" aria-label="Loading blud"><span class="bootDots" aria-hidden="true"><i></i><i></i><i></i></span><p id="bootMsg" hidden>Waking blud up — the free server can take a moment to start…</p></div>
 <section id="signin" class="landMode" hidden>
 <div class="land">
-<nav class="landNav"><a class="landBrand" href="/"><img src="/mascot.png" alt="">blud</a><a class="nl" href="/about">About</a><a class="nl hideS" href="/terms">Terms</a><a class="nl hideS" href="/privacy">Privacy</a><button type="button" class="landCta" data-land-start>Start now</button></nav>
-<header class="landHero"><div class="eyebrow"><img class="authMascot heroMascot" src="/mascot.png" data-mascot alt="blud mascot" width="76" height="76">Meet blud</div>
+<nav class="landNav"><a class="landBrand" href="/"><img src="/mascot.png" alt="" onerror="this.onerror=null;this.src='/icon-512.png'">blud</a><a class="nl" href="/about">About</a><a class="nl hideS" href="/terms">Terms</a><a class="nl hideS" href="/privacy">Privacy</a><button type="button" class="landCta" data-land-start>Start now</button></nav>
+<header class="landHero"><div class="eyebrow"><img class="authMascot heroMascot" src="/mascot.png" data-mascot alt="blud mascot" width="76" height="76" onerror="this.onerror=null;this.src='/icon-512.png'">Meet blud</div>
 <h1>An assistant that <em>does</em> things, not just answers.</h1>
 <p>Chat, browse the live web, connect your apps and get real work done — free, with your approval before blud acts for you.</p>
 <div class="heroCtas"><button type="button" class="chatCta" data-land-start>Chat with blud</button><a class="heroAlt" href="/about">See what it can do</a></div>
 <p class="landNote">Free to use · No card · No ads or trackers</p>
 <div class="landChips"><button type="button" class="landChip" data-land-start>Browse a page for me</button><button type="button" class="landChip" data-land-start>List my repos</button><button type="button" class="landChip" data-land-start>Remind me tomorrow</button><button type="button" class="landChip" data-land-start>What’s in my inbox?</button></div>
 <div class="stage"><div class="stageCard">
-<div class="stageHead"><img src="/mascot.png" alt=""><span><b>blud</b><i>online</i></span><span class="stageDots">•••</span></div>
+<div class="stageHead"><img src="/mascot.png" alt="" onerror="this.onerror=null;this.src='/icon-512.png'"><span><b>blud</b><i>online</i></span><span class="stageDots">•••</span></div>
 <div class="stageBody"><p class="bubU">What's in my inbox, and what's on today?</p>
 <p class="bubB">Three things need you. Maya moved the launch review to 2pm — I updated your calendar and drafted a reply.</p>
 <div class="stageBrowser"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="url">calendar.google.com</span></div><div class="stagePage"><b>Launch review</b><span>Today · 2:00 – 3:00 PM</span><span class="stageTag">Moved by Maya</span></div></div>
@@ -2240,14 +2246,14 @@ img,video,table,pre{max-width:100%}
       <button id="menuBtn" class="iconbtn" type="button" aria-label="Conversations" title="Conversations" aria-expanded="false" aria-controls="drawer"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-menu"/></svg></button>
       <button id="settingsBack" class="iconbtn" type="button" hidden aria-label="Back" title="Back"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-back"/></svg></button>
     </div>
-    <h1 id="brand"><button id="brandBtn" type="button" aria-label="blud status and profile" aria-haspopup="dialog"><span class="brandAvatar"><span class="brandAvatarClip"><img src="/mascot.png" data-mascot alt="" width="44" height="44"></span><span id="statusDot" class="statusDot" role="img" title="Connection status: checking" aria-label="Connection status: checking"></span></span><span class="brandName"><span class="brandNameRow"><span id="brandNameText">blud</span><span id="approvalBadge" class="approvalBadge" hidden></span></span><span id="brandStatus" hidden></span></span></button></h1>
+    <h1 id="brand"><button id="brandBtn" type="button" aria-label="blud status and profile" aria-haspopup="dialog"><span class="brandAvatar"><span class="brandAvatarClip"><img src="/mascot.png" data-mascot alt="" width="44" height="44" onerror="this.onerror=null;this.src='/icon-512.png'"></span><span id="statusDot" class="statusDot" role="img" title="Connection status: checking" aria-label="Connection status: checking"></span></span><span class="brandName"><span class="brandNameRow"><span id="brandNameText">blud</span><span id="approvalBadge" class="approvalBadge" hidden></span></span><span id="brandStatus" hidden></span></span></button></h1>
     <div class="tbSide tbRight">
       <button id="newChatTop" class="iconbtn" type="button" aria-label="New chat" title="New chat"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-compose"/></svg></button>
     </div>
   </header>
   <div id="body">
     <aside id="drawer" aria-label="Sidebar">
-      <div id="drawerHead"><button id="drawerBrand" class="drawerBrand" type="button" aria-label="blud status and profile" aria-haspopup="dialog"><span class="drawerMascot"><img src="/mascot.png" data-mascot alt="" width="38" height="38"></span><span class="drawerTitle">blud</span></button><div class="headActions"><button id="drawerClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button></div></div>
+      <div id="drawerHead"><button id="drawerBrand" class="drawerBrand" type="button" aria-label="blud status and profile" aria-haspopup="dialog"><span class="drawerMascot"><img src="/mascot.png" data-mascot alt="" width="38" height="38" onerror="this.onerror=null;this.src='/icon-512.png'"></span><span class="drawerTitle">blud</span></button><div class="headActions"><button id="drawerClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button></div></div>
       <div id="drawerBody">
         <p class="sectionLabel">Tabs</p>
         <nav aria-label="Main">
@@ -2280,7 +2286,7 @@ img,video,table,pre{max-width:100%}
     <div id="view" role="main" aria-label="Chat">
           <div id="offlineBanner" hidden role="status"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-alert"/></svg><span>You're offline — messages will queue and send when you reconnect.</span></div>
           <div id="empty">
-            <img id="homeMascot" src="/mascot.png" data-mascot alt="" width="82" height="82">
+            <img id="homeMascot" src="/mascot.png" data-mascot alt="" width="82" height="82" onerror="this.onerror=null;this.src='/icon-512.png'">
             <h2 id="greeting">How can I help you?</h2>
             <p class="lede">I can search the web, check weather &amp; news, set reminders, write and code, connect GitHub, and remember what matters.</p>
             <div class="starters" id="starters"></div>
@@ -2555,12 +2561,12 @@ img,video,table,pre{max-width:100%}
     <div class="profileGrab" id="profileGrab" aria-hidden="true"></div>
     <button id="profileClose" class="iconbtn" type="button" aria-label="Close" title="Close"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button>
     <div class="profileHead">
-      <div class="profileAvatar"><span class="profileAvatarClip"><img id="profileMascot" src="/mascot.png" data-mascot alt="" width="84" height="84"></span><button id="profileEdit" type="button" aria-label="Change mascot" title="Change mascot" aria-expanded="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-pencil"/></svg></button></div>
+      <div class="profileAvatar"><span class="profileAvatarClip"><img id="profileMascot" src="/mascot.png" data-mascot alt="" width="84" height="84" onerror="this.onerror=null;this.src='/icon-512.png'"></span><button id="profileEdit" type="button" aria-label="Change mascot" title="Change mascot" aria-expanded="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-pencil"/></svg></button></div>
       <h2 id="profileName">blud</h2>
       <p id="profileStatus" role="status">Checking…</p>
       <div id="avatarPicker" hidden role="group" aria-label="Mascot style">
-        <button class="avatarChoice" type="button" data-mascot-choice="/mascot.png" aria-pressed="true"><img src="/mascot.png" alt=""><span>Classic</span></button>
-        <button class="avatarChoice" type="button" data-mascot-choice="/mascot-blob.png" aria-pressed="false"><img src="/mascot-blob.png" alt=""><span>Blob</span></button>
+        <button class="avatarChoice" type="button" data-mascot-choice="/mascot.png" aria-pressed="true"><img src="/mascot.png" alt="" onerror="this.onerror=null;this.src='/icon-512.png'"><span>Classic</span></button>
+        <button class="avatarChoice" type="button" data-mascot-choice="/mascot-blob.png" aria-pressed="false"><img src="/mascot-blob.png" alt="" onerror="this.onerror=null;this.src='/icon-512.png'"><span>Blob</span></button>
       </div>
     </div>
     <div class="profileTabs" role="tablist" aria-label="blud status sections">
@@ -4372,6 +4378,7 @@ function workingEl() {
   wrap.setAttribute("aria-label", "blud is working");
   const mascot = document.createElement("img");
   mascot.className = "wMascot"; mascot.alt = ""; mascot.width = 36; mascot.height = 36;
+  mascot.onerror = () => { mascot.onerror = null; mascot.src = "/mascot.png"; };
   mascot.src = BLINK_FRAMES[0];
   // Open frame held ~1.2s, then the blink plays over ~0.4s. Still
   // under prefers-reduced-motion.

@@ -694,6 +694,12 @@ for (const [pattern, label] of [
       process.exit(1);
     }
   }
+  if (!html.includes("mascot repair: never broken") || !html.includes("this.src='/icon-512.png'")) {
+    console.error("console invariant broken: mascot fallback/contrast repair missing"); process.exit(1);
+  }
+  if (!swText2.includes("Stale-while-revalidate: a bad cached mascot")) {
+    console.error("console invariant broken: sw mascot self-heal missing"); process.exit(1);
+  }
   const privacy = readFileSync(join(root, "console", "privacy.html"), "utf8");
   for (const [pattern, label] of [
     [/<meta name="description" content="[^"]*connectors[^"]*">/, "privacy description meta"],

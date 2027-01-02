@@ -6,7 +6,7 @@
    when online, cached shell offline); allowlisted static assets are
    stale-while-revalidate. API traffic (/v1/, /healthz) and anything
    outside the allowlist is never cached. */
-const SHELL_VERSION = "blud-shell-597be017a0df";
+const SHELL_VERSION = "blud-shell-817d46814b50";
 const SHELL = [
   "/",
   "/index.html",
@@ -79,18 +79,20 @@ self.addEventListener("fetch", (event) => {
   // Images/icons: cache-first (no revalidation fetch at all);
   // shell-version bumps refresh them. Manifest stays SWR.
   if (/\.(png|ico)$/.test(url.pathname)) {
+    // Stale-while-revalidate: a bad cached mascot/icon self-heals on
+    // the next load instead of showing a broken image forever.
     event.respondWith(
-      caches.match(url.pathname).then(
-        (cached) =>
-          cached ||
-          fetch(event.request).then((response) => {
-            if (response.ok && response.type === "basic") {
-              const copy = response.clone();
-              caches.open(SHELL_VERSION).then((cache) => cache.put(url.pathname, copy));
-            }
-            return response;
-          })
-      )
+      caches.match(url.pathname).then((cached) => {
+        const network = fetch(event.request).then((response) => {
+          const type = response.headers.get("content-type") || "";
+          if (response.ok && response.type === "basic" && type.startsWith("image/")) {
+            const copy = response.clone();
+            caches.open(SHELL_VERSION).then((cache) => cache.put(url.pathname, copy));
+          }
+          return response;
+        }).catch(() => cached);
+        return cached || network;
+      })
     );
     return;
   }
