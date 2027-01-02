@@ -8,6 +8,10 @@ and the mobile app.
 ## Unreleased
 
 ### Added
+- Truly live browser preview: CDP screencast streaming (frames on
+  every paint, seq-guarded 700ms poll, deduped fallback capture),
+  LIVE badge, live overlay; premium Computer view with segmented
+  Terminal / Files (live tree + preview) / Browser window.
 - Further UI: home Continue recents, labeled tab bar, density and
   text-size appearance settings, higher-contrast muted text,
   reduced-transparency/contrast support, skeleton pulse.

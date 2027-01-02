@@ -777,6 +777,37 @@ describe("browser preview (in-chat card)", () => {
     assert.equal(await mgr.preview("operator"), null);
   });
 
+  it("streams live screencast frames: newest frame, seq, ack, no recapture", async () => {
+    const mgr = manager(oneProvider);
+    await mgr.open("operator", "https://example.com/");
+    const first = await mgr.preview("operator");
+    assert.ok(first?.image?.startsWith("data:image/png;base64,"));
+    const socket = FakeSocket.instances[0] as FakeSocket;
+    assert.ok(socket.methods().includes("Page.startScreencast"));
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(64, 7)]).toString("base64");
+    const emitFrame = (sessionId: number) => socket.emit("message", {
+      data: JSON.stringify({
+        method: "Page.screencastFrame",
+        params: { data: jpeg, sessionId, metadata: {} },
+        sessionId: "session-1"
+      })
+    });
+    emitFrame(41);
+    const live1 = await mgr.preview("operator");
+    assert.equal(live1?.live, true);
+    assert.ok(live1?.image?.startsWith("data:image/jpeg;base64,"));
+    assert.equal(live1?.title, "Example");
+    emitFrame(42);
+    const live2 = await mgr.preview("operator");
+    assert.ok((live2?.seq ?? 0) > (live1?.seq ?? 0));
+    assert.ok(socket.methods().filter((m) => m === "Page.screencastFrameAck").length >= 2);
+    // Live path must not pay for captureScreenshot per poll.
+    const captures = socket.methods().filter((m) => m === "Page.captureScreenshot").length;
+    await mgr.preview("operator");
+    assert.equal(socket.methods().filter((m) => m === "Page.captureScreenshot").length, captures);
+    await mgr.closeAll();
+  });
+
   it("rejects blank captures and reports preview failure honestly", async () => {
     assert.equal(validateScreenshotPng(REAL_PNG).ok, true);
     assert.equal(validateScreenshotPng(BLANK_PNG).ok, false);

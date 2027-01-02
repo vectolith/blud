@@ -1256,6 +1256,47 @@ body.isBusy .profileAvatar img{animation:profileBob 1.15s ease-in-out infinite}
 .termBtn.danger{color:var(--danger)}
 .termBtn:disabled{opacity:.5}
 .termBtn .ic{width:15px;height:15px}
+/* ===== Computer view: premium live window (terminal/files/browser) ===== */
+.liveBadge{display:inline-flex;align-items:center;gap:6px;flex:none;font-size:10.5px;font-weight:750;letter-spacing:.08em;padding:4px 9px;border-radius:999px;background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+.liveBadge .liveDot{width:7px;height:7px;border-radius:99px;background:var(--ok);animation:livePulse 1.6s ease-in-out infinite}
+.liveBadge.off{background:var(--inset);color:var(--muted)}
+.liveBadge.off .liveDot{background:var(--muted);animation:none}
+@keyframes livePulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.8)}}
+@media(prefers-reduced-motion:reduce){.liveBadge .liveDot{animation:none}}
+.browserCardHead .liveBadge{margin-left:auto}
+.compHead{display:flex;align-items:center;gap:10px;margin:2px 2px 10px}
+.compHead h3{margin:0;flex:1}
+.compSeg{display:flex;gap:2px;padding:3px;border-radius:999px;background:var(--inset);margin-bottom:12px}
+.compSeg button{flex:1;min-height:40px;border:0;border-radius:999px;background:none;color:var(--muted);font:inherit;font-size:13px;font-weight:650;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}
+.compSeg button .ic{width:16px;height:16px}
+.compSeg button[aria-pressed="true"]{background:var(--raised);color:var(--on);box-shadow:0 3px 12px rgba(0,0,0,.16)}
+.compWindow{border:1px solid var(--hairline);border-radius:20px;overflow:hidden;background:var(--raised);box-shadow:var(--card-shadow)}
+.compBar{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--hairline);background:color-mix(in srgb,var(--inset) 55%,var(--raised));font-size:12.5px;color:var(--muted)}
+.compDots{display:inline-flex;gap:6px;flex:none}
+.compDots i{width:10px;height:10px;border-radius:99px;background:var(--border)}
+.compDots i:first-child{background:#FF5F57}.compDots i:nth-child(2){background:#FEBC2E}.compDots i:nth-child(3){background:#28C840}
+.compPath{flex:1;min-width:0;font-family:var(--mono);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+.compBar .liveBadge{margin-left:auto}
+.compWindow .termOut{border-radius:0;min-height:180px;max-height:min(360px,44dvh);padding:14px 16px;font-size:13px}
+.compFoot{padding:10px 12px;border-top:1px solid var(--hairline)}
+.compFoot .termBar{margin-top:0}
+.fileList{display:flex;flex-direction:column;max-height:min(380px,46dvh);overflow:auto}
+.fileRow{display:flex;align-items:center;gap:11px;width:100%;min-height:48px;padding:7px 14px;border:0;border-bottom:1px solid var(--hairline);background:none;color:var(--on);font:inherit;text-align:left;cursor:pointer}
+.fileRow:last-child{border-bottom:0}
+@media(hover:hover){.fileRow:hover{background:var(--hover)}}
+.fileRow .ic{width:19px;height:19px;color:var(--muted);flex:none}
+.fileRow.dir .ic{color:var(--accent)}
+.fileMain{flex:1;min-width:0}
+.fileName{font-size:14px;font-weight:560;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fileSub{font-size:12px;color:var(--muted)}
+.filePreview{max-height:min(300px,40dvh);overflow:auto;padding:14px 16px;font-family:var(--mono);font-size:12.5px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--code-bg);color:#E6F0F8}
+.compBrowserImg{display:block;width:100%;aspect-ratio:16/10;object-fit:cover;object-position:top;background:var(--inset)}
+.compUrl{flex:1;min-width:0;background:var(--raised);border:1px solid var(--hairline);border-radius:999px;padding:5px 12px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.compEmpty{padding:34px 20px;text-align:center;color:var(--muted);font-size:13.5px;line-height:1.55}
+.compCrumbs{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:9px 12px;border-bottom:1px solid var(--hairline);font-size:13px}
+.compCrumbs button{border:0;background:none;color:var(--accent);font:inherit;font-weight:600;padding:4px 6px;border-radius:8px;cursor:pointer}
+.compCrumbs .sep{color:var(--muted)}
+
 @media(forced-colors:active){.termOut{border:1px solid ButtonText}}
 @media(min-width:900px){
   #profileWrap{align-items:center;padding:18px}
@@ -4358,27 +4399,22 @@ function workingEl() {
   return wrap;
 }
 
-/* Browser work card: shown while browser tools run, with the REAL
-   page screenshot from /v1/browser/preview (refreshed while busy).
-   No session yet = no preview image, never a fake one. */
+/* Browser work card + computer browser pane: TRULY live preview.
+   Server streams CDP screencast frames; we poll the newest frame
+   every 700ms with an in-flight guard (no overlapping stale
+   requests) and a seq guard (out-of-order frames dropped). One
+   global poller serves card, overlay and computer pane. */
 let browserPreview = null;
 let browserPreviewTimer = null;
-async function refreshBrowserPreview() {
-  try {
-    const r = await api("/v1/browser/preview");
-    if (r && r.ok) {
-      const d = await r.json();
-      // Keep the last good frame; a capture failure (image:null +
-      // error) updates status honestly instead of blanking the card.
-      if (d && (d.active || d.image)) {
-        browserPreview = d.image ? d : { ...d, image: browserPreview && browserPreview.image };
-      }
-    }
-  } catch {}
-  for (const img of document.querySelectorAll(".browserCardPreview")) {
+let browserPreviewInFlight = false;
+let browserPreviewSeq = -1;
+function paintBrowserPreview() {
+  const live = !!(browserPreview && browserPreview.active && browserPreview.image);
+  for (const img of document.querySelectorAll(".browserCardPreview,.browserOverlayImg,.compBrowserImg")) {
     if (browserPreview && browserPreview.image) {
-      img.src = browserPreview.image; img.hidden = false;
-      const fb = img.parentElement && img.parentElement.querySelector(".browserCardFallback");
+      if (img.src !== browserPreview.image) img.src = browserPreview.image;
+      img.hidden = false;
+      const fb = img.parentElement && img.parentElement.querySelector(".browserCardFallback,.compEmpty");
       if (fb) fb.hidden = true;
     }
   }
@@ -4387,7 +4423,61 @@ async function refreshBrowserPreview() {
       el.textContent = browserPreview.title || browserPreview.url;
     }
   }
+  for (const el of document.querySelectorAll(".compUrl,.browserOverlayLabel")) {
+    if (browserPreview) el.textContent = browserPreview.url || browserPreview.title || "Browser";
+  }
+  for (const badge of document.querySelectorAll(".liveBadge")) {
+    badge.classList.toggle("off", !live);
+    const label = badge.querySelector(".liveLabel");
+    if (label) label.textContent = live ? "LIVE" : "IDLE";
+  }
+}
+async function refreshBrowserPreview() {
+  if (browserPreviewInFlight) return browserPreview;
+  browserPreviewInFlight = true;
+  try {
+    const r = await api("/v1/browser/preview");
+    if (r && r.ok) {
+      const d = await r.json();
+      if (d && (d.active || d.image)) {
+        const seq = typeof d.seq === "number" ? d.seq : null;
+        if (seq === null || seq >= browserPreviewSeq || !d.active) {
+          if (seq !== null) browserPreviewSeq = Math.max(browserPreviewSeq, seq);
+          browserPreview = d.image ? d : { ...d, image: browserPreview && browserPreview.image };
+        }
+      } else if (d) {
+        browserPreview = { ...d, image: browserPreview && browserPreview.image };
+      }
+    }
+  } catch {} finally { browserPreviewInFlight = false; }
+  paintBrowserPreview();
   return browserPreview;
+}
+function ensureBrowserPreviewPolling() {
+  refreshBrowserPreview();
+  if (browserPreviewTimer) return;
+  let idlePolls = 0;
+  browserPreviewTimer = setInterval(() => {
+    const watching = document.querySelector(".browserCard,.browserOverlay,.compBrowserImg");
+    if (!watching) {
+      clearInterval(browserPreviewTimer); browserPreviewTimer = null; return;
+    }
+    if (browserPreview && !browserPreview.active && browserPreview.image) {
+      idlePolls += 1;
+      // Finished page: a few confirming polls, then stop. Overlay /
+      // computer pane reopening restarts via ensure…().
+      if (idlePolls > 4 && !document.querySelector(".browserOverlay")) {
+        clearInterval(browserPreviewTimer); browserPreviewTimer = null; return;
+      }
+    } else idlePolls = 0;
+    refreshBrowserPreview();
+  }, 700);
+}
+function liveBadgeEl() {
+  const badge = document.createElement("span");
+  badge.className = "liveBadge off";
+  badge.innerHTML = '<span class="liveDot"></span><span class="liveLabel">IDLE</span>';
+  return badge;
 }
 function browserCardEl(state) {
   const card = document.createElement("div");
@@ -4402,63 +4492,46 @@ function browserCardEl(state) {
     ? "Couldn't open the page" + (state.url ? " — " + state.url : "")
     : (state && (state.title || state.url)) ||
       (browserPreview && (browserPreview.title || browserPreview.url)) ||
-      (state && state.done ? "Browsed page" : "Working in the browser\u2026");
-  titles.append(t, s); head.append(titles);
+      (state && state.done ? "Browsed page" : "Working in the browser…");
+  titles.append(t, s); head.append(titles, liveBadgeEl());
   const img = document.createElement("img");
   img.className = "browserCardPreview"; img.alt = "Live browser page preview";
   const fallback = document.createElement("div");
   fallback.className = "browserCardFallback";
   fallback.textContent = state && state.done
     ? "Preview unavailable for this page"
-    : "Preview will appear here";
-  const cardImage = (state && state.image) || (browserPreview && browserPreview.image);
+    : "Live preview will appear here";
+  const cardImage = (browserPreview && browserPreview.image) || (state && state.image);
   if (cardImage) { img.src = cardImage; fallback.hidden = true; } else img.hidden = true;
   img.onerror = () => { img.hidden = true; fallback.hidden = false; };
   const open = document.createElement("button");
   open.type = "button"; open.className = "browserCardOpen"; open.textContent = "Open browser";
   open.onclick = () => openBrowserOverlay();
   card.append(head, img, fallback, open);
-  if (state && state.done && state.image) return card;
-  refreshBrowserPreview();
-  if (browserPreviewTimer) clearInterval(browserPreviewTimer);
-  let previewPolls = 0;
-  browserPreviewTimer = setInterval(() => {
-    previewPolls += 1;
-    // A finished card without a frame gets a bounded chance to fill
-    // from the cached/persisted frame, not a poll forever.
-    if (!document.body.contains(card) || (state && state.done && previewPolls > 12)) {
-      clearInterval(browserPreviewTimer); browserPreviewTimer = null; return;
-    }
-    refreshBrowserPreview();
-  }, 2500);
+  ensureBrowserPreviewPolling();
   return card;
 }
 function openBrowserOverlay() {
   const ov = document.createElement("div"); ov.className = "browserOverlay";
-  ov.setAttribute("role", "dialog"); ov.setAttribute("aria-label", "Browser page");
+  ov.setAttribute("role", "dialog"); ov.setAttribute("aria-label", "Live browser page");
   const bar = document.createElement("div"); bar.className = "browserOverlayBar";
-  const label = document.createElement("span");
-  label.textContent = browserPreview ? (browserPreview.url || "") : "Browser";
-  const refresh = document.createElement("button"); refresh.textContent = "Refresh";
+  const label = document.createElement("span"); label.className = "browserOverlayLabel";
+  label.textContent = browserPreview ? (browserPreview.url || "Browser") : "Browser";
   const close = document.createElement("button"); close.textContent = "Close";
-  const img = document.createElement("img"); img.alt = "Browser page, full view";
+  const img = document.createElement("img");
+  img.className = "browserOverlayImg"; img.alt = "Browser page, live full view";
   const fallback = document.createElement("div");
-  fallback.className = "browserOverlayFallback";
-  fallback.textContent = "Preview unavailable — the page could not be captured.";
-  const showFrame = () => {
-    if (browserPreview && browserPreview.image) {
-      img.src = browserPreview.image; img.hidden = false; fallback.hidden = true;
-    } else { img.hidden = true; fallback.hidden = false; }
-    if (browserPreview) label.textContent = browserPreview.title || browserPreview.url || "Browser";
-  };
+  fallback.className = "browserOverlayFallback browserCardFallback";
+  fallback.textContent = "Waiting for the live page…";
+  if (browserPreview && browserPreview.image) { img.src = browserPreview.image; fallback.hidden = true; }
+  else img.hidden = true;
   img.onerror = () => { img.hidden = true; fallback.hidden = false; };
-  showFrame();
-  refresh.onclick = async () => { await refreshBrowserPreview(); showFrame(); };
   close.onclick = () => ov.remove();
   ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
-  bar.append(label, refresh, close); ov.append(bar, img, fallback);
-  refreshBrowserPreview().then(showFrame).catch(() => {});
+  bar.append(label, liveBadgeEl(), close); ov.append(bar, img, fallback);
   document.body.append(ov);
+  paintBrowserPreview();
+  ensureBrowserPreviewPolling();
 }
 let stickBottom = true;
 
@@ -8817,28 +8890,7 @@ async function renderProfileApprovals(body, seq) {
   out.onclick = () => { closeProfileSheet(true); $("signOutBtn").click(); };
   body.appendChild(out);
 }
-function renderProfileBrowser(body) {
-  body.appendChild(el("h3", "", "Browser"));
-  const info = health && typeof health.browser === "object" ? health.browser : null;
-  const entries = info ? Object.entries(info).filter(([k, v]) =>
-    ["string", "number", "boolean"].includes(typeof v) &&
-    !/model|provider|token|key|secret|url/i.test(k)) : [];
-  if (entries.length) {
-    for (const [k, v] of entries.slice(0, 8)) {
-      body.appendChild(sheetRow("globe",
-        k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase()),
-        String(v)));
-    }
-  } else {
-    body.appendChild(el("p", "sheetNote",
-      "The web console isn't told which browser lane is active, so this sheet can't honestly show one. " +
-      "blud can still open and read pages when a task needs it" +
-      (busy && liveVerb() === "Searching" ? " — it is searching right now." : ".")));
-  }
-  const ask = el("button", "btnOutline", "Ask blud to check a page"); ask.type = "button";
-  ask.onclick = () => { closeProfileSheet(true); goTab("chat"); setInput("Open this page and summarize it: "); };
-  body.appendChild(ask);
-}
+function renderProfileBrowser(body) { renderProfileComputer(body, "browser"); }
 /* ---------- Computer: blud's terminal ----------
    No Code tab or IDE: blud's computer (files, terminal, browser)
    works behind the scenes from chat and finished work lands in the
@@ -9025,13 +9077,158 @@ function resetComputerTerminal() {
   termLog = [];
   termOutEl = termStatusEl = termCwdEl = termStopBtn = termRunBtn = null;
 }
-function renderProfileComputer(body) {
-  body.appendChild(el("h3", "", "Computer"));
+let compSegment = "terminal";
+let compFilesPath = "";
+let compFilesTimer = null;
+function compWindowBar(pathText, badge) {
+  const bar = el("div", "compBar");
+  const dots = el("span", "compDots");
+  dots.setAttribute("aria-hidden", "true");
+  dots.append(el("i", ""), el("i", ""), el("i", ""));
+  bar.append(dots, el("span", "compPath", pathText));
+  if (badge) bar.appendChild(liveBadgeEl());
+  return bar;
+}
+function fmtBytes(n) {
+  if (!n) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let v = n, u = 0;
+  while (v >= 1024 && u < units.length - 1) { v /= 1024; u += 1; }
+  return (u ? v.toFixed(v < 10 ? 1 : 0) : String(v)) + " " + units[u];
+}
+async function renderCompFiles(pane, seq) {
+  const win = el("div", "compWindow");
+  const crumbs = el("div", "compCrumbs");
+  const home = el("button", "", "~/"); home.type = "button";
+  home.onclick = () => { compFilesPath = ""; renderProfileComputer($("profileBody"), "files"); };
+  crumbs.appendChild(home);
+  let acc = "";
+  for (const seg of compFilesPath.split("/").filter(Boolean)) {
+    acc = acc ? acc + "/" + seg : seg;
+    const target = acc;
+    crumbs.appendChild(el("span", "sep", "/"));
+    const b = el("button", "", seg); b.type = "button";
+    b.onclick = () => { compFilesPath = target; renderProfileComputer($("profileBody"), "files"); };
+    crumbs.appendChild(b);
+  }
+  const list = el("div", "fileList");
+  list.appendChild(el("div", "compEmpty", "Loading files…"));
+  win.append(compWindowBar("~/" + compFilesPath, false), crumbs, list);
+  pane.appendChild(win);
+  const load = async () => {
+    const epoch = accountEpoch;
+    const res = await apiJson("/v1/workspace/tree?path=" + encodeURIComponent(compFilesPath));
+    if (staleAccount(epoch) || seq !== profileSeq || !list.isConnected) return;
+    list.replaceChildren();
+    const entries = res.ok && Array.isArray(res.body.entries) ? res.body.entries : null;
+    if (!entries) {
+      list.appendChild(el("div", "compEmpty",
+        res.status === 403 ? "Files are owner-only on this server."
+        : "Couldn't load files. Check your connection."));
+      return;
+    }
+    if (!entries.length) {
+      list.appendChild(el("div", "compEmpty",
+        "Nothing here yet. Work blud creates lands in this workspace."));
+      return;
+    }
+    for (const entry of entries.slice(0, 200)) {
+      const isDir = entry.type === "dir";
+      const row = el("button", "fileRow" + (isDir ? " dir" : ""));
+      row.type = "button";
+      const main = el("span", "fileMain");
+      main.append(el("div", "fileName", entry.name),
+        el("div", "fileSub", isDir ? "Folder"
+          : fmtBytes(entry.size || 0) + (entry.modifiedAt ? " · " + relativeTime(entry.modifiedAt) : "")));
+      row.append(iconEl(isDir ? "folder" : "file"), main);
+      if (isDir) row.append(iconEl("chevron"));
+      row.onclick = async () => {
+        if (isDir) { compFilesPath = entry.path; renderProfileComputer($("profileBody"), "files"); return; }
+        const epoch2 = accountEpoch;
+        const file = await apiJson("/v1/workspace/file?path=" + encodeURIComponent(entry.path));
+        if (staleAccount(epoch2) || seq !== profileSeq) return;
+        pane.replaceChildren();
+        const w2 = el("div", "compWindow");
+        const back = el("button", "termBtn", "‹ Files"); back.type = "button";
+        back.onclick = () => renderProfileComputer($("profileBody"), "files");
+        const foot = el("div", "compFoot"); foot.appendChild(back);
+        w2.append(compWindowBar("~/" + entry.path, false),
+          el("div", "filePreview", file.ok && typeof file.body.content === "string"
+            ? file.body.content.slice(0, 60000)
+            : file.status === 415 ? "Binary file — ask blud in chat to work with it."
+            : "Couldn't open this file."),
+          foot);
+        pane.appendChild(w2);
+      };
+      list.appendChild(row);
+    }
+  };
+  await load();
+  // Live: refresh the listing while the pane is open so work blud
+  // creates in chat appears without reopening the sheet.
+  if (compFilesTimer) clearInterval(compFilesTimer);
+  compFilesTimer = setInterval(() => {
+    if (!list.isConnected || compSegment !== "files") {
+      clearInterval(compFilesTimer); compFilesTimer = null; return;
+    }
+    load();
+  }, 5000);
+}
+function renderCompBrowser(pane) {
+  const win = el("div", "compWindow");
+  const bar = el("div", "compBar");
+  const dots = el("span", "compDots"); dots.setAttribute("aria-hidden", "true");
+  dots.append(el("i", ""), el("i", ""), el("i", ""));
+  const url = el("span", "compUrl", browserPreview && browserPreview.url ? browserPreview.url : "No page open");
+  bar.append(dots, url, liveBadgeEl());
+  const img = document.createElement("img");
+  img.className = "compBrowserImg"; img.alt = "Live browser page";
+  const empty = el("div", "compEmpty",
+    "No page open right now. Ask blud to open a page and watch it here, live.");
+  if (browserPreview && browserPreview.image) { img.src = browserPreview.image; empty.hidden = true; }
+  else img.hidden = true;
+  img.onerror = () => { img.hidden = true; empty.hidden = false; };
+  const foot = el("div", "compFoot");
+  const open = el("button", "termBtn primary", "Open full view"); open.type = "button";
+  open.onclick = () => openBrowserOverlay();
+  const ask = el("button", "termBtn", "Ask blud to check a page"); ask.type = "button";
+  ask.onclick = () => { closeProfileSheet(true); goTab("chat"); setInput("Open this page and summarize it: "); };
+  const row = el("div", "termBar"); row.append(open, ask);
+  foot.appendChild(row);
+  win.append(bar, img, empty, foot);
+  pane.appendChild(win);
+  paintBrowserPreview();
+  ensureBrowserPreviewPolling();
+}
+function renderProfileComputer(body, segment) {
+  if (segment) compSegment = segment;
+  body.replaceChildren();
+  const head = el("div", "compHead");
+  head.append(el("h3", "", "Computer"), liveBadgeEl());
+  body.appendChild(head);
   body.appendChild(el("p", "sheetNote",
-    "blud's computer works behind the scenes from chat; finished work lands in your Library. This terminal is a direct window onto it."));
+    "blud's computer, live: terminal, files and browser. It works behind the scenes from chat; finished work lands in your Library."));
+  const seg = el("div", "compSeg");
+  seg.setAttribute("role", "group"); seg.setAttribute("aria-label", "Computer view");
+  for (const [id, label, icon] of [["terminal", "Terminal", "monitor"], ["files", "Files", "folder"], ["browser", "Browser", "globe"]]) {
+    const b = el("button", "");
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(compSegment === id));
+    b.innerHTML = '<svg class="ic" aria-hidden="true" focusable="false"><use href="#i-' + icon + '"/></svg>';
+    b.appendChild(el("span", "", label));
+    b.onclick = () => renderProfileComputer(body, id);
+    seg.appendChild(b);
+  }
+  body.appendChild(seg);
+  const pane = el("div", "");
+  body.appendChild(pane);
+  const seq = profileSeq;
+  if (compSegment === "files") { renderCompFiles(pane, seq); return; }
+  if (compSegment === "browser") { renderCompBrowser(pane); return; }
   termStatusEl = el("p", "termStatus", termStatusText());
   termStatusEl.setAttribute("role", "status");
-  body.appendChild(termStatusEl);
+  pane.appendChild(termStatusEl);
+  const win = el("div", "compWindow");
   const out = el("div", "termOut");
   out.setAttribute("role", "log");
   out.setAttribute("aria-label", "Terminal output");
@@ -9039,7 +9236,6 @@ function renderProfileComputer(body) {
     for (const entry of termLog) out.appendChild(el("span", entry.cls, entry.text));
   } else out.appendChild(termEmptyEl());
   termOutEl = out;
-  body.appendChild(out);
   const form = el("form", "termBar");
   const prompt = el("span", "termPrompt", "$");
   prompt.setAttribute("aria-hidden", "true");
@@ -9081,8 +9277,12 @@ function renderProfileComputer(body) {
       }
     }
   });
-  body.appendChild(form);
+  const foot = el("div", "compFoot");
+  foot.appendChild(form);
+  win.append(compWindowBar("blud — terminal", true), out, foot);
+  pane.appendChild(win);
   paintTermChrome();
+  paintBrowserPreview();
   out.scrollTop = out.scrollHeight;
 }
 async function renderProfileMemory(body, seq) {

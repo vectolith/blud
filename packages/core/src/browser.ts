@@ -159,10 +159,16 @@ export class BrowserConnectionError extends ToolError {}
 export interface BrowserPreview {
   url: string;
   title: string;
-  /** Validated non-blank PNG data URI, or null when capture failed. */
+  /** Live screencast JPEG or validated PNG data URI; null on failure. */
   image: string | null;
   /** True while the browser session is still open. */
   active: boolean;
+  /** Monotonic frame sequence; clients drop out-of-order frames. */
+  seq?: number;
+  /** Epoch ms the frame was captured/streamed. */
+  capturedAt?: number;
+  /** True when image came from the live screencast stream. */
+  live?: boolean;
   /** Honest reason the image is missing, when it is. */
   error?: string;
 }
@@ -1377,6 +1383,12 @@ class BrowserSession {
   lastTitle = "";
   /** Auto-attached child sessions (popups, workers, iframes). */
   readonly childSessionIds = new Set<string>();
+  /** Latest live screencast frame (CDP Page.screencastFrame). */
+  liveFrame: { image: string; seq: number; capturedAt: number } | undefined;
+  private screencastState: "off" | "starting" | "on" | "failed" = "off";
+  private screencastFailedAt = 0;
+  private screencastOff: (() => void) | undefined;
+  private lastPreviewAt = 0;
 
   constructor(
     readonly scope: string,
@@ -1593,6 +1605,57 @@ class BrowserSession {
     };
   }
 
+  /**
+   * Truly live preview: CDP screencast pushes a JPEG frame on every
+   * paint, so the card shows the page as it moves instead of a
+   * seconds-old polled screenshot. Best-effort — lanes that refuse
+   * screencast fall back to captureScreenshot in preview().
+   */
+  async ensureScreencast(): Promise<void> {
+    this.lastPreviewAt = this.manager.now();
+    if (this.closed || this.screencastState === "on" || this.screencastState === "starting") return;
+    if (this.screencastState === "failed" && this.manager.now() - this.screencastFailedAt < 30_000) return;
+    this.screencastState = "starting";
+    if (!this.screencastOff) {
+      this.screencastOff = this.client.on("Page.screencastFrame", (params, eventSessionId) => {
+        if (this.sessionId && eventSessionId && eventSessionId !== this.sessionId) return;
+        const sessionId = typeof params.sessionId === "number" ? params.sessionId : undefined;
+        if (sessionId !== undefined) {
+          void this.client.send("Page.screencastFrameAck", { sessionId }, this.sessionId, 3_000).catch(() => undefined);
+        }
+        const data = typeof params.data === "string" ? params.data : "";
+        // JPEG magic + sane cap; anything else is not a frame.
+        if (!data.startsWith("/9j/") || data.length > 900_000) return;
+        this.liveFrame = {
+          image: "data:image/jpeg;base64," + data,
+          seq: (this.liveFrame?.seq ?? 0) + 1,
+          capturedAt: this.manager.now()
+        };
+        // Nobody watching: stop streaming instead of burning lane
+        // bandwidth; the next preview poll restarts it.
+        if (this.manager.now() - this.lastPreviewAt > 15_000) void this.stopScreencast();
+      });
+    }
+    try {
+      await this.client.send("Page.bringToFront", {}, this.sessionId, 3_000).catch(() => undefined);
+      await this.client.send("Page.startScreencast", {
+        format: "jpeg", quality: 55, maxWidth: 960, maxHeight: 600, everyNthFrame: 1
+      }, this.sessionId, 5_000);
+      this.screencastState = "on";
+    } catch {
+      this.screencastState = "failed";
+      this.screencastFailedAt = this.manager.now();
+    }
+  }
+
+  async stopScreencast(): Promise<void> {
+    if (this.screencastState !== "on" && this.screencastState !== "starting") return;
+    this.screencastState = "off";
+    if (!this.client.closed) {
+      await this.client.send("Page.stopScreencast", {}, this.sessionId, 3_000).catch(() => undefined);
+    }
+  }
+
   async screenshot(
     options: { preview?: boolean } = {}
   ): Promise<{ data: Buffer; bytes: number }> {
@@ -1677,6 +1740,8 @@ class BrowserSession {
       return;
     }
     this.closed = true;
+    this.screencastOff?.();
+    this.screencastOff = undefined;
     if (this.idleTimer !== undefined) {
       this.manager.clearIdleTimer(this);
     }
@@ -1710,6 +1775,8 @@ export class BrowserManager {
   /** Last validated preview frame per scope; survives session close
    * so a finished card keeps its picture instead of going blank. */
   private readonly lastFrames = new Map<string, BrowserPreview>();
+  /** One in-flight fallback capture per scope; overlapping polls share it. */
+  private readonly previewInFlight = new Map<string, Promise<BrowserPreview | null>>();
   private readonly providerState = new Map<string, ProviderState>();
   private cursor = 0;
   private readonly webSocketFactory: BrowserWebSocketFactory;
@@ -2404,41 +2471,73 @@ export class BrowserManager {
     });
   }
 
-  /** Live preview for the in-chat browser card: real screenshot +
-   * url/title of the EXISTING session; never creates one. A capture
-   * failure is reported honestly (image:null + error, last good frame
-   * when one exists) instead of collapsing to "no session", which
-   * left the card with no image and no explanation. */
+  /** Live preview for the in-chat browser card / computer view.
+   * Primary path is the CDP screencast stream: frames arrive on
+   * every paint and preview() returns the newest instantly, so a
+   * 700ms client poll shows real motion. Fallback (lane refuses
+   * screencast, or no frame yet) is one deduped captureScreenshot —
+   * overlapping polls share it instead of queueing stale captures
+   * that land out of order. Never creates a session. */
   async preview(scope: string): Promise<BrowserPreview | null> {
     const session = this.sessions.get(scope);
     const cached = this.lastFrames.get(scope);
     if (!session || session.closed) {
-      return cached ? { ...cached, active: false } : null;
+      return cached ? { ...cached, active: false, live: false } : null;
     }
-    // Deliberately NOT under the scope lock: the lock is held for the
-    // whole navigation/click, so a locked preview queued behind the
-    // very operation it exists to show — the card stayed blank until
-    // the tool finished, then blocked the next browser op while it
-    // snapshotted. Snapshot+screenshot are read-only CDP calls; a
-    // mid-navigation failure yields the last frame / honest error
-    // this poll, never a disturbed page.
+    void session.ensureScreencast();
+    const live = session.liveFrame;
+    if (live && this.now() - live.capturedAt < 4_000) {
+      const frame: BrowserPreview = {
+        url: session.lastUrl, title: session.lastTitle,
+        image: live.image, active: true,
+        seq: live.seq, capturedAt: live.capturedAt, live: true
+      };
+      this.lastFrames.set(scope, frame);
+      return frame;
+    }
+    const inFlight = this.previewInFlight.get(scope);
+    if (inFlight) return inFlight;
+    const capture = this.capturePreview(scope, session, cached)
+      .finally(() => { this.previewInFlight.delete(scope); });
+    this.previewInFlight.set(scope, capture);
+    return capture;
+  }
+
+  private async capturePreview(
+    scope: string,
+    session: BrowserSession,
+    cached: BrowserPreview | undefined
+  ): Promise<BrowserPreview> {
+    // Identity is maintained by open/click/type snapshots; only pay
+    // for a heavy DOM snapshot when we have none yet. The old path
+    // snapshotted + settled + captured on EVERY poll, so each frame
+    // was seconds old before it reached the card.
     let url = session.lastUrl;
     let title = session.lastTitle;
-    try {
-      const snap = await session.snapshot();
-      url = snap.url || url;
-      title = snap.title || title;
-    } catch {
-      // Identity from the last snapshot is still truthful; the
-      // screenshot attempt below decides the image.
+    if (!url && !title) {
+      try {
+        const snap = await session.snapshot();
+        url = snap.url || url;
+        title = snap.title || title;
+      } catch { /* screenshot below decides the image */ }
+    }
+    // A screencast frame may have landed while we waited.
+    const live = session.liveFrame;
+    if (live && this.now() - live.capturedAt < 4_000) {
+      const frame: BrowserPreview = {
+        url, title, image: live.image, active: !session.closed,
+        seq: live.seq, capturedAt: live.capturedAt, live: true
+      };
+      this.lastFrames.set(scope, frame);
+      return frame;
     }
     try {
       const shot = await session.screenshot({ preview: true });
       const frame: BrowserPreview = {
-        url,
-        title,
+        url, title,
         image: "data:image/png;base64," + shot.data.toString("base64"),
-        active: !session.closed
+        active: !session.closed,
+        seq: (cached?.seq ?? 0) + 1, capturedAt: this.now(), live: false
       };
       this.lastFrames.set(scope, frame);
       return frame;
@@ -2446,9 +2545,9 @@ export class BrowserManager {
       const reason =
         error instanceof Error ? error.message.replace(/^browser_screenshot: /, "") : "capture failed";
       if (cached && cached.image) {
-        return { ...cached, url: url || cached.url, title: title || cached.title, active: !session.closed, error: reason };
+        return { ...cached, url: url || cached.url, title: title || cached.title, active: !session.closed, live: false, error: reason };
       }
-      return { url, title, image: null, active: !session.closed, error: reason };
+      return { url, title, image: null, active: !session.closed, live: false, error: reason };
     }
   }
 
